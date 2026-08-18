@@ -4,6 +4,7 @@ static RUNTIME_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[allow(dead_code)]
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+static ENVIRONMENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -31,6 +32,13 @@ pub fn next_session_id() -> String {
 pub fn next_profile_id() -> String {
     let counter = PROFILE_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("profile_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique, filesystem-safe browser environment id. Stable for the
+/// environment lifetime (Stage 7).
+pub fn next_environment_id() -> String {
+    let counter = ENVIRONMENT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("environment_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]
@@ -65,6 +73,22 @@ mod tests {
     fn profile_ids_have_expected_prefix() {
         let id = next_profile_id();
         assert!(id.starts_with("profile_"));
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));
+    }
+
+    #[test]
+    fn environment_ids_are_unique() {
+        let a = next_environment_id();
+        let b = next_environment_id();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn environment_ids_have_expected_prefix() {
+        let id = next_environment_id();
+        assert!(id.starts_with("environment_"));
         assert!(id
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));

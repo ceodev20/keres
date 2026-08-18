@@ -9,6 +9,7 @@ pub enum ErrorCategory {
     Process,
     Profile,
     Engine,
+    Fingerprint,
     Ipc,
     Platform,
     Security,
