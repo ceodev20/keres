@@ -35,6 +35,18 @@ const mock = vi.hoisted(() => {
       stop: vi.fn(),
       clearError: vi.fn(),
     },
+    environmentState: {
+      environments: {} as Record<string, unknown>,
+      audits: {} as Record<string, unknown>,
+      loading: false,
+      busyProfileId: null as string | null,
+      error: null as string | null,
+      loadForProfile: vi.fn(),
+      auditForProfile: vi.fn(),
+      regenerate: vi.fn(),
+      clear: vi.fn(),
+      clearError: vi.fn(),
+    },
   };
 });
 
@@ -42,6 +54,12 @@ vi.mock("../stores/profileStore", () => ({
   useProfileStore: () => mock.state,
   initProfileEvents: vi.fn(),
 }));
+
+vi.mock("../stores/environmentStore", () => {
+  const hook = () => mock.environmentState;
+  hook.getState = () => mock.environmentState;
+  return { useEnvironmentStore: hook };
+});
 
 describe("Profiles", () => {
   beforeEach(() => {
@@ -56,6 +74,15 @@ describe("Profiles", () => {
     mock.state.launch.mockReset();
     mock.state.stop.mockReset();
     mock.state.clearError.mockReset();
+    mock.environmentState.environments = {};
+    mock.environmentState.audits = {};
+    mock.environmentState.busyProfileId = null;
+    mock.environmentState.error = null;
+    mock.environmentState.loadForProfile.mockReset();
+    mock.environmentState.auditForProfile.mockReset();
+    mock.environmentState.regenerate.mockReset();
+    mock.environmentState.clear.mockReset();
+    mock.environmentState.clearError.mockReset();
   });
 
   it("renders the create form and empty state", () => {
@@ -158,6 +185,73 @@ describe("Profiles", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("PROFILE_NOT_FOUND");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(mock.state.clearError).toHaveBeenCalled();
+  });
+
+  it("renders the environment summary for a profile", () => {
+    mock.state.profiles = [mock.profile];
+    mock.environmentState.environments.profile_1 = {
+      profileId: "profile_1",
+      environmentId: "environment_1",
+      preset: "private",
+      generatorVersion: 1,
+      browser: { family: "chromium", version: "149.0.0.0", userAgent: null },
+      os: { platform: "windows", architecture: "x86_64", deviceClass: "desktop" },
+      display: {
+        width: 1920,
+        height: 1080,
+        availableWidth: 1920,
+        availableHeight: 1040,
+        devicePixelRatio: 1,
+        colorDepth: 24,
+      },
+      locale: { language: "en-US", preferences: ["en-US", "en"] },
+      timezone: "America/New_York",
+      hardware: { logicalCores: 8, memoryClass: "high" },
+      canvas: "native",
+      behavior: { navigatorWebdriver: false },
+      createdAtMs: 0,
+      updatedAtMs: 0,
+    };
+
+    render(<Profiles />);
+    expect(screen.getByTestId("environment-card")).toBeInTheDocument();
+    expect(screen.getByText(/chromium 149\.0\.0\.0/i)).toBeInTheDocument();
+    expect(screen.getByText(/1920×1080/)).toBeInTheDocument();
+  });
+
+  it("regenerates only after explicit confirmation", async () => {
+    mock.state.profiles = [mock.profile];
+    mock.environmentState.environments.profile_1 = {
+      profileId: "profile_1",
+      environmentId: "environment_1",
+      preset: "private",
+      generatorVersion: 1,
+      browser: { family: "chromium", version: "149.0.0.0", userAgent: null },
+      os: { platform: "windows", architecture: "x86_64", deviceClass: "desktop" },
+      display: {
+        width: 1920,
+        height: 1080,
+        availableWidth: 1920,
+        availableHeight: 1040,
+        devicePixelRatio: 1,
+        colorDepth: 24,
+      },
+      locale: { language: "en-US", preferences: ["en-US", "en"] },
+      timezone: "America/New_York",
+      hardware: { logicalCores: 8, memoryClass: "high" },
+      canvas: "native",
+      behavior: { navigatorWebdriver: false },
+      createdAtMs: 0,
+      updatedAtMs: 0,
+    };
+    mock.environmentState.regenerate.mockResolvedValue(true);
+
+    render(<Profiles />);
+    fireEvent.click(screen.getByTestId("environment-regenerate"));
+    expect(mock.environmentState.regenerate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate identity" }));
+
+    await waitFor(() => expect(mock.environmentState.regenerate).toHaveBeenCalledWith("profile_1"));
   });
 });
 

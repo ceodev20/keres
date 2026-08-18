@@ -5,6 +5,7 @@ export type ErrorCategory =
   | "PROCESS"
   | "PROFILE"
   | "ENGINE"
+  | "FINGERPRINT"
   | "IPC"
   | "PLATFORM"
   | "SECURITY"
@@ -322,4 +323,100 @@ export interface ProfileEventPayload {
     | "PROFILE_UNLOCKED";
   profileId: string;
   [key: string]: unknown;
+}
+
+export type CanvasPolicy = "native" | "seededNoise" | "disabled";
+
+export interface EnvironmentBrowserIdentity {
+  family: string;
+  version: string;
+  userAgent: string | null;
+}
+
+export interface EnvironmentOperatingSystem {
+  platform: string;
+  architecture: string;
+  deviceClass: string;
+}
+
+export interface EnvironmentDisplay {
+  width: number;
+  height: number;
+  availableWidth: number;
+  availableHeight: number;
+  devicePixelRatio: number;
+  colorDepth: number;
+}
+
+export interface EnvironmentLocale {
+  language: string;
+  preferences: string[];
+}
+
+export interface EnvironmentHardware {
+  logicalCores: number;
+  memoryClass: string;
+}
+
+export interface EnvironmentBehavior {
+  navigatorWebdriver: boolean;
+}
+
+/** IPC-safe view of a profile's environment (no seed). */
+export interface EnvironmentDescriptor {
+  profileId: string;
+  environmentId: string;
+  preset: ProfileEnvironment;
+  generatorVersion: number;
+  browser: EnvironmentBrowserIdentity;
+  os: EnvironmentOperatingSystem;
+  display: EnvironmentDisplay;
+  locale: EnvironmentLocale;
+  timezone: string;
+  hardware: EnvironmentHardware;
+  canvas: CanvasPolicy;
+  behavior: EnvironmentBehavior;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type AuditStatus = "consistent" | "warning" | "unsupported" | "unknown";
+
+export interface AuditCheck {
+  name: string;
+  status: AuditStatus;
+  detail: string | null;
+}
+
+export interface EnvironmentAudit {
+  profileId: string;
+  environmentId: string;
+  generatedAtMs: number;
+  checks: AuditCheck[];
+}
+
+export type IssueSeverity = "error" | "warning";
+
+export interface ValidationIssue {
+  severity: IssueSeverity;
+  code: string;
+  message: string;
+}
+
+export interface ValidationReport {
+  valid: boolean;
+  issues: ValidationIssue[];
+}
+
+export interface EnvironmentUpdateRequest {
+  localeLanguage?: string;
+  localePreferences?: string[];
+  timezone?: string;
+  display?: {
+    width?: number;
+    height?: number;
+    devicePixelRatio?: number;
+  };
+  canvas?: CanvasPolicy;
+  navigatorWebdriver?: boolean;
 }

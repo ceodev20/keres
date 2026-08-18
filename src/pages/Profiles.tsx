@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 
+import { EnvironmentCard } from "../components/EnvironmentCard";
 import { LoadingState } from "../components/LoadingState";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
+import { useEnvironmentStore } from "../stores/environmentStore";
 import type {
   ProfileDescriptor,
   ProfileEngine,
@@ -224,7 +226,10 @@ export function Profiles() {
                 onLaunch={() => void launch(profile.id)}
                 onStop={() => void stop(profile.id)}
                 onUpdate={(request) => void update(profile.id, request)}
-                onDelete={(force) => void remove(profile.id, force)}
+                onDelete={(force) => {
+                  useEnvironmentStore.getState().clear(profile.id);
+                  void remove(profile.id, force);
+                }}
               />
             ))}
           </ul>
@@ -347,6 +352,7 @@ function ProfileRow({
           onCancel={() => setEditing(false)}
         />
       ) : null}
+      <EnvironmentCard profileId={profile.id} />
     </li>
   );
 }
