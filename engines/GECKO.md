@@ -2,8 +2,21 @@
 # Keres Browser — Gecko Engine
 
 **Version:** 1.0  
-**Status:** Implemented (Stage 5, 2026-08)  
+**Status:** Implemented (Stage 7, 2026-08)  
 **Date:** August 2026
+
+> **Stage 7 status (2026-08):** the Gecko provider now translates a profile's
+> `EnvironmentManifest` into Firefox prefs via `engines/gecko/environment.rs`
+> (intl.locale.requested, general.useragent.override when set, and
+> `privacy.resistFingerprinting` for the `seededNoise` canvas policy) written
+> through `profile_adapter.rs::write_profile_prefs`. Fingerprint capability
+> entries were added to the Gecko matrix: `browser_identity` and `locale` are
+> `supported`, `timezone`/`display` are `partial`, `canvas` and `fonts` are
+> `partial` (via resist-fingerprinting, private preset only), and `graphics` and
+> `audio` are `unsupported` (engine-level control requires a patched runtime; see
+> `decisions/ADR-006-engine-fork-strategy.md` and
+> `engines/gecko/camoufox/README.md`). Values were validated against a live
+> headless Firefox 153.0.4.
 
 > **Stage 5 status (2026-08):** the Gecko engine is implemented in
 > `src-tauri/src/engines/gecko/` behind the same `RuntimeProvider` abstraction as

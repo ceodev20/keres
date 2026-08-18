@@ -2,8 +2,19 @@
 # Keres Browser — Chromium Engine
 
 **Version:** 1.0  
-**Status:** Partially implemented (Stage 4)  
+**Status:** Implemented (Stage 7, 2026-08)  
 **Date:** August 2026
+
+> **Stage 7 status (2026-08):** the Chromium provider now translates a profile's
+> `EnvironmentManifest` into launch configuration via
+> `engines/chromium/environment.rs` (`--lang`, `--accept-lang`,
+> `--user-agent` when set, `--window-size`, `TZ` env var) inside
+> `build_launch_command`. Fingerprint capability entries were added to the
+> Chromium capability matrix: `browser_identity` and `locale` are `supported`,
+> `timezone` and `display` are `partial`, and `graphics`, `canvas`, `fonts`, and
+> `audio` are `unsupported` (engine-level control requires a patched runtime; see
+> `decisions/ADR-006-engine-fork-strategy.md` and `build/CHROMIUM_PATCH_PIPELINE.md`).
+> These values were validated against a live headless Chrome for Testing build.
 
 > **Stage 4 status (2026-08):** a real `ChromiumProvider` is implemented behind
 > the `RuntimeProvider` abstraction in `src-tauri/src/engines/chromium/`.

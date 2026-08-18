@@ -2,8 +2,19 @@
 # Keres Browser — Engine Compatibility
 
 **Version:** 1.0  
-**Status:** Partially implemented (Chromium — Stage 4; Gecko — Stage 5)  
+**Status:** Implemented (Chromium, Gecko — Stage 7)  
 **Date:** August 2026
+
+> **Stage 7 status (2026-08):** both engines translate a profile's environment
+> manifest through their own adapter modules and expose a coherent fingerprint
+> capability matrix. Honesty rule: a surface a stock engine cannot represent is
+> reported `unsupported`, never silently claimed. Chromium:
+> `browser_identity`/`locale` supported, `timezone`/`display` partial,
+> `graphics`/`canvas`/`fonts`/`audio` unsupported. Gecko: `browser_identity`/
+> `locale` supported, `timezone`/`display`/`canvas`/`fonts` partial (canvas/fonts
+> via resist-fingerprinting, private preset only), `graphics`/`audio`
+> unsupported. A patched runtime variant (Camoufox / Chromium patch set) will
+> upgrade those surfaces once integrated (see `decisions/ADR-006`).
 
 > **Stage 4 status (2026-08):** Chromium is implemented behind the
 > `RuntimeProvider` abstraction. Runtime sources are recorded per launch

@@ -31,6 +31,16 @@
 > `ENGINE_RUNTIME_DOWNLOAD_FAILED` (e.g. MSI extraction timeout or unsupported
 > platform).
 
+> **Stage 7 status (2026-08):** a `Fingerprint` error category and codes
+> `ENVIRONMENT_NOT_FOUND`, `ENVIRONMENT_GENERATION_FAILED`,
+> `ENVIRONMENT_INVALID`, `ENVIRONMENT_DATA_CORRUPTED`,
+> `ENVIRONMENT_UNSUPPORTED_VALUE`, and `ENVIRONMENT_LOCKED` are implemented in
+> `src-tauri/src/fingerprint/errors.rs` under the existing `KeresError`
+> (code/category/context/recoverable) model. Environment writes are refused
+> while a profile has an active runtime (`ENVIRONMENT_LOCKED`); identity data is
+> never exposed in logs or IPC descriptors (the seed is excluded from the
+> `EnvironmentDescriptor`).
+
 ---
 
 ## 1. Principles

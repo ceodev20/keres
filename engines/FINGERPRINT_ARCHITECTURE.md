@@ -2,8 +2,26 @@
 # Keres Browser — Fingerprint Architecture
 
 **Version:** 1.0  
-**Status:** Planning  
+**Status:** Implemented  
 **Date:** August 2026
+
+---
+
+> **Stage 7 status (2026-08):** the fingerprint system is implemented at
+> `src-tauri/src/fingerprint/` (`model`, `seed`, `generator`, `validator`,
+> `repository`, `history`, `audit`, `manifest`, `manager`, `errors`). The
+> environment is generated deterministically at profile-create, persisted to
+> `profiles/<id>/environment.json`, carried into the runtime as an engine-neutral
+> `EnvironmentManifest`, and translated by each engine provider through its own
+> module. **Implementation deviation:** per AGENTS.md §8 ("do not allow
+> Chromium-specific assumptions to spread"), engine translation lives in the
+> engine modules (`engines/chromium/environment.rs`,
+> `engines/gecko/environment.rs`) rather than under `fingerprint/adapters/` as
+> the planning doc's §53 diagram shows. The fingerprint layer stays engine-neutral
+> and owns only the manifest contract. Capability coverage: stock engines honor
+> browser identity, locale, timezone (partial), and display (partial); canvas /
+> graphics / fonts / audio remain `Unsupported` and are reported honestly until a
+> patched runtime (see `ADR-006`) is integrated.
 
 ---
 

@@ -36,6 +36,24 @@
 > administrative extraction (no system install; see
 > `decisions/ADR-004-gecko-runtime-acquisition.md`).
 
+> **Stage 7 status (2026-08):** each profile's browser environment is persisted
+> as `environment.json` inside the profile directory:
+>
+> ```text
+> profiles/<profile-id>/
+> ├── profile.json
+> ├── environment.json        (Stage 7)
+> └── browser-data/
+> ```
+>
+> `environment.json` holds the single authoritative `EnvironmentModel`
+> (`schema_version` 1, `environment_id`, seed, preset, generator version, and the
+> coherent browser/os/display/graphics/canvas/fonts/locale/timezone/hardware/
+> media/behavior fields). It is written atomically (temp file + rename) and
+> loaded through `migrate()` so a future schema version can migrate instead of
+> being rejected. Environment files are never shared between profiles and are
+> removed with the profile directory.
+
 ---
 
 ## 1. Purpose
