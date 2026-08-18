@@ -3,6 +3,7 @@
 pub mod acquisition;
 pub mod capabilities;
 pub mod cdp;
+pub mod environment;
 pub mod launcher;
 pub mod manager;
 pub mod provider;

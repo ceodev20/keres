@@ -6,8 +6,11 @@
 
 use crate::engines::core::capabilities::{
     CapabilitySupport, EngineCapabilities, CAP_COOKIES, CAP_DOWNLOADS, CAP_EVALUATION,
-    CAP_EXTENSIONS, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL, CAP_SCREENSHOTS,
-    CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
+    CAP_EXTENSIONS, CAP_FINGERPRINT_AUDIO, CAP_FINGERPRINT_BROWSER_IDENTITY,
+    CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY, CAP_FINGERPRINT_FONTS,
+    CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS,
+    CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE,
+    CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -32,6 +35,48 @@ pub fn chromium_capability_matrix() -> EngineCapabilities {
         CAP_NETWORK_CONTROL,
         CapabilitySupport::Unsupported,
         Some("arrives in Stage 8"),
+    );
+    // Fingerprint capabilities (Stage 7): launch flags cover identity, locale,
+    // timezone (POSIX), and window size; deeper surfaces need a patched runtime.
+    capabilities.push(
+        CAP_FINGERPRINT_BROWSER_IDENTITY,
+        CapabilitySupport::Supported,
+        Some("via --lang / --user-agent when declared"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_LOCALE,
+        CapabilitySupport::Supported,
+        Some("via --lang / --accept-lang"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_TIMEZONE,
+        CapabilitySupport::Partial,
+        Some("POSIX TZ env only; Windows reports the OS timezone"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_DISPLAY,
+        CapabilitySupport::Partial,
+        Some("window-size only; screen.* needs protocol/engine control"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_GRAPHICS,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level WebGL control)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_CANVAS,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level canvas control)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_FONTS,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level font enumeration control)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_AUDIO,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level audio control)"),
     );
     capabilities
 }
@@ -82,6 +127,35 @@ mod tests {
         }
         assert_eq!(
             matrix.level(CAP_NETWORK_CONTROL),
+            CapabilitySupport::Unsupported
+        );
+    }
+
+    #[test]
+    fn chromium_fingerprint_capabilities_are_honest() {
+        let matrix = chromium_capability_matrix();
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_BROWSER_IDENTITY),
+            CapabilitySupport::Supported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_LOCALE),
+            CapabilitySupport::Supported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_CANVAS),
+            CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_GRAPHICS),
+            CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_FONTS),
+            CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_AUDIO),
             CapabilitySupport::Unsupported
         );
     }

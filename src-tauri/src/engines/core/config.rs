@@ -18,12 +18,12 @@
 
 use std::path::PathBuf;
 
-use crate::profile::model::ProfileEnvironment;
+use crate::fingerprint::manifest::EnvironmentManifest;
 use crate::runtime::model::{ResourceLimits, RuntimeConfig};
 
 /// Product-level configuration handed to an engine for launch. Everything here
 /// is Keres vocabulary; the engine decides what native flags/prefs it maps to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct EngineConfig {
     pub runtime_id: String,
     pub headless: bool,
@@ -32,8 +32,9 @@ pub struct EngineConfig {
     pub profile_data_dir: Option<PathBuf>,
     /// Proxy URL (Stage 8). `None` means direct. Never contains credentials.
     pub proxy_url: Option<String>,
-    /// Environment preset. Carried as a hint; application is Stage 7.
-    pub environment: ProfileEnvironment,
+    /// The profile's browser environment manifest (Stage 7). `None` for
+    /// profile-less runtimes.
+    pub environment: Option<EnvironmentManifest>,
     pub resource_limits: ResourceLimits,
 }
 
@@ -45,7 +46,7 @@ impl From<&RuntimeConfig> for EngineConfig {
             startup_url: config.startup_url.clone(),
             profile_data_dir: config.profile_data_dir.clone(),
             proxy_url: config.proxy_url.clone(),
-            environment: ProfileEnvironment::Standard,
+            environment: config.environment.clone(),
             resource_limits: config.resource_limits,
         }
     }
@@ -86,6 +87,7 @@ mod tests {
             proxy_url: None,
             headless: true,
             startup_url: Some("https://example.com".to_string()),
+            environment: None,
             resource_limits: ResourceLimits::default(),
         }
     }
@@ -96,7 +98,7 @@ mod tests {
         assert_eq!(config.runtime_id, "rt_1");
         assert!(config.headless);
         assert_eq!(config.startup_url.as_deref(), Some("https://example.com"));
-        assert_eq!(config.environment, ProfileEnvironment::Standard);
+        assert!(config.environment.is_none());
     }
 
     #[test]

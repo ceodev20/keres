@@ -31,6 +31,19 @@ pub const CAP_EXTENSIONS: &str = "extensions";
 pub const CAP_HEADLESS: &str = "headless";
 pub const CAP_NETWORK_CONTROL: &str = "network_control";
 
+// Fingerprint/environment capabilities (Stage 7). These describe what an
+// engine can *honestly* represent from an `EnvironmentManifest` at launch:
+// identity, locale, timezone, display, and the surfaces that need engine-level
+// control (canvas, graphics, fonts, audio).
+pub const CAP_FINGERPRINT_BROWSER_IDENTITY: &str = "fingerprint.browser_identity";
+pub const CAP_FINGERPRINT_LOCALE: &str = "fingerprint.locale";
+pub const CAP_FINGERPRINT_TIMEZONE: &str = "fingerprint.timezone";
+pub const CAP_FINGERPRINT_DISPLAY: &str = "fingerprint.display";
+pub const CAP_FINGERPRINT_GRAPHICS: &str = "fingerprint.graphics";
+pub const CAP_FINGERPRINT_CANVAS: &str = "fingerprint.canvas";
+pub const CAP_FINGERPRINT_FONTS: &str = "fingerprint.fonts";
+pub const CAP_FINGERPRINT_AUDIO: &str = "fingerprint.audio";
+
 /// How a capability is provided by an engine. `Partial` and `VersionDependent`
 /// are used only when the honest answer is not a clean yes/no.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -77,6 +77,7 @@ impl RuntimeProvider for ChromiumProvider {
             headless: config.headless,
             proxy: config.proxy_url.clone(),
             startup_url: config.startup_url.clone(),
+            environment: config.environment.clone(),
         };
         let mut command = launcher::build_launch_command(&spec);
         let mut process =
@@ -164,6 +165,7 @@ mod tests {
             proxy_url: None,
             headless: false,
             startup_url: None,
+            environment: None,
             resource_limits: ResourceLimits::default(),
         }
     }

@@ -7,6 +7,9 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use crate::engines::chromium::environment;
+use crate::fingerprint::manifest::EnvironmentManifest;
+
 pub(crate) use crate::engines::common::ports::pick_free_port;
 
 /// Arguments always passed. They keep a fresh Chromium quiet, stable, and
@@ -28,6 +31,9 @@ pub struct LaunchSpec {
     pub headless: bool,
     pub proxy: Option<String>,
     pub startup_url: Option<String>,
+    /// The profile's browser environment (Stage 7). `None` for profile-less
+    /// runtimes and legacy launches.
+    pub environment: Option<EnvironmentManifest>,
 }
 
 /// Builds the launch command from a spec. The devtools port is bound to
@@ -53,6 +59,9 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     if let Some(url) = &spec.startup_url {
         command.arg(url);
     }
+    if let Some(environment) = &spec.environment {
+        environment::apply_environment(&mut command, environment);
+    }
     command
 }
 
@@ -68,6 +77,7 @@ mod tests {
             headless: false,
             proxy: None,
             startup_url: None,
+            environment: None,
         }
     }
 
@@ -116,5 +126,20 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert_eq!(args.last().map(String::as_str), Some("https://example.com"));
+    }
+
+    #[test]
+    fn launch_command_applies_environment_when_present() {
+        use crate::fingerprint::model::sample_model;
+        let mut launch = spec(9222);
+        launch.environment = Some(EnvironmentManifest::from(&sample_model()));
+        let command = build_launch_command(&launch);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--lang=en-US".to_string()));
+        assert!(args.contains(&"--window-size=1920,1080".to_string()));
+        assert!(!args.iter().any(|arg| arg.starts_with("--user-agent=")));
     }
 }

@@ -3,6 +3,7 @@
 pub mod acquisition;
 pub mod bidi;
 pub mod capabilities;
+pub mod environment;
 pub mod launcher;
 pub mod manager;
 pub mod profile_adapter;

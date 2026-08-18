@@ -12,15 +12,21 @@
 
 use crate::engines::core::capabilities::{CapabilitySupport, CAP_EVALUATION, CAP_NAVIGATION};
 use crate::engines::core::descriptor::describe;
-use crate::engines::core::manager::EngineManager;
 use crate::engines::core::registry::EngineRegistry;
 use crate::runtime::model::Engine;
 
 /// Valid installation source labels reported by engine managers.
+///
+/// The contract harness is only exercised by the engine-contract test (Stage 6
+/// test suite); it is intentionally not wired into a runtime path yet. Both
+/// items follow the same `allow(dead_code)` convention as the Stage 6 browser
+/// foundation types (ADR-005 §7).
+#[allow(dead_code)]
 const VALID_SOURCES: [&str; 4] = ["managed", "system", "env", "none"];
 
 /// Asserts the engine-layer contract for every engine in the registry. Panics
 /// (with context) on the first violation.
+#[allow(dead_code)]
 pub fn assert_engine_contract(registry: &EngineRegistry) {
     assert!(
         registry.list().len() >= 2,
@@ -85,8 +91,9 @@ pub fn assert_engine_contract(registry: &EngineRegistry) {
         };
         assert_eq!(descriptor.protocol, expected_protocol);
         assert_eq!(descriptor.compatibility.engine, entry.engine);
-        serde_json::to_value(&descriptor)
-            .unwrap_or_else(|error| panic!("{:?} descriptor must serialize: {error}", entry.engine));
+        serde_json::to_value(&descriptor).unwrap_or_else(|error| {
+            panic!("{:?} descriptor must serialize: {error}", entry.engine)
+        });
 
         // The runtime snapshot derives from the matrix without panicking.
         let snapshot = matrix.runtime_snapshot(&descriptor.protocol);
@@ -111,12 +118,11 @@ pub fn assert_engine_contract(registry: &EngineRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engines::core::manager::EngineManager;
 
     #[test]
     fn every_registered_engine_passes_the_shared_contract() {
-        let registry = EngineRegistry::new(
-            std::env::temp_dir().join("keres_test_engine_contract"),
-        );
+        let registry = EngineRegistry::new(std::env::temp_dir().join("keres_test_engine_contract"));
         assert_engine_contract(&registry);
     }
 
@@ -155,7 +161,9 @@ mod tests {
             ))
         }
 
-        fn install(&self) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
+        fn install(
+            &self,
+        ) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
             Err(crate::errors::KeresError::engine_runtime_download_failed(
                 "mock engine cannot be installed",
             ))

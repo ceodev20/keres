@@ -7,8 +7,11 @@
 
 use crate::engines::core::capabilities::{
     CapabilitySupport, EngineCapabilities, CAP_COOKIES, CAP_DOWNLOADS, CAP_EVALUATION,
-    CAP_EXTENSIONS, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL, CAP_SCREENSHOTS,
-    CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
+    CAP_EXTENSIONS, CAP_FINGERPRINT_AUDIO, CAP_FINGERPRINT_BROWSER_IDENTITY,
+    CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY, CAP_FINGERPRINT_FONTS,
+    CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS,
+    CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE,
+    CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -38,6 +41,49 @@ pub fn gecko_capability_matrix() -> EngineCapabilities {
         CapabilitySupport::Unsupported,
         Some("arrives in Stage 8"),
     );
+    // Fingerprint capabilities (Stage 7): locale via `intl.locale.requested`
+    // and the coherent Resist Fingerprinting toggle; the rest needs a patched
+    // runtime. Gecko has no launch-time window-size or timezone override.
+    capabilities.push(
+        CAP_FINGERPRINT_BROWSER_IDENTITY,
+        CapabilitySupport::Supported,
+        Some("via intl.locale.requested / general.useragent.override when declared"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_LOCALE,
+        CapabilitySupport::Supported,
+        Some("via intl.locale.requested"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_TIMEZONE,
+        CapabilitySupport::Partial,
+        Some("system timezone; no launch override exists"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_DISPLAY,
+        CapabilitySupport::Partial,
+        Some("no launch window override"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_CANVAS,
+        CapabilitySupport::Partial,
+        Some("privacy.resistFingerprinting rounds/normalizes coherently (private preset)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_FONTS,
+        CapabilitySupport::Partial,
+        Some("privacy.resistFingerprinting limits font enumeration"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_GRAPHICS,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level WebGL control)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_AUDIO,
+        CapabilitySupport::Unsupported,
+        Some("requires a patched runtime (engine-level audio control)"),
+    );
     capabilities
 }
 
@@ -66,6 +112,27 @@ mod tests {
         assert_eq!(matrix.level(CAP_EXTENSIONS), CapabilitySupport::Unsupported);
         assert_eq!(
             matrix.level(CAP_NETWORK_CONTROL),
+            CapabilitySupport::Unsupported
+        );
+    }
+
+    #[test]
+    fn gecko_fingerprint_capabilities_are_honest() {
+        let matrix = gecko_capability_matrix();
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_LOCALE),
+            CapabilitySupport::Supported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_CANVAS),
+            CapabilitySupport::Partial
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_GRAPHICS),
+            CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_AUDIO),
             CapabilitySupport::Unsupported
         );
     }

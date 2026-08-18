@@ -14,7 +14,9 @@
 use std::fs;
 use std::path::Path;
 
+use crate::engines::gecko::environment::environment_prefs;
 use crate::errors::KeresError;
+use crate::fingerprint::manifest::EnvironmentManifest;
 
 /// (pref name, raw JavaScript literal value). Quoted strings are written with
 /// their quotes included so values render as `user_pref("name", "value");`.
@@ -32,7 +34,11 @@ pub const GECKO_PROFILE_PREFS: &[(&str, &str)] = &[
 ];
 
 /// Writes the managed `user.js` into `profile_dir`, creating it if needed.
-pub fn write_profile_prefs(profile_dir: &Path) -> Result<(), KeresError> {
+/// An optional environment manifest adds its translateable prefs (Stage 7).
+pub fn write_profile_prefs(
+    profile_dir: &Path,
+    environment: Option<&EnvironmentManifest>,
+) -> Result<(), KeresError> {
     fs::create_dir_all(profile_dir).map_err(|error| {
         KeresError::engine_startup_failed(format!(
             "unable to create profile directory {}: {error}",
@@ -42,6 +48,11 @@ pub fn write_profile_prefs(profile_dir: &Path) -> Result<(), KeresError> {
     let mut contents = String::from("// Keres-managed preferences (Gecko runtime).\n");
     for (name, value) in GECKO_PROFILE_PREFS {
         contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+    }
+    if let Some(environment) = environment {
+        for (name, value) in environment_prefs(environment) {
+            contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+        }
     }
     crate::storage::atomic_write(&profile_dir.join("user.js"), contents.as_bytes())
 }
@@ -54,7 +65,7 @@ mod tests {
     fn writes_allowlisted_user_js() {
         let temp = tempfile::tempdir().unwrap();
         let profile_dir = temp.path().join("profiles").join("p1");
-        write_profile_prefs(&profile_dir).unwrap();
+        write_profile_prefs(&profile_dir, None).unwrap();
 
         let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
         assert!(user_js.contains("user_pref(\"app.update.enabled\", false);"));
@@ -63,6 +74,19 @@ mod tests {
         for (name, _) in GECKO_PROFILE_PREFS {
             assert!(user_js.contains(name), "missing pref {name}");
         }
+    }
+
+    #[test]
+    fn writes_environment_prefs_when_present() {
+        use crate::fingerprint::model::sample_model;
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        let manifest = EnvironmentManifest::from(&sample_model());
+        write_profile_prefs(&profile_dir, Some(&manifest)).unwrap();
+
+        let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
+        assert!(user_js.contains("user_pref(\"intl.locale.requested\""));
+        assert!(user_js.contains("\\\"en-US\\\""));
     }
 
     #[test]

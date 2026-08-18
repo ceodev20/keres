@@ -70,7 +70,7 @@ impl RuntimeProvider for GeckoProvider {
                 profile_dir.display()
             ))
         })?;
-        profile_adapter::write_profile_prefs(&profile_dir)?;
+        profile_adapter::write_profile_prefs(&profile_dir, config.environment.as_ref())?;
 
         let port = launcher::pick_free_port()?;
         let spec = LaunchSpec {
@@ -166,6 +166,7 @@ mod tests {
             proxy_url: None,
             headless: false,
             startup_url: None,
+            environment: None,
             resource_limits: ResourceLimits::default(),
         }
     }
