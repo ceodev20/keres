@@ -1,0 +1,140 @@
+# Keres Browser — Privacy
+
+**Version:** 1.0  
+**Status:** Planning  
+**Date:** August 2026
+
+---
+
+## 1. Privacy Principles
+
+Keres follows these principles:
+
+1. Local-first by default.
+2. User data belongs to the user.
+3. No unnecessary data collection.
+4. No silent transmission of profile data.
+5. Transparency about network communication.
+6. Privacy-sensitive features use secure defaults.
+
+---
+
+## 2. Local-First
+
+Core Keres functionality must work without a cloud account or cloud backend.
+
+Local data includes:
+
+- Browser profiles
+- Cookies
+- Sessions
+- Local storage
+- Extensions
+- Browser configuration
+- Automation data
+- Runtime configuration
+
+---
+
+## 3. Data Collection
+
+Keres should not collect personal or browsing data by default.
+
+Telemetry, analytics, or diagnostics must not be introduced without explicit product approval.
+
+If telemetry is introduced, it must be:
+
+- Documented
+- Minimal
+- Transparent
+- Configurable where appropriate
+- Free of sensitive profile data
+
+---
+
+## 4. Profile Privacy
+
+Profile data must remain local unless the user explicitly chooses to export, synchronize, or share it.
+
+Keres must never silently upload:
+
+- Cookies
+- Credentials
+- Authentication tokens
+- Browsing history
+- Local storage
+- Profile databases
+
+---
+
+## 5. Network Communication
+
+Any Keres-initiated external communication must have a documented purpose.
+
+Potential communication may include:
+
+- Application updates
+- Browser-engine updates
+- Optional diagnostics
+- Optional cloud features
+
+Core browsing and profile management must not depend on these services.
+
+---
+
+## 6. AI and MCP Privacy
+
+AI agents must only access data and profiles explicitly made available to them.
+
+MCP responses should minimize sensitive page content and credentials.
+
+Keres must not automatically send profile data to an AI provider.
+
+---
+
+## 7. Logs and Diagnostics
+
+Logs and diagnostics must avoid sensitive information.
+
+Never include:
+
+- Passwords
+- Cookies
+- Tokens
+- API keys
+- Proxy credentials
+- Private browsing contents
+
+Diagnostic exports must be explicitly initiated by the user.
+
+---
+
+## 8. Cloud Features
+
+Future cloud features must be:
+
+- Optional
+- Clearly disclosed
+- Encrypted where appropriate
+- Separated from local-only functionality
+
+Cloud synchronization must never become a hidden requirement for using Keres.
+
+---
+
+## 9. User Control
+
+Users should be able to:
+
+- Delete profiles
+- Delete local application data
+- Disable optional telemetry
+- Control external services
+- Export their data
+- Understand what Keres communicates externally
+
+---
+
+## 10. Privacy Goal
+
+> **Keres should give users control over their browser environments and keep their data local by default, while making every external data flow explicit and understandable.**

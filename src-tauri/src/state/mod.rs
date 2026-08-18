@@ -1,0 +1,19 @@
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+use crate::config::manager::ConfigManager;
+use crate::config::AppConfig;
+use crate::engines::EngineRegistry;
+use crate::profile::manager::ProfileManager;
+use crate::runtime::manager::RuntimeManager;
+use crate::storage::StoragePaths;
+
+pub struct AppState {
+    pub storage: StoragePaths,
+    pub config: RwLock<AppConfig>,
+    pub config_manager: ConfigManager,
+    pub runtime: Arc<RuntimeManager>,
+    pub profiles: Arc<ProfileManager>,
+    pub engines: Arc<EngineRegistry>,
+    pub started_at: Instant,
+}

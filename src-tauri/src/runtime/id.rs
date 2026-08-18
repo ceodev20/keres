@@ -1,0 +1,72 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static RUNTIME_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[allow(dead_code)]
+static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn timestamp_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Generates a unique runtime id. Independent of OS process ids and stable for
+/// the runtime lifetime.
+pub fn next_runtime_id() -> String {
+    let counter = RUNTIME_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("runtime_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique session id (Stage 2 foundation; sessions grow in Stage 9).
+#[allow(dead_code)]
+pub fn next_session_id() -> String {
+    let counter = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("session_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique, filesystem-safe profile id. Stable for the profile
+/// lifetime and independent of OS state (Stage 3).
+pub fn next_profile_id() -> String {
+    let counter = PROFILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("profile_{}_{counter}", timestamp_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_ids_are_unique() {
+        let a = next_runtime_id();
+        let b = next_runtime_id();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn runtime_ids_have_expected_prefix() {
+        assert!(next_runtime_id().starts_with("runtime_"));
+    }
+
+    #[test]
+    fn session_ids_have_expected_prefix() {
+        assert!(next_session_id().starts_with("session_"));
+    }
+
+    #[test]
+    fn profile_ids_are_unique() {
+        let a = next_profile_id();
+        let b = next_profile_id();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn profile_ids_have_expected_prefix() {
+        let id = next_profile_id();
+        assert!(id.starts_with("profile_"));
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));
+    }
+}

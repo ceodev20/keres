@@ -1,0 +1,720 @@
+use std::sync::Arc;
+
+use crate::engines::core::selection::EngineSelector;
+use crate::errors::KeresError;
+use crate::profile::events::{ProfileEvent, ProfileEventBus};
+use crate::profile::model::{
+    CreateProfileRequest, NetworkMode, ProfileDescriptor, ProfileEngine, ProfileEnvironment,
+    ProfileMetadata, ProfileNetwork, ProfileState, UpdateProfileRequest,
+};
+use crate::profile::repository::ProfileRepository;
+use crate::profile::validation;
+use crate::runtime::id;
+use crate::runtime::manager::RuntimeManager;
+use crate::runtime::model::{now_millis, Engine, RuntimeDescriptor};
+
+/// Central service owning profile metadata and lifecycle.
+///
+/// The manager does **not** control browser processes directly: it delegates
+/// launch/stop to the `RuntimeManager`. It enforces the invariants:
+///
+/// - a profile has exactly one metadata file in its own directory,
+/// - a profile has at most one active runtime (locking),
+/// - update/delete are refused while a profile is active unless `force`,
+/// - a profile can never be bound to an engine at runtime time it does not allow.
+pub struct ProfileManager {
+    repository: ProfileRepository,
+    events: Arc<ProfileEventBus>,
+    runtime: Arc<RuntimeManager>,
+    selector: Arc<dyn EngineSelector>,
+}
+
+impl ProfileManager {
+    pub fn new(
+        repository: ProfileRepository,
+        events: Arc<ProfileEventBus>,
+        runtime: Arc<RuntimeManager>,
+        selector: Arc<dyn EngineSelector>,
+    ) -> Self {
+        Self {
+            repository,
+            events,
+            runtime,
+            selector,
+        }
+    }
+
+    pub fn create(&self, request: &CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+        validation::validate_name(&request.name)?;
+        if let Some(url) = request.startup_url.as_deref() {
+            validation::validate_startup_url(url)?;
+        }
+        let network = request.network.unwrap_or_default();
+        validation::validate_network(&network)?;
+
+        self.repository.ensure_root()?;
+        let id = id::next_profile_id();
+        let now = now_millis();
+        let metadata = ProfileMetadata::new(
+            id.clone(),
+            request.name.trim().to_string(),
+            request.engine.unwrap_or_default(),
+            request.environment.unwrap_or_default(),
+            network,
+            request.startup_url.clone(),
+            request.headless.unwrap_or(false),
+            now,
+        );
+        self.repository.create(&metadata)?;
+        self.events.publish(ProfileEvent::Created {
+            profile_id: id.clone(),
+        });
+        log::info!("profile {id} created");
+        Ok(self.to_descriptor(&metadata))
+    }
+
+    pub fn get(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        let metadata = self.repository.load(id)?;
+        if self.repository.browser_data_missing(id) {
+            return Err(KeresError::profile_data_missing(id));
+        }
+        Ok(self.to_descriptor(&metadata))
+    }
+
+    pub fn list(&self) -> Vec<ProfileDescriptor> {
+        let mut descriptors = Vec::new();
+        for (id, result) in self.repository.load_all() {
+            match result {
+                Ok(metadata) => {
+                    let mut descriptor = self.to_descriptor(&metadata);
+                    if self.repository.browser_data_missing(&id) {
+                        descriptor.status = ProfileState::Error;
+                        descriptor.error = Some("PROFILE_DATA_MISSING".to_string());
+                    }
+                    descriptors.push(descriptor);
+                }
+                Err(error) => descriptors.push(self.error_descriptor(&id, error.code)),
+            }
+        }
+        descriptors
+    }
+
+    pub fn update(
+        &self,
+        id: &str,
+        request: &UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        if self.runtime.profile_has_active_runtime(id) {
+            return Err(KeresError::profile_active(id));
+        }
+        let mut metadata = self.repository.load(id)?;
+        if let Some(name) = request.name.as_deref() {
+            validation::validate_name(name)?;
+            metadata.name = name.trim().to_string();
+        }
+        if let Some(engine) = request.engine {
+            metadata.engine = engine;
+        }
+        if let Some(environment) = request.environment {
+            metadata.environment = environment;
+        }
+        if let Some(network) = request.network {
+            validation::validate_network(&network)?;
+            metadata.network = network;
+        }
+        if let Some(url) = request.startup_url.as_deref() {
+            validation::validate_startup_url(url)?;
+            metadata.startup_url = Some(url.trim().to_string());
+        }
+        if request.clear_startup_url {
+            metadata.startup_url = None;
+        }
+        if let Some(headless) = request.headless {
+            metadata.headless = headless;
+        }
+        metadata.updated_at_ms = now_millis();
+        self.repository.save(&metadata)?;
+        self.events.publish(ProfileEvent::Updated {
+            profile_id: id.to_string(),
+        });
+        log::info!("profile {id} updated");
+        Ok(self.to_descriptor(&metadata))
+    }
+
+    pub fn delete(&self, id: &str, force: bool) -> Result<(), KeresError> {
+        let active = self.runtime.find_active_runtime_for_profile(id);
+        if let Some(active) = active {
+            if !force {
+                return Err(KeresError::profile_active(id));
+            }
+            self.runtime.stop_runtime(&active.runtime_id)?;
+        }
+        if !self.repository.exists(id) {
+            return Err(KeresError::profile_not_found(id));
+        }
+        self.repository.delete(id)?;
+        self.events.publish(ProfileEvent::Deleted {
+            profile_id: id.to_string(),
+        });
+        log::info!("profile {id} deleted");
+        Ok(())
+    }
+
+    /// Launches the profile by creating and starting a runtime bound to it.
+    /// The engine preference (including `automatic`) is resolved by the engine
+    /// selector; `automatic` picks the best compatible available engine.
+    pub fn launch(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        let metadata = self.repository.load(id)?;
+        if self.repository.browser_data_missing(id) {
+            return Err(KeresError::profile_data_missing(id));
+        }
+        if self.runtime.profile_has_active_runtime(id) {
+            return Err(KeresError::profile_locked(id));
+        }
+        // Proxy application is Stage 8; launching a proxy profile direct would
+        // silently change its network behavior, so it is refused explicitly.
+        if metadata.network.mode == NetworkMode::Proxy {
+            return Err(KeresError::network_proxy_not_supported(id));
+        }
+        let engine = self.resolve_engine(metadata.engine)?;
+        // Compatibility is verified before startup: an incompatible runtime is
+        // never launched, and the selector fails explicitly rather than
+        // silently switching to another engine.
+        self.selector.ensure_launchable(engine)?;
+        let profile_data_dir = self.browser_data_dir(id)?;
+        let created = self.runtime.create_runtime(
+            engine,
+            Some(id.to_string()),
+            Some(profile_data_dir),
+            None,
+            metadata.headless,
+            metadata.startup_url.clone(),
+        )?;
+        let runtime = self.runtime.start_runtime(&created.runtime_id)?;
+        self.publish_runtime_lifecycle(id, &runtime);
+        log::info!("profile {id} launched (runtime {})", runtime.runtime_id);
+        Ok(self.to_descriptor(&metadata))
+    }
+
+    /// Stops the profile's active runtime. Idempotent when already stopped.
+    pub fn stop(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        let metadata = self.repository.load(id)?;
+        if let Some(runtime) = self.runtime.find_active_runtime_for_profile(id) {
+            self.runtime.stop_runtime(&runtime.runtime_id)?;
+            self.events.publish(ProfileEvent::Stopped {
+                profile_id: id.to_string(),
+            });
+            self.events.publish(ProfileEvent::Unlocked {
+                profile_id: id.to_string(),
+            });
+            log::info!("profile {id} stopped");
+        }
+        Ok(self.to_descriptor(&metadata))
+    }
+
+    /// Resolves a profile's browser-data directory — the user-data directory
+    /// the browser engine owns. Unknown profiles yield `PROFILE_NOT_FOUND`.
+    pub fn browser_data_dir(&self, id: &str) -> Result<std::path::PathBuf, KeresError> {
+        if !self.repository.exists(id) {
+            return Err(KeresError::profile_not_found(id));
+        }
+        Ok(self.repository.profile_dir(id)?.join("browser-data"))
+    }
+
+    /// Resolves a profile's engine preference through the engine selector.
+    /// Selection never performs I/O; it is a pure decision over the registry.
+    fn resolve_engine(&self, engine: ProfileEngine) -> Result<Engine, KeresError> {
+        self.selector.resolve(engine)
+    }
+
+    fn publish_runtime_lifecycle(&self, profile_id: &str, runtime: &RuntimeDescriptor) {
+        self.events.publish(ProfileEvent::Launched {
+            profile_id: profile_id.to_string(),
+            runtime_id: runtime.runtime_id.clone(),
+        });
+        self.events.publish(ProfileEvent::Locked {
+            profile_id: profile_id.to_string(),
+            runtime_id: runtime.runtime_id.clone(),
+        });
+    }
+
+    fn to_descriptor(&self, metadata: &ProfileMetadata) -> ProfileDescriptor {
+        let (status, runtime_id) = match self.runtime.find_active_runtime_for_profile(&metadata.id)
+        {
+            Some(runtime) => (
+                ProfileState::from_runtime(runtime.state),
+                Some(runtime.runtime_id.clone()),
+            ),
+            None => (ProfileState::Stopped, None),
+        };
+        let data_dir = self
+            .repository
+            .profile_dir(&metadata.id)
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        ProfileDescriptor {
+            id: metadata.id.clone(),
+            name: metadata.name.clone(),
+            engine: metadata.engine,
+            environment: metadata.environment,
+            network: metadata.network,
+            startup_url: metadata.startup_url.clone(),
+            headless: metadata.headless,
+            status,
+            runtime_id,
+            error: None,
+            data_dir,
+            created_at_ms: metadata.created_at_ms,
+            updated_at_ms: metadata.updated_at_ms,
+        }
+    }
+
+    /// Builds a minimal descriptor for a profile whose metadata could not be
+    /// read, so it can be shown with an explicit error instead of disappearing.
+    fn error_descriptor(&self, id: &str, error_code: &str) -> ProfileDescriptor {
+        let data_dir = self
+            .repository
+            .profile_dir(id)
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        ProfileDescriptor {
+            id: id.to_string(),
+            name: format!("{id} (unreadable)"),
+            engine: ProfileEngine::Automatic,
+            environment: ProfileEnvironment::Standard,
+            network: ProfileNetwork::default(),
+            startup_url: None,
+            headless: false,
+            status: ProfileState::Error,
+            runtime_id: None,
+            error: Some(error_code.to_string()),
+            data_dir,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::model::NetworkMode;
+    use crate::runtime::dummy_provider::DummyProvider;
+    use crate::runtime::events::EventBus;
+    use crate::runtime::health::HealthMonitor;
+    use crate::runtime::model::ResourceLimits;
+    use crate::runtime::provider::ProviderRegistry;
+    use crate::runtime::registry::RuntimeRegistry;
+    use std::time::Duration;
+
+    /// Test selector matching the test environment: `automatic` resolves to
+    /// Chromium, matching the `DummyProvider` registration.
+    struct StubSelector;
+
+    impl EngineSelector for StubSelector {
+        fn resolve(&self, preference: ProfileEngine) -> Result<Engine, KeresError> {
+            match preference {
+                ProfileEngine::Chromium => Ok(Engine::Chromium),
+                ProfileEngine::Gecko => Ok(Engine::Gecko),
+                ProfileEngine::Automatic => Ok(Engine::Chromium),
+            }
+        }
+
+        fn ensure_launchable(&self, _engine: Engine) -> Result<(), KeresError> {
+            Ok(())
+        }
+    }
+
+    fn test_manager() -> (Arc<ProfileManager>, tempfile::TempDir, Arc<ProfileEventBus>) {
+        let temp = tempfile::tempdir().unwrap();
+        let repository = ProfileRepository::new(temp.path().join("profiles"));
+        repository.ensure_root().unwrap();
+
+        let registry = Arc::new(RuntimeRegistry::new());
+        let providers = Arc::new(ProviderRegistry::new());
+        providers.register(Arc::new(DummyProvider));
+        let events = Arc::new(EventBus::new());
+        let health = Arc::new(HealthMonitor::new(
+            Arc::clone(&registry),
+            Arc::clone(&events),
+            Duration::from_millis(10),
+        ));
+        let runtime = RuntimeManager::new(
+            registry,
+            providers,
+            events,
+            health,
+            ResourceLimits::default(),
+        );
+
+        let profile_events = Arc::new(ProfileEventBus::new());
+        let manager = Arc::new(ProfileManager::new(
+            repository,
+            Arc::clone(&profile_events),
+            runtime,
+            Arc::new(StubSelector),
+        ));
+        (manager, temp, profile_events)
+    }
+
+    fn create_request(name: &str) -> CreateProfileRequest {
+        CreateProfileRequest {
+            name: name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    fn subscribe(bus: &Arc<ProfileEventBus>) -> Arc<std::sync::Mutex<Vec<ProfileEvent>>> {
+        let received = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = Arc::clone(&received);
+        bus.subscribe(Box::new(move |event| {
+            captured.lock().unwrap().push(event.clone());
+        }));
+        received
+    }
+
+    fn corrupt_metadata(manager: &ProfileManager, id: &str) {
+        let path = manager
+            .repository
+            .profile_dir(id)
+            .unwrap()
+            .join("metadata")
+            .join("profile.json");
+        std::fs::write(&path, "garbage{").unwrap();
+    }
+
+    #[test]
+    fn create_persists_and_returns_descriptor() {
+        let (manager, _temp, _bus) = test_manager();
+        let descriptor = manager.create(&create_request("Marketing")).unwrap();
+        assert!(descriptor.id.starts_with("profile_"));
+        assert_eq!(descriptor.name, "Marketing");
+        assert_eq!(descriptor.status, ProfileState::Stopped);
+        assert_eq!(descriptor.engine, ProfileEngine::Automatic);
+        assert_eq!(descriptor.environment, ProfileEnvironment::Standard);
+        assert_eq!(descriptor.network.mode, NetworkMode::Direct);
+        assert!(!descriptor.headless);
+        assert!(manager.get(&descriptor.id).is_ok());
+        assert!(manager.get(&descriptor.id).is_ok());
+    }
+
+    #[test]
+    fn create_applies_explicit_options() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "Proxy profile".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            environment: Some(ProfileEnvironment::Private),
+            network: Some(ProfileNetwork {
+                mode: NetworkMode::Proxy,
+            }),
+            headless: Some(true),
+            startup_url: Some("https://example.com".to_string()),
+        };
+        let descriptor = manager.create(&request).unwrap();
+        assert_eq!(descriptor.engine, ProfileEngine::Chromium);
+        assert_eq!(descriptor.environment, ProfileEnvironment::Private);
+        assert_eq!(descriptor.network.mode, NetworkMode::Proxy);
+        assert!(descriptor.headless);
+        assert_eq!(
+            descriptor.startup_url.as_deref(),
+            Some("https://example.com")
+        );
+    }
+
+    #[test]
+    fn create_rejects_invalid_input() {
+        let (manager, _temp, _bus) = test_manager();
+        assert_eq!(
+            manager.create(&create_request("  ")).unwrap_err().code,
+            "INVALID_PROFILE"
+        );
+        let bad_url = CreateProfileRequest {
+            name: "x".to_string(),
+            startup_url: Some("file:///etc/passwd".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            manager.create(&bad_url).unwrap_err().code,
+            "INVALID_PROFILE"
+        );
+    }
+
+    #[test]
+    fn get_missing_profile_is_not_found() {
+        let (manager, _temp, _bus) = test_manager();
+        assert_eq!(
+            manager.get("profile_missing").unwrap_err().code,
+            "PROFILE_NOT_FOUND"
+        );
+    }
+
+    #[test]
+    fn list_returns_sorted_profiles() {
+        let (manager, _temp, _bus) = test_manager();
+        let a = manager.create(&create_request("Beta")).unwrap();
+        let b = manager.create(&create_request("Alpha")).unwrap();
+        let profiles = manager.list();
+        assert_eq!(profiles.len(), 2);
+        let names: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, vec!["Beta", "Alpha"]);
+        let _ = (a, b);
+    }
+
+    #[test]
+    fn list_reports_corrupt_profiles_as_error() {
+        let (manager, _temp, _bus) = test_manager();
+        let good = manager.create(&create_request("Good")).unwrap();
+        let bad = manager.create(&create_request("Bad")).unwrap();
+        corrupt_metadata(&manager, &bad.id);
+        let profiles = manager.list();
+        assert_eq!(profiles.len(), 2);
+        let bad_descriptor = profiles.iter().find(|p| p.id == bad.id).unwrap();
+        assert_eq!(bad_descriptor.status, ProfileState::Error);
+        assert_eq!(
+            bad_descriptor.error.as_deref(),
+            Some("PROFILE_DATA_CORRUPTED")
+        );
+        let good_descriptor = profiles.iter().find(|p| p.id == good.id).unwrap();
+        assert_eq!(good_descriptor.status, ProfileState::Stopped);
+        assert!(good_descriptor.error.is_none());
+    }
+
+    #[test]
+    fn update_persists_changes() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        let request = UpdateProfileRequest {
+            name: Some("Ads".to_string()),
+            engine: Some(ProfileEngine::Gecko),
+            headless: Some(true),
+            ..Default::default()
+        };
+        let updated = manager.update(&created.id, &request).unwrap();
+        assert_eq!(updated.name, "Ads");
+        assert_eq!(updated.engine, ProfileEngine::Gecko);
+        assert!(updated.headless);
+        let reloaded = manager.get(&created.id).unwrap();
+        assert_eq!(reloaded.name, "Ads");
+    }
+
+    #[test]
+    fn update_can_clear_startup_url() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "x".to_string(),
+            startup_url: Some("https://example.com".to_string()),
+            ..Default::default()
+        };
+        let created = manager.create(&request).unwrap();
+        assert!(created.startup_url.is_some());
+        let updated = manager
+            .update(
+                &created.id,
+                &UpdateProfileRequest {
+                    clear_startup_url: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(updated.startup_url.is_none());
+    }
+
+    #[test]
+    fn update_is_refused_while_active() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        manager.launch(&created.id).unwrap();
+        let error = manager
+            .update(
+                &created.id,
+                &UpdateProfileRequest {
+                    name: Some("Renamed".to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "PROFILE_ACTIVE");
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn delete_refuses_while_active_unless_forced() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        manager.launch(&created.id).unwrap();
+        assert_eq!(
+            manager.delete(&created.id, false).unwrap_err().code,
+            "PROFILE_ACTIVE"
+        );
+        manager.delete(&created.id, true).unwrap();
+        assert!(manager.get(&created.id).is_err());
+        assert!(
+            !manager.runtime.profile_has_active_runtime(&created.id),
+            "force delete must stop the runtime"
+        );
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn delete_removes_only_the_target_profile() {
+        let (manager, _temp, _bus) = test_manager();
+        let a = manager.create(&create_request("A")).unwrap();
+        let b = manager.create(&create_request("B")).unwrap();
+        manager.delete(&a.id, false).unwrap();
+        assert!(manager.get(&a.id).is_err());
+        assert!(manager.get(&b.id).is_ok());
+    }
+
+    #[test]
+    fn delete_missing_profile_is_not_found() {
+        let (manager, _temp, _bus) = test_manager();
+        assert_eq!(
+            manager.delete("profile_missing", false).unwrap_err().code,
+            "PROFILE_NOT_FOUND"
+        );
+    }
+
+    #[test]
+    fn launch_binds_a_runtime_and_stop_releases_it() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        let launched = manager.launch(&created.id).unwrap();
+        assert_eq!(launched.status, ProfileState::Running);
+        assert!(launched.runtime_id.is_some());
+        assert!(manager.runtime.profile_has_active_runtime(&created.id));
+
+        let stopped = manager.stop(&created.id).unwrap();
+        assert_eq!(stopped.status, ProfileState::Stopped);
+        assert!(stopped.runtime_id.is_none());
+        assert!(!manager.runtime.profile_has_active_runtime(&created.id));
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn launching_a_locked_profile_is_rejected() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        manager.launch(&created.id).unwrap();
+        let error = manager.launch(&created.id).unwrap_err();
+        assert_eq!(error.code, "PROFILE_LOCKED");
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn automatic_engine_resolves_to_a_provider() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Auto")).unwrap();
+        assert_eq!(created.engine, ProfileEngine::Automatic);
+        let launched = manager.launch(&created.id).unwrap();
+        assert_eq!(launched.status, ProfileState::Running);
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn stop_is_idempotent() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Idle")).unwrap();
+        let stopped = manager.stop(&created.id).unwrap();
+        assert_eq!(stopped.status, ProfileState::Stopped);
+    }
+
+    #[test]
+    fn missing_browser_data_is_reported() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Broken")).unwrap();
+        let data_dir = manager
+            .repository
+            .profile_dir(&created.id)
+            .unwrap()
+            .join("browser-data");
+        std::fs::remove_dir_all(&data_dir).unwrap();
+        assert_eq!(
+            manager.get(&created.id).unwrap_err().code,
+            "PROFILE_DATA_MISSING"
+        );
+        let descriptor = manager
+            .list()
+            .into_iter()
+            .find(|p| p.id == created.id)
+            .unwrap();
+        assert_eq!(descriptor.status, ProfileState::Error);
+        assert_eq!(descriptor.error.as_deref(), Some("PROFILE_DATA_MISSING"));
+    }
+
+    #[test]
+    fn create_publishes_event() {
+        let (manager, _temp, bus) = test_manager();
+        let received = subscribe(&bus);
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        let events = received.lock().unwrap();
+        assert!(events.contains(&ProfileEvent::Created {
+            profile_id: created.id.clone()
+        }));
+    }
+
+    #[test]
+    fn lifecycle_publishes_events() {
+        let (manager, _temp, bus) = test_manager();
+        let received = subscribe(&bus);
+        let created = manager.create(&create_request("Marketing")).unwrap();
+        let launched = manager.launch(&created.id).unwrap();
+        let runtime_id = launched.runtime_id.clone().unwrap();
+        manager.stop(&created.id).unwrap();
+        manager.delete(&created.id, false).unwrap();
+
+        let events = received.lock().unwrap();
+        assert!(events.contains(&ProfileEvent::Launched {
+            profile_id: created.id.clone(),
+            runtime_id: runtime_id.clone(),
+        }));
+        assert!(events.contains(&ProfileEvent::Locked {
+            profile_id: created.id.clone(),
+            runtime_id: runtime_id.clone(),
+        }));
+        assert!(events.contains(&ProfileEvent::Stopped {
+            profile_id: created.id.clone()
+        }));
+        assert!(events.contains(&ProfileEvent::Unlocked {
+            profile_id: created.id.clone()
+        }));
+        assert!(events.contains(&ProfileEvent::Deleted {
+            profile_id: created.id.clone()
+        }));
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn profiles_survive_manager_recreation() {
+        let (manager, temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Persistent")).unwrap();
+        drop(manager);
+
+        let repository = ProfileRepository::new(temp.path().join("profiles"));
+        let registry = Arc::new(RuntimeRegistry::new());
+        let providers = Arc::new(ProviderRegistry::new());
+        providers.register(Arc::new(DummyProvider));
+        let events = Arc::new(EventBus::new());
+        let health = Arc::new(HealthMonitor::new(
+            Arc::clone(&registry),
+            Arc::clone(&events),
+            Duration::from_millis(10),
+        ));
+        let runtime = RuntimeManager::new(
+            registry,
+            providers,
+            events,
+            health,
+            ResourceLimits::default(),
+        );
+        let reloaded = ProfileManager::new(
+            repository,
+            Arc::new(ProfileEventBus::new()),
+            runtime,
+            Arc::new(StubSelector),
+        );
+        let descriptor = reloaded.get(&created.id).unwrap();
+        assert_eq!(descriptor.name, "Persistent");
+        assert_eq!(descriptor.status, ProfileState::Stopped);
+    }
+}

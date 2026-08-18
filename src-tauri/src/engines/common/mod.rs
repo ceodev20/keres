@@ -1,0 +1,14 @@
+//! Utilities shared by engine providers.
+//!
+//! Nothing in this module knows about a specific browser; it exists so the
+//! Chromium and Gecko providers do not duplicate generic helpers (zip
+//! extraction, free-port reservation, version probing, test scaffolding).
+
+pub mod archive;
+pub mod download;
+pub mod ports;
+pub mod process;
+pub mod version_probe;
+
+#[cfg(test)]
+pub(crate) mod test_support;

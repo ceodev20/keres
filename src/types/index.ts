@@ -1,0 +1,325 @@
+export type ErrorCategory =
+  | "CONFIGURATION"
+  | "STORAGE"
+  | "RUNTIME"
+  | "PROCESS"
+  | "PROFILE"
+  | "ENGINE"
+  | "IPC"
+  | "PLATFORM"
+  | "SECURITY"
+  | "INTERNAL";
+
+export interface KeresErrorDto {
+  code: string;
+  category: ErrorCategory;
+  message: string;
+  context: string | null;
+  recoverable: boolean;
+}
+
+export type Theme = "system" | "light" | "dark";
+export type LogLevel = "error" | "warn" | "info" | "debug" | "trace";
+
+export interface ApplicationSettings {
+  windowTitle: string;
+  theme: Theme;
+  language: string;
+}
+
+export interface RuntimeSettings {
+  runtimeDir: string;
+}
+
+export interface StorageSettings {
+  dataDir: string | null;
+  cacheDir: string | null;
+  logDir: string | null;
+}
+
+export interface LoggingSettings {
+  level: LogLevel;
+  maxFileSizeBytes: number;
+  maxFiles: number;
+}
+
+export interface UpdateSettings {
+  enabled: boolean;
+  channel: string;
+  checkOnStartup: boolean;
+}
+
+export interface AppConfig {
+  schemaVersion: number;
+  application: ApplicationSettings;
+  runtime: RuntimeSettings;
+  storage: StorageSettings;
+  logging: LoggingSettings;
+  update: UpdateSettings;
+}
+
+export interface ConfigUpdates {
+  theme?: Theme;
+  language?: string;
+  logLevel?: LogLevel;
+}
+
+export interface PlatformInfo {
+  os: string;
+  arch: string;
+  family: string;
+  runtimeDir: string;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  platform: PlatformInfo;
+}
+
+export interface HealthStatus {
+  status: string;
+  version: string;
+  startedAtMs: number;
+}
+
+export interface PathInfo {
+  name: string;
+  path: string;
+  exists: boolean;
+}
+
+export type Engine = "chromium" | "gecko";
+
+export type RuntimeState =
+  "CREATED" | "STARTING" | "RUNNING" | "STOPPING" | "STOPPED" | "FAILED" | "CRASHED";
+
+export interface RuntimeEndpoint {
+  protocol: string;
+  host: string;
+  port: number;
+  address: string;
+}
+
+export interface RuntimeCapabilities {
+  automation: boolean;
+  screenshots: boolean;
+  snapshots: boolean;
+  javascript: boolean;
+  downloads: boolean;
+  networkControl: boolean;
+  protocol: string;
+}
+
+export interface RuntimeHealth {
+  processAlive: boolean;
+  endpointAvailable: boolean;
+  state: RuntimeState;
+  lastCheckAtMs: number | null;
+  lastError: string | null;
+  uptimeMs: number;
+}
+
+export interface RuntimeDescriptor {
+  runtimeId: string;
+  engine: Engine;
+  providerId: string;
+  version: string;
+  state: RuntimeState;
+  processId: number | null;
+  endpoint: RuntimeEndpoint | null;
+  startedAtMs: number | null;
+  createdAtMs: number;
+  capabilities: RuntimeCapabilities;
+  health: RuntimeHealth;
+  profileId: string | null;
+}
+
+export interface CreateRuntimeRequest {
+  engine: Engine;
+  profileId?: string | null;
+  headless: boolean;
+  startupUrl?: string | null;
+}
+
+export interface RuntimeEventPayload {
+  type:
+    | "RUNTIME_CREATED"
+    | "RUNTIME_STARTING"
+    | "RUNTIME_STARTED"
+    | "RUNTIME_STOPPING"
+    | "RUNTIME_STOPPED"
+    | "RUNTIME_CRASHED"
+    | "RUNTIME_FAILED"
+    | "RUNTIME_RESTARTED";
+  runtimeId: string;
+  [key: string]: unknown;
+}
+
+export type EngineSource = "managed" | "system" | "env" | "none";
+
+export interface EngineStatus {
+  engine: Engine;
+  provider: string;
+  source: EngineSource;
+  version: string | null;
+  executable: string | null;
+}
+
+export interface EngineInstallResult {
+  version: string;
+  executable: string;
+  downloadedBytes: number;
+}
+
+export type CapabilitySupport = "supported" | "unsupported" | "partial" | "versionDependent";
+
+export interface CapabilityReport {
+  name: string;
+  support: CapabilitySupport;
+  note: string | null;
+}
+
+export interface EngineCapabilities {
+  capabilities: CapabilityReport[];
+}
+
+export interface CompatibilityIssue {
+  kind: string;
+  message: string;
+}
+
+export interface CompatibilityReport {
+  compatible: boolean;
+  engine: Engine;
+  requiredVersion: string | null;
+  actualVersion: string | null;
+  issues: CompatibilityIssue[];
+}
+
+export interface EngineDescriptor {
+  engine: Engine;
+  provider: string;
+  source: EngineSource;
+  version: string | null;
+  executable: string | null;
+  available: boolean;
+  protocol: string;
+  capabilities: EngineCapabilities;
+  compatibility: CompatibilityReport;
+  platform: string;
+  architecture: string;
+}
+
+export interface EngineDiagnostics {
+  engine: Engine;
+  provider: string;
+  source: string;
+  version: string | null;
+  executable: string | null;
+  platform: string;
+  architecture: string;
+  protocol: string;
+  capabilities: EngineCapabilities;
+  compatibility: CompatibilityReport;
+  generatedAtMs: number;
+}
+
+export interface Page {
+  id: string;
+  url: string;
+  title: string;
+  context: string | null;
+}
+
+/** Normalized protocol-level status snapshot returned by the status commands. */
+export interface ProtocolStatus {
+  engine: Engine;
+  protocol: string;
+  version: string;
+  userAgent: string;
+  pages: Page[];
+}
+
+export interface BrowserVersion {
+  protocolVersion: string;
+  product: string;
+  revision: string;
+  userAgent: string;
+  jsVersion: string;
+}
+
+export interface BidiContext {
+  id: string;
+  url: string;
+  title: string;
+  userContext: string | null;
+}
+
+export interface BidiStatus {
+  sessionId: string;
+  browserName: string;
+  browserVersion: string;
+  userAgent: string;
+  contexts: BidiContext[];
+}
+
+export type ProfileEngine = "automatic" | "chromium" | "gecko";
+
+export type ProfileEnvironment = "standard" | "private" | "automation" | "developer" | "custom";
+
+export type NetworkMode = "direct" | "proxy";
+
+export interface ProfileNetwork {
+  mode: NetworkMode;
+}
+
+export type ProfileState = "STOPPED" | "STARTING" | "RUNNING" | "STOPPING" | "CRASHED" | "ERROR";
+
+export interface ProfileDescriptor {
+  id: string;
+  name: string;
+  engine: ProfileEngine;
+  environment: ProfileEnvironment;
+  network: ProfileNetwork;
+  startupUrl: string | null;
+  headless: boolean;
+  status: ProfileState;
+  runtimeId: string | null;
+  error: string | null;
+  dataDir: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface CreateProfileRequest {
+  name: string;
+  engine?: ProfileEngine;
+  environment?: ProfileEnvironment;
+  network?: ProfileNetwork;
+  startupUrl?: string;
+  headless?: boolean;
+}
+
+export interface UpdateProfileRequest {
+  name?: string;
+  engine?: ProfileEngine;
+  environment?: ProfileEnvironment;
+  network?: ProfileNetwork;
+  startupUrl?: string;
+  clearStartupUrl?: boolean;
+  headless?: boolean;
+}
+
+export interface ProfileEventPayload {
+  type:
+    | "PROFILE_CREATED"
+    | "PROFILE_UPDATED"
+    | "PROFILE_DELETED"
+    | "PROFILE_LAUNCHED"
+    | "PROFILE_STOPPED"
+    | "PROFILE_LOCKED"
+    | "PROFILE_UNLOCKED";
+  profileId: string;
+  [key: string]: unknown;
+}

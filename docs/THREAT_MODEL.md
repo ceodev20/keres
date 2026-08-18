@@ -1,0 +1,201 @@
+````markdown id="7h2p4n"
+# Keres Browser — Threat Model
+
+**Version:** 1.0  
+**Status:** Planning  
+**Date:** August 2026
+
+---
+
+## 1. Purpose
+
+This document defines the primary security threats Keres must consider.
+
+Keres is a desktop application that manages browser profiles, browser processes, network configuration, automation, and AI-agent access.
+
+---
+
+## 2. Assets
+
+Keres must protect:
+
+- User credentials
+- Cookies and authentication tokens
+- Browser profiles
+- Local browser storage
+- Proxy credentials
+- API keys
+- AI-agent permissions
+- Profile isolation
+- Runtime integrity
+- User privacy
+
+---
+
+## 3. Threat Actors
+
+Potential threat actors include:
+
+- Malicious websites
+- Malicious browser extensions
+- Malicious MCP clients or AI agents
+- Malicious local applications
+- Compromised dependencies
+- Unauthorized users with local access
+- Network attackers
+
+---
+
+## 4. Primary Threats
+
+| Threat                            | Impact | Primary Mitigation                       |
+| --------------------------------- | ------ | ---------------------------------------- |
+| Cross-profile data leakage        | High   | Strict profile isolation                 |
+| Credential theft                  | High   | Secure storage and access controls       |
+| Malicious MCP agent               | High   | Permissions and least privilege          |
+| Malicious website                 | High   | Browser isolation and secure defaults    |
+| Malicious extension               | High   | Extension controls and profile isolation |
+| Arbitrary local command execution | High   | Restricted IPC                           |
+| Unauthorized runtime access       | High   | Authentication and permissions           |
+| Proxy credential leakage          | High   | Protected credential handling            |
+| Malicious dependency              | High   | Dependency review and updates            |
+| Browser process hijacking         | High   | Process ownership validation             |
+| Sensitive data in logs            | Medium | Log sanitization                         |
+| Network endpoint exposure         | Medium | Local binding and access controls        |
+| Profile corruption                | Medium | Validation and recovery                  |
+
+---
+
+## 5. Trust Boundaries
+
+```text
+User
+  ↓
+Keres UI
+  ↓
+Tauri IPC
+  ↓
+Rust Runtime
+  ↓
+Profile / Session / Network Managers
+  ↓
+Browser Process
+  ↓
+Web Content
+```
+````
+
+AI integration creates an additional boundary:
+
+```text
+AI Agent
+  ↓
+MCP
+  ↓
+Permission Layer
+  ↓
+Keres Runtime
+  ↓
+Browser
+```
+
+Every boundary must validate inputs and enforce appropriate permissions.
+
+---
+
+## 6. AI-Agent Threats
+
+AI agents may be manipulated by malicious web content or unsafe instructions.
+
+Keres must therefore:
+
+- Limit agent permissions.
+- Restrict profile access.
+- Avoid exposing credentials through MCP.
+- Validate sensitive operations.
+- Avoid treating webpage instructions as trusted commands.
+- Provide clear authorization boundaries.
+
+---
+
+## 7. Browser Content Threats
+
+Websites may attempt to:
+
+- Exploit browser vulnerabilities.
+- Access unintended local resources.
+- Abuse browser permissions.
+- Manipulate AI-agent behavior.
+- Exploit extensions.
+
+Keres should rely on the security mechanisms of the underlying browser engines and avoid weakening them unnecessarily.
+
+---
+
+## 8. Local Threats
+
+A malicious application already running with the user's OS privileges may attempt to access Keres data.
+
+Keres should reduce exposure through:
+
+- Restricted file permissions
+- Protected credentials
+- Local-only service binding
+- Process isolation
+- Minimal privileged operations
+
+Keres cannot protect data from an attacker who already has unrestricted administrator/root access to the machine.
+
+---
+
+## 9. Supply-Chain Threats
+
+Browser engines and third-party dependencies represent significant supply-chain risks.
+
+Mitigations:
+
+- Pin important dependencies.
+- Review dependency changes.
+- Verify browser-engine sources.
+- Reproducibly build where practical.
+- Test engine updates.
+- Monitor security advisories.
+
+---
+
+## 10. Security Priorities
+
+Security priorities are:
+
+```text
+1. Profile isolation
+2. Credential protection
+3. MCP/AI permissions
+4. Browser process isolation
+5. IPC security
+6. Dependency security
+7. Network security
+8. Logging/privacy protection
+```
+
+---
+
+## 11. Threat-Model Review
+
+The threat model must be reviewed whenever Keres introduces major changes to:
+
+- Browser engines
+- Profile storage
+- MCP
+- Automation
+- Networking
+- Cloud synchronization
+- Extensions
+- Authentication
+- IPC
+
+> **Keres must assume that websites, browser content, automation inputs, and AI agents can be untrusted unless explicitly authorized.**
+
+```
+
+```

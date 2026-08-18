@@ -1,0 +1,120 @@
+//! Chromium launch command construction.
+//!
+//! Every argument Keres passes to Chromium is listed here explicitly. Nothing
+//! is guessed and nothing is inherited from a default profile. Arguments not on
+//! the allowlist are a mistake.
+
+use std::path::PathBuf;
+use std::process::Command;
+
+pub(crate) use crate::engines::common::ports::pick_free_port;
+
+/// Arguments always passed. They keep a fresh Chromium quiet, stable, and
+/// automation-friendly without touching user preferences.
+pub const CHROMIUM_LAUNCH_ARGS: &[&str] = &[
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--no-service-autorun",
+    "--no-pings",
+    "--disable-default-apps",
+];
+
+pub struct LaunchSpec {
+    pub executable: PathBuf,
+    pub user_data_dir: PathBuf,
+    pub port: u16,
+    pub headless: bool,
+    pub proxy: Option<String>,
+    pub startup_url: Option<String>,
+}
+
+/// Builds the launch command from a spec. The devtools port is bound to
+/// loopback only, and `--remote-allow-origins` restricts WebSocket clients to
+/// Keres itself.
+pub fn build_launch_command(spec: &LaunchSpec) -> Command {
+    let mut command = Command::new(&spec.executable);
+    command.args(CHROMIUM_LAUNCH_ARGS);
+    command
+        .arg(format!("--user-data-dir={}", spec.user_data_dir.display()))
+        .arg(format!("--remote-debugging-port={}", spec.port))
+        .arg("--remote-debugging-address=127.0.0.1")
+        .arg(format!(
+            "--remote-allow-origins=http://127.0.0.1:{}",
+            spec.port
+        ));
+    if spec.headless {
+        command.arg("--headless=new");
+    }
+    if let Some(proxy) = &spec.proxy {
+        command.arg(format!("--proxy-server={proxy}"));
+    }
+    if let Some(url) = &spec.startup_url {
+        command.arg(url);
+    }
+    command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(port: u16) -> LaunchSpec {
+        LaunchSpec {
+            executable: PathBuf::from("chrome"),
+            user_data_dir: PathBuf::from(r"C:\profiles\profile_1\browser-data"),
+            port,
+            headless: false,
+            proxy: None,
+            startup_url: None,
+        }
+    }
+
+    #[test]
+    fn launch_command_contains_allowlisted_arguments() {
+        let command = build_launch_command(&spec(9222));
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        for expected in [
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--remote-debugging-address=127.0.0.1",
+            "--remote-debugging-port=9222",
+            "--remote-allow-origins=http://127.0.0.1:9222",
+            r"--user-data-dir=C:\profiles\profile_1\browser-data",
+        ] {
+            assert!(args.contains(&expected.to_string()), "missing {expected}");
+        }
+    }
+
+    #[test]
+    fn launch_command_adds_headless_and_proxy() {
+        let mut launch = spec(9222);
+        launch.headless = true;
+        launch.proxy = Some("socks5://127.0.0.1:1080".to_string());
+        let command = build_launch_command(&launch);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--headless=new".to_string()));
+        assert!(args.contains(&"--proxy-server=socks5://127.0.0.1:1080".to_string()));
+    }
+
+    #[test]
+    fn launch_command_appends_startup_url() {
+        let mut launch = spec(9222);
+        launch.startup_url = Some("https://example.com".to_string());
+        let command = build_launch_command(&launch);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args.last().map(String::as_str), Some("https://example.com"));
+    }
+}

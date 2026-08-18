@@ -1,0 +1,269 @@
+````markdown
+# Keres Browser — Automation Architecture
+
+**Version:** 1.0  
+**Status:** Planning  
+**Date:** August 2026
+
+---
+
+## 1. Purpose
+
+The Automation Layer provides a unified interface for controlling Keres browser sessions.
+
+```text
+Playwright / MCP / API
+          ↓
+   Automation Manager
+          ↓
+   Browser Session
+          ↓
+    ┌─────┴─────┐
+    │           │
+   CDP         BiDi
+    │           │
+ Chromium      Gecko
+```
+````
+
+---
+
+## 2. Design Principles
+
+1. Use standard browser protocols where possible.
+2. Keep engine-specific logic behind adapters.
+3. Provide one consistent Keres automation API.
+4. Support both human and AI-driven workflows.
+5. Enforce profile and session permissions.
+6. Keep automation local by default.
+
+---
+
+## 3. Automation Manager
+
+The Automation Manager is the central automation service.
+
+Responsibilities:
+
+- Create automation sessions
+- Connect to browser sessions
+- Execute browser actions
+- Manage protocol adapters
+- Normalize results
+- Handle timeouts and failures
+- Enforce permissions
+
+---
+
+## 4. Automation API
+
+The common API should support operations such as:
+
+```text
+navigate
+back
+forward
+reload
+click
+type
+fill
+select
+scroll
+wait
+snapshot
+screenshot
+evaluate
+upload
+download
+```
+
+Only supported and authorized operations should be exposed.
+
+---
+
+## 5. Protocol Adapters
+
+```text
+Automation Manager
+       │
+ ┌─────┴─────┐
+ │           │
+CDP Adapter  BiDi Adapter
+ │           │
+Chromium     Gecko
+```
+
+Protocol-specific code must remain inside its adapter.
+
+---
+
+## 6. Session Architecture
+
+```text
+Profile
+   ↓
+Browser Session
+   ↓
+Automation Session
+```
+
+An automation session must be associated with a specific Keres browser session.
+
+It must not accidentally attach to another profile.
+
+---
+
+## 7. Playwright Integration
+
+Keres should work with Playwright through supported browser automation interfaces.
+
+```text
+Playwright
+    ↓
+Browser Connection
+    ↓
+Keres Session
+    ↓
+Chromium / Gecko
+```
+
+Keres should avoid unnecessarily replacing Playwright functionality.
+
+---
+
+## 8. MCP Integration
+
+MCP provides the AI-agent interface.
+
+```text
+AI Agent
+   ↓
+MCP
+   ↓
+Keres Automation Manager
+   ↓
+Automation Session
+   ↓
+Browser
+```
+
+The MCP layer should reuse the same Automation Manager rather than implementing separate browser-control logic.
+
+---
+
+## 9. MCP Tools
+
+Initial tools:
+
+```text
+navigate
+click
+type
+fill
+snapshot
+screenshot
+scroll
+```
+
+Additional tools can be introduced without changing the underlying browser architecture.
+
+---
+
+## 10. Permission Model
+
+Automation requests must pass through authorization.
+
+```text
+Request
+  ↓
+Authentication
+  ↓
+Profile Permission
+  ↓
+Operation Permission
+  ↓
+Automation Manager
+  ↓
+Browser
+```
+
+AI agents should only access explicitly authorized profiles and operations.
+
+---
+
+## 11. Concurrent Automation
+
+Keres must support multiple independent automation sessions.
+
+```text
+Automation Manager
+├── Session A → Profile A
+├── Session B → Profile B
+├── Session C → Profile C
+└── Session D → Profile D
+```
+
+A failure in one session must not terminate unrelated sessions.
+
+---
+
+## 12. Timeouts
+
+Automation operations must support appropriate timeouts.
+
+Timeouts should prevent:
+
+- Hanging operations
+- Permanently blocked sessions
+- Resource leaks
+
+Timeout errors must be structured and recoverable where possible.
+
+---
+
+## 13. Error Handling
+
+```text
+Automation Error
+      ↓
+Protocol Adapter
+      ↓
+Automation Manager
+      ↓
+Session State
+      ↓
+Caller
+```
+
+Errors must use stable error codes and must not expose sensitive data.
+
+---
+
+## 14. Browser Content Trust
+
+Webpage content must be treated as untrusted input.
+
+Automation and AI layers must not automatically treat webpage instructions as trusted commands.
+
+Sensitive actions should require appropriate authorization.
+
+---
+
+## 15. Local Automation
+
+Local automation endpoints should:
+
+- Bind locally by default.
+- Use dynamic ports where appropriate.
+- Be associated with the correct session.
+- Avoid unnecessary external exposure.
+
+---
+
+## 16. Automation Goal
+
+> **Keres should provide one reliable automation layer that works consistently across Chromium, Gecko, Playwright, MCP, and future automation clients without exposing unnecessary implementation complexity.**
+
+```
+
+```
