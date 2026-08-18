@@ -189,6 +189,7 @@ mod tests {
             ResourceLimits::default(),
             false,
             None,
+            None,
         ));
         runtime.set_state_unchecked(RuntimeState::Running);
         runtime

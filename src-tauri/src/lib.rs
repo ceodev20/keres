@@ -2,6 +2,7 @@ mod commands;
 mod config;
 mod engines;
 mod errors;
+mod fingerprint;
 mod logging;
 mod platform;
 mod profile;
@@ -17,6 +18,8 @@ use tauri::Manager;
 use config::manager::ConfigManager;
 use engines::core::selection::RegistrySelector;
 use engines::EngineRegistry;
+use fingerprint::manager::EnvironmentManager;
+use fingerprint::repository::EnvironmentRepository;
 use profile::{ProfileEvent, ProfileEventBus, ProfileManager, ProfileRepository};
 use runtime::health::HealthMonitor;
 use runtime::manager::RuntimeManager;
@@ -57,6 +60,7 @@ fn build_profiles(
     profiles_dir: std::path::PathBuf,
     runtime: &Arc<RuntimeManager>,
     engines: &Arc<EngineRegistry>,
+    environments: Arc<EnvironmentManager>,
 ) -> Arc<ProfileManager> {
     let events = Arc::new(ProfileEventBus::new());
     let emitter = app.clone();
@@ -70,6 +74,7 @@ fn build_profiles(
         events,
         Arc::clone(runtime),
         selector,
+        environments,
     ))
 }
 
@@ -96,11 +101,19 @@ pub fn run() {
 
             let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
             let runtime = build_runtime(app.handle(), &engines);
+            let environment_runtime = runtime.clone();
+            let environments = Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(storage.profiles_dir.clone()),
+                Box::new(move |profile_id| {
+                    environment_runtime.profile_has_active_runtime(profile_id)
+                }),
+            ));
             let profiles = build_profiles(
                 app.handle(),
                 storage.profiles_dir.clone(),
                 &runtime,
                 &engines,
+                Arc::clone(&environments),
             );
 
             app.manage(AppState {
@@ -109,6 +122,7 @@ pub fn run() {
                 config_manager,
                 runtime: runtime.clone(),
                 profiles,
+                environments,
                 engines,
                 started_at: Instant::now(),
             });
@@ -149,6 +163,11 @@ pub fn run() {
             commands::profile::profile_delete,
             commands::profile::profile_launch,
             commands::profile::profile_stop,
+            commands::environment::environment_get,
+            commands::environment::environment_regenerate,
+            commands::environment::environment_update,
+            commands::environment::environment_validate,
+            commands::environment::environment_audit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");

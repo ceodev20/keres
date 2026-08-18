@@ -54,6 +54,7 @@ impl RuntimeManager {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn create_runtime(
         &self,
         engine: Engine,
@@ -62,6 +63,7 @@ impl RuntimeManager {
         proxy_url: Option<String>,
         headless: bool,
         startup_url: Option<String>,
+        environment: Option<crate::fingerprint::manifest::EnvironmentManifest>,
     ) -> Result<RuntimeDescriptor, KeresError> {
         crate::runtime::resources::validate(&self.limits)?;
 
@@ -99,6 +101,7 @@ impl RuntimeManager {
             self.limits,
             headless,
             startup_url,
+            environment,
         ));
 
         self.registry.register(Arc::clone(&runtime));
@@ -136,6 +139,7 @@ impl RuntimeManager {
             proxy_url: runtime.proxy_url.clone(),
             headless: runtime.headless,
             startup_url: runtime.startup_url.clone(),
+            environment: runtime.environment.clone(),
             resource_limits: runtime.limits,
         };
 
@@ -346,7 +350,7 @@ mod tests {
     fn create_then_start_then_stop() {
         let manager = test_manager();
         let created = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         assert_eq!(created.state, RuntimeState::Created);
 
@@ -377,7 +381,7 @@ mod tests {
         );
 
         let error = manager
-            .create_runtime(Engine::Gecko, None, None, None, false, None)
+            .create_runtime(Engine::Gecko, None, None, None, false, None, None)
             .unwrap_err();
         assert_eq!(error.code, "ENGINE_PROVIDER_NOT_FOUND");
     }
@@ -386,7 +390,7 @@ mod tests {
     fn restart_preserves_runtime_id() {
         let manager = test_manager();
         let created = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         let restarted = manager.restart_runtime(&created.runtime_id).unwrap();
         assert_eq!(restarted.runtime_id, created.runtime_id);
@@ -405,6 +409,7 @@ mod tests {
                 None,
                 false,
                 None,
+                None,
             )
             .unwrap();
         let error = manager
@@ -414,6 +419,7 @@ mod tests {
                 None,
                 None,
                 false,
+                None,
                 None,
             )
             .unwrap_err();
@@ -425,10 +431,10 @@ mod tests {
     fn list_runtimes_reports_multiple_independently() {
         let manager = test_manager();
         let a = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         let b = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         manager.start_runtime(&a.runtime_id).unwrap();
         assert_eq!(manager.list_runtimes().len(), 2);
@@ -450,7 +456,7 @@ mod tests {
     fn missing_endpoint_is_structured() {
         let manager = test_manager();
         let created = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         let error = manager
             .get_runtime_endpoint(&created.runtime_id)
@@ -462,7 +468,7 @@ mod tests {
     fn capabilities_are_discovered_from_provider() {
         let manager = test_manager();
         let created = manager
-            .create_runtime(Engine::Chromium, None, None, None, false, None)
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
             .unwrap();
         let caps = manager
             .get_runtime_capabilities(&created.runtime_id)

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::fingerprint::manifest::EnvironmentManifest;
 use crate::runtime::state::RuntimeState;
 
 /// Identifies a browser engine family. Stage 2 treats this purely as data:
@@ -96,6 +97,10 @@ pub struct RuntimeConfig {
     pub proxy_url: Option<String>,
     pub headless: bool,
     pub startup_url: Option<String>,
+    /// The profile's browser environment (Stage 7). `None` for profile-less
+    /// runtimes. The engine provider translates this into launch arguments or
+    /// profile preferences; the runtime itself never mutates it.
+    pub environment: Option<EnvironmentManifest>,
     pub resource_limits: ResourceLimits,
 }
 

@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use crate::engines::core::selection::EngineSelector;
 use crate::errors::KeresError;
+use crate::fingerprint::manager::EnvironmentManager;
+use crate::fingerprint::manifest::EnvironmentManifest;
 use crate::profile::events::{ProfileEvent, ProfileEventBus};
 use crate::profile::model::{
     CreateProfileRequest, NetworkMode, ProfileDescriptor, ProfileEngine, ProfileEnvironment,
@@ -21,12 +23,15 @@ use crate::runtime::model::{now_millis, Engine, RuntimeDescriptor};
 /// - a profile has exactly one metadata file in its own directory,
 /// - a profile has at most one active runtime (locking),
 /// - update/delete are refused while a profile is active unless `force`,
-/// - a profile can never be bound to an engine at runtime time it does not allow.
+/// - a profile can never be bound to an engine at runtime time it does not allow,
+/// - every profile has exactly one browser environment, generated at create
+///   and regenerated only on explicit request.
 pub struct ProfileManager {
     repository: ProfileRepository,
     events: Arc<ProfileEventBus>,
     runtime: Arc<RuntimeManager>,
     selector: Arc<dyn EngineSelector>,
+    environments: Arc<EnvironmentManager>,
 }
 
 impl ProfileManager {
@@ -35,12 +40,14 @@ impl ProfileManager {
         events: Arc<ProfileEventBus>,
         runtime: Arc<RuntimeManager>,
         selector: Arc<dyn EngineSelector>,
+        environments: Arc<EnvironmentManager>,
     ) -> Self {
         Self {
             repository,
             events,
             runtime,
             selector,
+            environments,
         }
     }
 
@@ -66,6 +73,13 @@ impl ProfileManager {
             now,
         );
         self.repository.create(&metadata)?;
+        if let Err(error) = self
+            .environments
+            .generate(&id, metadata.environment, metadata.engine)
+        {
+            let _ = self.repository.delete(&id);
+            return Err(error);
+        }
         self.events.publish(ProfileEvent::Created {
             profile_id: id.clone(),
         });
@@ -153,6 +167,7 @@ impl ProfileManager {
             return Err(KeresError::profile_not_found(id));
         }
         self.repository.delete(id)?;
+        self.environments.delete(id);
         self.events.publish(ProfileEvent::Deleted {
             profile_id: id.to_string(),
         });
@@ -182,6 +197,9 @@ impl ProfileManager {
         // silently switching to another engine.
         self.selector.ensure_launchable(engine)?;
         let profile_data_dir = self.browser_data_dir(id)?;
+        let environment =
+            self.environments
+                .manifest_for_launch(id, metadata.environment, metadata.engine)?;
         let created = self.runtime.create_runtime(
             engine,
             Some(id.to_string()),
@@ -189,6 +207,7 @@ impl ProfileManager {
             None,
             metadata.headless,
             metadata.startup_url.clone(),
+            Some(environment),
         )?;
         let runtime = self.runtime.start_runtime(&created.runtime_id)?;
         self.publish_runtime_lifecycle(id, &runtime);
@@ -219,6 +238,15 @@ impl ProfileManager {
             return Err(KeresError::profile_not_found(id));
         }
         Ok(self.repository.profile_dir(id)?.join("browser-data"))
+    }
+
+    /// The profile's environment manifest (the engine contract). Used by the
+    /// runtime-creation command for profile-bound runtimes.
+    pub fn environment_manifest(&self, id: &str) -> Result<EnvironmentManifest, KeresError> {
+        if !self.repository.exists(id) {
+            return Err(KeresError::profile_not_found(id));
+        }
+        self.environments.manifest(id)
     }
 
     /// Resolves a profile's engine preference through the engine selector.
@@ -298,6 +326,8 @@ impl ProfileManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fingerprint::manager::EnvironmentManager;
+    use crate::fingerprint::repository::EnvironmentRepository;
     use crate::profile::model::NetworkMode;
     use crate::runtime::dummy_provider::DummyProvider;
     use crate::runtime::events::EventBus;
@@ -348,11 +378,17 @@ mod tests {
         );
 
         let profile_events = Arc::new(ProfileEventBus::new());
+        let environment_runtime = Arc::clone(&runtime);
+        let environments = Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(temp.path().join("profiles")),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        ));
         let manager = Arc::new(ProfileManager::new(
             repository,
             Arc::clone(&profile_events),
             runtime,
             Arc::new(StubSelector),
+            environments,
         ));
         (manager, temp, profile_events)
     }
@@ -707,11 +743,17 @@ mod tests {
             health,
             ResourceLimits::default(),
         );
+        let environment_runtime = Arc::clone(&runtime);
+        let environments = Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(temp.path().join("profiles")),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        ));
         let reloaded = ProfileManager::new(
             repository,
             Arc::new(ProfileEventBus::new()),
             runtime,
             Arc::new(StubSelector),
+            environments,
         );
         let descriptor = reloaded.get(&created.id).unwrap();
         assert_eq!(descriptor.name, "Persistent");

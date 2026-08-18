@@ -42,6 +42,7 @@ pub fn runtime_create(
 ) -> Result<RuntimeDescriptor, KeresErrorDto> {
     validate_create(&request)?;
     let mut profile_data_dir = None;
+    let mut environment = None;
     if let Some(profile_id) = &request.profile_id {
         let descriptor = state
             .profiles
@@ -58,6 +59,12 @@ pub fn runtime_create(
                 .browser_data_dir(profile_id)
                 .map_err(KeresErrorDto::from)?,
         );
+        environment = Some(
+            state
+                .profiles
+                .environment_manifest(profile_id)
+                .map_err(KeresErrorDto::from)?,
+        );
     }
     state
         .runtime
@@ -68,6 +75,7 @@ pub fn runtime_create(
             None,
             request.headless,
             request.startup_url,
+            environment,
         )
         .map_err(Into::into)
 }

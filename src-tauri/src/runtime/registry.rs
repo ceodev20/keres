@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::errors::KeresError;
+use crate::fingerprint::manifest::EnvironmentManifest;
 use crate::runtime::id;
 use crate::runtime::model::{
     Engine, ResourceLimits, RuntimeCapabilities, RuntimeDescriptor, RuntimeEndpoint, RuntimeHealth,
@@ -24,6 +25,8 @@ pub struct Runtime {
     pub proxy_url: Option<String>,
     pub headless: bool,
     pub startup_url: Option<String>,
+    /// Immutable environment manifest the runtime was created with (Stage 7).
+    pub environment: Option<EnvironmentManifest>,
     pub capabilities: RuntimeCapabilities,
     pub limits: ResourceLimits,
     state: Mutex<RuntimeState>,
@@ -48,6 +51,7 @@ impl Runtime {
         limits: ResourceLimits,
         headless: bool,
         startup_url: Option<String>,
+        environment: Option<EnvironmentManifest>,
     ) -> Self {
         let state = RuntimeState::Created;
         let health = RuntimeHealth {
@@ -68,6 +72,7 @@ impl Runtime {
             proxy_url,
             headless,
             startup_url,
+            environment,
             capabilities,
             limits,
             state: Mutex::new(state),
@@ -301,6 +306,7 @@ mod tests {
             RuntimeCapabilities::default(),
             ResourceLimits::default(),
             false,
+            None,
             None,
         ))
     }
