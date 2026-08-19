@@ -41,6 +41,12 @@
 > never exposed in logs or IPC descriptors (the seed is excluded from the
 > `EnvironmentDescriptor`).
 
+> **Stage 7A status (2026-08):** `ENGINE_VARIANT_UNAVAILABLE` is added to the
+> `Engine` category in `src-tauri/src/engines/errors.rs`. It is raised when an
+> explicitly requested engine variant (Camoufox) cannot be resolved — no silent
+> fallback to a stock engine. Recoverable; the caller should surface it so the
+> user can install the runtime or change the engine choice.
+
 ---
 
 ## 1. Principles

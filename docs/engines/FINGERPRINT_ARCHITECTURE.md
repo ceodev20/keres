@@ -23,6 +23,20 @@
 > graphics / fonts / audio remain `Unsupported` and are reported honestly until a
 > patched runtime (see `ADR-006`) is integrated.
 
+> **Stage 7A status (2026-08):** the dead-surface gaps are closed. `media`
+> (`MediaEnvironment { audio, video }`) and `behavior` (`BehaviorCharacteristics
+{ navigator_webdriver }`) are in the manifest, descriptor, validator, per-engine
+> adapters, and audit. Stock hardening (see the matrix in
+> `ENGINE_COMPATIBILITY.md` §6A): Chromium controls `navigator.webdriver` natively
+> via flags; Gecko's `private` preset applies the coherent RFP +
+> `privacy.fingerprintingProtection` set. The **Camoufox variant**
+> (`Engine::Camoufox`, `engines/gecko/camoufox/`) consumes the same manifest as a
+> `CAMOU_CONFIG` JSON document and upgrades the deeper surfaces (canvas, fonts,
+> graphics, audio, media) with honest capability reporting. Explicit Camoufox
+> requests that cannot be resolved fail with `ENGINE_VARIANT_UNAVAILABLE` (never a
+> silent stock downgrade). See `stages/stage7a.md` and
+> `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
+
 ---
 
 ## 1. Purpose

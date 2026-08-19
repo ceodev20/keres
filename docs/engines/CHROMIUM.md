@@ -1,9 +1,18 @@
 ````markdown
 # Keres Browser — Chromium Engine
 
-**Version:** 1.0  
-**Status:** Implemented (Stage 7, 2026-08)  
+**Version:** 1.1  
+**Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening)  
 **Date:** August 2026
+
+> **Stage 7A status (2026-08):** `behavior.navigator_webdriver` is controlled natively on
+> stock Chromium via launch flags — `--enable-automation` when the manifest discloses
+> automation, otherwise `--disable-blink-features=AutomationControlled` (no JS shims).
+> Capability matrix gains `fingerprint.media` (`unsupported` on stock; RFP/Chrome has no
+> mediaDevices control) and `fingerprint.behavior` (`supported`). Stock Chromium remains
+> `unsupported` for canvas/graphics/fonts/audio — those surfaces move to a patched
+> Chromium runtime through the patch pipeline (Stage 13+), never faked. See
+> `stages/stage7a.md` and `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 
 > **Stage 7 status (2026-08):** the Chromium provider now translates a profile's
 > `EnvironmentManifest` into launch configuration via

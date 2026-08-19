@@ -1,9 +1,19 @@
 ````markdown
 # Keres Browser — Engine Compatibility
 
-**Version:** 1.0  
-**Status:** Implemented (Chromium, Gecko — Stage 7)  
+**Version:** 1.1  
+**Status:** Implemented (Chromium, Gecko — Stage 7; Stage 7A hardening + Camoufox variant)  
 **Date:** August 2026
+
+> **Stage 7A status (2026-08):** every modeled environment surface is now translated at
+> launch or honestly reported (media, behavior/webdriver). Stock hardening: Chromium
+> controls `navigator.webdriver` natively via flags (`--enable-automation` vs
+> `--disable-blink-features=AutomationControlled`); Gecko's `private` preset applies the
+> coherent RFP + `privacy.fingerprintingProtection` set (empty overrides). Camoufox is a
+> registered `Engine::Camoufox` variant with its own provider, manager, acquisition,
+> masking-config translation, and honest capability matrix; explicit Camoufox requests
+> that cannot be resolved fail with `ENGINE_VARIANT_UNAVAILABLE` — never a silent stock
+> downgrade. See `stages/stage7a.md` and `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 
 > **Stage 7 status (2026-08):** both engines translate a profile's environment
 > manifest through their own adapter modules and expose a coherent fingerprint
@@ -52,7 +62,8 @@ Users should not need to understand CDP, BiDi, Chromium internals, or Gecko inte
 ```text
 Keres
 ├── Chromium
-└── Gecko
+├── Gecko
+└── Camoufox (patched Gecko variant — explicit choice only, never auto-selected)
 ```
 ````
 
@@ -154,6 +165,44 @@ Chromium
 Gecko
   screenshots: Supported
 ```
+
+---
+
+## 6A. Routine-Signal Hardening Matrix (Stage 7A)
+
+The honest, defensible proxy for "defeats routine/basic automated-browser detection" is a
+per-signal coverage table over each engine. Exactly two cell values are allowed:
+
+```text
+Controlled            — the signal is natively translated from the manifest (args/prefs/config)
+HonestNoFalseSignal   — the signal is not translated, but the produced configuration never
+                        creates an internal contradiction (the real value is coherent)
+```
+
+No cell may produce an internal contradiction. Advanced fingerprinting (canvas/WebGL/
+fonts/audio beyond what stock or Camoufox natively do) and website-specific detection
+systems are not claimed — those stay iterative through Stage 13.
+
+| Routine signal                | Chromium (stock)                                                 | Gecko (stock)                                                             | Camoufox                                                 |
+| ----------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| navigator.webdriver           | Controlled (native flags)                                        | HonestNoFalseSignal (true under BiDi; disclosure requested → unsupported) | Controlled (always false; disclosure unsupported)        |
+| headless indicators           | HonestNoFalseSignal (headless reports honestly)                  | HonestNoFalseSignal                                                       | HonestNoFalseSignal                                      |
+| navigator.userAgent family    | Controlled (when declared) / HonestNoFalseSignal (stock real UA) | Controlled (when declared) / HonestNoFalseSignal                          | HonestNoFalseSignal (Camoufox synthesizes coherently)    |
+| navigator.language            | Controlled (`--lang`)                                            | Controlled (`intl.locale.requested`)                                      | Controlled (`navigator.language` / `locale:*`)           |
+| Accept-Language               | Controlled (`--accept-lang`)                                     | Controlled (derived from locale prefs)                                    | Controlled (`locale:all`)                                |
+| window vs display             | Controlled (`--window-size`)                                     | HonestNoFalseSignal                                                       | Controlled (`screen.*`)                                  |
+| devicePixelRatio / colorDepth | HonestNoFalseSignal                                              | HonestNoFalseSignal                                                       | Controlled (`screen.colorDepth`)                         |
+| timezone (Intl)               | Controlled (TZ env, POSIX)                                       | HonestNoFalseSignal (locale↔region coherence)                             | Controlled (`timezone`)                                  |
+| hardwareConcurrency           | HonestNoFalseSignal                                              | HonestNoFalseSignal                                                       | Controlled (`navigator.hardwareConcurrency`)             |
+| deviceMemory class            | HonestNoFalseSignal                                              | HonestNoFalseSignal                                                       | HonestNoFalseSignal                                      |
+| platform / OS                 | HonestNoFalseSignal (host OS mirrored)                           | HonestNoFalseSignal                                                       | Controlled (`os` / `navigator.platform`)                 |
+| fonts                         | HonestNoFalseSignal (no fabricated list)                         | HonestNoFalseSignal (RFP reduces in private)                              | Controlled (`fonts`)                                     |
+| canvas                        | HonestNoFalseSignal (real)                                       | Controlled (RFP, private preset)                                          | Controlled (C++ RFP masking)                             |
+| webgl                         | HonestNoFalseSignal (real)                                       | HonestNoFalseSignal                                                       | Controlled (`webGl:*`)                                   |
+| audio                         | HonestNoFalseSignal (real)                                       | HonestNoFalseSignal                                                       | HonestNoFalseSignal (C++ synthesis; not manifest-driven) |
+
+The matrix is enforced by config-level simulation tests (D2) and the live engine tests
+(D3). See `stages/stage7a.md`.
 
 ---
 

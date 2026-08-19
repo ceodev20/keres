@@ -1615,33 +1615,36 @@ The goal is to build a browser runtime platform that can continue evolving witho
 ```
 
 ```
+read necessary files needed from:
+docs/
 
-always read and Before making any implementation decision:
-── docs/
+├── PRODUCT.md
 
-│ ├── PRODUCT.md
+├── ARCHITECTURE.md
 
-│ ├── ARCHITECTURE.md
+├── SECURITY.md
 
-│ ├── SECURITY.md
+├── PRIVACY.md
 
-│ ├── PRIVACY.md
+├── THREAT_MODEL.md
 
-│ ├── THREAT_MODEL.md
+├── UX_PRINCIPLES.md
 
-│ ├── UX_PRINCIPLES.md
+├── COMPATIBILITY.md
 
-│ ├── COMPATIBILITY.md
+├── PERFORMANCE.md
 
-│ ├── PERFORMANCE.md
+├── LOGGING.md
 
-│ ├── LOGGING.md
+├── ERROR_HANDLING.md
 
-│ ├── ERROR_HANDLING.md
+|── TESTING.md
 
-│ └── TESTING.md
+├── core/
 
-│
+│ ├── CORE_ARCHITECTURE.md
+
+│ └── CLI_ARCHITECTURE.md
 
 ├── architecture/
 
@@ -1663,11 +1666,11 @@ always read and Before making any implementation decision:
 
 │ └── UPDATE_ARCHITECTURE.md
 
-│
+├── engine/
 
-├── engines/
+│ ├── ENGINE_ARCHITECTURE.md
 
-│ ├── CHROMIUM.md
+│ ├── CHROMIUM_ENGINE.md
 
 │ ├── GECKO.md
 
@@ -1691,20 +1694,74 @@ always read and Before making any implementation decision:
 
 │
 
-├── api/
+├── agent/
 
-│ ├── RUNTIME_API.md
+│ ├── AGENT_ARCHITECTURE.md
 
-│ ├── PROFILE_API.md
+│ ├── AGENT_RUNTIME.md
 
-│ ├── SESSION_API.md
+│ ├── AGENT_EXECUTION.md
 
-│ └── AUTOMATION_API.md
+│ ├── AGENT_MEMORY.md
+
+│ ├── AGENT_PERMISSIONS.md
+
+│ ├── AGENT_AUDIT_ARCHITECTURE.md
+
+│ ├── TASK_ARCHITECTURE.md
+
+│ ├── SCHEDULER_ARCHITECTURE.md
+
+│ └── HUMAN_IN_THE_LOOP.md
 
 │
 
-├── stages/
+├── output/
 
-│ ├── STAGES.md
+│ ├── OUTPUT_ARCHITECTURE.md
+
+│ ├── CONNECTOR_ARCHITECTURE.md
+
+│ ├── NOTIFICATION_ARCHITECTURE.md
+
+│ └── BROWSER_CONNECTOR_ARCHITECTURE.md
+
+│
+
+├── client/
+
+│ ├── PWA_ARCHITECTURE.md
+
+│ └── REMOTE_CONTROL_ARCHITECTURE.md
+
+│
+
+├── server/
+
+│ ├── SERVER_ARCHITECTURE.md
+
+│ ├── CLOUD_ARCHITECTURE.md
+
+│ ├── DEPLOYMENT_ARCHITECTURE.md
+
+│ ├── AUTHENTICATION_ARCHITECTURE.md
+
+│ └── MULTI_USER_ARCHITECTURE.md
+
+│
+
+├── profile/
+
+│ ├── PROFILE_ARCHITECTURE.md
+
+│ └── PROFILE_PORTABILITY.md
+
+│
+
+└── ai/
+
+└── AI_PROVIDER_ARCHITECTURE.md
+
+
 
 use /docs/MEMORY.md as our project memory just like claude-mem

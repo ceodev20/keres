@@ -1,9 +1,20 @@
 ````markdown
 # Keres Browser — Gecko Engine
 
-**Version:** 1.0  
-**Status:** Implemented (Stage 7, 2026-08)  
+**Version:** 1.1  
+**Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening + Camoufox variant)  
 **Date:** August 2026
+
+> **Stage 7A status (2026-08):** the Gecko provider's `private` preset now applies the
+> coherent Resist Fingerprinting set (`privacy.resistFingerprinting` +
+> `privacy.fingerprintingProtection` with an explicitly empty `overrides` value = the
+> default protection set, mirroring Mozilla's guidance against custom targets). The
+> Camoufox variant lives at `engines/gecko/camoufox/`: a real `Engine::Camoufox`
+> registered engine (provider, manager, launcher with `CAMOU_CONFIG` env-delivered
+> masking JSON, GitHub-release acquisition with SHA-256 digest verification, honest
+> capability matrix, `KERES_TEST_CAMOUFOX=1` live gate). Explicit Camoufox requests that
+> cannot be resolved fail with `ENGINE_VARIANT_UNAVAILABLE` — never a silent stock
+> downgrade. See `stages/stage7a.md`, `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 
 > **Stage 7 status (2026-08):** the Gecko provider now translates a profile's
 > `EnvironmentManifest` into Firefox prefs via `engines/gecko/environment.rs`

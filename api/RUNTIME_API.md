@@ -22,6 +22,13 @@
 > `browsingContext.getTree`) on the WebSocket endpoint, and readiness probing
 > branches on the endpoint protocol (`cdp` → HTTP `/json/version`, `bidi` → TCP
 > connect).
+> Stage 7A adds the **Camoufox variant**: `engine` now also accepts `camoufox`.
+> Camoufox is registered in the engine registry (discoverable via `engine_discover`),
+> resolves through `KERES_CAMOUFOX_PATH` → managed installation, uses the BiDi
+> protocol (same `runtime_bidi_status` readiness), and is never auto-selected. A
+> resolved Camoufox runtime that does not exist fails with
+> `ENGINE_VARIANT_UNAVAILABLE` (no silent stock downgrade). Managed acquisition
+> downloads the GitHub release asset and verifies its `sha256:` digest.
 > Page/element/navigation/snapshot/input/cookies/session-automation operations
 > (sections 18–36) are later-stage contracts and are **not** implemented yet.
 
