@@ -87,7 +87,7 @@ pub fn assert_engine_contract(registry: &EngineRegistry) {
         assert_eq!(descriptor.engine, entry.engine);
         let expected_protocol = match entry.engine {
             Engine::Chromium => "cdp",
-            Engine::Gecko => "bidi",
+            Engine::Gecko | Engine::Camoufox => "bidi",
         };
         assert_eq!(descriptor.protocol, expected_protocol);
         assert_eq!(descriptor.compatibility.engine, entry.engine);

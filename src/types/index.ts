@@ -90,7 +90,7 @@ export interface PathInfo {
   exists: boolean;
 }
 
-export type Engine = "chromium" | "gecko";
+export type Engine = "chromium" | "gecko" | "camoufox";
 
 export type RuntimeState =
   "CREATED" | "STARTING" | "RUNNING" | "STOPPING" | "STOPPED" | "FAILED" | "CRASHED";

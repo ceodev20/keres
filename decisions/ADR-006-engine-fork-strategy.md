@@ -91,11 +91,13 @@ through Stage 13 (Compatibility Lab).
 
 ### 5. Patched runtimes are represented honestly
 
-A patched runtime is an engine variant with its own capability matrix, never a
-silent protocol substitution:
+A patched runtime is an engine variant with its own capability matrix, never a silent
+protocol substitution:
 
-- Resolution order for Gecko: `KERES_CAMOUFOX_PATH` → managed Camoufox → stock
-  Gecko.
+- Resolution order for Gecko: `KERES_CAMOUFOX_PATH` → managed Camoufox. **An explicit
+  Camoufox request that cannot be resolved is a hard `ENGINE_VARIANT_UNAVAILABLE` error,
+  never a silent downgrade to stock Gecko** (stock Gecko remains the default only for
+  users who never select the variant). Refined by `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 - Camoufox rides Juggler rather than stock BiDi; before it is committed, the
   stock BiDi endpoint contract (Stage 5) must be verified against it. If BiDi is
   unavailable, Camoufox is represented as an engine variant with honest
@@ -115,15 +117,17 @@ silent protocol substitution:
 - **Trade-off:** Chromium-from-source builds are expensive (disk, memory, time)
   and carry a monthly rebase cadence; the cost is accepted only for the surface
   stock Chromium cannot provide.
-- **Future work:** Camoufox runtime integration and validation gate; Chromium
-  patch-set adoption and pipeline execution; capability matrix extension to
-  patched variants; full fingerprint surface coverage (Stage 13).
+- **Future work:** live Camoufox validation-gate execution (Juggler vs stock BiDi);
+  Chromium patch-set adoption and pipeline execution; full fingerprint surface
+  coverage (Stage 13). Camoufox runtime integration and capability extension now
+  land in Stage 7A — see `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 
 ## References
 
 - `AGENTS.md` §23–26 (environment consistency, engine modifications, upstream
   updates, dependency/licensing discipline), §33–34 (ADRs).
-- `stages/stage7.md` Phase D.
+- `stages/stage7.md` Phase D; `stages/stage7a.md` (Stage 7A).
+- `decisions/ADR-007-engine-variant-and-hardening-policy.md` (variant + hardening policy).
 - `engines/FINGERPRINT_ARCHITECTURE.md` (manifest contract and capabilities).
 - Related: `decisions/ADR-005-engine-architecture.md`,
   `decisions/ADR-003-chromium-runtime-acquisition.md`,

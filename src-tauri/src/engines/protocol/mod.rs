@@ -86,7 +86,7 @@ pub trait BrowserProtocol: Send + Sync {
 pub fn adapter_for(engine: Engine) -> Arc<dyn BrowserProtocol> {
     match engine {
         Engine::Chromium => Arc::new(crate::engines::protocol::cdp::CdpAdapter),
-        Engine::Gecko => Arc::new(crate::engines::protocol::bidi::BidiAdapter),
+        Engine::Gecko | Engine::Camoufox => Arc::new(crate::engines::protocol::bidi::BidiAdapter),
     }
 }
 
@@ -116,5 +116,6 @@ mod tests {
     fn adapters_are_resolvable_for_known_engines() {
         assert_eq!(adapter_for(Engine::Chromium).protocol(), "cdp");
         assert_eq!(adapter_for(Engine::Gecko).protocol(), "bidi");
+        assert_eq!(adapter_for(Engine::Camoufox).protocol(), "bidi");
     }
 }

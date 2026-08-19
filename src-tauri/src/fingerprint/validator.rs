@@ -249,6 +249,14 @@ pub fn validate(model: &EnvironmentModel) -> ValidationReport {
         );
     }
 
+    if !model.media.audio && !model.media.video {
+        issues.push(
+            Severity::Warning,
+            "ENV_DISABLED_MEDIA",
+            "both audio and video capabilities are disabled; a browser with no media input is unusual",
+        );
+    }
+
     issues
 }
 
@@ -400,5 +408,17 @@ mod tests {
         model.environment_id = "custom_id".into();
         let report = validate(&model);
         assert!(!report.valid);
+    }
+
+    #[test]
+    fn disabled_media_is_a_warning() {
+        let mut model = sample_model();
+        model.media.audio = false;
+        model.media.video = false;
+        let report = validate(&model);
+        assert!(report.valid);
+        assert!(report
+            .warnings()
+            .any(|issue| issue.code == "ENV_DISABLED_MEDIA"));
     }
 }

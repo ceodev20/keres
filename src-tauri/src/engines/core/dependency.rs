@@ -51,6 +51,17 @@ pub fn dependency_for(engine: Engine) -> Option<EngineDependency> {
             integrity: "MSI administrative extraction (msiexec /a)".to_string(),
             modifications: vec!["allowlisted user.js preferences (profile_adapter.rs)".to_string()],
         }),
+        Engine::Camoufox => Some(EngineDependency {
+            engine,
+            source: "daijro/camoufox (Gecko fork)".to_string(),
+            update_channel: "stable".to_string(),
+            license: "MPL-2.0".to_string(),
+            integrity: "release sha256 digest verification".to_string(),
+            modifications: vec![
+                "CAMOU_CONFIG masking document (camoufox/masking.rs)".to_string(),
+                "base allowlisted user.js preferences".to_string(),
+            ],
+        }),
     }
 }
 
@@ -71,6 +82,14 @@ mod tests {
         let dependency = dependency_for(Engine::Gecko).unwrap();
         assert_eq!(dependency.engine, Engine::Gecko);
         assert!(dependency.source.contains("Mozilla"));
+    }
+
+    #[test]
+    fn camoufox_dependency_is_recorded() {
+        let dependency = dependency_for(Engine::Camoufox).unwrap();
+        assert_eq!(dependency.engine, Engine::Camoufox);
+        assert!(dependency.source.contains("camoufox"));
+        assert!(dependency.integrity.contains("sha256"));
     }
 
     #[test]

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::fingerprint::model::{
     BehaviorCharacteristics, BrowserIdentity, CanvasPolicy, DisplayCharacteristics,
     EnvironmentModel, FontEnvironment, GraphicsCharacteristics, HardwareCharacteristics,
-    LocaleEnvironment, OperatingSystem,
+    LocaleEnvironment, MediaEnvironment, OperatingSystem,
 };
 use crate::profile::model::ProfileEnvironment;
 
@@ -37,6 +37,7 @@ pub struct EnvironmentManifest {
     pub locale: LocaleEnvironment,
     pub timezone: String,
     pub hardware: HardwareCharacteristics,
+    pub media: MediaEnvironment,
     pub behavior: BehaviorCharacteristics,
 }
 
@@ -57,6 +58,7 @@ impl From<&EnvironmentModel> for EnvironmentManifest {
             locale: model.locale.clone(),
             timezone: model.timezone.clone(),
             hardware: model.hardware.clone(),
+            media: model.media,
             behavior: model.behavior,
         }
     }
@@ -93,6 +95,7 @@ pub struct EnvironmentDescriptor {
     pub locale: LocaleEnvironment,
     pub timezone: String,
     pub hardware: HardwareCharacteristics,
+    pub media: MediaEnvironment,
     pub canvas: CanvasPolicy,
     pub behavior: BehaviorCharacteristics,
     pub created_at_ms: u64,
@@ -112,6 +115,7 @@ impl EnvironmentDescriptor {
             locale: model.locale.clone(),
             timezone: model.timezone.clone(),
             hardware: model.hardware.clone(),
+            media: model.media,
             canvas: model.canvas,
             behavior: model.behavior,
             created_at_ms: model.created_at_ms,

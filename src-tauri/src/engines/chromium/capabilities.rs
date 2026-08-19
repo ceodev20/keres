@@ -6,11 +6,11 @@
 
 use crate::engines::core::capabilities::{
     CapabilitySupport, EngineCapabilities, CAP_COOKIES, CAP_DOWNLOADS, CAP_EVALUATION,
-    CAP_EXTENSIONS, CAP_FINGERPRINT_AUDIO, CAP_FINGERPRINT_BROWSER_IDENTITY,
-    CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY, CAP_FINGERPRINT_FONTS,
-    CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS,
-    CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE,
-    CAP_TABS, CAP_WINDOWS,
+    CAP_EXTENSIONS, CAP_FINGERPRINT_AUDIO, CAP_FINGERPRINT_BEHAVIOR,
+    CAP_FINGERPRINT_BROWSER_IDENTITY, CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY,
+    CAP_FINGERPRINT_FONTS, CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_MEDIA,
+    CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL,
+    CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -77,6 +77,16 @@ pub fn chromium_capability_matrix() -> EngineCapabilities {
         CAP_FINGERPRINT_AUDIO,
         CapabilitySupport::Unsupported,
         Some("requires a patched runtime (engine-level audio control)"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_MEDIA,
+        CapabilitySupport::Unsupported,
+        Some("no launch-time control over navigator.mediaDevices"),
+    );
+    capabilities.push(
+        CAP_FINGERPRINT_BEHAVIOR,
+        CapabilitySupport::Supported,
+        Some("via --enable-automation / --disable-blink-features=AutomationControlled"),
     );
     capabilities
 }
@@ -157,6 +167,14 @@ mod tests {
         assert_eq!(
             matrix.level(CAP_FINGERPRINT_AUDIO),
             CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_MEDIA),
+            CapabilitySupport::Unsupported
+        );
+        assert_eq!(
+            matrix.level(CAP_FINGERPRINT_BEHAVIOR),
+            CapabilitySupport::Supported
         );
     }
 }

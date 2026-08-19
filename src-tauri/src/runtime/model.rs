@@ -10,6 +10,9 @@ use crate::runtime::state::RuntimeState;
 pub enum Engine {
     Chromium,
     Gecko,
+    /// The patched Gecko variant (Camoufox). Additive and explicit: it is only
+    /// reached through an explicit engine choice, never automatic selection.
+    Camoufox,
 }
 
 impl std::fmt::Display for Engine {
@@ -17,6 +20,7 @@ impl std::fmt::Display for Engine {
         match self {
             Engine::Chromium => write!(f, "chromium"),
             Engine::Gecko => write!(f, "gecko"),
+            Engine::Camoufox => write!(f, "camoufox"),
         }
     }
 }
@@ -153,6 +157,10 @@ mod tests {
             "\"chromium\""
         );
         assert_eq!(serde_json::to_string(&Engine::Gecko).unwrap(), "\"gecko\"");
+        assert_eq!(
+            serde_json::to_string(&Engine::Camoufox).unwrap(),
+            "\"camoufox\""
+        );
     }
 
     #[test]

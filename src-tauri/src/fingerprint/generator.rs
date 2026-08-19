@@ -337,7 +337,7 @@ impl EnvironmentGenerator {
         };
 
         let (family, version) = match engine {
-            ProfileEngine::Gecko => ("gecko", GECKO_IDENTITY_VERSION),
+            ProfileEngine::Gecko | ProfileEngine::Camoufox => ("gecko", GECKO_IDENTITY_VERSION),
             ProfileEngine::Automatic | ProfileEngine::Chromium => {
                 ("chromium", CHROMIUM_IDENTITY_VERSION)
             }
@@ -529,6 +529,20 @@ mod tests {
             )
             .unwrap();
         assert_eq!(model.browser.family, "gecko");
+    }
+
+    #[test]
+    fn camoufox_engine_family_is_gecko() {
+        let model = EnvironmentGenerator::new()
+            .generate(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Private,
+                ProfileEngine::Camoufox,
+            )
+            .unwrap();
+        assert_eq!(model.browser.family, "gecko");
+        assert_eq!(model.canvas, CanvasPolicy::SeededNoise);
     }
 
     #[test]

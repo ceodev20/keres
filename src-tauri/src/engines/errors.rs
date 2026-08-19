@@ -147,6 +147,19 @@ impl KeresError {
             format!("the automation protocol {protocol} is not supported"),
         )
     }
+
+    /// An explicitly requested engine variant (Camoufox) cannot be resolved.
+    /// Deliberately a hard error: an explicit variant choice is never silently
+    /// downgraded to the stock engine (AGENTS.md §11/§15).
+    pub fn engine_variant_unavailable(variant: impl std::fmt::Display) -> Self {
+        Self::new(
+            "ENGINE_VARIANT_UNAVAILABLE",
+            ErrorCategory::Engine,
+            format!(
+                "the {variant} engine variant is not installed; install it or choose another engine"
+            ),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +231,10 @@ mod tests {
         assert_eq!(
             KeresError::engine_protocol_unsupported("biDi").code,
             "ENGINE_PROTOCOL_UNSUPPORTED"
+        );
+        assert_eq!(
+            KeresError::engine_variant_unavailable("camoufox").code,
+            "ENGINE_VARIANT_UNAVAILABLE"
         );
     }
 

@@ -47,6 +47,16 @@ pub fn apply_environment(command: &mut Command, environment: &EnvironmentManifes
     if !environment.timezone.is_empty() {
         command.env("TZ", &environment.timezone);
     }
+
+    // WebDriver behavior is native Chromium state: `--enable-automation` sets
+    // `navigator.webdriver = true` (the honest disclosure the automation preset
+    // wants), and its absence plus `--disable-blink-features=AutomationControlled`
+    // keeps it `false` on stock Chromium — no JS shims.
+    if environment.behavior.navigator_webdriver {
+        command.arg("--enable-automation");
+    } else {
+        command.arg("--disable-blink-features=AutomationControlled");
+    }
 }
 
 #[cfg(test)]
@@ -120,5 +130,25 @@ mod tests {
         apply_environment(&mut command, &manifest);
         let args = args(&command);
         assert!(args.contains(&"--user-agent=KeresTest/1.0".to_string()));
+    }
+
+    #[test]
+    fn masks_webdriver_by_default() {
+        let mut command = command();
+        apply_environment(&mut command, &manifest());
+        let args = args(&command);
+        assert!(args.contains(&"--disable-blink-features=AutomationControlled".to_string()));
+        assert!(!args.contains(&"--enable-automation".to_string()));
+    }
+
+    #[test]
+    fn automation_preset_discloses_webdriver() {
+        let mut manifest = manifest();
+        manifest.behavior.navigator_webdriver = true;
+        let mut command = command();
+        apply_environment(&mut command, &manifest);
+        let args = args(&command);
+        assert!(args.contains(&"--enable-automation".to_string()));
+        assert!(!args.contains(&"--disable-blink-features=AutomationControlled".to_string()));
     }
 }

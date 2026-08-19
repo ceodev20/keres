@@ -346,6 +346,7 @@ mod tests {
             match preference {
                 ProfileEngine::Chromium => Ok(Engine::Chromium),
                 ProfileEngine::Gecko => Ok(Engine::Gecko),
+                ProfileEngine::Camoufox => Ok(Engine::Camoufox),
                 ProfileEngine::Automatic => Ok(Engine::Chromium),
             }
         }

@@ -43,6 +43,8 @@ pub const CAP_FINGERPRINT_GRAPHICS: &str = "fingerprint.graphics";
 pub const CAP_FINGERPRINT_CANVAS: &str = "fingerprint.canvas";
 pub const CAP_FINGERPRINT_FONTS: &str = "fingerprint.fonts";
 pub const CAP_FINGERPRINT_AUDIO: &str = "fingerprint.audio";
+pub const CAP_FINGERPRINT_MEDIA: &str = "fingerprint.media";
+pub const CAP_FINGERPRINT_BEHAVIOR: &str = "fingerprint.behavior";
 
 /// How a capability is provided by an engine. `Partial` and `VersionDependent`
 /// are used only when the honest answer is not a clean yes/no.

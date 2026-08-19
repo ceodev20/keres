@@ -15,6 +15,8 @@ use crate::engines::chromium::provider::ChromiumProvider;
 use crate::engines::core::capabilities::EngineCapabilities;
 use crate::engines::core::descriptor::{describe, EngineDescriptor};
 use crate::engines::core::manager::EngineManager;
+use crate::engines::gecko::camoufox::capabilities::camoufox_capability_matrix;
+use crate::engines::gecko::camoufox::provider::CamoufoxProvider;
 use crate::engines::gecko::capabilities::gecko_capability_matrix;
 use crate::engines::gecko::provider::GeckoProvider;
 use crate::runtime::model::Engine;
@@ -39,10 +41,12 @@ pub struct EngineRegistry {
 impl EngineRegistry {
     pub fn new(runtime_dir: PathBuf) -> Self {
         let chromium = Arc::new(ChromiumProvider::new(runtime_dir.clone()));
-        let gecko = Arc::new(GeckoProvider::new(runtime_dir));
+        let gecko = Arc::new(GeckoProvider::new(runtime_dir.clone()));
+        let camoufox = Arc::new(CamoufoxProvider::new(runtime_dir));
 
         let chromium_manager: Arc<dyn EngineManager> = Arc::new(chromium.manager().clone());
         let gecko_manager: Arc<dyn EngineManager> = Arc::new(gecko.manager().clone());
+        let camoufox_manager: Arc<dyn EngineManager> = Arc::new(camoufox.manager().clone());
 
         let mut engines = HashMap::new();
         engines.insert(
@@ -63,10 +67,19 @@ impl EngineRegistry {
                 capabilities: gecko_capability_matrix(),
             },
         );
+        engines.insert(
+            Engine::Camoufox,
+            EngineEntry {
+                engine: Engine::Camoufox,
+                provider: camoufox as SharedProvider,
+                manager: camoufox_manager,
+                capabilities: camoufox_capability_matrix(),
+            },
+        );
 
         Self {
             engines,
-            order: vec![Engine::Chromium, Engine::Gecko],
+            order: vec![Engine::Chromium, Engine::Gecko, Engine::Camoufox],
         }
     }
 
@@ -141,6 +154,24 @@ impl EngineManager for crate::engines::gecko::manager::GeckoRuntimeManager {
     }
 }
 
+impl EngineManager for crate::engines::gecko::camoufox::manager::CamoufoxRuntimeManager {
+    fn engine(&self) -> Engine {
+        Engine::Camoufox
+    }
+
+    fn status(&self) -> crate::engines::EngineStatus {
+        self.status()
+    }
+
+    fn resolve(&self) -> Result<crate::engines::ResolvedExecutable, crate::errors::KeresError> {
+        self.resolve_executable()
+    }
+
+    fn install(&self) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
+        self.install()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,15 +181,22 @@ mod tests {
     }
 
     #[test]
-    fn registry_exposes_both_engines_in_stable_order() {
+    fn registry_exposes_all_engines_in_stable_order() {
         let registry = registry();
         let engines: Vec<Engine> = registry.list().iter().map(|entry| entry.engine).collect();
-        assert_eq!(engines, vec![Engine::Chromium, Engine::Gecko]);
+        assert_eq!(
+            engines,
+            vec![Engine::Chromium, Engine::Gecko, Engine::Camoufox]
+        );
         assert_eq!(
             registry.get(Engine::Chromium).unwrap().provider.id(),
             "chromium"
         );
         assert_eq!(registry.get(Engine::Gecko).unwrap().provider.id(), "gecko");
+        assert_eq!(
+            registry.get(Engine::Camoufox).unwrap().provider.id(),
+            "camoufox"
+        );
     }
 
     #[test]
@@ -170,7 +208,7 @@ mod tests {
     #[test]
     fn descriptors_are_ipc_safe() {
         let descriptors = registry().descriptors();
-        assert_eq!(descriptors.len(), 2);
+        assert_eq!(descriptors.len(), 3);
         for descriptor in &descriptors {
             assert_eq!(descriptor.platform, crate::platform::os());
             assert!(!descriptor.capabilities.capabilities.is_empty());
@@ -183,6 +221,7 @@ mod tests {
         registry().register_into(&providers);
         assert!(providers.get(Engine::Chromium).is_some());
         assert!(providers.get(Engine::Gecko).is_some());
+        assert!(providers.get(Engine::Camoufox).is_some());
     }
 
     #[test]
@@ -196,8 +235,13 @@ mod tests {
             "KERES_GECKO_PATH",
             "definitely-not-a-real-firefox-binary",
         );
+        let _camoufox = crate::engines::gecko::test_support::EnvGuard::set(
+            "KERES_CAMOUFOX_PATH",
+            "definitely-not-a-real-camoufox-binary",
+        );
         let registry = registry();
         assert!(!registry.is_usable(Engine::Chromium));
         assert!(!registry.is_usable(Engine::Gecko));
+        assert!(!registry.is_usable(Engine::Camoufox));
     }
 }

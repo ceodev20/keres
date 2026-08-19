@@ -65,9 +65,9 @@ pub fn build_audit(
     ));
 
     let family_status = match (engine, model.browser.family.as_str()) {
-        (Some(Engine::Chromium), "chromium") | (Some(Engine::Gecko), "gecko") => {
-            AuditStatus::Consistent
-        }
+        (Some(Engine::Chromium), "chromium")
+        | (Some(Engine::Gecko), "gecko")
+        | (Some(Engine::Camoufox), "gecko") => AuditStatus::Consistent,
         (Some(_actual), _) => AuditStatus::Warning,
         (None, "chromium") | (None, "gecko") => AuditStatus::Consistent,
         (None, _) => AuditStatus::Unknown,
@@ -168,11 +168,41 @@ pub fn build_audit(
     ));
 
     checks.push(check(
+        "media",
+        if model.media.audio && model.media.video {
+            AuditStatus::Consistent
+        } else {
+            AuditStatus::Unsupported
+        },
+        if model.media.audio && model.media.video {
+            Some("device media is presented; no engine-level media control".to_string())
+        } else {
+            Some("declared media capability cannot be represented by a stock engine".to_string())
+        },
+    ));
+
+    let behavior_status = match engine {
+        Some(Engine::Chromium) => AuditStatus::Consistent,
+        Some(Engine::Gecko) | Some(Engine::Camoufox) => AuditStatus::Unsupported,
+        None => AuditStatus::Consistent,
+    };
+    checks.push(check(
         "behavior",
-        AuditStatus::Consistent,
+        behavior_status,
         Some(format!(
-            "navigator.webdriver={}",
-            model.behavior.navigator_webdriver
+            "navigator.webdriver={} {}",
+            model.behavior.navigator_webdriver,
+            match engine {
+                Some(Engine::Chromium) => "(flag-controlled on Chromium)".to_string(),
+                Some(Engine::Gecko) => {
+                    "(not maskable on stock Gecko while BiDi is active)".to_string()
+                }
+                Some(Engine::Camoufox) => {
+                    "(Camoufox always masks navigator.webdriver; disclosure not representable)"
+                        .to_string()
+                }
+                None => "(engine not resolved)".to_string(),
+            }
         )),
     ));
 
@@ -262,5 +292,37 @@ mod tests {
             .find(|check| check.name == "display")
             .unwrap();
         assert_eq!(display.status, AuditStatus::Warning);
+    }
+
+    #[test]
+    fn behavior_is_honest_per_engine() {
+        let chromium = build_audit("profile_1", &sample_model(), Some(Engine::Chromium));
+        let chromium_behavior = chromium
+            .checks
+            .iter()
+            .find(|check| check.name == "behavior")
+            .unwrap();
+        assert_eq!(chromium_behavior.status, AuditStatus::Consistent);
+
+        let gecko = build_audit("profile_1", &sample_model(), Some(Engine::Gecko));
+        let gecko_behavior = gecko
+            .checks
+            .iter()
+            .find(|check| check.name == "behavior")
+            .unwrap();
+        assert_eq!(gecko_behavior.status, AuditStatus::Unsupported);
+    }
+
+    #[test]
+    fn disabled_media_is_reported_unsupported() {
+        let mut model = sample_model();
+        model.media.audio = false;
+        let audit = build_audit("profile_1", &model, None);
+        let media = audit
+            .checks
+            .iter()
+            .find(|check| check.name == "media")
+            .unwrap();
+        assert_eq!(media.status, AuditStatus::Unsupported);
     }
 }

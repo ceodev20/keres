@@ -35,12 +35,33 @@ pub fn environment_prefs(environment: &EnvironmentManifest) -> Vec<(String, Stri
     // Resist Fingerprinting is the one stock-Firefox control that rounds and
     // normalizes fingerprint surfaces coherently. It is applied only for the
     // private preset, never mixed with per-API hacks.
+    //
+    // Firefox 120+ adds `privacy.fingerprintingProtection`; RFP always
+    // supersedes FPP, so enabling both is a coherent, non-conflicting set that
+    // future-proofs the private preset. The `overrides` pref is set explicitly
+    // to the default protection set (empty string = no custom targets) —
+    // mirroring Mozilla's own guidance against adding custom fingerprinting
+    // targets, and avoiding version-specific token drift.
     if environment.canvas == CanvasPolicy::SeededNoise {
         prefs.push((
             "privacy.resistFingerprinting".to_string(),
             "true".to_string(),
         ));
+        prefs.push((
+            "privacy.fingerprintingProtection".to_string(),
+            "true".to_string(),
+        ));
+        prefs.push((
+            "privacy.fingerprintingProtection.overrides".to_string(),
+            serde_json::to_string("").unwrap_or_default(),
+        ));
     }
+
+    // WebDriver behavior is honestly NOT translated: stock Firefox's remote
+    // agent (BiDi) forces `navigator.webdriver = true` while automation is
+    // active, and no `user.js` pref can mask it. Emitting one would be a silent
+    // no-op, so nothing is written here — the capability matrix and audit
+    // report the limitation instead.
 
     prefs
 }
@@ -101,11 +122,22 @@ mod tests {
             "privacy.resistFingerprinting".to_string(),
             "true".to_string()
         )));
+        assert!(prefs.contains(&(
+            "privacy.fingerprintingProtection".to_string(),
+            "true".to_string()
+        )));
+        assert!(prefs.contains(&(
+            "privacy.fingerprintingProtection.overrides".to_string(),
+            "\"\"".to_string()
+        )));
 
         let native = manifest();
         let prefs = environment_prefs(&native);
         assert!(!prefs
             .iter()
             .any(|(name, _)| name == "privacy.resistFingerprinting"));
+        assert!(!prefs
+            .iter()
+            .any(|(name, _)| name == "privacy.fingerprintingProtection"));
     }
 }

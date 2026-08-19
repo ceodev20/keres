@@ -15,6 +15,9 @@ pub enum ProfileEngine {
     Automatic,
     Chromium,
     Gecko,
+    /// The patched Gecko variant (Camoufox). Explicit choice only; automatic
+    /// selection never resolves to it.
+    Camoufox,
 }
 
 impl std::fmt::Display for ProfileEngine {
@@ -23,6 +26,7 @@ impl std::fmt::Display for ProfileEngine {
             ProfileEngine::Automatic => write!(f, "automatic"),
             ProfileEngine::Chromium => write!(f, "chromium"),
             ProfileEngine::Gecko => write!(f, "gecko"),
+            ProfileEngine::Camoufox => write!(f, "camoufox"),
         }
     }
 }
@@ -246,6 +250,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&ProfileEngine::Gecko).unwrap(),
             "\"gecko\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ProfileEngine::Camoufox).unwrap(),
+            "\"camoufox\""
         );
     }
 

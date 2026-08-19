@@ -1,10 +1,11 @@
 ````markdown
 # Stage 7A — Engine-Level Fingerprint Hardening & Fork Integration
 
-**Status:** Planning
+**Status:** Implemented (2026-08)
 **Last Updated:** August 2026
 **Parent:** `stages/stage7.md` (Fingerprint Architecture, Implemented)
 **Companion docs:** `engines/FINGERPRINT_ARCHITECTURE.md`, `decisions/ADR-006-engine-fork-strategy.md`,
+`decisions/ADR-007-engine-variant-and-hardening-policy.md`,
 `engines/gecko/camoufox/README.md`, `build/CHROMIUM_PATCH_PIPELINE.md`,
 `api/ENVIRONMENT_API.md`, `docs/MEMORY.md`
 
@@ -158,8 +159,10 @@ New under `src-tauri/src/engines/gecko/camoufox/` (contract already in
 `engines/gecko/camoufox/README.md`):
 
 - `resolve.rs` — resolution: `KERES_CAMOUFOX_PATH` (if set & valid) → managed
-  `<runtime_dir>/gecko/` → **stock Gecko fallback**. Validate binary existence + pinned
-  version/checksum. Return a structured result; never silently swap protocols.
+  `<runtime_dir>/gecko/camoufox/`. **No silent stock-Gecko fallback:** an explicit Camoufox
+  request that cannot be resolved is a hard `ENGINE_VARIANT_UNAVAILABLE` error (ADR-007 §3;
+  refines the earlier plan wording "→ stock Gecko fallback"). Validate binary existence +
+  pinned version/checksum. Return a structured result; never silently swap protocols.
 - `config.rs` — `EnvironmentManifest` → Camoufox config JSON (MaskConfig-style payload via
   `manifest.to_json()`). Fully unit-tested round-trip; a manifest version the runtime
   cannot parse must produce a structured error, not a silent ignore.
@@ -372,4 +375,33 @@ Stage 7A is complete when:
 Keres hardens what stock engines can natively do, integrates the fork that closes the
 deeper surfaces, and measures its own honesty with the hardening matrix — without ever
 promising invisibility.
+
+---
+
+## Implementation Notes (final, deviating from plan where verified)
+
+- **Resolution (C1):** no silent stock-Gecko fallback for an explicit Camoufox request —
+  `ENGINE_VARIANT_UNAVAILABLE` instead (ADR-007 §3). Stock Gecko remains default for
+  non-explicit use. The plan's literal "→ stock Gecko fallback" wording was superseded.
+- **Config delivery:** the masking document is delivered via **`CAMOU_CONFIG`** (chunked
+  `CAMOU_CONFIG_1..N`), verified from Camoufox's source — not `MASKING_CONFIG` as some
+  plan text suggested. Config keys are flat colon-namespaced (`screen.width`,
+  `locale:language`, `mediaDevices:micros`, `webGl:renderer`, ...).
+- **Acquisition (C1):** Camoufox publishes platform `.zip` archives on GitHub releases with
+  `sha256:` digests; managed install verifies the digest (SHA-256 via `sha2` crate) before
+  extraction — stronger than Chromium's CRC-32 fallback.
+- **Behavior surface (A2):** stock Chromium uses native flags
+  (`--enable-automation` vs `--disable-blink-features=AutomationControlled`); stock Gecko
+  emits no pref (BiDi forces `webdriver=true`; reported honestly); Camoufox is `Unsupported`
+  for disclosure because `navigator.webdriver` is always `false` there.
+- **Media surface (A1):** `mediaDevices:{enabled,micros,webcams}` on Camoufox; stock
+  engines remain `Unsupported` (RFP does not disable `navigator.mediaDevices`).
+- **Gecko hardening (B2):** `private` preset applies the coherent set
+  `privacy.resistFingerprinting` + `privacy.fingerprintingProtection` with `overrides`
+  explicitly empty (default protection set, Mozilla guidance; avoids version token drift).
+- **Fingerprint surface on stock:** canvas/fonts remain `partial` (private RFP) and
+  graphics/audio remain `unsupported` — unchanged, honest.
+- **Test count:** 412 Rust tests (41 new since the 371 baseline), all green with
+  fmt/clippy `-D warnings`. Live `KERES_TEST_CAMOUFOX=1` test present but skipped (no
+  runtime in this environment — never fake-success).
 ````

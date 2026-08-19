@@ -43,6 +43,7 @@ impl EngineSelector for RegistrySelector {
         match preference {
             ProfileEngine::Chromium => Ok(Engine::Chromium),
             ProfileEngine::Gecko => Ok(Engine::Gecko),
+            ProfileEngine::Camoufox => Ok(Engine::Camoufox),
             ProfileEngine::Automatic => {
                 // Preference order for automatic selection. Only compatible,
                 // currently resolvable engines are considered; the first match
@@ -92,6 +93,10 @@ mod tests {
         assert_eq!(
             selector.resolve(ProfileEngine::Gecko).unwrap(),
             Engine::Gecko
+        );
+        assert_eq!(
+            selector.resolve(ProfileEngine::Camoufox).unwrap(),
+            Engine::Camoufox
         );
     }
 

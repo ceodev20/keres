@@ -260,6 +260,7 @@ export function Runtimes() {
 const ENGINE_LABELS: Record<Engine, string> = {
   chromium: "Chromium",
   gecko: "Gecko",
+  camoufox: "Camoufox",
 };
 
 function EngineBanner({

@@ -2,6 +2,7 @@
 
 pub mod acquisition;
 pub mod bidi;
+pub mod camoufox;
 pub mod capabilities;
 pub mod environment;
 pub mod launcher;

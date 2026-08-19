@@ -13,6 +13,8 @@ use crate::runtime::model::Engine;
 /// are tracked in `engines/ENGINE_COMPATIBILITY.md`.
 pub const MINIMUM_CHROMIUM_MAJOR: u32 = 120;
 pub const MINIMUM_GECKO_MAJOR: u32 = 128;
+/// Camoufox is a patched Gecko (ESR-based); the same floor applies.
+pub const MINIMUM_CAMOUFOX_MAJOR: u32 = 128;
 
 /// A single compatibility problem. `kind` is a stable machine-readable id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +47,7 @@ impl CompatibilityManager {
         let (required, minimum) = match engine {
             Engine::Chromium => ("120", MINIMUM_CHROMIUM_MAJOR),
             Engine::Gecko => ("128", MINIMUM_GECKO_MAJOR),
+            Engine::Camoufox => ("128", MINIMUM_CAMOUFOX_MAJOR),
         };
         let mut issues = Vec::new();
         let Some(version) = version else {
