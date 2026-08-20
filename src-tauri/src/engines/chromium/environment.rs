@@ -50,12 +50,12 @@ pub fn apply_environment(command: &mut Command, environment: &EnvironmentManifes
 
     // WebDriver behavior is native Chromium state: `--enable-automation` sets
     // `navigator.webdriver = true` (the honest disclosure the automation preset
-    // wants), and its absence plus `--disable-blink-features=AutomationControlled`
-    // keeps it `false` on stock Chromium — no JS shims.
+    // wants). On a stock launch without that switch `navigator.webdriver` is
+    // already `false`, so nothing extra is passed for masked environments —
+    // `--disable-blink-features=AutomationControlled` would be redundant AND
+    // triggers Chrome's "unsupported command-line flag" warning bar.
     if environment.behavior.navigator_webdriver {
         command.arg("--enable-automation");
-    } else {
-        command.arg("--disable-blink-features=AutomationControlled");
     }
 }
 
@@ -134,11 +134,13 @@ mod tests {
 
     #[test]
     fn masks_webdriver_by_default() {
+        // Stock Chromium reports `navigator.webdriver = false` without any
+        // automation switch, so a masked environment must add nothing.
         let mut command = command();
         apply_environment(&mut command, &manifest());
         let args = args(&command);
-        assert!(args.contains(&"--disable-blink-features=AutomationControlled".to_string()));
         assert!(!args.contains(&"--enable-automation".to_string()));
+        assert!(!args.iter().any(|arg| arg.contains("AutomationControlled")));
     }
 
     #[test]
@@ -149,6 +151,6 @@ mod tests {
         apply_environment(&mut command, &manifest);
         let args = args(&command);
         assert!(args.contains(&"--enable-automation".to_string()));
-        assert!(!args.contains(&"--disable-blink-features=AutomationControlled".to_string()));
+        assert!(!args.iter().any(|arg| arg.contains("AutomationControlled")));
     }
 }

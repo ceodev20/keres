@@ -15,6 +15,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::engines::gecko::environment::environment_prefs;
+use crate::engines::gecko::network::network_prefs;
 use crate::errors::KeresError;
 use crate::fingerprint::manifest::EnvironmentManifest;
 
@@ -31,13 +32,40 @@ pub const GECKO_PROFILE_PREFS: &[(&str, &str)] = &[
     ("toolkit.telemetry.enabled", "false"),
     ("datareporting.policy.dataSubmissionEnabled", "false"),
     ("browser.sessionstore.resume_from_crash", "false"),
+    // Enables chrome/userChrome.css so the remote-control robot indicator and
+    // its red URL bar styling can be suppressed by user styles.
+    (
+        "toolkit.legacyUserProfileCustomizations.stylesheets",
+        "true",
+    ),
 ];
+
+/// The user stylesheet that suppresses the remote-control "robot" indicator
+/// next to the search bar. Firefox reveals it via `:root[remotecontrol]`
+/// (browser.js:gRemoteControl) whenever a debug socket or the remote agent is
+/// listening; Keres launches every managed Gecko instance through a BiDi port,
+/// so stock Gecko would otherwise display the robot and a striped red URL bar.
+pub const USER_CHROME_CSS: &str = "\
+/* Keres: hide the remote-control robot indicator next to the search bar. */\n\
+#remote-control-box {\n\
+  display: none !important;\n\
+}\n\
+#remote-control-icon {\n\
+  display: none !important;\n\
+}\n\
+:root[remotecontrol] .urlbar-background {\n\
+  background-image: none !important;\n\
+}\n";
 
 /// Writes the managed `user.js` into `profile_dir`, creating it if needed.
 /// An optional environment manifest adds its translateable prefs (Stage 7).
+/// An optional credential-free proxy URL adds its `network.proxy.*` prefs
+/// (Stage 8). A proxy with embedded credentials is refused by the network
+/// layer before it reaches here.
 pub fn write_profile_prefs(
     profile_dir: &Path,
     environment: Option<&EnvironmentManifest>,
+    network_proxy: Option<&str>,
 ) -> Result<(), KeresError> {
     fs::create_dir_all(profile_dir).map_err(|error| {
         KeresError::engine_startup_failed(format!(
@@ -45,6 +73,8 @@ pub fn write_profile_prefs(
             profile_dir.display()
         ))
     })?;
+    reset_stale_compatibility(profile_dir);
+    write_user_chrome(profile_dir)?;
     let mut contents = String::from("// Keres-managed preferences (Gecko runtime).\n");
     for (name, value) in GECKO_PROFILE_PREFS {
         contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
@@ -54,7 +84,55 @@ pub fn write_profile_prefs(
             contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
         }
     }
+    if let Some(proxy_url) = network_proxy {
+        for (name, value) in network_prefs(proxy_url)? {
+            contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+        }
+    }
     crate::storage::atomic_write(&profile_dir.join("user.js"), contents.as_bytes())
+}
+
+/// Removes a stale `compatibility.ini` left by a newer browser version.
+///
+/// Firefox records the last version that touched a profile in
+/// `compatibility.ini` (`[Compatibility] LastVersion=...`). When a running
+/// binary is older than that record, `nsAppRunner` shows the native "older
+/// version" downgrade dialog and offers to create a brand-new profile instead
+/// of using the requested one. Keres moves profiles between engines and
+/// versions, so a stale record must not gate the launch: removing the file
+/// makes Firefox treat the profile as fresh and regenerate the record against
+/// the binary actually being launched. Missing files are a no-op.
+fn reset_stale_compatibility(profile_dir: &Path) {
+    let compatibility = profile_dir.join("compatibility.ini");
+    match fs::remove_file(&compatibility) {
+        Ok(()) => log::info!(
+            "removed stale compatibility.ini from profile {}",
+            profile_dir.display()
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!(
+            "unable to remove compatibility.ini from profile {}: {error}",
+            profile_dir.display()
+        ),
+    }
+}
+
+/// Writes `chrome/userChrome.css` that hides the remote-control robot
+/// indicator and the red URL bar stripe. Requires
+/// `toolkit.legacyUserProfileCustomizations.stylesheets` (set in
+/// `GECKO_PROFILE_PREFS`).
+fn write_user_chrome(profile_dir: &Path) -> Result<(), KeresError> {
+    let chrome_dir = profile_dir.join("chrome");
+    fs::create_dir_all(&chrome_dir).map_err(|error| {
+        KeresError::engine_startup_failed(format!(
+            "unable to create chrome directory {}: {error}",
+            chrome_dir.display()
+        ))
+    })?;
+    crate::storage::atomic_write(
+        &chrome_dir.join("userChrome.css"),
+        USER_CHROME_CSS.as_bytes(),
+    )
 }
 
 #[cfg(test)]
@@ -65,7 +143,7 @@ mod tests {
     fn writes_allowlisted_user_js() {
         let temp = tempfile::tempdir().unwrap();
         let profile_dir = temp.path().join("profiles").join("p1");
-        write_profile_prefs(&profile_dir, None).unwrap();
+        write_profile_prefs(&profile_dir, None, None).unwrap();
 
         let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
         assert!(user_js.contains("user_pref(\"app.update.enabled\", false);"));
@@ -82,11 +160,34 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let profile_dir = temp.path().join("profiles").join("p1");
         let manifest = EnvironmentManifest::from(&sample_model());
-        write_profile_prefs(&profile_dir, Some(&manifest)).unwrap();
+        write_profile_prefs(&profile_dir, Some(&manifest), None).unwrap();
 
         let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
         assert!(user_js.contains("user_pref(\"intl.locale.requested\""));
         assert!(user_js.contains("\\\"en-US\\\""));
+    }
+
+    #[test]
+    fn writes_network_proxy_prefs_when_present() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        write_profile_prefs(&profile_dir, None, Some("socks5://127.0.0.1:1080")).unwrap();
+
+        let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
+        assert!(user_js.contains("user_pref(\"network.proxy.type\", 1);"));
+        assert!(user_js.contains("user_pref(\"network.proxy.socks\", \"127.0.0.1\");"));
+        assert!(user_js.contains("user_pref(\"network.proxy.socks_port\", 1080);"));
+        assert!(user_js.contains("user_pref(\"network.proxy.socks_version\", 5);"));
+        assert!(user_js.contains("user_pref(\"network.proxy.socks_remote_dns\", true);"));
+    }
+
+    #[test]
+    fn refuses_proxy_credentials_at_the_profile_boundary() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        let error = write_profile_prefs(&profile_dir, None, Some("http://user:secret@host:8080"))
+            .unwrap_err();
+        assert_eq!(error.code, "NETWORK_PROXY_UNSUPPORTED");
     }
 
     #[test]
@@ -95,5 +196,48 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), GECKO_PROFILE_PREFS.len());
+    }
+
+    #[test]
+    fn removes_stale_compatibility_ini() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        fs::create_dir_all(&profile_dir).unwrap();
+        fs::write(
+            profile_dir.join("compatibility.ini"),
+            "[Compatibility]\nLastVersion=154.0_20260812182057\n",
+        )
+        .unwrap();
+
+        write_profile_prefs(&profile_dir, None, None).unwrap();
+        assert!(!profile_dir.join("compatibility.ini").exists());
+    }
+
+    #[test]
+    fn missing_compatibility_ini_is_a_noop() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        write_profile_prefs(&profile_dir, None, None).unwrap();
+        assert!(!profile_dir.join("compatibility.ini").exists());
+    }
+
+    #[test]
+    fn writes_user_chrome_hiding_remote_control_indicator() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        write_profile_prefs(&profile_dir, None, None).unwrap();
+
+        let css =
+            std::fs::read_to_string(profile_dir.join("chrome").join("userChrome.css")).unwrap();
+        assert!(css.contains("#remote-control-box"));
+        assert!(css.contains("display: none !important;"));
+        assert!(css.contains(":root[remotecontrol] .urlbar-background"));
+    }
+
+    #[test]
+    fn enables_legacy_user_chrome_pref() {
+        assert!(GECKO_PROFILE_PREFS.iter().any(|(name, value)| *name
+            == "toolkit.legacyUserProfileCustomizations.stylesheets"
+            && *value == "true"));
     }
 }

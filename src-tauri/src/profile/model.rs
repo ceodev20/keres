@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::errors::KeresError;
 use crate::runtime::state::RuntimeState;
 
-pub const PROFILE_SCHEMA_VERSION: u32 = 1;
+pub const PROFILE_SCHEMA_VERSION: u32 = 2;
 
 /// A profile's preferred engine family. `Automatic` resolves to the first
 /// provider available at launch time. The profile layer treats this purely as
@@ -58,7 +58,7 @@ impl std::fmt::Display for ProfileEnvironment {
 }
 
 /// Profile network mode. `Proxy` is representable and validated at the data
-/// level; proxy implementation and application arrive in Stage 8.
+/// level; applying a proxy belongs to the network layer (Stage 8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NetworkMode {
@@ -76,11 +76,77 @@ impl std::fmt::Display for NetworkMode {
     }
 }
 
-/// Network configuration attached to a profile. Never stores credentials.
+/// Proxy protocol used by a profile's proxy connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyProtocol {
+    #[default]
+    Http,
+    Https,
+    Socks5,
+}
+
+impl std::fmt::Display for ProxyProtocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ProxyProtocol::Http => write!(f, "http"),
+            ProxyProtocol::Https => write!(f, "https"),
+            ProxyProtocol::Socks5 => write!(f, "socks5"),
+        }
+    }
+}
+
+/// How a proxy authenticates. `Credentials` holds only a reference to a
+/// credential stored in the OS keyring — never the secret itself.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    tag = "type",
+    rename_all_fields = "camelCase"
+)]
+pub enum ProxyAuth {
+    #[default]
+    None,
+    Credentials {
+        credential_id: String,
+    },
+}
+
+/// Proxy endpoint configuration attached to a profile. Contains no secrets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyConfig {
+    pub protocol: ProxyProtocol,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub auth: ProxyAuth,
+}
+
+/// DNS resolution strategy. Stage 8 reserves the field with a single value:
+/// the engine manages DNS. Custom DNS behavior is future work and must not be
+/// faked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DnsMode {
+    #[default]
+    Automatic,
+}
+
+/// Network configuration attached to a profile. Never stores credentials.
+///
+/// `proxy` and `dns_mode` are defaulted on deserialization so schema v1 files
+/// (which carried only `mode`) migrate cleanly: an old proxy profile keeps
+/// `mode: "proxy"` with `proxy: None`, which validation refuses at launch with
+/// an explicit error instead of silently connecting direct.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileNetwork {
     pub mode: NetworkMode,
+    #[serde(default)]
+    pub proxy: Option<ProxyConfig>,
+    #[serde(default)]
+    pub dns_mode: DnsMode,
 }
 
 /// Persistent profile metadata. Contains configuration only — never cookies,
@@ -198,23 +264,29 @@ pub struct UpdateProfileRequest {
     pub environment: Option<ProfileEnvironment>,
     pub network: Option<ProfileNetwork>,
     pub startup_url: Option<String>,
-    pub clear_startup_url: bool,
+    #[serde(default)]
+    pub clear_startup_url: Option<bool>,
     pub headless: Option<bool>,
 }
 
 /// Validates the metadata schema version. Unknown versions are rejected instead
 /// of being silently rewritten, so profile data is never lost.
+///
+/// Schema v1 (Stage 3, `mode` only) migrates to v2: `proxy` and `dns_mode` are
+/// defaulted during deserialization, and the version is bumped. A v1 proxy
+/// profile keeps `mode: "proxy"` with `proxy: None`, which the network
+/// validation refuses at launch (`NETWORK_CONFIGURATION_INVALID`) instead of
+/// silently connecting direct.
 pub fn migrate(metadata: ProfileMetadata) -> Result<ProfileMetadata, KeresError> {
     match metadata.schema_version {
+        1 => {
+            let mut metadata = metadata;
+            metadata.schema_version = PROFILE_SCHEMA_VERSION;
+            Ok(metadata)
+        }
         PROFILE_SCHEMA_VERSION => Ok(metadata),
-        version if version < PROFILE_SCHEMA_VERSION => Err(
-            KeresError::profile_data_corrupted(format!(
-                "profile {} metadata schema version {version} is older than supported version {PROFILE_SCHEMA_VERSION}; no migration path exists yet",
-                metadata.id
-            )),
-        ),
         version => Err(KeresError::profile_data_corrupted(format!(
-            "profile {} metadata schema version {version} is newer than supported version {PROFILE_SCHEMA_VERSION}",
+            "profile {} metadata schema version {version} is not supported (expected {PROFILE_SCHEMA_VERSION})",
             metadata.id
         ))),
     }
@@ -288,12 +360,14 @@ mod tests {
     #[test]
     fn metadata_serializes_expected_field_names() {
         let json = serde_json::to_value(sample()).unwrap();
-        assert_eq!(json["schemaVersion"], 1);
+        assert_eq!(json["schemaVersion"], 2);
         assert_eq!(json["id"], "profile_1");
         assert_eq!(json["name"], "Marketing");
         assert_eq!(json["engine"], "automatic");
         assert_eq!(json["environment"], "standard");
         assert_eq!(json["network"]["mode"], "direct");
+        assert_eq!(json["network"]["proxy"], serde_json::Value::Null);
+        assert_eq!(json["network"]["dnsMode"], "automatic");
         assert_eq!(json["headless"], false);
         assert_eq!(json["startupUrl"], serde_json::Value::Null);
     }
@@ -301,6 +375,86 @@ mod tests {
     #[test]
     fn migrate_accepts_current_version() {
         assert!(migrate(sample()).is_ok());
+    }
+
+    #[test]
+    fn migrate_upgrades_v1_metadata() {
+        let mut legacy = sample();
+        legacy.schema_version = 1;
+        let migrated = migrate(legacy).unwrap();
+        assert_eq!(migrated.schema_version, PROFILE_SCHEMA_VERSION);
+        assert_eq!(migrated.network.mode, NetworkMode::Direct);
+        assert_eq!(migrated.network.proxy, None);
+        assert_eq!(migrated.network.dns_mode, DnsMode::Automatic);
+    }
+
+    #[test]
+    fn v1_network_shape_deserializes_with_defaults() {
+        let json = serde_json::json!({
+            "schemaVersion": 1,
+            "id": "profile_1",
+            "name": "Legacy",
+            "engine": "automatic",
+            "environment": "standard",
+            "network": { "mode": "proxy" },
+            "startupUrl": null,
+            "headless": false,
+            "createdAtMs": 1000,
+            "updatedAtMs": 1000
+        });
+        let metadata: ProfileMetadata = serde_json::from_value(json).unwrap();
+        assert_eq!(metadata.schema_version, 1);
+        assert_eq!(metadata.network.mode, NetworkMode::Proxy);
+        assert_eq!(metadata.network.proxy, None);
+        assert_eq!(metadata.network.dns_mode, DnsMode::Automatic);
+    }
+
+    #[test]
+    fn update_request_allows_partial_network_without_clear_startup_url() {
+        let json = serde_json::json!({
+            "network": {
+                "mode": "proxy",
+                "proxy": {
+                    "protocol": "https",
+                    "host": "31.59.20.176",
+                    "port": 6754,
+                    "auth": { "type": "none" }
+                },
+                "dnsMode": "automatic"
+            }
+        });
+        let request: UpdateProfileRequest = serde_json::from_value(json).unwrap();
+        assert_eq!(request.clear_startup_url, None);
+        let network = request.network.unwrap();
+        assert_eq!(network.mode, NetworkMode::Proxy);
+        assert_eq!(network.proxy.as_ref().unwrap().host, "31.59.20.176");
+        assert_eq!(network.proxy.as_ref().unwrap().port, 6754);
+    }
+
+    #[test]
+    fn proxy_network_round_trips_through_json() {
+        let network = ProfileNetwork {
+            mode: NetworkMode::Proxy,
+            proxy: Some(ProxyConfig {
+                protocol: ProxyProtocol::Socks5,
+                host: "proxy.example.com".to_string(),
+                port: 1080,
+                auth: ProxyAuth::Credentials {
+                    credential_id: "cred_1".to_string(),
+                },
+            }),
+            dns_mode: DnsMode::Automatic,
+        };
+        let json = serde_json::to_value(&network).unwrap();
+        assert_eq!(json["mode"], "proxy");
+        assert_eq!(json["proxy"]["protocol"], "socks5");
+        assert_eq!(json["proxy"]["host"], "proxy.example.com");
+        assert_eq!(json["proxy"]["port"], 1080);
+        assert_eq!(json["proxy"]["auth"]["type"], "credentials");
+        assert_eq!(json["proxy"]["auth"]["credentialId"], "cred_1");
+        assert_eq!(json["dnsMode"], "automatic");
+        let decoded: ProfileNetwork = serde_json::from_value(json).unwrap();
+        assert_eq!(decoded, network);
     }
 
     #[test]

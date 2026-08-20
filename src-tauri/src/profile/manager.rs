@@ -4,10 +4,11 @@ use crate::engines::core::selection::EngineSelector;
 use crate::errors::KeresError;
 use crate::fingerprint::manager::EnvironmentManager;
 use crate::fingerprint::manifest::EnvironmentManifest;
+use crate::network::manager::NetworkManager;
 use crate::profile::events::{ProfileEvent, ProfileEventBus};
 use crate::profile::model::{
-    CreateProfileRequest, NetworkMode, ProfileDescriptor, ProfileEngine, ProfileEnvironment,
-    ProfileMetadata, ProfileNetwork, ProfileState, UpdateProfileRequest,
+    CreateProfileRequest, ProfileDescriptor, ProfileEngine, ProfileEnvironment, ProfileMetadata,
+    ProfileNetwork, ProfileState, UpdateProfileRequest,
 };
 use crate::profile::repository::ProfileRepository;
 use crate::profile::validation;
@@ -32,6 +33,7 @@ pub struct ProfileManager {
     runtime: Arc<RuntimeManager>,
     selector: Arc<dyn EngineSelector>,
     environments: Arc<EnvironmentManager>,
+    network: Arc<NetworkManager>,
 }
 
 impl ProfileManager {
@@ -41,6 +43,7 @@ impl ProfileManager {
         runtime: Arc<RuntimeManager>,
         selector: Arc<dyn EngineSelector>,
         environments: Arc<EnvironmentManager>,
+        network: Arc<NetworkManager>,
     ) -> Self {
         Self {
             repository,
@@ -48,6 +51,7 @@ impl ProfileManager {
             runtime,
             selector,
             environments,
+            network,
         }
     }
 
@@ -56,7 +60,7 @@ impl ProfileManager {
         if let Some(url) = request.startup_url.as_deref() {
             validation::validate_startup_url(url)?;
         }
-        let network = request.network.unwrap_or_default();
+        let network = request.network.clone().unwrap_or_default();
         validation::validate_network(&network)?;
 
         self.repository.ensure_root()?;
@@ -132,7 +136,7 @@ impl ProfileManager {
         if let Some(environment) = request.environment {
             metadata.environment = environment;
         }
-        if let Some(network) = request.network {
+        if let Some(network) = request.network.clone() {
             validation::validate_network(&network)?;
             metadata.network = network;
         }
@@ -140,7 +144,7 @@ impl ProfileManager {
             validation::validate_startup_url(url)?;
             metadata.startup_url = Some(url.trim().to_string());
         }
-        if request.clear_startup_url {
+        if request.clear_startup_url == Some(true) {
             metadata.startup_url = None;
         }
         if let Some(headless) = request.headless {
@@ -186,16 +190,15 @@ impl ProfileManager {
         if self.runtime.profile_has_active_runtime(id) {
             return Err(KeresError::profile_locked(id));
         }
-        // Proxy application is Stage 8; launching a proxy profile direct would
-        // silently change its network behavior, so it is refused explicitly.
-        if metadata.network.mode == NetworkMode::Proxy {
-            return Err(KeresError::network_proxy_not_supported(id));
-        }
         let engine = self.resolve_engine(metadata.engine)?;
         // Compatibility is verified before startup: an incompatible runtime is
         // never launched, and the selector fails explicitly rather than
         // silently switching to another engine.
         self.selector.ensure_launchable(engine)?;
+        // Network is resolved for the resolved engine. A profile that requires
+        // a proxy can never silently launch direct: resolution fails and the
+        // launch is refused (fail-safe, AGENTS.md §51).
+        let proxy_url = self.network.resolve_proxy_url(&metadata.network, engine)?;
         let profile_data_dir = self.browser_data_dir(id)?;
         let environment =
             self.environments
@@ -204,7 +207,7 @@ impl ProfileManager {
             engine,
             Some(id.to_string()),
             Some(profile_data_dir),
-            None,
+            proxy_url,
             metadata.headless,
             metadata.startup_url.clone(),
             Some(environment),
@@ -255,6 +258,13 @@ impl ProfileManager {
         self.selector.resolve(engine)
     }
 
+    /// Public resolution of an engine preference to the concrete engine the
+    /// selector would choose at launch. Used by the network layer to exercise
+    /// the same engine path during a network test.
+    pub fn resolve_engine_preference(&self, engine: ProfileEngine) -> Result<Engine, KeresError> {
+        self.resolve_engine(engine)
+    }
+
     fn publish_runtime_lifecycle(&self, profile_id: &str, runtime: &RuntimeDescriptor) {
         self.events.publish(ProfileEvent::Launched {
             profile_id: profile_id.to_string(),
@@ -285,7 +295,7 @@ impl ProfileManager {
             name: metadata.name.clone(),
             engine: metadata.engine,
             environment: metadata.environment,
-            network: metadata.network,
+            network: metadata.network.clone(),
             startup_url: metadata.startup_url.clone(),
             headless: metadata.headless,
             status,
@@ -328,7 +338,10 @@ mod tests {
     use super::*;
     use crate::fingerprint::manager::EnvironmentManager;
     use crate::fingerprint::repository::EnvironmentRepository;
-    use crate::profile::model::NetworkMode;
+    use crate::network::credential_store::InMemoryCredentialStore;
+    use crate::network::events::NetworkEventBus as NetworkEvents;
+    use crate::network::manager::NetworkManager;
+    use crate::profile::model::{NetworkMode, ProxyAuth, ProxyConfig, ProxyProtocol};
     use crate::runtime::dummy_provider::DummyProvider;
     use crate::runtime::events::EventBus;
     use crate::runtime::health::HealthMonitor;
@@ -384,12 +397,17 @@ mod tests {
             EnvironmentRepository::new(temp.path().join("profiles")),
             Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
         ));
+        let network = Arc::new(NetworkManager::new(
+            Arc::new(InMemoryCredentialStore::new()),
+            Arc::new(NetworkEvents::new()),
+        ));
         let manager = Arc::new(ProfileManager::new(
             repository,
             Arc::clone(&profile_events),
             runtime,
             Arc::new(StubSelector),
             environments,
+            network,
         ));
         (manager, temp, profile_events)
     }
@@ -442,9 +460,7 @@ mod tests {
             name: "Proxy profile".to_string(),
             engine: Some(ProfileEngine::Chromium),
             environment: Some(ProfileEnvironment::Private),
-            network: Some(ProfileNetwork {
-                mode: NetworkMode::Proxy,
-            }),
+            network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             headless: Some(true),
             startup_url: Some("https://example.com".to_string()),
         };
@@ -452,6 +468,10 @@ mod tests {
         assert_eq!(descriptor.engine, ProfileEngine::Chromium);
         assert_eq!(descriptor.environment, ProfileEnvironment::Private);
         assert_eq!(descriptor.network.mode, NetworkMode::Proxy);
+        assert_eq!(
+            descriptor.network.proxy.as_ref().unwrap().host,
+            "proxy.example.com"
+        );
         assert!(descriptor.headless);
         assert_eq!(
             descriptor.startup_url.as_deref(),
@@ -549,7 +569,7 @@ mod tests {
             .update(
                 &created.id,
                 &UpdateProfileRequest {
-                    clear_startup_url: true,
+                    clear_startup_url: Some(true),
                     ..Default::default()
                 },
             )
@@ -625,6 +645,142 @@ mod tests {
         assert_eq!(stopped.status, ProfileState::Stopped);
         assert!(stopped.runtime_id.is_none());
         assert!(!manager.runtime.profile_has_active_runtime(&created.id));
+        manager.runtime.shutdown_all();
+    }
+
+    fn proxy_network(protocol: ProxyProtocol, auth: ProxyAuth) -> ProfileNetwork {
+        ProfileNetwork {
+            mode: NetworkMode::Proxy,
+            proxy: Some(ProxyConfig {
+                protocol,
+                host: "proxy.example.com".to_string(),
+                port: 8080,
+                auth,
+            }),
+            dns_mode: crate::profile::model::DnsMode::Automatic,
+        }
+    }
+
+    #[test]
+    fn launch_applies_proxy_for_chromium() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "Proxied".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
+            ..Default::default()
+        };
+        let created = manager.create(&request).unwrap();
+        let launched = manager.launch(&created.id).unwrap();
+        let runtime_id = launched.runtime_id.clone().unwrap();
+        assert_eq!(
+            manager
+                .runtime
+                .runtime_proxy_url(&runtime_id)
+                .unwrap()
+                .as_deref(),
+            Some("socks5://proxy.example.com:8080")
+        );
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn launch_refuses_gecko_proxy_authentication() {
+        let (manager, _temp, _bus) = test_manager();
+        manager
+            .network
+            .store_credentials(Some("cred_1"), "user", "secret")
+            .unwrap();
+        let network = proxy_network(
+            ProxyProtocol::Http,
+            ProxyAuth::Credentials {
+                credential_id: "cred_1".to_string(),
+            },
+        );
+        let request = CreateProfileRequest {
+            name: "GeckoAuth".to_string(),
+            engine: Some(ProfileEngine::Gecko),
+            network: Some(network),
+            ..Default::default()
+        };
+        let created = manager.create(&request).unwrap();
+        let error = manager.launch(&created.id).unwrap_err();
+        assert_eq!(error.code, "NETWORK_PROXY_UNSUPPORTED");
+        assert!(!manager.runtime.profile_has_active_runtime(&created.id));
+    }
+
+    #[test]
+    fn launch_refuses_proxy_with_missing_credential() {
+        let (manager, _temp, _bus) = test_manager();
+        let network = proxy_network(
+            ProxyProtocol::Http,
+            ProxyAuth::Credentials {
+                credential_id: "cred_missing".to_string(),
+            },
+        );
+        let request = CreateProfileRequest {
+            name: "MissingCred".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            network: Some(network),
+            ..Default::default()
+        };
+        let created = manager.create(&request).unwrap();
+        let error = manager.launch(&created.id).unwrap_err();
+        assert_eq!(error.code, "NETWORK_CREDENTIAL_NOT_FOUND");
+        assert!(!manager.runtime.profile_has_active_runtime(&created.id));
+    }
+
+    #[test]
+    fn incomplete_proxy_config_is_rejected_at_create() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "BrokenProxy".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            network: Some(ProfileNetwork {
+                mode: NetworkMode::Proxy,
+                proxy: None,
+                dns_mode: crate::profile::model::DnsMode::Automatic,
+            }),
+            ..Default::default()
+        };
+        let error = manager.create(&request).unwrap_err();
+        assert_eq!(error.code, "NETWORK_CONFIGURATION_INVALID");
+    }
+
+    #[test]
+    fn proxy_never_leaks_between_profiles() {
+        let (manager, _temp, _bus) = test_manager();
+        let proxied = CreateProfileRequest {
+            name: "Proxied".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
+            ..Default::default()
+        };
+        let direct = CreateProfileRequest {
+            name: "Direct".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            network: None,
+            ..Default::default()
+        };
+        let a = manager.create(&proxied).unwrap();
+        let b = manager.create(&direct).unwrap();
+        let launched_a = manager.launch(&a.id).unwrap();
+        let launched_b = manager.launch(&b.id).unwrap();
+        assert_eq!(
+            manager
+                .runtime
+                .runtime_proxy_url(launched_a.runtime_id.as_ref().unwrap())
+                .unwrap()
+                .as_deref(),
+            Some("socks5://proxy.example.com:8080")
+        );
+        assert_eq!(
+            manager
+                .runtime
+                .runtime_proxy_url(launched_b.runtime_id.as_ref().unwrap())
+                .unwrap(),
+            None
+        );
         manager.runtime.shutdown_all();
     }
 
@@ -749,12 +905,17 @@ mod tests {
             EnvironmentRepository::new(temp.path().join("profiles")),
             Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
         ));
+        let network = Arc::new(NetworkManager::new(
+            Arc::new(InMemoryCredentialStore::new()),
+            Arc::new(NetworkEvents::new()),
+        ));
         let reloaded = ProfileManager::new(
             repository,
             Arc::new(ProfileEventBus::new()),
             runtime,
             Arc::new(StubSelector),
             environments,
+            network,
         );
         let descriptor = reloaded.get(&created.id).unwrap();
         assert_eq!(descriptor.name, "Persistent");

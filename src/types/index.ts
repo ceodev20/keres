@@ -265,15 +265,75 @@ export interface BidiStatus {
   contexts: BidiContext[];
 }
 
-export type ProfileEngine = "automatic" | "chromium" | "gecko";
+export type ProfileEngine = "automatic" | "chromium" | "gecko" | "camoufox";
 
 export type ProfileEnvironment = "standard" | "private" | "automation" | "developer" | "custom";
 
 export type NetworkMode = "direct" | "proxy";
 
+export type ProxyProtocol = "http" | "https" | "socks5";
+
+export type DnsMode = "automatic";
+
+export type ProxyAuth = { type: "none" } | { type: "credentials"; credentialId: string };
+
+export interface ProxyConfig {
+  protocol: ProxyProtocol;
+  host: string;
+  port: number;
+  auth: ProxyAuth;
+}
+
 export interface ProfileNetwork {
   mode: NetworkMode;
+  proxy: ProxyConfig | null;
+  dnsMode: DnsMode;
 }
+
+/** Live per-profile network state (mirrors the Rust `NetworkState` enum). */
+export type NetworkState =
+  "UNKNOWN" | "CHECKING" | "CONNECTED" | "DEGRADED" | "DISCONNECTED" | "ERROR";
+
+/** IPC-safe snapshot of a profile's network status. Never contains credentials. */
+export interface NetworkStatus {
+  profileId: string;
+  state: NetworkState;
+  connection: string | null;
+  latencyMs: number | null;
+  lastCheckedAtMs: number | null;
+  error: string | null;
+}
+
+/** Result of a user-initiated network test. `detail` is plain-language and safe to show. */
+export interface NetworkTestResult {
+  profileId: string;
+  ok: boolean;
+  state: NetworkState;
+  latencyMs: number;
+  checkedAtMs: number;
+  detail: string;
+  errorCode: string | null;
+}
+
+export interface CredentialSetRequest {
+  username: string;
+  password: string;
+}
+
+export interface CredentialSetResponse {
+  credentialId: string;
+}
+
+export type NetworkEventPayload =
+  | { type: "NETWORK_CONFIGURED"; profileId: string }
+  | { type: "NETWORK_TEST_STARTED"; profileId: string }
+  | {
+      type: "NETWORK_TEST_COMPLETED";
+      profileId: string;
+      state: NetworkState;
+      latencyMs: number | null;
+    }
+  | { type: "NETWORK_STATE_CHANGED"; profileId: string; state: NetworkState };
 
 export type ProfileState = "STOPPED" | "STARTING" | "RUNNING" | "STOPPING" | "CRASHED" | "ERROR";
 

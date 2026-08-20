@@ -2,15 +2,32 @@ import { useEffect, useState } from "react";
 
 import { EnvironmentCard } from "../components/EnvironmentCard";
 import { LoadingState } from "../components/LoadingState";
+import { NetworkCard } from "../components/NetworkCard";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
+import { initNetworkEvents, useNetworkStore } from "../stores/networkStore";
 import { useEnvironmentStore } from "../stores/environmentStore";
 import type {
   ProfileDescriptor,
   ProfileEngine,
   ProfileEnvironment,
+  ProfileNetwork,
   ProfileState,
+  ProxyProtocol,
   UpdateProfileRequest,
 } from "../types";
+
+const PROTOCOL_LABELS: Record<ProxyProtocol, string> = {
+  http: "HTTP",
+  https: "HTTPS",
+  socks5: "SOCKS5",
+};
+
+function describeNetwork(network: ProfileNetwork): string {
+  if (network.mode === "direct" || !network.proxy) {
+    return "Direct";
+  }
+  return PROTOCOL_LABELS[network.proxy.protocol];
+}
 
 const STATE_STYLES: Record<ProfileState, string> = {
   STOPPED: "bg-slate-100 text-slate-700",
@@ -25,6 +42,7 @@ const ENGINE_LABELS: Record<ProfileEngine, string> = {
   automatic: "Automatic",
   chromium: "Chromium",
   gecko: "Gecko",
+  camoufox: "Camoufox",
 };
 
 const ENVIRONMENT_LABELS: Record<ProfileEnvironment, string> = {
@@ -74,6 +92,7 @@ export function Profiles() {
 
   useEffect(() => {
     initProfileEvents();
+    initNetworkEvents();
     void load();
   }, [load]);
 
@@ -155,6 +174,7 @@ export function Profiles() {
               <option value="automatic">Automatic</option>
               <option value="chromium">Chromium</option>
               <option value="gecko">Gecko</option>
+              <option value="camoufox">Camoufox</option>
             </select>
           </div>
 
@@ -228,6 +248,7 @@ export function Profiles() {
                 onUpdate={(request) => void update(profile.id, request)}
                 onDelete={(force) => {
                   useEnvironmentStore.getState().clear(profile.id);
+                  useNetworkStore.getState().clear(profile.id);
                   void remove(profile.id, force);
                 }}
               />
@@ -270,7 +291,7 @@ function ProfileRow({
           </div>
           <p className="mt-0.5 truncate text-xs text-slate-500">
             {ENGINE_LABELS[profile.engine]} · {ENVIRONMENT_LABELS[profile.environment]} · Network{" "}
-            {profile.network.mode}
+            {describeNetwork(profile.network)}
           </p>
           <p className="text-xs text-slate-500">
             <span className="font-mono">{profile.id}</span>
@@ -353,6 +374,7 @@ function ProfileRow({
         />
       ) : null}
       <EnvironmentCard profileId={profile.id} />
+      <NetworkCard profile={profile} />
     </li>
   );
 }
@@ -419,6 +441,7 @@ function ProfileEditForm({
             <option value="automatic">Automatic</option>
             <option value="chromium">Chromium</option>
             <option value="gecko">Gecko</option>
+            <option value="camoufox">Camoufox</option>
           </select>
         </div>
         <div>

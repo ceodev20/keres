@@ -5,6 +5,7 @@ use crate::config::manager::ConfigManager;
 use crate::config::AppConfig;
 use crate::engines::EngineRegistry;
 use crate::fingerprint::manager::EnvironmentManager;
+use crate::network::manager::NetworkManager;
 use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
 use crate::storage::StoragePaths;
@@ -16,6 +17,7 @@ pub struct AppState {
     pub runtime: Arc<RuntimeManager>,
     pub profiles: Arc<ProfileManager>,
     pub environments: Arc<EnvironmentManager>,
+    pub network: Arc<NetworkManager>,
     pub engines: Arc<EngineRegistry>,
     pub started_at: Instant,
 }

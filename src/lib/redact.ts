@@ -11,6 +11,9 @@ const SENSITIVE_KEYS = [
   "access_key",
   "credential",
   "proxy_password",
+  "proxy_url",
+  "proxy-server",
+  "proxy_username",
 ];
 
 const REDACTED = "[REDACTED]";

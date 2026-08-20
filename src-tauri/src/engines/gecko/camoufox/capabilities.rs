@@ -11,7 +11,8 @@ use crate::engines::core::capabilities::{
     CAP_FINGERPRINT_BROWSER_IDENTITY, CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY,
     CAP_FINGERPRINT_FONTS, CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_MEDIA,
     CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL,
-    CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
+    CAP_NETWORK_PROXY_AUTH, CAP_NETWORK_PROXY_HTTP, CAP_NETWORK_PROXY_HTTPS,
+    CAP_NETWORK_PROXY_SOCKS5, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -38,8 +39,18 @@ pub fn camoufox_capability_matrix() -> EngineCapabilities {
     capabilities.push(CAP_HEADLESS, CapabilitySupport::Supported, None);
     capabilities.push(
         CAP_NETWORK_CONTROL,
-        CapabilitySupport::Unsupported,
-        Some("arrives in Stage 8"),
+        CapabilitySupport::Supported,
+        Some("via network.proxy.* user.js preferences"),
+    );
+    capabilities.push(CAP_NETWORK_PROXY_HTTP, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_HTTPS, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_SOCKS5, CapabilitySupport::Supported, None);
+    capabilities.push(
+        CAP_NETWORK_PROXY_AUTH,
+        CapabilitySupport::Supported,
+        Some(
+            "credentialed SOCKS5 via a local bridge; authenticated HTTP/HTTPS proxies are refused",
+        ),
     );
     // Fingerprint capabilities (Stage 7A): masking is applied at the C++
     // layer and driven by the `CAMOU_CONFIG` document, so the surfaces
@@ -115,7 +126,7 @@ mod tests {
         assert_eq!(caps.protocol, CAMOUFOX_PROTOCOL);
         assert!(caps.automation);
         assert!(caps.screenshots);
-        assert!(!caps.network_control);
+        assert!(caps.network_control);
     }
 
     #[test]
@@ -150,7 +161,22 @@ mod tests {
         assert_eq!(matrix.level(CAP_EXTENSIONS), CapabilitySupport::Unsupported);
         assert_eq!(
             matrix.level(CAP_NETWORK_CONTROL),
-            CapabilitySupport::Unsupported
+            CapabilitySupport::Supported
+        );
+        for key in [
+            CAP_NETWORK_PROXY_HTTP,
+            CAP_NETWORK_PROXY_HTTPS,
+            CAP_NETWORK_PROXY_SOCKS5,
+        ] {
+            assert_eq!(
+                matrix.level(key),
+                CapabilitySupport::Supported,
+                "expected {key} to be supported by Camoufox"
+            );
+        }
+        assert_eq!(
+            matrix.level(CAP_NETWORK_PROXY_AUTH),
+            CapabilitySupport::Supported
         );
     }
 }

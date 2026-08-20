@@ -326,7 +326,11 @@ impl EnvironmentGenerator {
         };
         let memory_class = if logical_cores >= 8 { "high" } else { "medium" };
 
-        let locale = rng.pick(LOCALE_PACKS);
+        // The default locale is stable and predictable (en-US) so the browser
+        // UI language never surprises a user. Locale diversity remains
+        // available through the environment editor, where choosing a language
+        // keeps the timezone region coherent with it.
+        let locale = &LOCALE_PACKS[0];
         let font_list: Vec<String> = if preset == ProfileEnvironment::Private {
             COMMON_FONTS.iter().map(|font| font.to_string()).collect()
         } else {
@@ -432,8 +436,14 @@ mod tests {
 
     #[test]
     fn generation_is_deterministic_for_same_seed() {
-        let a = generate_for(ProfileEnvironment::Standard);
-        let b = generate_for(ProfileEnvironment::Standard);
+        // Timestamps are wall-clock by design; normalize them so the assertion
+        // checks only the seeded environment content.
+        let mut a = generate_for(ProfileEnvironment::Standard);
+        let mut b = generate_for(ProfileEnvironment::Standard);
+        a.created_at_ms = 0;
+        a.updated_at_ms = 0;
+        b.created_at_ms = 0;
+        b.updated_at_ms = 0;
         assert_eq!(a, b);
     }
 

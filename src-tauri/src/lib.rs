@@ -4,6 +4,7 @@ mod engines;
 mod errors;
 mod fingerprint;
 mod logging;
+mod network;
 mod platform;
 mod profile;
 mod runtime;
@@ -20,6 +21,9 @@ use engines::core::selection::RegistrySelector;
 use engines::EngineRegistry;
 use fingerprint::manager::EnvironmentManager;
 use fingerprint::repository::EnvironmentRepository;
+use network::credential_store::{CredentialStore, KeyringCredentialStore};
+use network::events::{NetworkEvent, NetworkEventBus};
+use network::manager::NetworkManager;
 use profile::{ProfileEvent, ProfileEventBus, ProfileManager, ProfileRepository};
 use runtime::health::HealthMonitor;
 use runtime::manager::RuntimeManager;
@@ -61,6 +65,7 @@ fn build_profiles(
     runtime: &Arc<RuntimeManager>,
     engines: &Arc<EngineRegistry>,
     environments: Arc<EnvironmentManager>,
+    network: Arc<NetworkManager>,
 ) -> Arc<ProfileManager> {
     let events = Arc::new(ProfileEventBus::new());
     let emitter = app.clone();
@@ -75,7 +80,21 @@ fn build_profiles(
         Arc::clone(runtime),
         selector,
         environments,
+        network,
     ))
+}
+
+fn build_network(
+    app: &tauri::AppHandle,
+    credentials: Arc<dyn CredentialStore>,
+) -> Arc<NetworkManager> {
+    let events = Arc::new(NetworkEventBus::new());
+    let emitter = app.clone();
+    events.subscribe(Box::new(move |event: &NetworkEvent| {
+        use tauri::Emitter;
+        let _ = emitter.emit(network::NETWORK_EVENT_CHANNEL, event);
+    }));
+    Arc::new(NetworkManager::new(credentials, events))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -108,12 +127,18 @@ pub fn run() {
                     environment_runtime.profile_has_active_runtime(profile_id)
                 }),
             ));
+            // Production always wires the OS keyring for proxy credentials.
+            let network = build_network(
+                app.handle(),
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+            );
             let profiles = build_profiles(
                 app.handle(),
                 storage.profiles_dir.clone(),
                 &runtime,
                 &engines,
                 Arc::clone(&environments),
+                Arc::clone(&network),
             );
 
             app.manage(AppState {
@@ -123,6 +148,7 @@ pub fn run() {
                 runtime: runtime.clone(),
                 profiles,
                 environments,
+                network,
                 engines,
                 started_at: Instant::now(),
             });
@@ -168,6 +194,11 @@ pub fn run() {
             commands::environment::environment_update,
             commands::environment::environment_validate,
             commands::environment::environment_audit,
+            commands::network::network_get,
+            commands::network::network_validate,
+            commands::network::network_test,
+            commands::network::credential_set,
+            commands::network::credential_clear,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");

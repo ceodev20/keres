@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Profiles } from "./Profiles";
@@ -10,7 +10,7 @@ const mock = vi.hoisted(() => {
     name: "Marketing",
     engine: "chromium",
     environment: "private",
-    network: { mode: "direct" },
+    network: { mode: "direct", proxy: null, dnsMode: "automatic" },
     startupUrl: "https://example.com",
     headless: false,
     status: "STOPPED",
@@ -47,6 +47,22 @@ const mock = vi.hoisted(() => {
       clear: vi.fn(),
       clearError: vi.fn(),
     },
+    networkState: {
+      statuses: {} as Record<string, unknown>,
+      lastTest: {} as Record<string, unknown>,
+      loading: false,
+      testingProfileId: null as string | null,
+      savingCredentialsFor: null as string | null,
+      savingConfigFor: null as string | null,
+      error: null as string | null,
+      loadForProfile: vi.fn(),
+      test: vi.fn(),
+      saveNetwork: vi.fn(),
+      saveCredentials: vi.fn(),
+      removeCredentials: vi.fn(),
+      clear: vi.fn(),
+      clearError: vi.fn(),
+    },
   };
 });
 
@@ -54,6 +70,13 @@ vi.mock("../stores/profileStore", () => ({
   useProfileStore: () => mock.state,
   initProfileEvents: vi.fn(),
 }));
+
+vi.mock("../stores/networkStore", () => {
+  const hook = () => mock.networkState;
+  hook.getState = () => mock.networkState;
+  hook.setState = () => undefined;
+  return { useNetworkStore: hook, initNetworkEvents: vi.fn() };
+});
 
 vi.mock("../stores/environmentStore", () => {
   const hook = () => mock.environmentState;
@@ -83,6 +106,19 @@ describe("Profiles", () => {
     mock.environmentState.regenerate.mockReset();
     mock.environmentState.clear.mockReset();
     mock.environmentState.clearError.mockReset();
+    mock.networkState.statuses = {};
+    mock.networkState.lastTest = {};
+    mock.networkState.testingProfileId = null;
+    mock.networkState.savingCredentialsFor = null;
+    mock.networkState.savingConfigFor = null;
+    mock.networkState.error = null;
+    mock.networkState.loadForProfile.mockReset();
+    mock.networkState.test.mockReset();
+    mock.networkState.saveNetwork.mockReset();
+    mock.networkState.saveCredentials.mockReset();
+    mock.networkState.removeCredentials.mockReset();
+    mock.networkState.clear.mockReset();
+    mock.networkState.clearError.mockReset();
   });
 
   it("renders the create form and empty state", () => {
@@ -155,7 +191,7 @@ describe("Profiles", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const form = screen.getByTestId("profile-edit-form");
     fireEvent.change(withinForm(form, "edit-name"), { target: { value: "Ads" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(mock.state.update).toHaveBeenCalledWith("profile_1", {

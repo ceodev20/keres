@@ -20,10 +20,21 @@ use sha2::{Digest, Sha256};
 
 use crate::engines::common::archive;
 use crate::engines::common::download::download_to;
-use crate::engines::gecko::acquisition::locate_firefox_executable;
+use crate::engines::gecko::acquisition::locate_engine_executable;
 use crate::engines::EngineInstallResult;
 use crate::errors::KeresError;
 use crate::runtime::model::now_millis;
+
+/// The Camoufox executable name for the current platform. Camoufox ships its
+/// own binary (`camoufox.exe` on Windows, `camoufox` elsewhere) rather than
+/// `firefox.exe`, so runtime discovery must search for it explicitly.
+pub fn camoufox_binary_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "camoufox.exe"
+    } else {
+        "camoufox"
+    }
+}
 
 /// The latest public release of the Camoufox browser (daijro/camoufox).
 pub const CAMOUFOX_LATEST_RELEASE_URL: &str =
@@ -152,7 +163,7 @@ pub fn scan_installed_versions(versions_dir: &Path) -> Vec<(String, PathBuf)> {
         if !dir.is_dir() {
             continue;
         }
-        let Some(executable) = locate_firefox_executable(&dir) else {
+        let Some(executable) = locate_engine_executable(&dir, camoufox_binary_name()) else {
             continue;
         };
         if let Some(version) = dir.file_name().and_then(|name| name.to_str()) {
@@ -231,12 +242,13 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
     archive::flatten_single_root(&staging, &final_dir)?;
     let _ = fs::remove_dir_all(&staging);
 
-    let executable = locate_firefox_executable(&final_dir).ok_or_else(|| {
-        KeresError::engine_runtime_verify_failed(format!(
-            "extraction did not produce a Camoufox runtime in {}",
-            final_dir.display()
-        ))
-    })?;
+    let executable =
+        locate_engine_executable(&final_dir, camoufox_binary_name()).ok_or_else(|| {
+            KeresError::engine_runtime_verify_failed(format!(
+                "extraction did not produce a Camoufox runtime in {}",
+                final_dir.display()
+            ))
+        })?;
 
     let manifest_json = serde_json::json!({
         "version": version,
@@ -348,5 +360,29 @@ mod tests {
     fn scan_installed_versions_missing_dir_is_empty() {
         let temp = tempfile::tempdir().unwrap();
         assert!(scan_installed_versions(&temp.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn binary_name_is_platform_appropriate() {
+        assert!(!camoufox_binary_name().is_empty());
+        assert_ne!(
+            camoufox_binary_name(),
+            crate::engines::gecko::acquisition::gecko_binary_name()
+        );
+    }
+
+    #[test]
+    fn locate_finds_camoufox_binary_not_firefox() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("152.0.4-beta.28");
+        fs::create_dir_all(root.join("browser")).unwrap();
+        fs::write(root.join("camoufox.exe"), b"exe").unwrap();
+        fs::write(root.join("browser").join("omni.ja"), b"omni").unwrap();
+        let located = locate_engine_executable(&root, camoufox_binary_name()).unwrap();
+        assert_eq!(located, root.join(camoufox_binary_name()));
+        // A tree with only firefox.exe is not a Camoufox runtime.
+        fs::write(root.join("firefox.exe"), b"exe").unwrap();
+        fs::remove_file(root.join("camoufox.exe")).unwrap();
+        assert!(locate_engine_executable(&root, camoufox_binary_name()).is_none());
     }
 }

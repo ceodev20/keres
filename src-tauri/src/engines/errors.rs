@@ -98,16 +98,6 @@ impl KeresError {
         )
     }
 
-    /// Profile network mode is `proxy` but proxy application does not exist
-    /// yet (Stage 8). Fail explicitly instead of silently launching direct.
-    pub fn network_proxy_not_supported(profile: impl std::fmt::Display) -> Self {
-        Self::new(
-            "NETWORK_PROXY_NOT_SUPPORTED",
-            ErrorCategory::Engine,
-            format!("profile {profile} requires a proxy, which is not supported yet (Stage 8)"),
-        )
-    }
-
     /// The discovered engine runtime exists but is below the minimum supported
     /// version (Stage 6 compatibility checking).
     pub fn engine_incompatible(
@@ -217,10 +207,6 @@ mod tests {
             "ENGINE_BIDI_SESSION_FAILED"
         );
         assert_eq!(
-            KeresError::network_proxy_not_supported("p").code,
-            "NETWORK_PROXY_NOT_SUPPORTED"
-        );
-        assert_eq!(
             KeresError::engine_incompatible("chromium", "old version").code,
             "ENGINE_INCOMPATIBLE"
         );
@@ -239,8 +225,8 @@ mod tests {
     }
 
     #[test]
-    fn proxy_not_supported_is_recoverable() {
-        let error = KeresError::network_proxy_not_supported("p");
+    fn engine_variant_errors_are_recoverable() {
+        let error = KeresError::engine_variant_unavailable("camoufox");
         assert_eq!(error.category, ErrorCategory::Engine);
         assert!(error.to_dto().recoverable);
     }

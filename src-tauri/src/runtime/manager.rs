@@ -267,6 +267,14 @@ impl RuntimeManager {
             .ok_or_else(|| KeresError::runtime_endpoint_unavailable(runtime_id))
     }
 
+    /// The proxy URL the runtime was created with. May transiently embed
+    /// credentials for Chromium, so it must never cross an IPC boundary or be
+    /// logged. Used by tests and internal diagnostics.
+    #[allow(dead_code)]
+    pub fn runtime_proxy_url(&self, runtime_id: &str) -> Result<Option<String>, KeresError> {
+        Ok(self.runtime(runtime_id)?.proxy_url.clone())
+    }
+
     /// Returns the non-terminal runtime bound to a profile, if any. Used by the
     /// profile layer to enforce one active runtime per profile.
     pub fn find_active_runtime_for_profile(&self, profile_id: &str) -> Option<RuntimeDescriptor> {

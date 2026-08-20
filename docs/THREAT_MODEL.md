@@ -146,6 +146,27 @@ Keres should reduce exposure through:
 
 Keres cannot protect data from an attacker who already has unrestricted administrator/root access to the machine.
 
+### 8.1 Proxy credential leakage (Stage 8)
+
+Proxy credentials are the highest-value secret Keres stores. Mitigations:
+
+- **OS keyring storage** — secrets live in the platform keyring
+  (`com.keres.browser`), not in profile JSON, backups, or repositories; a
+  profile stores only a `credential_id`.
+- **Transient resolution** — the secret is pulled from the keyring only at
+  launch (or network test) and embedded in transient engine launch material;
+  it is never persisted to disk.
+- **No IPC echo** — `NetworkStatus`/`NetworkTestResult`/descriptors never
+  include the proxy URL userinfo or the password; `credential_set` returns only
+  the new `credential_id`.
+- **Log redaction** — `proxy_url`, `proxy-server`, and `proxy_username` are
+  redacted in both Rust and frontend logging.
+- **Per-profile scope** — each profile has its own keyring entry; deletion of a
+  profile removes its entry.
+- **Fail-safe launch** — an unavailable or unsupported proxy fails the launch
+  (`NETWORK_PROXY_UNAVAILABLE` / `NETWORK_PROXY_UNSUPPORTED`) instead of
+  browsing direct.
+
 ---
 
 ## 9. Supply-Chain Threats

@@ -2,7 +2,6 @@ use serde::Deserialize;
 use tauri::State;
 
 use crate::errors::{KeresError, KeresErrorDto};
-use crate::profile::model::NetworkMode;
 use crate::runtime::{
     Engine, RuntimeCapabilities, RuntimeDescriptor, RuntimeEndpoint, RuntimeHealth,
 };
@@ -43,16 +42,19 @@ pub fn runtime_create(
     validate_create(&request)?;
     let mut profile_data_dir = None;
     let mut environment = None;
+    let mut proxy_url = None;
     if let Some(profile_id) = &request.profile_id {
         let descriptor = state
             .profiles
             .get(profile_id)
             .map_err(KeresErrorDto::from)?;
-        if descriptor.network.mode == NetworkMode::Proxy {
-            return Err(KeresErrorDto::from(
-                KeresError::network_proxy_not_supported(profile_id),
-            ));
-        }
+        // Resolve the profile's network for the requested engine. A profile
+        // that requires a proxy is never launched direct: resolution fails and
+        // the runtime is not created (fail-safe).
+        proxy_url = state
+            .network
+            .resolve_proxy_url(&descriptor.network, request.engine)
+            .map_err(KeresErrorDto::from)?;
         profile_data_dir = Some(
             state
                 .profiles
@@ -72,7 +74,7 @@ pub fn runtime_create(
             request.engine,
             request.profile_id,
             profile_data_dir,
-            None,
+            proxy_url,
             request.headless,
             request.startup_url,
             environment,

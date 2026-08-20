@@ -54,6 +54,17 @@
 > being rejected. Environment files are never shared between profiles and are
 > removed with the profile directory.
 
+> **Stage 8 status (2026-08):** each profile's network configuration is persisted
+> in `profile.json` under `network` (schema v2): `{ mode, proxy: { protocol,
+> host, port, auth }, dnsMode }`. `auth` is `{ type: "none" }` or
+> `{ type: "credentials", credentialId }` — the profile holds only a reference.
+> The **secret itself never touches profile storage**: proxy credentials live in
+> the OS keyring (`keyring` crate, `service = "com.keres.browser"`; Credential
+> Manager / Keychain / Secret Service) behind the `CredentialStore` trait. A
+> `credentialId` maps to a keyring entry per profile; deleting a profile also
+> deletes its keyring entry via `NetworkManager::delete_profile`. Profile JSON
+> and backups therefore contain no plaintext secrets.
+
 ---
 
 ## 1. Purpose
@@ -202,6 +213,24 @@ Requirements:
 - Avoid plaintext storage where secure platform storage is available.
 - Limit access to authorized runtime components.
 - Never expose secrets through normal UI or MCP responses.
+
+### 9.1 Proxy credentials (Stage 8)
+
+Proxy credentials are the only secrets Keres stores per-profile. They are kept in
+the OS keyring, not in profile storage:
+
+```text
+profile.json  →  network.proxy.auth = { type: "credentials", credentialId }
+keyring       →  com.keres.browser / credentialId → username + password
+```
+
+- `CredentialStore` (`credential_store.rs`) is the only entry point; the runtime
+  never touches keyring internals directly.
+- Credentials are resolved transiently at launch (`NetworkManager::resolve_proxy`)
+  and embedded in engine launch material; they are never persisted to disk.
+- `credential_clear` deletes the keyring entry and removes the profile reference;
+  `profile_delete` does the same cleanup.
+- Keyring entries are per-profile; credentials never leak across profiles.
 
 ---
 

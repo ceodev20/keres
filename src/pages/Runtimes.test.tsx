@@ -84,7 +84,7 @@ const mock = vi.hoisted(() => {
     name: "Marketing",
     engine: "chromium",
     environment: "standard",
-    network: { mode: "direct" },
+    network: { mode: "direct", proxy: null, dnsMode: "automatic" },
     startupUrl: null,
     headless: false,
     status: "STOPPED",
@@ -112,7 +112,7 @@ const mock = vi.hoisted(() => {
     ],
   };
   const descriptor = (
-    engine: "chromium" | "gecko",
+    engine: "chromium" | "gecko" | "camoufox",
     source: "managed" | "system" | "env" | "none",
     version: string | null,
   ): EngineDescriptor => ({
@@ -267,15 +267,18 @@ describe("Runtimes", () => {
     mock.engineState.descriptors = {
       chromium: mock.descriptor("chromium", "none", null),
       gecko: mock.descriptor("gecko", "managed", "153.0.4"),
+      camoufox: mock.descriptor("camoufox", "none", null),
     };
 
     render(<Runtimes />);
     const banners = screen.getAllByTestId("engine-banner");
-    expect(banners).toHaveLength(2);
+    expect(banners).toHaveLength(3);
     expect(banners[0]).toHaveTextContent("Chromium runtime");
     expect(banners[0]).toHaveTextContent("not installed");
     expect(banners[1]).toHaveTextContent("Gecko runtime");
     expect(banners[1]).toHaveTextContent("managed 153.0.4");
+    expect(banners[2]).toHaveTextContent("Camoufox runtime");
+    expect(banners[2]).toHaveTextContent("not installed");
   });
 
   it("prompts to install the engine when none is available", () => {
@@ -288,7 +291,9 @@ describe("Runtimes", () => {
       .getAllByTestId("engine-banner")
       .find((banner) => banner.textContent?.includes("Chromium"));
     expect(chromiumBanner).toHaveTextContent("not installed");
-    fireEvent.click(screen.getByRole("button", { name: "Install" }));
+    const bannerDiv = chromiumBanner?.closest("div");
+    expect(bannerDiv).not.toBeNull();
+    fireEvent.click(within(bannerDiv as HTMLElement).getByRole("button", { name: "Install" }));
     expect(mock.engineState.install).toHaveBeenCalledWith("chromium");
   });
 

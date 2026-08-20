@@ -140,7 +140,16 @@ fn extract_msi(msi_path: &Path, dest: &Path) -> Result<(), KeresError> {
 /// directory), so we scan a bounded depth for a `firefox.exe` whose sibling
 /// `browser/omni.ja` identifies a real Firefox root, preferring the shallowest.
 pub fn locate_firefox_executable(root: &Path) -> Option<PathBuf> {
-    let binary = gecko_binary_name();
+    locate_engine_executable(root, gecko_binary_name())
+}
+
+/// Locates a Gecko-family runtime root inside an extracted tree by searching
+/// for a specific executable whose sibling `browser/omni.ja` identifies a real
+/// runtime root, preferring the shallowest match within a bounded depth.
+///
+/// Camoufox ships its own binary name (`camoufox.exe`), so the search is
+/// parameterized rather than hard-coding `firefox.exe`.
+pub fn locate_engine_executable(root: &Path, binary: &str) -> Option<PathBuf> {
     let mut best: Option<(usize, PathBuf)> = None;
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {

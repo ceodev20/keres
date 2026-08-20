@@ -2,8 +2,12 @@
 //!
 //! The Gecko provider exposes BiDi-based automation over a WebSocket endpoint.
 //! The matrix is honest about what Gecko does *not* provide through the current
-//! automation boundary (e.g. no extension control), and network control stays
-//! `Unsupported` until Stage 8.
+//! automation boundary (e.g. no extension control). Network control is
+//! `Supported` since Stage 8 via `network.proxy.*` preferences; proxy
+//! *authentication* is `Supported` for credentialed SOCKS5 since the bridge
+//! (a local credential-free listener performs RFC 1929 upstream), while
+//! authenticated HTTP/HTTPS proxies remain unsupported because stock Gecko has
+//! no reliable pref-based credential path.
 
 use crate::engines::core::capabilities::{
     CapabilitySupport, EngineCapabilities, CAP_COOKIES, CAP_DOWNLOADS, CAP_EVALUATION,
@@ -11,7 +15,8 @@ use crate::engines::core::capabilities::{
     CAP_FINGERPRINT_BROWSER_IDENTITY, CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY,
     CAP_FINGERPRINT_FONTS, CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_MEDIA,
     CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL,
-    CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
+    CAP_NETWORK_PROXY_AUTH, CAP_NETWORK_PROXY_HTTP, CAP_NETWORK_PROXY_HTTPS,
+    CAP_NETWORK_PROXY_SOCKS5, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -38,8 +43,18 @@ pub fn gecko_capability_matrix() -> EngineCapabilities {
     capabilities.push(CAP_HEADLESS, CapabilitySupport::Supported, None);
     capabilities.push(
         CAP_NETWORK_CONTROL,
-        CapabilitySupport::Unsupported,
-        Some("arrives in Stage 8"),
+        CapabilitySupport::Supported,
+        Some("via network.proxy.* user.js preferences"),
+    );
+    capabilities.push(CAP_NETWORK_PROXY_HTTP, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_HTTPS, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_SOCKS5, CapabilitySupport::Supported, None);
+    capabilities.push(
+        CAP_NETWORK_PROXY_AUTH,
+        CapabilitySupport::Supported,
+        Some(
+            "credentialed SOCKS5 via a local bridge; authenticated HTTP/HTTPS proxies are refused",
+        ),
     );
     // Fingerprint capabilities (Stage 7): locale via `intl.locale.requested`
     // and the coherent Resist Fingerprinting toggle; the rest needs a patched
@@ -112,7 +127,7 @@ mod tests {
         assert_eq!(caps.protocol, GECKO_PROTOCOL);
         assert!(caps.automation);
         assert!(caps.screenshots);
-        assert!(!caps.network_control);
+        assert!(caps.network_control);
     }
 
     #[test]
@@ -122,7 +137,22 @@ mod tests {
         assert_eq!(matrix.level(CAP_EXTENSIONS), CapabilitySupport::Unsupported);
         assert_eq!(
             matrix.level(CAP_NETWORK_CONTROL),
-            CapabilitySupport::Unsupported
+            CapabilitySupport::Supported
+        );
+        for key in [
+            CAP_NETWORK_PROXY_HTTP,
+            CAP_NETWORK_PROXY_HTTPS,
+            CAP_NETWORK_PROXY_SOCKS5,
+        ] {
+            assert_eq!(
+                matrix.level(key),
+                CapabilitySupport::Supported,
+                "expected {key} to be supported by Gecko"
+            );
+        }
+        assert_eq!(
+            matrix.level(CAP_NETWORK_PROXY_AUTH),
+            CapabilitySupport::Supported
         );
     }
 

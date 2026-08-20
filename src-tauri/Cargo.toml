@@ -26,7 +26,8 @@ log = "0.4.33"
 thiserror = "2.0.20"
 tempfile = "3.27.0"
 time = { version = "0.3", features = ["local-offset"] }
-ureq = "2"
+ureq = { version = "2", features = ["socks-proxy"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zip = "2"
 sha2 = "0.10"
 tokio-tungstenite = "0.24"

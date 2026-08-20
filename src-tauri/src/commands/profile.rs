@@ -58,7 +58,9 @@ pub fn profile_delete(
     state
         .profiles
         .delete(&profile_id, force.unwrap_or(false))
-        .map_err(Into::into)
+        .map_err(KeresErrorDto::from)?;
+    state.network.delete_profile(&profile_id);
+    Ok(())
 }
 
 #[tauri::command]

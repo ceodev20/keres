@@ -13,6 +13,9 @@ const SENSITIVE_KEYS: &[&str] = &[
     "access_key",
     "credential",
     "proxy_password",
+    "proxy_url",
+    "proxy-server",
+    "proxy_username",
 ];
 
 const REDACTED: &str = "[REDACTED]";

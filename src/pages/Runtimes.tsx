@@ -15,7 +15,7 @@ import type {
   RuntimeState,
 } from "../types";
 
-const ENGINES: Engine[] = ["chromium", "gecko"];
+const ENGINES: Engine[] = ["chromium", "gecko", "camoufox"];
 
 const STATE_STYLES: Record<RuntimeState, string> = {
   CREATED: "bg-slate-100 text-slate-700",
@@ -172,6 +172,7 @@ export function Runtimes() {
           >
             <option value="chromium">Chromium</option>
             <option value="gecko">Gecko</option>
+            <option value="camoufox">Camoufox</option>
           </select>
         </div>
 

@@ -4,6 +4,10 @@
 //! resolves an executable, prepares the profile, launches the process, and
 //! reports its BiDi endpoint. Spawning never downloads anything; it only uses
 //! runtimes that already exist (installed or discovered).
+//!
+//! Credentialed SOCKS5 proxies are bridged to a local credential-free endpoint
+//! (see [`SocksBridgeMap`]) so the browser never receives credentials, then
+//! handed to the profile as plain preferences.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,18 +18,21 @@ use crate::engines::gecko::launcher::{self, LaunchSpec};
 use crate::engines::gecko::manager::GeckoRuntimeManager;
 use crate::engines::gecko::profile_adapter;
 use crate::errors::KeresError;
+use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct GeckoProvider {
     manager: GeckoRuntimeManager,
+    bridges: SocksBridgeMap,
 }
 
 impl GeckoProvider {
     pub fn new(runtime_dir: PathBuf) -> Self {
         Self {
             manager: GeckoRuntimeManager::new(runtime_dir),
+            bridges: SocksBridgeMap::new(),
         }
     }
 
@@ -70,7 +77,16 @@ impl RuntimeProvider for GeckoProvider {
                 profile_dir.display()
             ))
         })?;
-        profile_adapter::write_profile_prefs(&profile_dir, config.environment.as_ref())?;
+        // Credentialed SOCKS5 is bridged to a local credential-free endpoint;
+        // the browser only ever receives plain proxy preferences.
+        let proxy_url = self
+            .bridges
+            .resolve(&config.runtime_id, &config.proxy_url)?;
+        profile_adapter::write_profile_prefs(
+            &profile_dir,
+            config.environment.as_ref(),
+            proxy_url.as_deref(),
+        )?;
 
         let port = launcher::pick_free_port()?;
         let spec = LaunchSpec {
@@ -125,6 +141,7 @@ impl RuntimeProvider for GeckoProvider {
     /// handles while they shut down, so removal is retried for a short window
     /// before giving up.
     fn cleanup(&self, runtime_id: &str) {
+        self.bridges.stop(runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;

@@ -5,10 +5,26 @@
 **Status:** Implemented (Chromium, Gecko — Stage 7; Stage 7A hardening + Camoufox variant)  
 **Date:** August 2026
 
+> **Stage 8 status (2026-08):** both engines now apply a profile's network
+> configuration at launch. Chromium passes `--proxy-server=<url>` (credentials
+> embedded when configured); Gecko/Camoufox write `network.proxy.*` prefs to
+> `user.js`. Network capability matrix: `network_control` and the three proxy
+> protocol capabilities are `supported` on all engines; `network.proxy_auth` is
+> `supported` on every engine — credentialed SOCKS5 is bridged locally
+> (`SocksBridgeMap`) for Chromium, Gecko, and Camoufox, while authenticated
+> HTTP/HTTPS proxies are refused at launch on the Gecko engines
+> (`NETWORK_PROXY_UNSUPPORTED`). Proxy credentials live in the OS keyring; the
+> profile holds only a `credentialId`. See
+> `docs/architecture/NETWORK_ARCHITECTURE.md` and
+> `decisions/ADR-008-network-and-credential-storage.md`.
+
 > **Stage 7A status (2026-08):** every modeled environment surface is now translated at
 > launch or honestly reported (media, behavior/webdriver). Stock hardening: Chromium
-> controls `navigator.webdriver` natively via flags (`--enable-automation` vs
-> `--disable-blink-features=AutomationControlled`); Gecko's `private` preset applies the
+> controls `navigator.webdriver` natively via flags — `--enable-automation` when the
+> manifest discloses automation, no flag when masked (plain stock Chromium already
+> reports `navigator.webdriver=false`; the redundant `--disable-blink-features=AutomationControlled`
+> switch was removed because it triggers Chrome's "unsupported command line flag" infobar);
+> Gecko's `private` preset applies the
 > coherent RFP + `privacy.fingerprintingProtection` set (empty overrides). Camoufox is a
 > registered `Engine::Camoufox` variant with its own provider, manager, acquisition,
 > masking-config translation, and honest capability matrix; explicit Camoufox requests
@@ -267,9 +283,27 @@ Example:
 | DOM Snapshot          | Full               | Full               |
 | JavaScript Evaluation | Full               | Full               |
 | Downloads             | Full               | Full/Partial       |
-| Network Control       | Provider-dependent | Provider-dependent |
+| Network Control       | Full               | Full               |
+| Proxy: HTTP/HTTPS/SOCKS5 | Full            | Full               |
+| Proxy: Authentication | Full               | SOCKS5 only (bridged) |
 | Extensions            | Full               | Full               |
 | Advanced Automation   | Engine-dependent   | Engine-dependent   |
+
+### Stage 8 network capability matrix (implemented)
+
+| Capability | Chromium | Gecko | Camoufox |
+| ---------- | -------- | ----- | -------- |
+| `network_control` | Supported | Supported | Supported |
+| `network.proxy_http` | Supported | Supported | Supported |
+| `network.proxy_https` | Supported | Supported | Supported |
+| `network.proxy_socks5` | Supported | Supported | Supported |
+| `network.proxy_auth` | Supported | Supported (SOCKS5 via bridge) | Supported (SOCKS5 via bridge) |
+
+Credentialed SOCKS5 is bridged to a local credential-free endpoint
+(`SocksBridgeMap`) on every engine, so the browser never receives credentials.
+Authenticated HTTP/HTTPS proxies are refused at launch on Gecko/Camoufox
+(`NETWORK_PROXY_UNSUPPORTED`) — never silently downgraded to unauthenticated or
+direct. Translation tables are in `docs/architecture/NETWORK_ARCHITECTURE.md` §5.
 
 This matrix must be updated as implementations change.
 

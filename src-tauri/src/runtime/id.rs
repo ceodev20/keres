@@ -5,6 +5,7 @@ static RUNTIME_COUNTER: AtomicU64 = AtomicU64::new(0);
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ENVIRONMENT_COUNTER: AtomicU64 = AtomicU64::new(0);
+static CREDENTIAL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -39,6 +40,13 @@ pub fn next_profile_id() -> String {
 pub fn next_environment_id() -> String {
     let counter = ENVIRONMENT_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("environment_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique id for a proxy credential stored in the OS keyring
+/// (Stage 8). Stable for the credential lifetime; profiles reference it.
+pub fn next_credential_id() -> String {
+    let counter = CREDENTIAL_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("credential_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]
@@ -89,6 +97,22 @@ mod tests {
     fn environment_ids_have_expected_prefix() {
         let id = next_environment_id();
         assert!(id.starts_with("environment_"));
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));
+    }
+
+    #[test]
+    fn credential_ids_are_unique() {
+        let a = next_credential_id();
+        let b = next_credential_id();
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn credential_ids_have_expected_prefix() {
+        let id = next_credential_id();
+        assert!(id.starts_with("credential_"));
         assert!(id
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));

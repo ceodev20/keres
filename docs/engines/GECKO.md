@@ -5,6 +5,23 @@
 **Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening + Camoufox variant)  
 **Date:** August 2026
 
+> **Stage 8 status (2026-08):** the Gecko provider (and the Camoufox variant)
+> now applies a profile's network configuration via `user.js` preferences. A
+> proxy profile writes `network.proxy.type=1`, `no_proxies_on=""`, and the
+> protocol-specific prefs (`network.proxy.http`/`http_port`, `ssl`/`ssl_port`,
+> or `socks`/`socks_port` + `socks_version=5` + `socks_remote_dns=true`) through
+> `engines/gecko/network.rs::network_prefs` in
+> `profile_adapter.rs::write_profile_prefs`. **Credentialed SOCKS5 is supported
+> on stock Gecko and Camoufox** through the shared local bridge (`SocksBridgeMap`):
+> the provider rewrites the credentialed URL into a credential-free local endpoint
+> (`socks5://127.0.0.1:<port>`) and writes plain prefs, so the browser never sees the
+> credentials. **Authenticated HTTP/HTTPS proxies are still refused at launch**
+> (`NETWORK_PROXY_UNSUPPORTED`): they need Firefox's interactive dialog, and the Gecko
+> translation rejects any proxy URL carrying userinfo as defense-in-depth; the
+> capability matrix reports `network.proxy_auth` as `supported` (SOCKS5 via bridge).
+> The translation tables and capability levels are documented in
+> `docs/architecture/NETWORK_ARCHITECTURE.md`.
+
 > **Stage 7A status (2026-08):** the Gecko provider's `private` preset now applies the
 > coherent Resist Fingerprinting set (`privacy.resistFingerprinting` +
 > `privacy.fingerprintingProtection` with an explicitly empty `overrides` value = the

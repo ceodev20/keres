@@ -5,9 +5,22 @@
 **Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening)  
 **Date:** August 2026
 
+> **Stage 8 status (2026-08):** the Chromium provider now applies a profile's
+> network configuration at launch. A proxy profile produces `--proxy-server=<url>`
+> (credentials embedded when the profile references stored keyring credentials)
+> via `NetworkManager::resolve_proxy`; the network capability matrix gains
+> `network_control` and `network.proxy_http` / `network.proxy_https` /
+> `network.proxy_socks5` / `network.proxy_auth` (all `supported` on Chromium). A
+> direct profile launches without any proxy argument. Translation table and
+> capability levels are documented in `docs/architecture/NETWORK_ARCHITECTURE.md`.
+
 > **Stage 7A status (2026-08):** `behavior.navigator_webdriver` is controlled natively on
 > stock Chromium via launch flags — `--enable-automation` when the manifest discloses
-> automation, otherwise `--disable-blink-features=AutomationControlled` (no JS shims).
+> automation, and **no flag at all** when masked (stock Chromium already reports
+> `navigator.webdriver=false` on a plain launch). The former
+> `--disable-blink-features=AutomationControlled` switch was removed: it is redundant AND
+> triggers Chrome's "unsupported command line flag" infobar (verified empirically with
+> real chrome.exe).
 > Capability matrix gains `fingerprint.media` (`unsupported` on stock; RFP/Chrome has no
 > mediaDevices control) and `fingerprint.behavior` (`supported`). Stock Chromium remains
 > `unsupported` for canvas/graphics/fonts/audio — those surfaces move to a patched

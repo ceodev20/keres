@@ -38,4 +38,16 @@ describe("redact", () => {
   it("returns empty input unchanged", () => {
     expect(redact("")).toBe("");
   });
+
+  it("redacts proxy configuration values", () => {
+    expect(redact("proxy_url=http://user:secret@proxy.example.com:8080")).toBe(
+      "proxy_url[REDACTED]",
+    );
+    expect(redact("--proxy-server=socks5://user:secret@host:1080")).toBe(
+      "--proxy-server[REDACTED]",
+    );
+    expect(redact("proxy_username=alice, password=hunter2")).toBe(
+      "proxy_username[REDACTED], password[REDACTED]",
+    );
+  });
 });

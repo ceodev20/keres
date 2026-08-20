@@ -41,16 +41,24 @@ pub fn validate_startup_url(url: &str) -> Result<(), KeresError> {
 }
 
 /// Validates profile network configuration. Both `direct` and `proxy` modes are
-/// valid profile data; applying a proxy belongs to Stage 8. This function
-/// exists so future network constraints have a single enforcement point.
-pub fn validate_network(_network: &ProfileNetwork) -> Result<(), KeresError> {
-    Ok(())
+/// valid profile data; applying a proxy belongs to the network layer (Stage 8).
+/// Delegates to the network validator so there is a single enforcement point.
+pub fn validate_network(network: &ProfileNetwork) -> Result<(), KeresError> {
+    crate::network::validation::validate_network(network)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::model::{NetworkMode, ProfileNetwork};
+    use crate::profile::model::{DnsMode, NetworkMode, ProfileNetwork, ProxyConfig, ProxyProtocol};
+
+    fn network(mode: NetworkMode) -> ProfileNetwork {
+        ProfileNetwork {
+            mode,
+            proxy: None,
+            dns_mode: DnsMode::Automatic,
+        }
+    }
 
     #[test]
     fn valid_names_pass() {
@@ -89,14 +97,37 @@ mod tests {
     }
 
     #[test]
-    fn both_network_modes_are_accepted() {
-        assert!(validate_network(&ProfileNetwork {
-            mode: NetworkMode::Direct
-        })
-        .is_ok());
-        assert!(validate_network(&ProfileNetwork {
-            mode: NetworkMode::Proxy
-        })
-        .is_ok());
+    fn direct_is_valid_and_proxy_without_details_is_invalid() {
+        assert!(validate_network(&network(NetworkMode::Direct)).is_ok());
+        let error = validate_network(&network(NetworkMode::Proxy)).unwrap_err();
+        assert_eq!(error.code, "NETWORK_CONFIGURATION_INVALID");
+    }
+
+    #[test]
+    fn complete_proxy_config_passes_validation() {
+        let config = ProfileNetwork {
+            mode: NetworkMode::Proxy,
+            proxy: Some(ProxyConfig {
+                protocol: ProxyProtocol::Socks5,
+                host: "proxy.example.com".to_string(),
+                port: 1080,
+                auth: crate::profile::model::ProxyAuth::None,
+            }),
+            dns_mode: DnsMode::Automatic,
+        };
+        assert!(validate_network(&config).is_ok());
+    }
+
+    #[test]
+    fn proxy_without_details_is_rejected() {
+        let config = ProfileNetwork {
+            mode: NetworkMode::Proxy,
+            proxy: None,
+            dns_mode: DnsMode::Automatic,
+        };
+        assert_eq!(
+            validate_network(&config).unwrap_err().code,
+            "NETWORK_CONFIGURATION_INVALID"
+        );
     }
 }

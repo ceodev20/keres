@@ -20,18 +20,21 @@ use crate::engines::gecko::camoufox::manager::CamoufoxRuntimeManager;
 use crate::engines::gecko::camoufox::masking;
 use crate::engines::gecko::profile_adapter;
 use crate::errors::KeresError;
+use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct CamoufoxProvider {
     manager: CamoufoxRuntimeManager,
+    bridges: SocksBridgeMap,
 }
 
 impl CamoufoxProvider {
     pub fn new(runtime_dir: PathBuf) -> Self {
         Self {
             manager: CamoufoxRuntimeManager::new(runtime_dir),
+            bridges: SocksBridgeMap::new(),
         }
     }
 
@@ -78,7 +81,12 @@ impl RuntimeProvider for CamoufoxProvider {
         })?;
         // Base Gecko prefs only: stock environment prefs would fight the
         // C++-level masking, which is the whole point of the variant.
-        profile_adapter::write_profile_prefs(&profile_dir, None)?;
+        // Credentialed SOCKS5 is bridged to a local credential-free endpoint
+        // before the prefs are written.
+        let proxy_url = self
+            .bridges
+            .resolve(&config.runtime_id, &config.proxy_url)?;
+        profile_adapter::write_profile_prefs(&profile_dir, None, proxy_url.as_deref())?;
 
         let masking_config = match config.environment.as_ref() {
             Some(manifest) => masking::masking_config(manifest)?,
@@ -137,6 +145,7 @@ impl RuntimeProvider for CamoufoxProvider {
     /// retrying briefly while a force-terminated browser's children release
     /// their file handles.
     fn cleanup(&self, runtime_id: &str) {
+        self.bridges.stop(runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;
@@ -237,8 +246,9 @@ mod tests {
     }
 
     /// Live end-to-end check: launch a real Camoufox headlessly, wait for BiDi
-    /// readiness, then stop it and verify the throwaway profile directory is
-    /// removed.
+    /// readiness, verify the masking contract with a `script.evaluate` (the
+    /// whole point of the variant is `navigator.webdriver === false`), then
+    /// stop it and verify the throwaway profile directory is removed.
     ///
     /// This needs a resolvable Camoufox runtime (`KERES_CAMOUFOX_PATH` or a
     /// managed installation) so it is skipped by default. Set
@@ -271,6 +281,55 @@ mod tests {
         assert_eq!(status.browser_name, "firefox");
         assert!(!status.browser_version.is_empty());
         assert!(!status.contexts.is_empty());
+
+        // Masking gate: the variant must present a clean webdriver signal even
+        // though the connection is a WebDriver BiDi session (stock Firefox
+        // would force navigator.webdriver=true here).
+        let context_id = status
+            .contexts
+            .first()
+            .map(|context| context.id.as_str())
+            .unwrap_or_default();
+        let responses = tauri::async_runtime::block_on(bidi::client::run_commands(
+            &endpoint.address,
+            vec![
+                serde_json::json!({ "id": 1, "method": "session.new", "params": { "capabilities": {} } }),
+                serde_json::json!({
+                    "id": 2,
+                    "method": "script.evaluate",
+                    "params": {
+                        "expression": "JSON.stringify({ webdriver: navigator.webdriver, ua: navigator.userAgent, width: screen.width, height: screen.height })",
+                        "target": { "context": context_id },
+                        "awaitPromise": true,
+                        "resultOwnership": "none"
+                    }
+                }),
+            ],
+        ))
+        .expect("BiDi script.evaluate should succeed");
+        assert_eq!(responses[1]["type"], "success");
+        let payload: serde_json::Value = serde_json::from_str(
+            responses[1]["result"]["value"]
+                .as_str()
+                .expect("evaluate result should be a JSON string"),
+        )
+        .expect("evaluate payload should parse");
+        assert_eq!(
+            payload["webdriver"].as_bool(),
+            Some(false),
+            "Camoufox must present navigator.webdriver=false, got {}",
+            payload["webdriver"]
+        );
+        assert!(
+            payload["ua"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Firefox"),
+            "UA should still identify as Firefox, got {}",
+            payload["ua"]
+        );
+        assert!(payload["width"].as_f64().unwrap_or_default() > 0.0);
+        assert!(payload["height"].as_f64().unwrap_or_default() > 0.0);
 
         spawned
             .process

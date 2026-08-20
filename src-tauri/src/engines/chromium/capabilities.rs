@@ -2,7 +2,7 @@
 //!
 //! Capabilities are a promise, not proof: they describe what the provider *can*
 //! do once a runtime is running. The matrix drives the compact runtime snapshot;
-//! network control stays `Unsupported` until Stage 8 (proxy application) exists.
+//! network control is `Supported` since Stage 8 (proxy applied via `--proxy-server=`).
 
 use crate::engines::core::capabilities::{
     CapabilitySupport, EngineCapabilities, CAP_COOKIES, CAP_DOWNLOADS, CAP_EVALUATION,
@@ -10,7 +10,8 @@ use crate::engines::core::capabilities::{
     CAP_FINGERPRINT_BROWSER_IDENTITY, CAP_FINGERPRINT_CANVAS, CAP_FINGERPRINT_DISPLAY,
     CAP_FINGERPRINT_FONTS, CAP_FINGERPRINT_GRAPHICS, CAP_FINGERPRINT_LOCALE, CAP_FINGERPRINT_MEDIA,
     CAP_FINGERPRINT_TIMEZONE, CAP_HEADLESS, CAP_INPUT, CAP_NAVIGATION, CAP_NETWORK_CONTROL,
-    CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
+    CAP_NETWORK_PROXY_AUTH, CAP_NETWORK_PROXY_HTTP, CAP_NETWORK_PROXY_HTTPS,
+    CAP_NETWORK_PROXY_SOCKS5, CAP_SCREENSHOTS, CAP_SNAPSHOTS, CAP_STORAGE, CAP_TABS, CAP_WINDOWS,
 };
 use crate::runtime::model::RuntimeCapabilities;
 
@@ -33,8 +34,16 @@ pub fn chromium_capability_matrix() -> EngineCapabilities {
     capabilities.push(CAP_HEADLESS, CapabilitySupport::Supported, None);
     capabilities.push(
         CAP_NETWORK_CONTROL,
-        CapabilitySupport::Unsupported,
-        Some("arrives in Stage 8"),
+        CapabilitySupport::Supported,
+        Some("via --proxy-server when a proxy is configured"),
+    );
+    capabilities.push(CAP_NETWORK_PROXY_HTTP, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_HTTPS, CapabilitySupport::Supported, None);
+    capabilities.push(CAP_NETWORK_PROXY_SOCKS5, CapabilitySupport::Supported, None);
+    capabilities.push(
+        CAP_NETWORK_PROXY_AUTH,
+        CapabilitySupport::Supported,
+        Some("credentials embedded in --proxy-server"),
     );
     // Fingerprint capabilities (Stage 7): launch flags cover identity, locale,
     // timezone (POSIX), and window size; deeper surfaces need a patched runtime.
@@ -108,7 +117,7 @@ mod tests {
         assert!(caps.snapshots);
         assert!(caps.javascript);
         assert!(caps.downloads);
-        assert!(!caps.network_control);
+        assert!(caps.network_control);
         assert_eq!(caps.protocol, CHROMIUM_PROTOCOL);
     }
 
@@ -137,8 +146,20 @@ mod tests {
         }
         assert_eq!(
             matrix.level(CAP_NETWORK_CONTROL),
-            CapabilitySupport::Unsupported
+            CapabilitySupport::Supported
         );
+        for key in [
+            CAP_NETWORK_PROXY_HTTP,
+            CAP_NETWORK_PROXY_HTTPS,
+            CAP_NETWORK_PROXY_SOCKS5,
+            CAP_NETWORK_PROXY_AUTH,
+        ] {
+            assert_eq!(
+                matrix.level(key),
+                CapabilitySupport::Supported,
+                "expected {key} to be supported by Chromium"
+            );
+        }
     }
 
     #[test]

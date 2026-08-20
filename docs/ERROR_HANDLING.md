@@ -47,6 +47,16 @@
 > fallback to a stock engine. Recoverable; the caller should surface it so the
 > user can install the runtime or change the engine choice.
 
+> **Stage 8 status (2026-08):** the `Network` error category is implemented in
+> `src-tauri/src/network/errors.rs` under the existing `KeresError`
+> (code/category/context/recoverable) model. Codes: `NETWORK_CONFIGURATION_INVALID`,
+> `NETWORK_PROXY_UNAVAILABLE`, `NETWORK_PROXY_AUTH_FAILED`, `NETWORK_PROXY_TIMEOUT`,
+> `NETWORK_PROXY_UNSUPPORTED`, `NETWORK_CREDENTIAL_NOT_FOUND`,
+> `NETWORK_CREDENTIAL_STORE_FAILED`, `NETWORK_TEST_FAILED`. The Stage 4-era
+> `NETWORK_PROXY_NOT_SUPPORTED` (`engines/errors.rs`) is **retired**: launch-time
+> capability refusal now raises `NETWORK_PROXY_UNSUPPORTED` (all recoverable).
+> Proxy credentials live in the OS keyring and are never part of error context.
+
 ---
 
 ## 1. Principles

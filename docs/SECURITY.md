@@ -115,6 +115,30 @@ Keres must avoid unintentionally exposing:
 
 Local automation endpoints should not be exposed externally unless explicitly configured.
 
+### 8.1 Proxy credentials (Stage 8)
+
+Proxy credentials are stored in the **OS keyring** (`service = "com.keres.browser"`),
+never in profile JSON or runtime configuration. A profile holds only a
+`credential_id`. The secret:
+
+- is resolved transiently at launch and embedded in engine launch material;
+- never crosses IPC responses or status snapshots;
+- is deleted with `credential_clear` or `profile_delete`;
+- is per-profile — credentials never leak between profiles.
+
+### 8.2 Fail-safe launch
+
+A profile that requires a proxy **never launches direct**: launch resolves the
+proxy and fails with a structured error (`NETWORK_PROXY_UNAVAILABLE`,
+`NETWORK_PROXY_UNSUPPORTED`, ...) rather than silently switching networks.
+Engines that cannot honor authenticated proxies (Gecko/Camoufox) refuse to
+launch such profiles.
+
+### 8.3 Network test
+
+`network_test` probes a fixed URL through the resolved proxy; results are
+plain-language and never include the proxy URL, userinfo, or credentials.
+
 ---
 
 ## 9. Logging

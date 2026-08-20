@@ -31,6 +31,15 @@ pub const CAP_EXTENSIONS: &str = "extensions";
 pub const CAP_HEADLESS: &str = "headless";
 pub const CAP_NETWORK_CONTROL: &str = "network_control";
 
+// Network capabilities (Stage 8). Granular per-protocol levels so consumers
+// can negotiate what a profile may use without assuming every engine handles
+// every proxy form identically. `network.proxy_auth` is the honest per-engine
+// answer for username/password proxies.
+pub const CAP_NETWORK_PROXY_HTTP: &str = "network.proxy_http";
+pub const CAP_NETWORK_PROXY_HTTPS: &str = "network.proxy_https";
+pub const CAP_NETWORK_PROXY_SOCKS5: &str = "network.proxy_socks5";
+pub const CAP_NETWORK_PROXY_AUTH: &str = "network.proxy_auth";
+
 // Fingerprint/environment capabilities (Stage 7). These describe what an
 // engine can *honestly* represent from an `EnvironmentManifest` at launch:
 // identity, locale, timezone, display, and the surfaces that need engine-level

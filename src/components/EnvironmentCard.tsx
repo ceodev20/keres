@@ -23,6 +23,10 @@ function auditSummary(audit: EnvironmentAudit | undefined): string {
   if (warnings.length > 0) {
     parts.push(`Warnings: ${warnings.map((check) => check.name).join(", ")}`);
   }
+  const behavior = audit.checks.find((check) => check.name === "behavior");
+  if (behavior && behavior.detail) {
+    parts.push(`behavior: ${behavior.detail}`);
+  }
   return parts.join(" · ");
 }
 

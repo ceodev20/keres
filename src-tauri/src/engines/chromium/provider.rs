@@ -4,6 +4,13 @@
 //! it resolves an executable, launches the process, and reports its CDP
 //! endpoint. Spawning never downloads anything; it only uses runtimes that
 //! already exist (installed or discovered).
+//!
+//! Credentialed SOCKS5 proxies cannot be passed to Chromium directly
+//! (`ERR_NO_SUPPORTED_PROXIES`), so the provider bridges them: it starts a
+//! local credential-free SOCKS5 endpoint and hands the browser that URL. The
+//! bridge lives as long as its runtime and is stopped during cleanup. The
+//! shared [`SocksBridgeMap`] is also used by the Gecko engines so all three
+//! engines launch credentialed SOCKS5 the same way.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -13,23 +20,38 @@ use crate::engines::chromium::cdp;
 use crate::engines::chromium::launcher::{self, LaunchSpec};
 use crate::engines::chromium::manager::ChromiumRuntimeManager;
 use crate::errors::KeresError;
+use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct ChromiumProvider {
     manager: ChromiumRuntimeManager,
+    bridges: SocksBridgeMap,
 }
 
 impl ChromiumProvider {
     pub fn new(runtime_dir: PathBuf) -> Self {
         Self {
             manager: ChromiumRuntimeManager::new(runtime_dir),
+            bridges: SocksBridgeMap::new(),
         }
     }
 
     pub fn manager(&self) -> &ChromiumRuntimeManager {
         &self.manager
+    }
+
+    /// Rewrites a credentialed SOCKS5 proxy URL into a local credential-free
+    /// endpoint, starting a bridge for the runtime if needed. Returns the URL
+    /// the browser should be launched with. Non-SOCKS5 or credential-free URLs
+    /// pass through unchanged.
+    fn resolve_launch_proxy(
+        &self,
+        runtime_id: &str,
+        proxy_url: &Option<String>,
+    ) -> Result<Option<String>, KeresError> {
+        self.bridges.resolve(runtime_id, proxy_url)
     }
 }
 
@@ -70,12 +92,13 @@ impl RuntimeProvider for ChromiumProvider {
         })?;
 
         let port = launcher::pick_free_port()?;
+        let proxy = self.resolve_launch_proxy(&config.runtime_id, &config.proxy_url)?;
         let spec = LaunchSpec {
             executable: resolved.path,
             user_data_dir: user_data_dir.clone(),
             port,
             headless: config.headless,
-            proxy: config.proxy_url.clone(),
+            proxy,
             startup_url: config.startup_url.clone(),
             environment: config.environment.clone(),
         };
@@ -118,12 +141,14 @@ impl RuntimeProvider for ChromiumProvider {
         }
     }
 
-    /// Removes the throwaway user-data directory of a profile-less runtime.
+    /// Removes the throwaway user-data directory of a profile-less runtime and
+    /// stops any SOCKS5 bridge started for this runtime.
     ///
     /// A force-terminated browser's child processes can still hold file
     /// handles while they shut down, so removal is retried for a short window
     /// before giving up.
     fn cleanup(&self, runtime_id: &str) {
+        self.bridges.stop(runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;
@@ -222,6 +247,61 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let provider = provider(&temp);
         provider.cleanup("never_created");
+    }
+
+    #[test]
+    fn resolve_proxy_passes_through_without_credentials() {
+        let temp = tempfile::tempdir().unwrap();
+        let provider = provider(&temp);
+        assert_eq!(provider.resolve_launch_proxy("rt_1", &None).unwrap(), None);
+        assert_eq!(
+            provider
+                .resolve_launch_proxy("rt_1", &Some("http://proxy.example.com:8080".to_string()))
+                .unwrap(),
+            Some("http://proxy.example.com:8080".to_string())
+        );
+        assert_eq!(
+            provider
+                .resolve_launch_proxy("rt_1", &Some("socks5://proxy.example.com:1080".to_string()))
+                .unwrap(),
+            Some("socks5://proxy.example.com:1080".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_proxy_bridges_credentialed_socks5() {
+        let temp = tempfile::tempdir().unwrap();
+        let provider = provider(&temp);
+        let url = "socks5://user:pass@proxy.example.com:1080".to_string();
+        let local = provider
+            .resolve_launch_proxy("rt_1", &Some(url))
+            .unwrap()
+            .expect("a local bridge URL should be produced");
+        assert!(
+            local.starts_with("socks5://127.0.0.1:"),
+            "unexpected local URL: {local}"
+        );
+        assert_ne!(local, "socks5://user:pass@proxy.example.com:1080");
+        // Reusing the same runtime id must reuse the same bridge endpoint.
+        let again = provider
+            .resolve_launch_proxy(
+                "rt_1",
+                &Some("socks5://user:pass@proxy.example.com:1080".to_string()),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(again, local);
+        // A second runtime id gets its own bridge.
+        let other = provider
+            .resolve_launch_proxy(
+                "rt_2",
+                &Some("socks5://user:pass@proxy.example.com:1080".to_string()),
+            )
+            .unwrap()
+            .unwrap();
+        assert_ne!(other, local);
+        provider.cleanup("rt_1");
+        provider.cleanup("rt_2");
     }
 
     /// Live end-to-end check: launch a real Chromium headlessly, wait for
