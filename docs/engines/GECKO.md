@@ -5,6 +5,18 @@
 **Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening + Camoufox variant)  
 **Date:** August 2026
 
+> **Stage 9 status (2026-08):** Gecko and Camoufox sessions are live WebDriver BiDi
+> connections behind the shared `BidiSession` adapter
+> (`src-tauri/src/engines/protocol/bidi_session.rs`): `session.new` +
+> `session.subscribe` + `browsingContext.getTree/create/close` + lifecycle events.
+> The Camoufox variant rides the **same** BiDi path (ADR-007: variants never
+> substitute protocols silently); its stock-BiDi contract is validated by the
+> `KERES_TEST_CAMOUFOX=1` live gate. `SessionCapabilities`: `pageOps`/
+> `navigationEvents` supported on both; `webdriverDisclosure` unsupported (BiDi
+> forces `navigator.webdriver=true` on stock; always `false` on Camoufox —
+> `webdriverValue` `true` / `false` respectively). See
+> `docs/architecture/SESSION_ARCHITECTURE.md`.
+
 > **Stage 8 status (2026-08):** the Gecko provider (and the Camoufox variant)
 > now applies a profile's network configuration via `user.js` preferences. A
 > proxy profile writes `network.proxy.type=1`, `no_proxies_on=""`, and the

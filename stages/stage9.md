@@ -1,1422 +1,318 @@
-Stage 9 — Session System
+````markdown
+# Stage 9 — Session System
 
-Keres Browser
+**Status:** Planning → Implemented (2026-08)
+**Last Updated:** August 2026
+**Parent:** `stages/STAGES.md` roadmap (Stage 9 — Session System)
+**Companion docs:** `docs/architecture/SESSION_ARCHITECTURE.md`, `api/SESSION_API.md`,
+`decisions/ADR-009-session-architecture.md`, `docs/ERROR_HANDLING.md`,
+`docs/protocols/CDP.md`, `docs/protocols/BIDI.md`, `docs/engines/CHROMIUM.md`,
+`docs/engines/GECKO.md`, `docs/engines/ENGINE_COMPATIBILITY.md`, `docs/MEMORY.md`
 
----
+## Phase Progress
 
-1. Purpose
-
-Stage 9 establishes the Session System that sits between a persistent Keres Profile and the browser pages, contexts, and automation operations running inside its runtime.
-
-The goal is to create a stable, engine-independent abstraction for:
-
-- Starting browser sessions
-- Managing active sessions
-- Managing pages
-- Tracking session state
-- Associating sessions with profiles
-- Handling session ownership
-- Handling session permissions
-- Recovering from runtime interruptions
-- Cleaning up sessions safely
-- Supporting concurrent profiles
-- Providing the foundation for the Automation API
-- Providing the foundation for AI agents
-
-The Session System should hide Chromium- and Gecko-specific lifecycle details from the rest of Keres.
-
----
-
-2. Core Principle
-
-«A Profile is persistent identity. A Runtime is the browser process. A Session is an active interaction with that runtime.»
-
-These concepts must remain separate.
-
-Profile
-  │
-  │ persistent configuration
-  ▼
-Runtime
-  │
-  │ running browser
-  ▼
-Session
-  │
-  ├── Page
-  ├── Page
-  └── Page
-
-A profile may exist without a running runtime.
-
-A runtime may exist without an active user interaction.
-
-A session represents an active interaction with a running runtime.
+| Phase | Content | Status |
+| ----- | ------- | ------ |
+| A | Session module foundation (`session/`: model, errors, events, page ids) | Done |
+| B | Protocol session adapters (`BrowserSession`, `ProtocolClient`, `CdpSession`, `BidiSession` shared Gecko + Camoufox) | Done |
+| C | Session Manager + registry + lifecycle (one active session per runtime) | Done |
+| D | Pages (Keres ids → CDP targets / BiDi contexts, lifecycle bookkeeping) | Done |
+| E | Ownership, permissions, capabilities (honest per engine incl. Camoufox) | Done |
+| F | Events (`session://event`, session + page + browser events) | Done |
+| G | Runtime integration (crash → Interrupted→Failed; stop → closed; profile-lock reuse) | Done |
+| H | IPC commands (`commands/session.rs`) + AppState + `lib.rs` wiring | Done |
+| I | Frontend (types, service, store, `SessionSection`, Runtimes integration) | Done |
+| J | Tests (Rust 521 + TS 55) + clippy/fmt/release + docs + ADR-009 | Done |
 
 ---
 
-3. Ownership Model
+## Objective
 
-Keres should establish clear ownership.
+Establish the stable, engine-neutral **Session System** that sits between a persistent
+profile runtime and the pages, automation operations, and AI agents that operate on it.
 
-Profile
-    owns
-      ↓
-Runtime Configuration
+```text
+Profile  →  Runtime  →  Session  →  Pages
+```
 
-Runtime
-    owns
-      ↓
-Browser Process
+- One active session per running runtime, with a deterministic lifecycle.
+- Keres-level page identities (never raw CDP targets / BiDi contexts).
+- Explicit ownership, per-operation permissions, and honest per-engine capabilities.
+- Live protocol connections over CDP (Chromium) and **BiDi (Gecko AND Camoufox)** behind
+  one engine-neutral `BrowserSession` interface.
+- Structured events on `session://event`; crash/stop handling with honest recovery
+  boundaries.
+- The foundation the Automation API (Stage 10), MCP (11), and agents build on.
 
-Session
-    owns
-      ↓
-Active Interaction
-
-Page
-    belongs to
-      ↓
-Session
-
-This prevents different parts of the system from modifying browser state without knowing who owns it.
+> **User goal:** "I can open an active automation session on a running browser, see and
+> manage its pages, know who owns it and what it is allowed to do — without ever dealing
+> with CDP targets, BiDi contexts, or protocol details."
 
 ---
 
-4. Session Lifecycle
+## Confirmed Scope Decisions
 
-Every session should have a predictable lifecycle.
-
-Created
-   ↓
-Starting
-   ↓
-Ready
-   ↓
-Active
-   ↓
-Closing
-   ↓
-Closed
-
-Failure states should be explicit.
-
-Created
-   ↓
-Starting
-   ↓
-Failed
-
-and:
-
-Active
-   ↓
-Interrupted
-   ↓
-Recovering
-   ↓
-Active
-
-or:
-
-Active
-   ↓
-Interrupted
-   ↓
-Failed
-
-The system must never rely on implicit state.
+| Decision | Choice |
+| -------- | ------ |
+| Subsystem location | Top-level `src-tauri/src/session/` (model, errors, events, manager) + protocol sessions in `engines/protocol/` (`session.rs`, `client.rs`, `cdp_session.rs`, `bidi_session.rs`) |
+| Session model | **One active session per running runtime** in Stage 9 (BiDi binds a session to its WebSocket). Data model already supports multiple for the Playwright-style context stage (12). |
+| Persistence | **Transient / in-memory**, exactly like runtimes. A session lives only while its runtime is alive and never stores profile data. |
+| Scope of page ops | Lifecycle only: create / list / close / get page. Navigation, input, evaluate, cookies → Stage 10. |
+| Ownership | `user / agent / task / system / api_client`. Permissions default: local users + system get full control; programmatic owners (agent/task/api client) get read + observe only (central auth grants more later; AGENTS.md §19). |
+| Recovery | Runtime crash → sessions `Interrupted → Failed` (no silent auto-restore). Runtime stop → sessions closed. Reconnection = re-subscribe on the same runtime. |
+| Protocol sessions | `chromium` → `CdpSession` (browser-level CDP); `gecko` **and `camoufox`** → `BidiSession` (same adapter; ADR-007 — never a silent protocol substitution). Camoufox's stock-BiDi contract is validated by the `KERES_TEST_CAMOUFOX=1` live gate. |
+| Camoufox honesty | `navigator.webdriver` is always `false` on Camoufox → `webdriverDisclosure` Unsupported with an honest note; `webdriverValue` `false`. |
+| Events | `session://event` channel; session + page + normalized browser events; payloads carry ids/states, never secrets. |
+| Errors | New `ErrorCategory::Session` + stable codes (see `docs/ERROR_HANDLING.md`). Interrupted sessions report `SESSION_INTERRUPTED`, not "already closed". |
+| Frontend | Minimal: `SessionSection` on the Runtimes page (create session per running runtime, session cards, expandable pages, new/close page, close session). Full session UX is Stage 14. |
+| Dependencies | None new. `tokio` features `macros` + `sync` added (already transitive via Tauri; made explicit for `select!`/channels). |
 
 ---
 
-5. Session States
+## Verified Current State (grounding for the implementer)
 
-Initial states:
+All of the following were confirmed in the repo at Stage 8 close; re-verified before editing.
 
-created
-starting
-ready
-active
-closing
-closed
-failed
-interrupted
-recovering
-
-The exact internal representation can differ, but transitions must be deterministic.
-
----
-
-6. Session State Machine
-
-                ┌───────────┐
-                │  Created  │
-                └─────┬─────┘
-                      │
-                      ▼
-                ┌───────────┐
-                │ Starting  │
-                └─────┬─────┘
-                      │
-              ┌───────┴────────┐
-              │                │
-              ▼                ▼
-          ┌───────┐        ┌────────┐
-          │ Ready │        │ Failed │
-          └───┬───┘        └────────┘
-              │
-              ▼
-          ┌────────┐
-          │ Active │
-          └───┬────┘
-              │
-       ┌──────┴──────┐
-       │             │
-       ▼             ▼
-  ┌──────────┐  ┌─────────────┐
-  │ Closing  │  │ Interrupted │
-  └────┬─────┘  └──────┬──────┘
-       │               │
-       ▼         ┌─────┴──────┐
-  ┌────────┐     │ Recovering │
-  │ Closed │     └─────┬──────┘
-  └────────┘           │
-                       ▼
-                    Active
+- `runtime/session.rs` had only the Stage 2 foundation: `SessionState` (7 states) +
+  `allocate_session_id()` behind `#[allow(dead_code)]`. `runtime::id::next_session_id`
+  exists; no page ids.
+- `engines/protocol/mod.rs` had the status-only `BrowserProtocol` trait
+  (`probe_status`, `event_translator`, and a `subscribe` default returning
+  `ENGINE_FEATURE_UNSUPPORTED`). `adapter_for(Engine::Camoufox)` already routed to the
+  BiDi adapter.
+- `engines/protocol/cdp.rs` / `bidi.rs` had event translators
+  (`CdpEventTranslator`, `BidiEventTranslator`) onto the `BrowserEventKind` vocabulary
+  in `engines/core/events.rs` (Stage 6).
+- `engines/chromium/cdp/client.rs` + `engines/gecko/bidi/client.rs` were short-lived
+  command clients (status probes only); no persistent connection.
+- `engines/core/browser.rs` (Stage 6) defined `Page`, `Target`, `Frame`, `Cookie`, ...
+  as type foundation with `#![allow(dead_code)]`.
+- `RuntimeManager` had no `events()` accessor; `RuntimeEvent` already had
+  `RuntimeCrashed`/`RuntimeStopped`/`RuntimeFailed` published by the health monitor and
+  stop path. One-active-runtime-per-profile was already enforced
+  (`RUNTIME_ALREADY_RUNNING`).
+- `ErrorCategory` (errors/mod.rs) had no `Session` variant. Event bus pattern:
+  `EventBus`/`ProfileEventBus`/`NetworkEventBus` (subscriber list + Tauri emit).
+- AppState wiring pattern: `build_*` helpers in `lib.rs`, `AppState` in `state/mod.rs`,
+  commands registered in the `invoke_handler!`.
+- Frontend: `Engine` union includes `"camoufox"`; services/stores pattern in
+  `services/runtime.ts` + `stores/runtimeStore.ts`; Runtimes page renders runtime rows +
+  engine banners; Runtimes.test mocks stores.
+- Validation gate baseline: 498 Rust + 48 TS tests.
 
 ---
 
-7. Session Identity
+## Phase A — Session Module Foundation (`src-tauri/src/session/`)
 
-Every session must have a unique identifier.
+- `model.rs` — authoritative model: `SessionState` (Created/Starting/Ready/Active/Idle/
+  Closing/Closed/Failed/Interrupted/Recovering), `SessionOwner` (tagged `user|agent|task|
+  system|apiClient`), `SessionPermission` + `SessionPermissions` (defaults per owner),
+  `SessionCapabilities` (honest per engine, incl. the Camoufox row), `PageModel`/
+  `PageState`, `SessionModel`, `SessionDescriptor`, `allocate_session_id`/`allocate_page_id`.
+- `errors.rs` — `ErrorCategory::Session` (`errors/mod.rs`) + constructors. All
+  recoverable; forward-contract codes marked `#[allow(dead_code)]` per repo convention.
+- `events.rs` — `SessionEvent` (session + page + `BrowserEvent` variants) and
+  `SessionEventBus`. Unused-but-contract variants (Idle/Recovering/Recovered/PageCrashed)
+  marked `#[allow(dead_code)]` until their feature stages.
+- `runtime/id.rs` — added `next_page_id()` (`page_<millis>_<counter>`).
+- `runtime/session.rs` — reduced to a doc stub (superseded by `crate::session::model`).
 
-Example:
+## Phase B — Protocol Session Adapters (`engines/protocol/`)
 
-session_id
+- `session.rs` — `NativePage` (`native_id`, `url`, `title`), the `BrowserSession` trait
+  (`protocol`, `list_pages`, `create_page`, `close_page`, `subscribe_events`, `close`),
+  and `session_for(engine, endpoint)`:
+  - `Engine::Chromium` → `CdpSession`
+  - `Engine::Gecko | Engine::Camoufox` → `BidiSession` (shared; ADR-007)
+- `client.rs` — `ProtocolClient`: a persistent WebSocket with a background
+  reader/writer task (`tokio::select!`). Commands are sent **one at a time** and awaited
+  (BiDi requirement); responses route by id; events (no id) broadcast to a
+  `broadcast::channel` the session forwarder subscribes to. Protocol-specific error
+  mapping ("cdp" vs "bidi"). `close()` sends a graceful shutdown message.
+- `cdp_session.rs` — connects via `/json/version`'s `webSocketDebuggerUrl`;
+  `Target.getTargets` (filtered to type `page`) / `Target.createTarget` +
+  `Target.getTargetInfo` / `Target.closeTarget`.
+- `bidi_session.rs` — connects to `ws://<host>:<port>/session`, runs `session.new`,
+  then `session.subscribe` (page-lifecycle events). `browsingContext.getTree/create/
+  close`. Session ends when the connection closes (no `session.end`).
+- `protocol/mod.rs` — `BrowserProtocol` keeps status probing; `subscribe` default stays
+  `ENGINE_FEATURE_UNSUPPORTED` (sessions supersede it). `event_translator`/`engine`/
+  `protocol` allows removed (now used by the forwarder).
 
-The ID must be independent of:
+## Phase C — Session Manager + Lifecycle (`session/manager.rs`)
 
-- Profile ID
-- Runtime process ID
-- Browser engine
-- Operating-system process ID
+- `SessionManager` (engine-agnostic) owns the registry, the injected `SessionFactory`
+  (production = `session_for`; tests inject an in-memory fake), and the event bus.
+- `create_session(runtime_id, owner)`: requires a **Running** runtime with an endpoint
+  (`RUNTIME_UNAVAILABLE` otherwise), enforces one active session per runtime
+  (`SESSION_ALREADY_EXISTS`) and the global limit (`SESSION_LIMIT_REACHED`), connects
+  the protocol session (failures → `SESSION_START_FAILED`), registers, publishes
+  `SESSION_CREATED`/`SESSION_READY`, and spawns the event forwarder (a dedicated std
+  thread using `blocking_recv` — no dependency on the Tauri async runtime).
+- `close_session`: idempotent (`close_requested` flag), `SESSION_CLOSING` → drop the
+  connection → mark pages closed → `SESSION_CLOSED` → remove from registry.
+- `get_session` / `list_sessions` / `shutdown_all`.
+- Injected `SessionFactory` keeps the whole manager hermetic in tests (no real browser).
 
-Conceptually:
+## Phase D — Pages
 
-Profile ID
-   ↓
-Runtime ID
-   ↓
-Session ID
+- Keres-level `page_id` (`page_<id>`) is assigned by the manager and mapped to the
+  native id (CDP `targetId` / BiDi `context`) stored on the `PageModel`.
+- `list_pages` refreshes from the browser and reconciles the model (tabs opened by the
+  browser become tracked pages; closed ones are dropped).
+- `create_page` / `close_page` go through the adapter; failures mark the session
+  `Interrupted → Failed`.
+- Protocol lifecycle events update the model via `update_pages_from_event`
+  (CDP `Target.targetCreated/targetDestroyed/targetInfoChanged`; BiDi
+  `contextCreated/contextDestroyed/navigationStarted/navigationCommitted/
+  domContentLoaded/load`) and publish `PAGE_CREATED`/`PAGE_UPDATED`/`PAGE_CLOSED`.
 
-This allows the system to distinguish multiple sessions over the lifetime of a profile.
+## Phase E — Ownership, Permissions, Capabilities
 
----
+- `SessionPermissions::for_owner`: `User`/`System` → full; `Agent`/`Task`/`ApiClient` →
+  read + observe (page list) only, denied `SessionControl`/`PageCreate`/`PageClose`.
+- `ensure_permission` gates every operation (`SESSION_PERMISSION_DENIED` with the owner
+  label and operation).
+- `SessionCapabilities::for_engine`: pageOps/navigationEvents supported everywhere;
+  `webdriverDisclosure` supported only on Chromium; `webdriverValue` `true`/`true`/`false`
+  for Chromium/Gecko/Camoufox. Asserted in tests; matrix in `ENGINE_COMPATIBILITY.md`.
 
-8. Session Model
+## Phase F — Events
 
-A session should conceptually contain:
+- `SessionEventBus` mirrored the runtime/profile/network bus pattern; Tauri emits on
+  `session://event` (`SESSION_EVENT_CHANNEL`).
+- The forwarder translates native events with the adapter's `EventTranslator`
+  (existing `CdpEventTranslator`/`BidiEventTranslator`) → `SessionEvent::BrowserEvent`,
+  and feeds raw events into page bookkeeping.
+- `SessionActive` emitted on the first page operation.
 
-Session
-├── id
-├── profile_id
-├── runtime_id
-├── engine
-├── state
-├── owner
-├── created_at
-├── started_at
-├── last_activity_at
-├── pages
-├── permissions
-├── capabilities
-└── metadata
+## Phase G — Runtime Integration & Recovery
 
-The model should contain references rather than duplicating profile or runtime configuration.
+- `RuntimeManager::events()` exposes the event bus; `arm_runtime_monitor` subscribes.
+- `RuntimeStopped`/`RuntimeFailed` → close the runtime's sessions.
+- `RuntimeCrashed` → sessions `Interrupted → Failed` (kept in the registry for
+  observability; `ensure_ready` surfaces `SESSION_INTERRUPTED`, not "already closed").
+- Profile locking is reused: the existing one-active-runtime-per-profile rule means a
+  profile already bound to a runtime cannot launch a second one, so sessions never race
+  profile data.
 
----
+## Phase H — IPC + Wiring
 
-9. Profile → Session Relationship
+- `commands/session.rs`: `session_create` (async, `spawn_blocking`), `session_get`,
+  `session_list`, `session_close`, `session_pages`, `session_create_page`,
+  `session_close_page` (network ops off the UI thread), `session_permissions_for_owner`.
+- Registered in `lib.rs`; `AppState.sessions`; `build_sessions` wires the event bus to
+  Tauri; exit path closes sessions before stopping runtimes.
 
-A profile can potentially have multiple sessions over its lifetime.
+## Phase I — Frontend (minimal)
 
-Profile A
-   │
-   ├── Session 001
-   │
-   ├── Session 002
-   │
-   └── Session 003
+- `src/types/index.ts` — `ErrorCategory += "SESSION"`; `SessionState`, `SessionOwner`,
+  `SessionPermissions`, `SessionCapabilities`, `SessionDescriptor`,
+  `CreateSessionRequest`, `PageModel`, `PageState`, `SessionEventType`,
+  `SessionEventPayload`.
+- `src/services/session.ts` — invoke wrappers + `subscribeSessionEvents`.
+- `src/stores/sessionStore.ts` — sessions list, per-session page cache, create/close
+  session, create/close page, event-driven reload.
+- `src/components/SessionSection.tsx` — create-session per running runtime (with
+  "Session active" guard), session cards (owner/engine/state/capabilities line incl.
+  honest `navigator.webdriver` note), expandable pages with new/close, close session.
+- Rendered on the Runtimes page below the instances. `Runtimes.test.tsx` updated to mock
+  the session store; new `SessionSection.test.tsx`.
 
-However, Keres should establish explicit concurrency rules.
+## Phase J — Tests, Docs, ADR
 
-The system must not accidentally allow two independent runtimes to modify the same persistent profile simultaneously.
+- **Rust (25 new → 521 total):** model serde + permissions + capabilities honesty;
+  session errors; manager hermetic tests against an injected fake `BrowserSession` and a
+  test provider yielding a running runtime with an endpoint: create requires running
+  runtime, one-session-per-runtime, agent read-only, page lifecycle, close removes,
+  concurrent isolation, runtime-stop closes sessions, runtime-crash marks Failed and
+  subsequent ops return `SESSION_INTERRUPTED`.
+- **TS (7 new → 55 total):** `SessionSection` empty state, create session, active guard,
+  session card rendering, page expand/create/close, close session, error banner.
+- **Docs:** `docs/architecture/SESSION_ARCHITECTURE.md` (new, Implemented);
+  `api/SESSION_API.md` → Implemented; `docs/ERROR_HANDLING.md` (Session category);
+  `docs/protocols/CDP.md` + `BIDI.md` (session status incl. Camoufox);
+  `docs/engines/CHROMIUM.md` + `GECKO.md` + `ENGINE_COMPATIBILITY.md` (session matrix
+  incl. the Camoufox row); new `decisions/ADR-009-session-architecture.md`;
+  `docs/MEMORY.md`.
 
----
+### Validation gate (all green)
 
-10. Profile Locking
-
-Before creating a runtime for a profile:
-
-Profile
-   ↓
-Acquire Lock
-   ↓
-Start Runtime
-   ↓
-Create Session
-
-When the session ends:
-
-Session Closed
-   ↓
-Runtime Closed
-   ↓
-Release Profile Lock
-
-This prevents profile corruption and conflicting browser state.
-
----
-
-11. Runtime and Session Relationship
-
-The runtime is responsible for the browser process.
-
-The session represents interaction with that runtime.
-
-Runtime
-│
-├── Session A
-│   ├── Page 1
-│   └── Page 2
-│
-└── Session B
-    └── Page 1
-
-Whether multiple sessions can share one runtime depends on the selected engine and isolation model.
-
-The Session System must not assume that all engines support identical session semantics.
-
----
-
-12. Engine-Neutral Session API
-
-The rest of Keres should communicate with sessions through Keres-owned interfaces.
-
-For example:
-
-Session
-├── start()
-├── close()
-├── pause()
-├── resume()
-├── status()
-├── pages()
-├── create_page()
-├── close_page()
-└── capabilities()
-
-The actual API surface should be finalized during implementation.
-
----
-
-13. Session Manager
-
-The Session Manager owns active sessions.
-
-Conceptually:
-
-Session Manager
-│
-├── Session 001
-├── Session 002
-├── Session 003
-└── Session 004
-
-Responsibilities include:
-
-- Creating sessions
-- Looking up sessions
-- Tracking state
-- Closing sessions
-- Detecting abandoned sessions
-- Handling runtime interruptions
-- Managing session ownership
-- Emitting session events
-- Coordinating cleanup
-
-The Session Manager should not implement browser-engine-specific operations.
+```text
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test                       # 521 Rust tests
+cargo check --release
+npm lint / typecheck / format:check / test / build   # 55 TS tests
+```
 
 ---
 
-14. Session Creation Flow
+## Camoufox in Stage 9 (explicit)
 
-The normal flow should be:
-
-User / Agent
-     ↓
-Request Session
-     ↓
-Validate Profile
-     ↓
-Acquire Profile Lock
-     ↓
-Load Profile
-     ↓
-Load Network Configuration
-     ↓
-Create Runtime
-     ↓
-Start Browser
-     ↓
-Create Session
-     ↓
-Session Ready
-
-The user or agent should receive a session identifier only after the session is valid.
+- Sessions for `Engine::Camoufox` go through the **same `BidiSession`** as stock Gecko
+  (`adapter_for` already routed Camoufox to BiDi; `session_for` now returns a live
+  `BidiSession`). Engine variants never substitute protocols silently (ADR-007).
+- Session capability row for Camoufox: `pageOps`/`navigationEvents` Supported;
+  `webdriverDisclosure` Unsupported (`navigator.webdriver` is always `false` there);
+  `webdriverValue` `false`. Asserted in unit tests and surfaced in the UI note
+  "navigator.webdriver = false (fixed by the engine)".
+- The Camoufox **stock-BiDi validation gate** (`engines/gecko/camoufox/README.md` §6) is
+  carried into the live test contract: `KERES_TEST_CAMOUFOX=1` must exercise
+  `session.new`, `browsingContext.getTree/create/close`, navigation events, and cleanup
+  against a real Camoufox runtime — skipped, never fake-success, until one is resolvable.
+- If a Camoufox build stops speaking stock BiDi, session support must be reported
+  honestly (capability/`ENGINE_FEATURE_UNSUPPORTED`), never a silent substitution.
 
 ---
 
-15. Session Termination
+## Non-Goals
 
-Normal shutdown:
+Stage 9 must not implement:
 
-Session
-   ↓
-Close Pages
-   ↓
-Flush Session State
-   ↓
-Close Browser Runtime
-   ↓
-Release Profile Lock
-   ↓
-Session Closed
-
-Cleanup must happen even when individual operations fail.
+- Automation semantics — navigation, locators, input, evaluate, cookies, storage,
+  screenshots (Stage 10; page ops are lifecycle-only).
+- Per-target CDP sessions / BiDi input-DOM automation (Stage 10).
+- MCP tools and Playwright compatibility (Stages 11–12).
+- Session persistence, remote reconnection, quotas/rate limits (later stages).
+- The central authorization/permission engine (later stages; Stage 9 defaults are the
+  honest boundary).
+- Multiple sessions per runtime / incognito contexts (Stage 12).
+- Full session UX (Stage 14).
+- Any fake runtime/session: live engine tests are gated and never fake-success.
 
 ---
 
-16. Graceful Shutdown
-
-Keres should distinguish between:
-
-Graceful Shutdown
-
-and:
-
-Forced Shutdown
-
-Graceful shutdown should:
-
-1. Stop accepting new operations.
-2. Cancel or finish active operations according to policy.
-3. Close pages.
-4. Persist required state.
-5. Close runtime.
-6. Release profile lock.
-7. Emit final session event.
-
-Forced shutdown should prioritize preventing corrupted or orphaned state.
-
----
-
-17. Page Model
-
-A page is an active browser document within a session.
-
-Session
-│
-├── Page A
-├── Page B
-└── Page C
-
-The Page abstraction should remain engine-neutral.
-
-It should eventually support:
-
-- URL
-- Title
-- Navigation
-- Loading state
-- Frames
-- Screenshots
-- DOM interaction
-- Events
-- Page lifecycle
-
-The full automation surface belongs to Stage 10.
-
-Stage 9 establishes the lifecycle and ownership foundation.
-
----
-
-18. Page Identity
-
-Every page should have a stable Keres-level identifier.
-
-page_id
-
-A page ID should not simply be a raw CDP target ID or BiDi identifier.
-
-Keres may internally map:
-
-Keres Page ID
-       ↓
-Chromium Target
-
-or:
-
-Keres Page ID
-       ↓
-Gecko Browsing Context
-
-This preserves engine independence.
-
----
-
-19. Page Lifecycle
-
-Pages should have explicit states.
-
-Created
-   ↓
-Loading
-   ↓
-Ready
-   ↓
-Active
-   ↓
-Closing
-   ↓
-Closed
-
-Failure states should also be represented.
-
-Loading
-   ↓
-Failed
-
----
-
-20. Page Events
-
-The Session System should expose structured page events.
-
-Examples:
-
-page.created
-page.loading
-page.ready
-page.url_changed
-page.title_changed
-page.closed
-page.crashed
-
-The automation layer can later consume these events.
-
-The Session System should not decide what an agent should do with them.
-
----
-
-21. Session Events
-
-Keres should emit structured session events.
-
-Examples:
-
-session.created
-session.starting
-session.ready
-session.active
-session.interrupted
-session.recovering
-session.failed
-session.closing
-session.closed
-
-These events can later feed:
-
-- Desktop UX
-- PWA
-- CLI
-- Monitoring
-- Audit
-- Agent Runtime
-- Scheduler
-
----
-
-22. Ownership
-
-Sessions must have an explicit owner.
-
-Possible owners:
-
-User
-Agent
-Task
-System
-API Client
-
-Example:
-
-Session
-├── profile_id
-├── runtime_id
-├── owner_type: agent
-└── owner_id: agent_123
-
-This allows Keres to answer:
-
-«Who currently controls this browser session?»
-
----
-
-23. Session Ownership Rules
-
-Only authorized owners should be able to control a session.
-
-For example:
-
-User
- ↓
-Session
- ↓
-Allowed
-
-while:
-
-Agent A
- ↓
-Session owned by Agent B
- ↓
-Denied
-
-Ownership and permissions must be separate concepts.
-
-Ownership answers:
-
-«Who owns this session?»
-
-Permissions answer:
-
-«What is the owner allowed to do?»
-
----
-
-24. Session Permissions
-
-Session permissions should support capability-level access.
-
-Examples:
-
-navigation
-interaction
-screenshots
-javascript
-downloads
-storage
-cookies
-network
-session_control
-
-A future agent may have:
-
-navigation      ✓
-interaction     ✓
-screenshots     ✓
-cookies         ✗
-network         ✗
-session_control ✓
-
-The Session System should enforce the permission boundary supplied by the central authorization layer.
-
----
-
-25. Session Capabilities
-
-Not every runtime will support identical capabilities.
-
-A session should expose capabilities.
-
-Example:
-
-Session Capabilities
-
-Navigation       ✓
-Screenshots      ✓
-JavaScript       ✓
-Downloads        ✓
-Network Events   ✓
-BiDi             ✗
-CDP              ✓
-
-Capabilities describe what the runtime can do.
-
-Permissions describe what the caller may do.
-
-These must not be confused.
-
----
-
-26. Capability Model
-
-Engine Capability
-        ↓
-Runtime Capability
-        ↓
-Session Capability
-        ↓
-Caller Permission
-        ↓
-Allowed Operation
-
-For example:
-
-Chromium supports feature
-        ↓
-Runtime exposes feature
-        ↓
-Session exposes feature
-        ↓
-Agent has permission
-        ↓
-Operation allowed
-
-If any required layer rejects the operation, it should fail clearly.
-
----
-
-27. Session Concurrency
-
-Keres should support multiple independent sessions.
-
-Example:
-
-Keres
-│
-├── Profile A
-│   └── Session A1
-│
-├── Profile B
-│   └── Session B1
-│
-└── Profile C
-    └── Session C1
-
-The architecture must avoid global session state.
-
-A failure in one session must not unnecessarily terminate unrelated sessions.
-
----
-
-28. Runtime Crash Handling
-
-If the browser process crashes:
-
-Runtime
-   ↓
-Crash
-   ↓
-Session Interrupted
-
-Keres should determine whether recovery is possible.
-
-Interrupted
-   ↓
-Recovery Policy
- ┌───────────────┬───────────────┐
- ▼               ▼               ▼
-Recover         Stop            Ask
-
-Recovery must not silently create a different profile or network environment.
-
----
-
-29. Recovery
-
-A recoverable session may follow:
-
-Session Interrupted
-        ↓
-Verify Profile Lock
-        ↓
-Verify Profile Integrity
-        ↓
-Recreate Runtime
-        ↓
-Reapply Network
-        ↓
-Restore Session Context
-        ↓
-Restore Pages Where Possible
-        ↓
-Session Active
-
-Not all browser state can necessarily be restored.
-
-Keres must report restoration limitations rather than pretending the session was unchanged.
-
----
-
-30. Recovery Boundaries
-
-The system should distinguish:
-
-Recoverable
-
-- Browser process crash
-- Temporary connection interruption
-- Automation transport disconnect
-- Runtime communication failure
-
-Potentially Recoverable
-
-- Page crash
-- Engine restart
-- Session transport failure
-
-Non-Recoverable
-
-- Corrupted profile
-- Invalid profile data
-- Missing required credentials
-- Unsupported engine/runtime
-- Security policy violation
-
----
-
-31. Session Reconnection
-
-A client may disconnect while the browser session continues.
-
-Example:
-
-Desktop
-   ↓
-Session
-   ↓
-Browser
-
-Desktop disconnects
-        ↓
-Browser continues
-        ↓
-Desktop reconnects
-
-The Session Manager should preserve the session when policy permits.
-
-The session must not be destroyed merely because the controlling UI temporarily disconnects.
-
----
-
-32. Remote Session Control
-
-This architecture should prepare for later PWA and server functionality.
-
-Desktop ─────┐
-CLI ─────────┤
-PWA ─────────┤
-Agent ───────┤
-API ─────────┘
-      ↓
-Session API
-      ↓
-Session
-
-Remote clients should interact through the same session contracts.
-
-Remote-control security belongs to later authentication and authorization stages.
-
----
-
-33. Agent Sessions
-
-Agents should receive normal Keres sessions rather than special browser processes.
-
-Agent
-  ↓
-Task
-  ↓
-Session Request
-  ↓
-Profile
-  ↓
-Runtime
-  ↓
-Session
-  ↓
-Automation
-
-This is important.
-
-An agent should not create its own browser architecture.
-
-It uses the same browser infrastructure as a human user.
-
----
-
-34. Human and Agent Coexistence
-
-Keres should eventually support controlled transitions between human and agent ownership.
-
-Example:
-
-Agent
- ↓
-Session
- ↓
-Needs Human
- ↓
-Pause Agent
- ↓
-Human Takes Control
- ↓
-Human Finishes
- ↓
-Return Control
- ↓
-Agent Continues
-
-This is the foundation for the later Human-in-the-Loop system.
-
----
-
-35. Session Handoff
-
-Session ownership may be transferred only through an explicit operation.
-
-Agent A
-   ↓
-Request Handoff
-   ↓
-Permission Check
-   ↓
-Agent A → Human
-
-or:
-
-Human
-   ↓
-Approve Agent
-   ↓
-Human → Agent
-
-The system must maintain an ownership history for important handoffs.
-
----
-
-36. Session Activity
-
-Each session should track activity metadata.
-
-Examples:
-
-created_at
-started_at
-last_activity_at
-last_navigation_at
-last_action_at
-
-This allows Keres to identify:
-
-- Active sessions
-- Idle sessions
-- Stale sessions
-- Abandoned sessions
-
----
-
-37. Idle Sessions
-
-Keres should eventually support configurable idle policies.
-
-Example:
-
-Session idle for:
-
-[ 30 minutes ]
-
-Then:
-
-○ Keep running
-○ Pause
-○ Close
-
-These should be policies rather than hard-coded behavior.
-
----
-
-38. Session Limits
-
-Resource management should eventually support limits such as:
-
-Maximum pages
-Maximum concurrent sessions
-Maximum session lifetime
-Maximum idle time
-Maximum memory
-
-Limits should be enforced by the appropriate runtime/resource-management layer.
-
-The Session System exposes session state but should not become a general resource scheduler.
-
----
-
-39. Session Persistence
-
-Session metadata may be persisted.
-
-However, active browser memory should not be treated as persistent storage.
-
-Persist:
-
-Session metadata
-Ownership
-State history
-Relevant recovery information
-
-Do not assume that every live page state can be serialized.
-
----
-
-40. Session Storage Boundaries
-
-Persistent profile data belongs to the Profile system.
-
-Runtime process state belongs to the Runtime system.
-
-Active interaction state belongs to the Session system.
-
-Profile
-  → Persistent identity
-
-Runtime
-  → Browser process
-
-Session
-  → Active interaction
-
-This separation is critical for profile portability.
-
----
-
-41. Session API
-
-The Session API should eventually provide operations conceptually equivalent to:
-
-createSession()
-getSession()
-listSessions()
-startSession()
-pauseSession()
-resumeSession()
-closeSession()
-getSessionStatus()
-getSessionCapabilities()
-listPages()
-createPage()
-getPage()
-closePage()
-handoffSession()
-
-The final method names should be established by the implementation contracts.
-
----
-
-42. Session API Example
-
-Conceptually:
-
-{
-  "profile_id": "profile_123",
-  "owner": {
-    "type": "user",
-    "id": "user_456"
-  }
-}
-
-Response:
-
-{
-  "session_id": "session_789",
-  "profile_id": "profile_123",
-  "runtime_id": "runtime_321",
-  "state": "ready",
-  "engine": "chromium"
-}
-
-The response should not expose unnecessary engine-specific details.
-
----
-
-43. Session Manager Architecture
-
-                 Session Manager
-                       │
-          ┌────────────┼────────────┐
-          │            │            │
-          ▼            ▼            ▼
-      Session A    Session B    Session C
-          │            │            │
-       Profile A    Profile B    Profile C
-          │            │            │
-       Runtime A    Runtime B    Runtime C
-
-Each session should remain independently observable and controllable.
-
----
-
-44. Error Model
-
-Session errors should use structured categories.
-
-Examples:
-
-PROFILE_LOCK_FAILED
-RUNTIME_START_FAILED
-SESSION_START_FAILED
-SESSION_NOT_FOUND
-SESSION_NOT_READY
-SESSION_INTERRUPTED
-SESSION_RECOVERY_FAILED
-PAGE_NOT_FOUND
-PAGE_CLOSED
-PERMISSION_DENIED
-CAPABILITY_UNSUPPORTED
-SESSION_ALREADY_CLOSED
-
-Errors should contain useful context without leaking secrets.
-
----
-
-45. User-Facing Errors
-
-Technical errors should be translated into useful UI messages.
-
-Instead of:
-
-SESSION_START_FAILED: ERR_BROWSER_PROCESS_EXITED_137
-
-The default UI might show:
-
-This profile could not be opened.
-
-Keres could not start the browser runtime.
-
-[Try Again]
-[View Details]
-
-Advanced users can inspect the underlying error.
-
----
-
-46. Logging
-
-Session logs should be structured.
-
-Example:
-
-INFO session created
-INFO session starting
-INFO runtime attached
-INFO session ready
-INFO page created
-INFO session interrupted
-INFO recovery started
-INFO session recovered
-INFO session closing
-INFO session closed
-
-Sensitive information must never be logged.
-
----
-
-47. Testing Strategy
-
-Unit Tests
-
-Test:
-
-- Session state transitions
-- Ownership
-- Permissions
-- Capability evaluation
-- Page lifecycle
-- Session lookup
-- Lock handling
-- Error states
-
-Integration Tests
-
-Test:
-
-- Profile → Runtime → Session
-- Chromium sessions
-- Gecko sessions
-- Page creation
-- Page closure
-- Runtime shutdown
-- Profile locking
-
-Failure Tests
-
-Test:
-
-- Runtime crash
-- Transport disconnect
-- Profile lock failure
-- Session timeout
-- Page crash
-- Recovery failure
-- Permission denial
-- Unsupported capability
-
-Concurrency Tests
-
-Test:
-
-Profile A → Session A
-Profile B → Session B
-Profile C → Session C
-
-and verify that operations remain isolated.
-
----
-
-48. Security Requirements
-
-The Session System must enforce:
-
-- Profile ownership
-- Session ownership
-- Permission boundaries
-- Capability checks
-- Profile locking
-- Secure session references
-- No unauthorized session takeover
-- No cross-profile access
-- No credential exposure
-
-A session ID alone must not be sufficient authorization to control a session.
-
----
-
-49. Desktop UX Preparation
-
-Stage 9 should provide enough information for later UX to display:
-
-Profile
-   ● Running
-
-Session
-   ● Active
-
-Pages
-   3
-
-Engine
-   Chromium
-
-Network
-   ● Connected
-
-Activity
-   Active 12s ago
-
-The Session System provides the state.
-
-The Desktop UX decides how that state is presented.
-
----
-
-50. CLI Preparation
-
-The CLI can later expose:
-
-keres session list
-
-keres session show <session>
-
-keres session close <session>
-
-keres session pages <session>
-
-The CLI must use the same Session API.
-
----
-
-51. PWA Preparation
-
-The PWA will eventually consume session state such as:
-
-Active sessions
-Session status
-Pages
-Agent ownership
-Task ownership
-Network state
-Runtime health
-
-The Session System should remain unaware of whether the caller is a browser, desktop application, CLI, or PWA.
-
----
-
-52. Agent Preparation
-
-The Agent Runtime will eventually request sessions through:
-
-Agent
- ↓
-Task
- ↓
-Session Manager
- ↓
-Profile
- ↓
-Runtime
-
-The agent receives a session capability rather than direct access to the browser process.
-
-This keeps the agent isolated from engine implementation.
-
----
-
-53. Architecture Summary
-
-The complete Stage 9 architecture should look like:
-
-                         Keres
-                           │
-                    Session Manager
-                           │
-             ┌─────────────┼─────────────┐
-             │             │             │
-             ▼             ▼             ▼
-         Session A     Session B     Session C
-             │             │             │
-         Profile A     Profile B     Profile C
-             │             │             │
-         Runtime A     Runtime B     Runtime C
-             │             │             │
-        ┌────┴────┐   ┌────┴────┐   ┌────┴────┐
-        ▼         ▼   ▼         ▼   ▼         ▼
-    Chromium   Gecko Chromium  Gecko Chromium Gecko
-
-At the interaction level:
-
-Session
-   │
-   ├── Page
-   ├── Page
-   ├── Page
-   │
-   ├── Permissions
-   ├── Capabilities
-   ├── Ownership
-   └── State
-
----
-
-54. Architectural Boundary
-
-Stage 9 owns:
-
-Session Lifecycle
-Session Identity
-Session Ownership
-Session Permissions
-Session Capabilities
-Page Lifecycle
-Session Events
-Session Recovery
-Session Reconnection
-Session Cleanup
-Session API
-
-Stage 9 does not own:
-
-Browser Engine Internals
-Automation Semantics
-AI Agents
-Task Scheduling
-Notifications
-Cloud Deployment
-PWA
-Enterprise Organizations
-
-Those belong to other layers.
-
----
-
-55. Stage 9 Exit Criteria
+## Exit Criteria
 
 Stage 9 is complete when:
 
-- Keres has a stable Session abstraction.
-- Sessions are independent of Chromium/Gecko implementation details.
-- Profiles can create and own sessions.
-- Profile locking prevents conflicting runtimes.
-- Sessions have deterministic lifecycle states.
-- Sessions have unique Keres-level IDs.
-- Pages have Keres-level IDs.
-- Page lifecycle is tracked.
-- Session ownership is explicit.
-- Session permissions are enforced.
-- Runtime capabilities are exposed.
-- Session capabilities are exposed.
-- Session events are available.
-- Browser crashes can be detected.
-- Recoverable interruptions can be handled.
-- Session reconnection is possible where policy permits.
-- Sessions can be cleanly closed.
-- Multiple profiles can operate concurrently.
-- Session APIs can later be consumed by Desktop, CLI, PWA, and agents.
-- Sensitive information is protected.
-- Session behavior is covered by automated tests.
+- A session is a stable engine-neutral abstraction bound to a running runtime; profile,
+  runtime, and session stay separate (ADR-009).
+- Sessions have deterministic lifecycle states, unique ids, explicit owners, and
+  per-operation permission enforcement.
+- Pages have Keres-level ids mapped to CDP targets / BiDi contexts; page lifecycle is
+  tracked and kept in sync with protocol events.
+- CDP (Chromium) and BiDi (Gecko **and Camoufox**) sessions work through one
+  `BrowserSession` contract; capabilities are honest per engine.
+- Runtime stop closes sessions; runtime crash marks them `Interrupted → Failed` with no
+  silent restoration; subsequent ops return `SESSION_INTERRUPTED`.
+- Session/page/browser events flow on `session://event` without secrets.
+- Multiple runtimes/sessions operate concurrently and independently (isolation tests).
+- IPC + minimal UI let a user create, inspect, page-manage, and close sessions.
+- ADR-009 records the architecture; companion docs are updated; validation gate green.
+- No scope creep into Stages 10–14 (non-goals enforced).
 
 ---
 
-56. What Stage 9 Enables
+## Risks
 
-Stage 9 creates the bridge between the browser runtime and everything that comes after it.
-
-Stage 8
-Network
-   ↓
-Stage 9
-Sessions
-   ↓
-Stage 10
-Automation API
-   ↓
-Stage 11
-Native MCP
-   ↓
-Stage 14
-Keres Experience System
-   ↓
-Agent Platform
-
-The most important architectural outcome is:
-
-«Keres now has a stable concept of "an active browser interaction."»
-
-That concept becomes the foundation for both sides of Keres:
-
-Human
-  ↓
-Session
-  ↓
-Browser
-
-Agent
-  ↓
-Task
-  ↓
-Session
-  ↓
-Browser
-
-The browser does not need to know whether the person controlling it is a human, an AI agent, the desktop application, the CLI, or a remote PWA. That distinction belongs above the Session System.
+| Risk | Mitigation |
+| ---- | ---------- |
+| BiDi's one-session-per-WebSocket limits concurrency | One active session per runtime in Stage 9; data model supports more for Stage 12 contexts. |
+| Camoufox rides Juggler, not guaranteed stock BiDi | Same adapter as stock Gecko + `KERES_TEST_CAMOUFOX=1` gate; honest capability reporting if a build diverges (ADR-007). |
+| Long-lived connections leaking if cleanup missed | Sessions owned by the manager; `close()` drops the connection; runtime stop/crash paths close or fail sessions; `shutdown_all` on app exit. |
+| Blocking WS calls could stall a thread | `ProtocolClient` uses a background task; commands run inside `spawn_blocking`; every command has a timeout. |
+| Permission defaults could look like a promise to agents | Documented as the Stage 9 boundary (AGENTS.md §19); central auth grants more later. |
+| Session id alone must not authorize | Ownership + permission checks on every operation; events carry no secrets. |
+````

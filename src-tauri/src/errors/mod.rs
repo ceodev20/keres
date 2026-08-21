@@ -11,6 +11,7 @@ pub enum ErrorCategory {
     Engine,
     Fingerprint,
     Network,
+    Session,
     Ipc,
     Platform,
     Security,

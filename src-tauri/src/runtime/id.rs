@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static RUNTIME_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[allow(dead_code)]
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ENVIRONMENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CREDENTIAL_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -26,6 +27,13 @@ pub fn next_runtime_id() -> String {
 pub fn next_session_id() -> String {
     let counter = SESSION_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("session_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique, session-scoped page id (Stage 9). Independent of native
+/// protocol identifiers (CDP target ids / BiDi context ids).
+pub fn next_page_id() -> String {
+    let counter = PAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("page_{}_{counter}", timestamp_millis())
 }
 
 /// Generates a unique, filesystem-safe profile id. Stable for the profile

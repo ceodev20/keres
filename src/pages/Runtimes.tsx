@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { LoadingState } from "../components/LoadingState";
+import { SessionSection } from "../components/SessionSection";
 import { listProfiles } from "../services/profile";
 import { getRuntimeBidiStatus, getRuntimeCdpStatus } from "../services/runtime";
 import { useEngineStore } from "../stores/engineStore";
@@ -254,6 +255,8 @@ export function Runtimes() {
           </ul>
         )}
       </section>
+
+      <SessionSection runtimes={runtimes} />
     </div>
   );
 }

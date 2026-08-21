@@ -8,6 +8,7 @@ mod network;
 mod platform;
 mod profile;
 mod runtime;
+mod session;
 mod state;
 mod storage;
 
@@ -31,6 +32,8 @@ use runtime::model::ResourceLimits;
 use runtime::provider::ProviderRegistry;
 use runtime::registry::RuntimeRegistry;
 use runtime::{EventBus, RuntimeEvent};
+use session::events::{SessionEvent, SessionEventBus};
+use session::manager::SessionManager;
 use state::AppState;
 use storage::StoragePaths;
 
@@ -97,6 +100,18 @@ fn build_network(
     Arc::new(NetworkManager::new(credentials, events))
 }
 
+fn build_sessions(app: &tauri::AppHandle, runtime: &Arc<RuntimeManager>) -> Arc<SessionManager> {
+    let events = Arc::new(SessionEventBus::new());
+    let emitter = app.clone();
+    events.subscribe(Box::new(move |event: &SessionEvent| {
+        use tauri::Emitter;
+        let _ = emitter.emit(session::SESSION_EVENT_CHANNEL, event);
+    }));
+    let manager = SessionManager::new(Arc::clone(runtime), events);
+    manager.arm_runtime_monitor();
+    manager
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let default_config = config::AppConfig::default();
@@ -120,6 +135,7 @@ pub fn run() {
 
             let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
             let runtime = build_runtime(app.handle(), &engines);
+            let sessions = build_sessions(app.handle(), &runtime);
             let environment_runtime = runtime.clone();
             let environments = Arc::new(EnvironmentManager::new(
                 EnvironmentRepository::new(storage.profiles_dir.clone()),
@@ -146,6 +162,7 @@ pub fn run() {
                 config: RwLock::new(config),
                 config_manager,
                 runtime: runtime.clone(),
+                sessions,
                 profiles,
                 environments,
                 network,
@@ -199,6 +216,14 @@ pub fn run() {
             commands::network::network_test,
             commands::network::credential_set,
             commands::network::credential_clear,
+            commands::session::session_create,
+            commands::session::session_get,
+            commands::session::session_list,
+            commands::session::session_close,
+            commands::session::session_pages,
+            commands::session::session_create_page,
+            commands::session::session_close_page,
+            commands::session::session_permissions_for_owner,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");
@@ -206,6 +231,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                state.sessions.shutdown_all();
                 state.runtime.shutdown_all();
             }
         }

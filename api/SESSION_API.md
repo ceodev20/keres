@@ -1,9 +1,20 @@
 ````markdown
 # Keres Browser — SESSION_API
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1
+**Status:** Implemented (Stage 9, August 2026)
 **Date:** August 2026
+
+> **Stage 9 status (2026-08):** the Session API is implemented in
+> `src-tauri/src/session/` (`SessionManager`, `SessionModel`, pages, ownership,
+> permissions, capabilities, events) with protocol sessions over CDP (Chromium) and
+> BiDi (Gecko **and Camoufox**). IPC commands: `session_create`, `session_get`,
+> `session_list`, `session_close`, `session_pages`, `session_create_page`,
+> `session_close_page`, `session_permissions_for_owner`. Sessions are **one per
+> running runtime** in Stage 9 and **transient** (in-memory; they live exactly as long
+> as their runtime). Full automation semantics (navigation/input/evaluate) arrive with
+> the Automation API (Stage 10). The doc below is the contract; the implemented surface
+> is the subset listed here plus page lifecycle.
 
 ---
 

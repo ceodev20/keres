@@ -20,11 +20,11 @@ AI-agent control.
 
 | Field        | Value                                   |
 | ------------ | --------------------------------------- |
-| Stage        | **Stage 8 — Network Architecture** (implemented) |
-| Stage plan   | `stages/stage8.md`                      |
-| Next stage   | Stage 9 — Session System                |
-| Code present | Stage 1 foundation + runtime layer (`runtime/`) + profile system (`profile/`) + engine layer (`engines/core/` + `engines/protocol/` + `engines/chromium/` + `engines/gecko/` + `engines/common/` + `engines/gecko/camoufox/`) + fingerprint layer (`fingerprint/`) + network layer (`network/`: model/validation/proxy/state/events/health/credential_store/manager/errors) |
-| Verified     | `keres.exe` launches; **498 Rust tests + 48 TS tests**; fmt/clippy(-D warnings)/lint/typecheck/format/build all green (debug + release); live engine tests still gated (`KERES_TEST_CHROMIUM=1` / `KERES_TEST_GECKO=1` / `KERES_TEST_CAMOUFOX=1`; never fake-success) |
+| Stage        | **Stage 9 — Session System** (implemented) |
+| Stage plan   | `stages/stage9.md`                      |
+| Next stage   | Stage 10 — Automation API               |
+| Code present | Stage 1 foundation + runtime layer (`runtime/`) + profile system (`profile/`) + engine layer (`engines/core/` + `engines/protocol/` + `engines/chromium/` + `engines/gecko/` + `engines/common/` + `engines/gecko/camoufox/`) + fingerprint layer (`fingerprint/`) + network layer (`network/`) + **session layer (`session/` + `engines/protocol/{client,cdp_session,bidi_session,session}.rs`)** |
+| Verified     | `keres.exe` launches; **521 Rust tests + 55 TS tests**; fmt/clippy(-D warnings)/lint/typecheck/format/build all green (debug + release); live engine tests still gated (`KERES_TEST_CHROMIUM=1` / `KERES_TEST_GECKO=1` / `KERES_TEST_CAMOUFOX=1`; never fake-success) |
 
 ---
 
@@ -96,6 +96,12 @@ AI-agent control.
 | 2026-08   | Locale default: `fingerprint/generator.rs` now always uses `LOCALE_PACKS[0]` (en-US + `America/New_York`) instead of `rng.pick(...)` — this was why the user's browser launched in Chinese. `generation_is_deterministic_for_same_seed` flake fixed by normalizing created/updated timestamps. |
 | 2026-08   | Infobar fix: stock Chromium already reports `navigator.webdriver=false` on a plain launch, so `--disable-blink-features=AutomationControlled` was redundant AND triggers Chrome's "unsupported command line flag" infobar. Removed from `engines/chromium/environment.rs`; only `--enable-automation` (webdriver=true) remains. Verified empirically with real chrome.exe. |
 | 2026-08   | `environment.json` BOM corruption: PowerShell 5.1 `Set-Content -Encoding UTF8` wrote a UTF-8 BOM that `serde_json` rejects → "environment data could not be read". BOM stripped; user's environment now en-US (was corrupted to a random locale). Never write these files via PowerShell `Set-Content -Encoding UTF8`. |
+| 2026-08   | Stage 9 session layer: top-level `session/` (`model` SessionModel/SessionOwner/SessionPermissions/SessionCapabilities/PageModel + `errors` ErrorCategory::Session + `events` SessionEvent + `manager` SessionManager) + protocol sessions in `engines/protocol/` (`session.rs` `BrowserSession` trait + `session_for`; `client.rs` shared persistent `ProtocolClient`; `cdp_session.rs` Chromium browser-level CDP; `bidi_session.rs` **shared by Gecko and Camoufox**). One active session per running runtime (`SESSION_ALREADY_EXISTS`); sessions are transient/in-memory. |
+| 2026-08   | Session protocol design: commands sent **one at a time** and awaited (BiDi drops flooded commands); background reader/writer task keeps events flowing; `ProtocolClient` maps protocol-specific errors; `close()` is graceful. `tokio` features `macros`+`sync` added (already transitive; made explicit). Event forwarder runs on a dedicated std thread (`blocking_recv`) — no Tauri async runtime dependency in the manager. |
+| 2026-08   | Session ownership defaults: `User`/`System` full control; `Agent`/`Task`/`ApiClient` read+observe only (central auth grants more later; AGENTS.md §19). Capabilities honest per engine: `webdriverDisclosure` only Chromium; `webdriverValue` true/true/false (Chromium/Gecko/Camoufox — Camoufox always false). |
+| 2026-08   | Session recovery boundary: `RuntimeStopped`/`RuntimeFailed` → close sessions; `RuntimeCrashed` → `Interrupted→Failed` (no silent auto-restore). Subsequent ops on a failed session report `SESSION_INTERRUPTED`, not "already closed". Profile lock reused (one runtime per profile already enforced). |
+| 2026-08   | Session IPC: `commands/session.rs` (`session_create/get/list/close`, `session_pages`, `session_create_page/close_page`, `session_permissions_for_owner`); network ops off the UI thread via `spawn_blocking`; events on `session://event`. Frontend: `services/session.ts`, `stores/sessionStore.ts`, `components/SessionSection.tsx` on the Runtimes page (minimal; full UX Stage 14). |
+| 2026-08   | Stage 9 tests: manager hermetic via injected `SessionFactory` + a test provider returning a running runtime with an endpoint; 25 new Rust (521) + 7 new TS (55). `cargo fmt`/clippy `-D warnings`/`cargo check --release`/npm lint/typecheck/format/test/build all green. New `decisions/ADR-009-session-architecture.md`; `docs/architecture/SESSION_ARCHITECTURE.md`; `api/SESSION_API.md` → Implemented. |
 
 ---
 
@@ -108,6 +114,8 @@ AI-agent control.
 - `architecture/ENGINE_ARCHITECTURE.md` — Stage 6 engine layer (registry, selection, capabilities, compatibility, protocol adapters).
 - `architecture/PROFILE_ARCHITECTURE.md`, `NETWORK_ARCHITECTURE.md`, `AUTOMATION_ARCHITECTURE.md`, `MCP_ARCHITECTURE.md` — later-stage contracts.
 - `src-tauri/src/network/` — Stage 8 network layer (model/validation/proxy/state/events/health/credential_store/manager/errors); the authoritative per-profile network state and proxy resolution.
+- `src-tauri/src/session/` — Stage 9 session layer (model/errors/events/manager); the authoritative in-memory session model; one active session per running runtime.
+- `src-tauri/src/engines/protocol/` — `BrowserProtocol` status adapters + Stage 9 live `BrowserSession` adapters (`session.rs`, shared `client.rs`, `cdp_session.rs`, `bidi_session.rs` shared by Gecko + Camoufox).
 - `src-tauri/src/engines/core/` — engine-neutral layer (registry, selection, capabilities, compatibility, config translation, diagnostics, events, mapping, contract, common browser types).
 - `src-tauri/src/engines/protocol/` — `BrowserProtocol` trait + `CdpAdapter`/`BidiAdapter` returning normalized `ProtocolStatus`.
 - `src-tauri/src/engines/{chromium,gecko}/` — concrete engine implementations behind `RuntimeProvider`; shared helpers in `engines/common/`.
@@ -125,6 +133,17 @@ Rules of thumb that always apply:
 ---
 
 ## Working Journal
+
+### Stage 9 — Session System (2026-08)
+
+- [x] `session/` created: `model` (SessionModel + SessionState incl. Interrupted/Recovering, SessionOwner, SessionPermissions, SessionCapabilities, PageModel/PageState, SessionDescriptor), `errors` (ErrorCategory::Session + 15 codes; forward-contract codes marked dead_code per convention), `events` (SessionEvent + SessionEventBus; unused-contract variants marked), `manager` (SessionManager: create/get/list/close, pages, ownership/permission gates, crash handling, injected `SessionFactory` for hermetic tests). `runtime/id.rs` += `next_page_id`; `runtime/session.rs` reduced to a doc stub (superseded by `crate::session::model`).
+- [x] `engines/protocol/` sessions: `session.rs` (`NativePage` + `BrowserSession` trait + `session_for`: Chromium→CdpSession, Gecko|Camoufox→BidiSession), `client.rs` (`ProtocolClient`: persistent WS with background select! task, one-command-at-a-time, id-routed responses, event broadcast, graceful close), `cdp_session.rs` (browser-level CDP: getTargets/createTarget+getTargetInfo/closeTarget), `bidi_session.rs` (**shared Gecko + Camoufox**: session.new + session.subscribe + getTree/create/close). `BrowserProtocol` stays status-level; `event_translator`/`engine`/`protocol` allows removed (now used).
+- [x] Runtime integration: `RuntimeManager::events()` accessor; `arm_runtime_monitor` — `RuntimeStopped`/`RuntimeFailed` close sessions, `RuntimeCrashed` marks `Interrupted→Failed` (no silent restore). `ensure_ready` surfaces `SESSION_INTERRUPTED` for failed sessions. Profile lock reused (one runtime per profile).
+- [x] IPC + wiring: `commands/session.rs` (create/get/list/close/pages/create_page/close_page/permissions_for_owner; network ops in `spawn_blocking`); AppState.sessions; `build_sessions` Tauri emit on `session://event`; exit path closes sessions first.
+- [x] Frontend: `ErrorCategory += SESSION`; session types; `services/session.ts`; `stores/sessionStore.ts`; `components/SessionSection.tsx` on the Runtimes page (create per running runtime, session cards with honest webdriver note, expandable pages, new/close page, close session). Runtimes test mocks the session store; new SessionSection tests.
+- [x] Tests: 25 new Rust (521) — model serde/permissions/capabilities, session errors, and hermetic manager tests via fake `BrowserSession` + test provider (running runtime w/ endpoint); one-session-per-runtime; agent read-only; page lifecycle; isolation; runtime-stop closes; runtime-crash → Failed + `SESSION_INTERRUPTED`. 7 new TS (55) — SessionSection. `cargo fmt`/clippy `-D warnings`/`cargo check --release`/npm lint/typecheck/format/test/build all green.
+- [x] Docs: `docs/architecture/SESSION_ARCHITECTURE.md` (new, Implemented); `api/SESSION_API.md` → Implemented; `docs/ERROR_HANDLING.md` (Session category); `docs/protocols/CDP.md`/`BIDI.md` (session status + Camoufox); `docs/engines/CHROMIUM.md`/`GECKO.md`/`ENGINE_COMPATIBILITY.md` (session matrix incl. Camoufox row); new `decisions/ADR-009-session-architecture.md`; `stages/stage9.md` → Implemented (plan + record); `docs/MEMORY.md`.
+- [ ] NOT done (future): live CDP/BiDi session integration gates (`KERES_TEST_CHROMIUM=1`/`KERES_TEST_GECKO=1`/`KERES_TEST_CAMOUFOX=1` against real runtimes; Camoufox stock-BiDi validation gate per `engines/gecko/camoufox/README.md` §6); per-target CDP sessions + BiDi input/DOM automation (Stage 10); session persistence/remote reconnection; multiple sessions per runtime (Stage 12); full session UX (Stage 14).
 
 ### Stage 8 — Network Architecture (2026-08)
 

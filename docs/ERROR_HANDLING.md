@@ -57,6 +57,19 @@
 > capability refusal now raises `NETWORK_PROXY_UNSUPPORTED` (all recoverable).
 > Proxy credentials live in the OS keyring and are never part of error context.
 
+> **Stage 9 status (2026-08):** the `Session` error category is implemented in
+> `src-tauri/src/session/errors.rs`. Codes: `SESSION_NOT_FOUND`,
+> `SESSION_NOT_READY`, `SESSION_ALREADY_CLOSED`, `SESSION_ALREADY_EXISTS`,
+> `SESSION_START_FAILED`, `SESSION_INTERRUPTED`, `SESSION_RECOVERY_FAILED`
+> (reserved), `SESSION_PERMISSION_DENIED`, `SESSION_LIMIT_REACHED`,
+> `RUNTIME_UNAVAILABLE`, `SESSION_TIMEOUT` (reserved), `PAGE_NOT_FOUND`,
+> `PAGE_NOT_OWNED` (reserved), `PAGE_CLOSED` (reserved), `CAPABILITY_UNSUPPORTED`
+> (reserved). A session that dies unexpectedly (runtime crash / dead connection)
+> surfaces `SESSION_INTERRUPTED` on subsequent operations — not "already closed",
+> which would imply the user closed it. All recoverable; error context never
+> contains cookies, tokens, or proxy credentials.
+
+
 ---
 
 ## 1. Principles

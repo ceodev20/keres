@@ -1,0 +1,1100 @@
+//! Session Manager (Stage 9).
+//!
+//! Owns active sessions and pages. Engine-agnostic: it talks to the browser
+//! through the [`BrowserSession`] protocol adapters and never depends on CDP or
+//! BiDi directly. Responsibilities:
+//!
+//! - create / look up / close sessions,
+//! - one active session per running runtime (BiDi binds a session to its
+//!   WebSocket; multiple sessions per runtime arrive with Playwright-style
+//!   contexts, Stage 12),
+//! - page lifecycle (create / close / list) with Keres-level page ids,
+//! - ownership + permission enforcement per operation,
+//! - session events on `session://event`,
+//! - crash/stop handling: a runtime that stops closes its sessions; a runtime
+//!   that crashes marks them Interrupted → Failed (no silent auto-restore).
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::engines::protocol::session_for;
+use crate::engines::protocol::BrowserSession;
+use crate::errors::KeresError;
+use crate::runtime::events::RuntimeEvent;
+use crate::runtime::manager::RuntimeManager;
+use crate::runtime::model::{now_millis, Engine};
+use crate::runtime::state::RuntimeState;
+use crate::session::events::{SessionEvent, SessionEventBus};
+use crate::session::model::{
+    allocate_page_id, allocate_session_id, PageModel, PageState, SessionCapabilities,
+    SessionDescriptor, SessionModel, SessionOwner, SessionPermission, SessionPermissions,
+    SessionState,
+};
+
+pub const MAX_CONCURRENT_SESSIONS: usize = 64;
+
+/// Produces the protocol session for an engine/endpoint. Injected so the
+/// manager is testable without a real browser; production uses [`session_for`].
+pub type SessionFactory = Box<
+    dyn Fn(
+            Engine,
+            &crate::runtime::model::RuntimeEndpoint,
+        ) -> Result<Box<dyn BrowserSession>, KeresError>
+        + Send
+        + Sync,
+>;
+
+/// One live session: the authoritative model plus its protocol connection.
+pub(crate) struct SessionEntry {
+    pub session_id: String,
+    pub runtime_id: String,
+    pub engine: Engine,
+    pub model: Mutex<SessionModel>,
+    pub browser: Mutex<Box<dyn BrowserSession>>,
+    close_requested: AtomicBool,
+}
+
+pub struct SessionManager {
+    runtime: Arc<RuntimeManager>,
+    events: Arc<SessionEventBus>,
+    sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
+    factory: SessionFactory,
+    runtime_monitor_armed: Mutex<bool>,
+}
+
+impl SessionManager {
+    pub fn new(runtime: Arc<RuntimeManager>, events: Arc<SessionEventBus>) -> Arc<Self> {
+        Self::with_factory(runtime, events, Box::new(session_for))
+    }
+
+    /// Constructor with an injectable protocol-session factory (tests).
+    pub fn with_factory(
+        runtime: Arc<RuntimeManager>,
+        events: Arc<SessionEventBus>,
+        factory: SessionFactory,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            runtime,
+            events,
+            sessions: Mutex::new(HashMap::new()),
+            factory,
+            runtime_monitor_armed: Mutex::new(false),
+        })
+    }
+
+    /// Subscribes to runtime lifecycle events so sessions are invalidated when
+    /// their runtime stops or crashes. Must be called once after construction.
+    pub fn arm_runtime_monitor(self: &Arc<Self>) {
+        let mut armed = self
+            .runtime_monitor_armed
+            .lock()
+            .expect("session monitor lock poisoned");
+        if *armed {
+            return;
+        }
+        *armed = true;
+        let events = self.runtime.events();
+        let manager = Arc::clone(self);
+        events.subscribe(Box::new(move |event: &RuntimeEvent| {
+            manager.on_runtime_event(event);
+        }));
+    }
+
+    // --- session lifecycle -------------------------------------------------
+
+    pub fn create_session(
+        &self,
+        runtime_id: &str,
+        owner: SessionOwner,
+    ) -> Result<SessionDescriptor, KeresError> {
+        // The runtime must exist, be running, and expose an endpoint.
+        let runtime = self
+            .runtime
+            .get_runtime(runtime_id)
+            .map_err(|_| KeresError::runtime_unavailable(runtime_id))?;
+        if runtime.state != RuntimeState::Running {
+            return Err(KeresError::runtime_unavailable(runtime_id));
+        }
+        let endpoint = self
+            .runtime
+            .get_runtime_endpoint(runtime_id)
+            .map_err(|_| KeresError::runtime_unavailable(runtime_id))?;
+
+        // Connect the protocol session before touching the registry.
+        let browser = (self.factory)(runtime.engine, &endpoint).map_err(|error| {
+            log::error!(
+                "session for runtime {runtime_id} failed to connect: {}",
+                error.message
+            );
+            KeresError::session_start_failed(error.message)
+        })?;
+
+        let mut sessions = self
+            .sessions
+            .lock()
+            .expect("session registry lock poisoned");
+        let active_for_runtime = sessions.values().any(|entry| {
+            entry.runtime_id == runtime_id && is_active(&entry.model.lock().unwrap().state)
+        });
+        if active_for_runtime {
+            drop(browser);
+            return Err(KeresError::session_already_exists(runtime_id));
+        }
+        let active_count = sessions
+            .values()
+            .filter(|entry| is_active(&entry.model.lock().unwrap().state))
+            .count();
+        if active_count >= MAX_CONCURRENT_SESSIONS {
+            drop(browser);
+            return Err(KeresError::session_limit_reached(MAX_CONCURRENT_SESSIONS));
+        }
+        // Drop any stale failed/closed entries for this runtime so the map
+        // stays clean across runtime restarts (a restarted runtime keeps its
+        // runtime id).
+        sessions.retain(|_, entry| entry.runtime_id != runtime_id);
+
+        let session_id = allocate_session_id();
+        let capabilities = SessionCapabilities::for_engine(runtime.engine);
+        let permissions = SessionPermissions::for_owner(&owner);
+        let now = now_millis();
+        let model = SessionModel {
+            session_id: session_id.clone(),
+            runtime_id: runtime_id.to_string(),
+            profile_id: runtime.profile_id.clone(),
+            engine: runtime.engine,
+            state: SessionState::Ready,
+            owner,
+            permissions,
+            capabilities,
+            pages: Vec::new(),
+            created_at_ms: now,
+            started_at_ms: Some(now),
+            last_activity_at_ms: now,
+        };
+        let entry = Arc::new(SessionEntry {
+            session_id: session_id.clone(),
+            runtime_id: runtime_id.to_string(),
+            engine: runtime.engine,
+            model: Mutex::new(model),
+            browser: Mutex::new(browser),
+            close_requested: AtomicBool::new(false),
+        });
+        sessions.insert(session_id.clone(), Arc::clone(&entry));
+        drop(sessions);
+
+        self.events.publish(SessionEvent::SessionCreated {
+            session_id: session_id.clone(),
+            runtime_id: runtime_id.to_string(),
+            engine: runtime.engine,
+            owner: entry.model.lock().unwrap().owner.clone(),
+        });
+        self.events.publish(SessionEvent::SessionReady {
+            session_id: session_id.clone(),
+        });
+        self.spawn_event_forwarder(Arc::clone(&entry));
+        log::info!(
+            "session {} created for runtime {} (engine: {})",
+            session_id,
+            runtime_id,
+            runtime.engine
+        );
+        let descriptor = entry.model.lock().unwrap().descriptor();
+        Ok(descriptor)
+    }
+
+    pub fn get_session(&self, session_id: &str) -> Result<SessionDescriptor, KeresError> {
+        let entry = self.entry(session_id)?;
+        let descriptor = entry.model.lock().unwrap().descriptor();
+        Ok(descriptor)
+    }
+
+    pub fn list_sessions(&self) -> Vec<SessionDescriptor> {
+        let sessions = self
+            .sessions
+            .lock()
+            .expect("session registry lock poisoned");
+        let mut descriptors: Vec<SessionDescriptor> = sessions
+            .values()
+            .map(|entry| entry.model.lock().unwrap().descriptor())
+            .collect();
+        descriptors.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        descriptors
+    }
+
+    pub fn close_session(&self, session_id: &str) -> Result<(), KeresError> {
+        let entry = self
+            .sessions
+            .lock()
+            .expect("session registry lock poisoned")
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| KeresError::session_not_found(session_id))?;
+
+        if entry.close_requested.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        {
+            let model = entry.model.lock().unwrap();
+            match model.state {
+                SessionState::Closed | SessionState::Failed => {
+                    return Err(KeresError::session_already_closed(session_id));
+                }
+                _ => {}
+            }
+        }
+
+        self.events.publish(SessionEvent::SessionClosing {
+            session_id: session_id.to_string(),
+        });
+        // Close the protocol connection (a BiDi session ends when its
+        // WebSocket closes).
+        entry.browser.lock().unwrap().close();
+
+        let mut model = entry.model.lock().unwrap();
+        for page in &mut model.pages {
+            page.state = PageState::Closed;
+        }
+        model.state = SessionState::Closed;
+        model.touch();
+        drop(model);
+
+        self.sessions
+            .lock()
+            .expect("session registry lock poisoned")
+            .remove(session_id);
+        self.events.publish(SessionEvent::SessionClosed {
+            session_id: session_id.to_string(),
+        });
+        log::info!("session {session_id} closed");
+        Ok(())
+    }
+
+    // --- pages -------------------------------------------------------------
+
+    pub fn list_pages(&self, session_id: &str) -> Result<Vec<PageModel>, KeresError> {
+        let entry = self.entry(session_id)?;
+        {
+            let model = entry.model.lock().unwrap();
+            ensure_ready(&model)?;
+            ensure_permission(&model, SessionPermission::PageList)?;
+        }
+        self.sync_pages(&entry)
+    }
+
+    pub fn create_page(&self, session_id: &str) -> Result<PageModel, KeresError> {
+        let entry = self.entry(session_id)?;
+        {
+            let mut model = entry.model.lock().unwrap();
+            ensure_ready(&model)?;
+            ensure_permission(&model, SessionPermission::PageCreate)?;
+            model.state = SessionState::Active;
+            model.touch();
+        }
+        self.events.publish(SessionEvent::SessionActive {
+            session_id: session_id.to_string(),
+        });
+        let native = entry
+            .browser
+            .lock()
+            .unwrap()
+            .create_page()
+            .map_err(|error| self.browser_op_failed(&entry, "create page", error))?;
+        let page = PageModel {
+            page_id: allocate_page_id(),
+            session_id: session_id.to_string(),
+            native_id: native.native_id,
+            url: native.url,
+            title: native.title,
+            state: PageState::Created,
+            created_at_ms: now_millis(),
+        };
+        let mut model = entry.model.lock().unwrap();
+        model.pages.push(page.clone());
+        model.touch();
+        drop(model);
+        self.events.publish(SessionEvent::PageCreated {
+            session_id: session_id.to_string(),
+            page: page.clone(),
+        });
+        Ok(page)
+    }
+
+    pub fn close_page(&self, session_id: &str, page_id: &str) -> Result<(), KeresError> {
+        let entry = self.entry(session_id)?;
+        let native_id = {
+            let model = entry.model.lock().unwrap();
+            ensure_ready(&model)?;
+            ensure_permission(&model, SessionPermission::PageClose)?;
+            let page = model
+                .pages
+                .iter()
+                .find(|page| page.page_id == page_id)
+                .ok_or_else(|| KeresError::page_not_found(page_id))?;
+            page.native_id.clone()
+        };
+        entry
+            .browser
+            .lock()
+            .unwrap()
+            .close_page(&native_id)
+            .map_err(|error| self.browser_op_failed(&entry, "close page", error))?;
+        let mut model = entry.model.lock().unwrap();
+        model.pages.retain(|page| page.page_id != page_id);
+        model.touch();
+        drop(model);
+        self.events.publish(SessionEvent::PageClosed {
+            session_id: session_id.to_string(),
+            page_id: page_id.to_string(),
+        });
+        Ok(())
+    }
+
+    // --- lifecycle helpers -------------------------------------------------
+
+    /// Refreshes the page list from the browser and reconciles the model, so
+    /// tabs the browser opened on its own become tracked pages and pages closed
+    /// out-of-band are dropped.
+    fn sync_pages(&self, entry: &Arc<SessionEntry>) -> Result<Vec<PageModel>, KeresError> {
+        let native_pages = entry
+            .browser
+            .lock()
+            .unwrap()
+            .list_pages()
+            .map_err(|error| self.browser_op_failed(entry, "list pages", error))?;
+        let mut model = entry.model.lock().unwrap();
+        model.pages.retain(|page| {
+            native_pages
+                .iter()
+                .any(|native| native.native_id == page.native_id)
+        });
+        for native in &native_pages {
+            if let Some(page) = model
+                .pages
+                .iter_mut()
+                .find(|page| page.native_id == native.native_id)
+            {
+                page.url = native.url.clone();
+                page.title = native.title.clone();
+                page.state = PageState::Ready;
+            } else {
+                let session_id = model.session_id.clone();
+                model.pages.push(PageModel {
+                    page_id: allocate_page_id(),
+                    session_id,
+                    native_id: native.native_id.clone(),
+                    url: native.url.clone(),
+                    title: native.title.clone(),
+                    state: PageState::Ready,
+                    created_at_ms: now_millis(),
+                });
+            }
+        }
+        model.touch();
+        Ok(model.pages.clone())
+    }
+
+    fn entry(&self, session_id: &str) -> Result<Arc<SessionEntry>, KeresError> {
+        self.sessions
+            .lock()
+            .expect("session registry lock poisoned")
+            .get(session_id)
+            .cloned()
+            .ok_or_else(|| KeresError::session_not_found(session_id))
+    }
+
+    /// Maps a browser operation failure onto the session state. A dead
+    /// connection means the session is interrupted; there is no silent
+    /// auto-restore (recovery boundaries in the Stage 9 plan).
+    fn browser_op_failed(
+        &self,
+        entry: &Arc<SessionEntry>,
+        operation: &str,
+        error: KeresError,
+    ) -> KeresError {
+        log::warn!(
+            "session {} {operation} failed: {}",
+            entry.session_id,
+            error.message
+        );
+        self.mark_failed(entry, &format!("{operation} failed: {}", error.message));
+        error
+    }
+
+    fn mark_failed(&self, entry: &Arc<SessionEntry>, reason: &str) {
+        let mut model = entry.model.lock().unwrap();
+        if matches!(model.state, SessionState::Closed | SessionState::Failed) {
+            return;
+        }
+        model.state = SessionState::Interrupted;
+        self.events.publish(SessionEvent::SessionInterrupted {
+            session_id: entry.session_id.clone(),
+            reason: reason.to_string(),
+        });
+        for page in &mut model.pages {
+            page.state = PageState::Closed;
+        }
+        model.state = SessionState::Failed;
+        model.touch();
+        self.events.publish(SessionEvent::SessionFailed {
+            session_id: entry.session_id.clone(),
+            code: Some("SESSION_INTERRUPTED".to_string()),
+        });
+    }
+
+    fn on_runtime_event(&self, event: &RuntimeEvent) {
+        match event {
+            RuntimeEvent::RuntimeStopped { runtime_id }
+            | RuntimeEvent::RuntimeFailed { runtime_id } => {
+                let sessions: Vec<String> = self
+                    .sessions
+                    .lock()
+                    .expect("session registry lock poisoned")
+                    .iter()
+                    .filter(|(_, entry)| entry.runtime_id == *runtime_id)
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for session_id in sessions {
+                    if let Err(error) = self.close_session(&session_id) {
+                        log::debug!(
+                            "session {session_id} close during runtime stop: {}",
+                            error.message
+                        );
+                    }
+                }
+            }
+            RuntimeEvent::RuntimeCrashed { runtime_id } => {
+                let entries: Vec<Arc<SessionEntry>> = self
+                    .sessions
+                    .lock()
+                    .expect("session registry lock poisoned")
+                    .iter()
+                    .filter(|(_, entry)| entry.runtime_id == *runtime_id)
+                    .map(|(_, entry)| entry.clone())
+                    .collect();
+                for entry in entries {
+                    self.mark_failed(&entry, "the browser runtime crashed");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Closes every session. Called at application shutdown before or after the
+    /// runtime manager stops runtimes (both paths are safe and idempotent).
+    pub fn shutdown_all(&self) {
+        let session_ids: Vec<String> = self
+            .sessions
+            .lock()
+            .expect("session registry lock poisoned")
+            .keys()
+            .cloned()
+            .collect();
+        for session_id in session_ids {
+            if let Err(error) = self.close_session(&session_id) {
+                log::debug!("session {session_id} shutdown: {}", error.message);
+            }
+        }
+    }
+
+    // --- protocol event forwarding ----------------------------------------
+
+    fn spawn_event_forwarder(&self, entry: Arc<SessionEntry>) {
+        let events_rx = entry.browser.lock().unwrap().subscribe_events();
+        let adapter = crate::engines::protocol::adapter_for(entry.engine);
+        debug_assert_eq!(adapter.engine(), entry.engine);
+        let translator = adapter.event_translator();
+        let bus = Arc::clone(&self.events);
+        let session_id = entry.session_id.clone();
+        let runtime_id = entry.runtime_id.clone();
+        let engine = entry.engine;
+        std::thread::Builder::new()
+            .name(format!("session-events-{session_id}"))
+            .spawn(move || {
+                let mut rx = events_rx;
+                loop {
+                    match rx.blocking_recv() {
+                        Ok(value) => {
+                            if let Some(browser_event) = translator.translate(&runtime_id, &value) {
+                                bus.publish(SessionEvent::BrowserEvent {
+                                    session_id: session_id.clone(),
+                                    runtime_id: runtime_id.clone(),
+                                    kind: browser_event.kind,
+                                    data: browser_event.data,
+                                });
+                            }
+                            update_pages_from_event(&entry, &session_id, engine, &value, &bus);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+            .expect("failed to spawn session event forwarder");
+    }
+}
+
+// --- helpers ----------------------------------------------------------------
+
+fn is_active(state: &SessionState) -> bool {
+    !matches!(state, SessionState::Closed | SessionState::Failed)
+}
+
+fn ensure_ready(model: &SessionModel) -> Result<(), KeresError> {
+    match model.state {
+        SessionState::Ready | SessionState::Active | SessionState::Idle => Ok(()),
+        // A session that reached `Failed` died unexpectedly (runtime crash or a
+        // browser operation failure), not through a user close. Reporting the
+        // interruption is more honest than "already closed".
+        SessionState::Interrupted | SessionState::Recovering | SessionState::Failed => {
+            Err(KeresError::session_interrupted(&model.session_id))
+        }
+        SessionState::Closed => Err(KeresError::session_already_closed(&model.session_id)),
+        _ => Err(KeresError::session_not_ready(&model.session_id)),
+    }
+}
+
+fn ensure_permission(
+    model: &SessionModel,
+    permission: SessionPermission,
+) -> Result<(), KeresError> {
+    if model.permissions.allows(permission) {
+        Ok(())
+    } else {
+        Err(KeresError::session_permission_denied(
+            owner_label(&model.owner),
+            permission_label(permission),
+        ))
+    }
+}
+
+fn owner_label(owner: &SessionOwner) -> String {
+    match owner {
+        SessionOwner::User { id } => format!("user({})", id.as_deref().unwrap_or("local")),
+        SessionOwner::Agent { id } => format!("agent({id})"),
+        SessionOwner::Task { id } => format!("task({id})"),
+        SessionOwner::System => "system".to_string(),
+        SessionOwner::ApiClient { id } => format!("api_client({id})"),
+    }
+}
+
+fn permission_label(permission: SessionPermission) -> &'static str {
+    match permission {
+        SessionPermission::SessionRead => "read the session",
+        SessionPermission::SessionControl => "control the session",
+        SessionPermission::PageList => "list pages",
+        SessionPermission::PageCreate => "create pages",
+        SessionPermission::PageClose => "close pages",
+    }
+}
+
+/// Keeps the model's page registry in sync with protocol lifecycle events so
+/// the page list reflects pages the browser opens or closes on its own. Runs on
+/// the session's event-forwarder task; never awaits while holding a lock.
+fn update_pages_from_event(
+    entry: &Arc<SessionEntry>,
+    session_id: &str,
+    engine: Engine,
+    value: &serde_json::Value,
+    bus: &SessionEventBus,
+) {
+    let method = value
+        .get("method")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let params = value.get("params").cloned().unwrap_or_default();
+    match engine {
+        Engine::Chromium => {
+            let target_type = params
+                .get("targetInfo")
+                .and_then(|info| info.get("type"))
+                .and_then(|v| v.as_str());
+            if target_type.is_some() && target_type != Some("page") {
+                return;
+            }
+            match method {
+                "Target.targetCreated" => {
+                    let native_id = params
+                        .get("targetInfo")
+                        .and_then(|info| info.get("targetId"))
+                        .and_then(|v| v.as_str());
+                    let url = params
+                        .get("targetInfo")
+                        .and_then(|info| info.get("url"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    add_page(entry, session_id, native_id, url, bus);
+                }
+                "Target.targetDestroyed" => {
+                    let native_id = params.get("targetId").and_then(|v| v.as_str());
+                    remove_page(entry, session_id, native_id, bus);
+                }
+                "Target.targetInfoChanged" => {
+                    let native_id = params
+                        .get("targetInfo")
+                        .and_then(|info| info.get("targetId"))
+                        .and_then(|v| v.as_str());
+                    let url = params
+                        .get("targetInfo")
+                        .and_then(|info| info.get("url"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    let title = params
+                        .get("targetInfo")
+                        .and_then(|info| info.get("title"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or_default();
+                    update_page(entry, session_id, native_id, url, title, bus);
+                }
+                _ => {}
+            }
+        }
+        Engine::Gecko | Engine::Camoufox => match method {
+            "browsingContext.contextCreated" => {
+                let native_id = params.get("context").and_then(|v| v.as_str());
+                let url = params
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                add_page(entry, session_id, native_id, url, bus);
+            }
+            "browsingContext.contextDestroyed" => {
+                let native_id = params.get("context").and_then(|v| v.as_str());
+                remove_page(entry, session_id, native_id, bus);
+            }
+            "browsingContext.navigationStarted"
+            | "browsingContext.navigationCommitted"
+            | "browsingContext.domContentLoaded"
+            | "browsingContext.load" => {
+                let native_id = params.get("context").and_then(|v| v.as_str());
+                let url = params
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                update_page(entry, session_id, native_id, url, "", bus);
+            }
+            _ => {}
+        },
+    }
+}
+
+fn add_page(
+    entry: &Arc<SessionEntry>,
+    session_id: &str,
+    native_id: Option<&str>,
+    url: &str,
+    bus: &SessionEventBus,
+) {
+    let Some(native_id) = native_id else { return };
+    let mut model = entry.model.lock().unwrap();
+    if model.pages.iter().any(|page| page.native_id == native_id) {
+        return;
+    }
+    let page = PageModel {
+        page_id: allocate_page_id(),
+        session_id: session_id.to_string(),
+        native_id: native_id.to_string(),
+        url: url.to_string(),
+        title: String::new(),
+        state: PageState::Ready,
+        created_at_ms: now_millis(),
+    };
+    model.pages.push(page.clone());
+    model.touch();
+    bus.publish(SessionEvent::PageCreated {
+        session_id: session_id.to_string(),
+        page,
+    });
+}
+
+fn remove_page(
+    entry: &Arc<SessionEntry>,
+    session_id: &str,
+    native_id: Option<&str>,
+    bus: &SessionEventBus,
+) {
+    let Some(native_id) = native_id else { return };
+    let mut model = entry.model.lock().unwrap();
+    let Some(page_id) = model
+        .pages
+        .iter()
+        .find(|page| page.native_id == native_id)
+        .map(|page| page.page_id.clone())
+    else {
+        return;
+    };
+    model.pages.retain(|page| page.page_id != page_id);
+    model.touch();
+    bus.publish(SessionEvent::PageClosed {
+        session_id: session_id.to_string(),
+        page_id,
+    });
+}
+
+fn update_page(
+    entry: &Arc<SessionEntry>,
+    session_id: &str,
+    native_id: Option<&str>,
+    url: &str,
+    title: &str,
+    bus: &SessionEventBus,
+) {
+    let Some(native_id) = native_id else { return };
+    let mut model = entry.model.lock().unwrap();
+    let Some(page) = model
+        .pages
+        .iter_mut()
+        .find(|page| page.native_id == native_id)
+    else {
+        return;
+    };
+    if !url.is_empty() {
+        page.url = url.to_string();
+    }
+    if !title.is_empty() {
+        page.title = title.to_string();
+    }
+    page.state = PageState::Active;
+    let updated = page.clone();
+    model.touch();
+    bus.publish(SessionEvent::PageUpdated {
+        session_id: session_id.to_string(),
+        page: updated,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::events::EventBus;
+    use crate::runtime::health::HealthMonitor;
+    use crate::runtime::model::RuntimeConfig;
+    use crate::runtime::model::RuntimeEndpoint;
+    use crate::runtime::process::ManagedProcess;
+    use crate::runtime::provider::{ProviderRegistry, RuntimeProvider, SpawnedRuntime};
+    use crate::runtime::registry::RuntimeRegistry;
+    use crate::runtime::state::RuntimeState;
+    use std::time::Duration;
+
+    // --- test double: a provider that yields a running runtime with an endpoint.
+
+    struct TestProvider;
+
+    impl RuntimeProvider for TestProvider {
+        fn id(&self) -> &str {
+            "test"
+        }
+        fn family(&self) -> Engine {
+            Engine::Chromium
+        }
+        fn version(&self) -> String {
+            "0.0.0-test".to_string()
+        }
+        fn capabilities(&self) -> crate::runtime::model::RuntimeCapabilities {
+            crate::runtime::model::RuntimeCapabilities {
+                protocol: "cdp".to_string(),
+                ..Default::default()
+            }
+        }
+        fn spawn(&self, _config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
+            #[cfg(windows)]
+            let mut command = {
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/C", "ping -n 2147483647 127.0.0.1 > nul"]);
+                c
+            };
+            #[cfg(unix)]
+            let mut command = {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", "sleep 2147483647"]);
+                c
+            };
+            let process = ManagedProcess::spawn("test-runtime", &mut command)?;
+            Ok(SpawnedRuntime {
+                process,
+                endpoint: Some(RuntimeEndpoint {
+                    protocol: "cdp".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: 1,
+                    address: "http://127.0.0.1:1".to_string(),
+                }),
+            })
+        }
+    }
+
+    // --- test double: an in-memory protocol session.
+
+    struct FakeSession {
+        pages: Mutex<Vec<crate::engines::protocol::session::NativePage>>,
+        closed: std::sync::atomic::AtomicBool,
+    }
+
+    impl FakeSession {
+        fn new() -> Self {
+            Self {
+                pages: Mutex::new(Vec::new()),
+                closed: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl crate::engines::protocol::BrowserSession for FakeSession {
+        fn protocol(&self) -> &'static str {
+            "test"
+        }
+        fn list_pages(
+            &self,
+        ) -> Result<Vec<crate::engines::protocol::session::NativePage>, KeresError> {
+            Ok(self.pages.lock().unwrap().clone())
+        }
+        fn create_page(&self) -> Result<crate::engines::protocol::session::NativePage, KeresError> {
+            let mut pages = self.pages.lock().unwrap();
+            let native_id = format!("native_{}", pages.len());
+            let page = crate::engines::protocol::session::NativePage {
+                native_id: native_id.clone(),
+                url: "about:blank".to_string(),
+                title: String::new(),
+            };
+            pages.push(page.clone());
+            Ok(page)
+        }
+        fn close_page(&self, native_id: &str) -> Result<(), KeresError> {
+            self.pages
+                .lock()
+                .unwrap()
+                .retain(|p| p.native_id != native_id);
+            Ok(())
+        }
+        fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
+            let (tx, rx) = tokio::sync::broadcast::channel(16);
+            let _ = tx;
+            rx
+        }
+        fn close(&self) {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+    }
+
+    // --- harness.
+
+    fn test_runtime_manager() -> Arc<RuntimeManager> {
+        let registry = Arc::new(RuntimeRegistry::new());
+        let providers = Arc::new(ProviderRegistry::new());
+        providers.register(Arc::new(TestProvider));
+        let events = Arc::new(EventBus::new());
+        let health = Arc::new(HealthMonitor::new(
+            Arc::clone(&registry),
+            Arc::clone(&events),
+            Duration::from_millis(10),
+        ));
+        RuntimeManager::new(
+            registry,
+            providers,
+            events,
+            health,
+            crate::runtime::model::ResourceLimits::default(),
+        )
+    }
+
+    fn fake_factory() -> SessionFactory {
+        Box::new(|_engine, _endpoint| Ok(Box::new(FakeSession::new()) as Box<dyn BrowserSession>))
+    }
+
+    fn started_runtime(runtime: &Arc<RuntimeManager>) -> String {
+        let created = runtime
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        let started = runtime.start_runtime(&created.runtime_id).unwrap();
+        assert_eq!(started.state, RuntimeState::Running);
+        started.runtime_id
+    }
+
+    fn harness() -> (
+        Arc<SessionManager>,
+        Arc<RuntimeManager>,
+        Arc<SessionEventBus>,
+    ) {
+        let runtime = test_runtime_manager();
+        let events = Arc::new(SessionEventBus::new());
+        let manager =
+            SessionManager::with_factory(runtime.clone(), Arc::clone(&events), fake_factory());
+        (manager, runtime, events)
+    }
+
+    #[test]
+    fn create_requires_running_runtime() {
+        let (manager, runtime, _events) = harness();
+        let created = runtime
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        let error = manager
+            .create_session(&created.runtime_id, SessionOwner::User { id: None })
+            .unwrap_err();
+        assert_eq!(error.code, "RUNTIME_UNAVAILABLE");
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn create_session_returns_ready_descriptor() {
+        let (manager, runtime, events) = harness();
+        let received = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let captured = std::sync::Arc::clone(&received);
+        events.subscribe(Box::new(move |event| {
+            captured.lock().unwrap().push(event.clone());
+        }));
+        let runtime_id = started_runtime(&runtime);
+        let descriptor = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        assert_eq!(descriptor.state, SessionState::Ready);
+        assert_eq!(descriptor.runtime_id, runtime_id);
+        assert_eq!(descriptor.engine, Engine::Chromium);
+        assert_eq!(descriptor.page_count, 0);
+        assert!(manager.get_session(&descriptor.session_id).is_ok());
+        let events = received.lock().unwrap();
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::SessionCreated { .. })));
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::SessionReady { .. })));
+        drop(events);
+        manager.close_session(&descriptor.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn one_active_session_per_runtime() {
+        let (manager, runtime, _events) = harness();
+        let runtime_id = started_runtime(&runtime);
+        manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        let error = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap_err();
+        assert_eq!(error.code, "SESSION_ALREADY_EXISTS");
+        manager
+            .close_session(&manager.list_sessions()[0].session_id)
+            .unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn agent_owner_is_read_only() {
+        let (manager, runtime, _events) = harness();
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(
+                &runtime_id,
+                SessionOwner::Agent {
+                    id: "agent_1".into(),
+                },
+            )
+            .unwrap();
+        let error = manager.create_page(&session.session_id).unwrap_err();
+        assert_eq!(error.code, "SESSION_PERMISSION_DENIED");
+        manager.close_session(&session.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn create_list_close_pages() {
+        let (manager, runtime, _events) = harness();
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        let page = manager.create_page(&session.session_id).unwrap();
+        assert!(page.page_id.starts_with("page_"));
+        assert!(page.native_id.starts_with("native_"));
+        assert_eq!(manager.list_pages(&session.session_id).unwrap().len(), 1);
+        manager
+            .close_page(&session.session_id, &page.page_id)
+            .unwrap();
+        assert!(manager.list_pages(&session.session_id).unwrap().is_empty());
+        manager.close_session(&session.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn close_session_removes_it() {
+        let (manager, runtime, _events) = harness();
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        manager.close_session(&session.session_id).unwrap();
+        let error = manager.get_session(&session.session_id).unwrap_err();
+        assert_eq!(error.code, "SESSION_NOT_FOUND");
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn concurrent_sessions_are_isolated() {
+        let (manager, runtime, _events) = harness();
+        let runtime_a = started_runtime(&runtime);
+        let runtime_b = started_runtime(&runtime);
+        let a = manager
+            .create_session(&runtime_a, SessionOwner::User { id: None })
+            .unwrap();
+        let b = manager
+            .create_session(&runtime_b, SessionOwner::User { id: None })
+            .unwrap();
+        let page_a = manager.create_page(&a.session_id).unwrap();
+        assert_eq!(manager.list_pages(&b.session_id).unwrap().len(), 0);
+        manager.close_session(&a.session_id).unwrap();
+        assert!(manager.get_session(&b.session_id).is_ok());
+        let _ = page_a;
+        manager.close_session(&b.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn runtime_stop_closes_its_sessions() {
+        let (manager, runtime, _events) = harness();
+        manager.arm_runtime_monitor();
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        runtime.stop_runtime(&runtime_id).unwrap();
+        let error = manager.get_session(&session.session_id).unwrap_err();
+        assert_eq!(error.code, "SESSION_NOT_FOUND");
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn runtime_crash_marks_session_failed() {
+        let (manager, runtime, _events) = harness();
+        manager.arm_runtime_monitor();
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        // Simulate the health monitor detecting an unexpected process exit.
+        runtime.events().publish(RuntimeEvent::RuntimeCrashed {
+            runtime_id: runtime_id.clone(),
+        });
+        let descriptor = manager.get_session(&session.session_id).unwrap();
+        assert_eq!(descriptor.state, SessionState::Failed);
+        // A failed session cannot be used.
+        let error = manager.create_page(&session.session_id).unwrap_err();
+        assert_eq!(error.code, "SESSION_INTERRUPTED");
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn unknown_session_errors_are_structured() {
+        let (manager, runtime, _events) = harness();
+        assert_eq!(
+            manager.get_session("missing").unwrap_err().code,
+            "SESSION_NOT_FOUND"
+        );
+        assert_eq!(
+            manager.close_page("missing", "page_1").unwrap_err().code,
+            "SESSION_NOT_FOUND"
+        );
+        runtime.shutdown_all();
+    }
+}

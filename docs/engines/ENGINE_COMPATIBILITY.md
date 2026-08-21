@@ -305,6 +305,24 @@ Authenticated HTTP/HTTPS proxies are refused at launch on Gecko/Camoufox
 (`NETWORK_PROXY_UNSUPPORTED`) — never silently downgraded to unauthenticated or
 direct. Translation tables are in `docs/architecture/NETWORK_ARCHITECTURE.md` §5.
 
+### Stage 9 session capability matrix (implemented)
+
+Session-level capabilities are reported per engine by `SessionCapabilities`
+(`src-tauri/src/session/model.rs`); they describe the runtime, not the caller.
+
+| Capability | Chromium | Gecko | Camoufox |
+| ---------- | -------- | ----- | -------- |
+| `pageOps` (create/list/close page) | Supported | Supported | Supported |
+| `navigationEvents` | Supported (targetInfoChanged) | Supported (BiDi lifecycle) | Supported (BiDi lifecycle) |
+| `webdriverDisclosure` | Supported (flag-controlled) | Unsupported (BiDi forces true) | Unsupported (always false) |
+| `webdriverValue` | `true` | `true` | `false` |
+
+Camoufox reports `navigator.webdriver = false` because the engine patches it to
+always be false; the disclosure setting is not representable there (ADR-007). One
+active session per running runtime is enforced (BiDi binds a session to its
+WebSocket); multiple sessions per runtime arrive with Playwright-style contexts
+(Stage 12).
+
 This matrix must be updated as implementations change.
 
 ---

@@ -164,6 +164,20 @@ const mock = vi.hoisted(() => {
       install: vi.fn(),
       clearError: vi.fn(),
     },
+    sessionState: {
+      sessions: [] as import("../types").SessionDescriptor[],
+      pages: {} as Record<string, import("../types").PageModel[]>,
+      loading: false,
+      busy: null as string | null,
+      error: null as string | null,
+      load: vi.fn(),
+      loadPages: vi.fn(),
+      create: vi.fn(),
+      close: vi.fn(),
+      createPage: vi.fn(),
+      closePage: vi.fn(),
+      clearError: vi.fn(),
+    },
   };
 });
 
@@ -176,6 +190,11 @@ vi.mock("../stores/engineStore", () => ({
   useEngineStore: () => mock.engineState,
 }));
 
+vi.mock("../stores/sessionStore", () => ({
+  useSessionStore: () => mock.sessionState,
+  initSessionEvents: vi.fn(),
+}));
+
 vi.mock("../services/profile", () => ({
   listProfiles: mock.listProfiles,
 }));
@@ -183,6 +202,17 @@ vi.mock("../services/profile", () => ({
 vi.mock("../services/runtime", () => ({
   getRuntimeCdpStatus: vi.fn(),
   getRuntimeBidiStatus: vi.fn(),
+}));
+
+vi.mock("../services/session", () => ({
+  listSessions: vi.fn(),
+  listPages: vi.fn(),
+  createSession: vi.fn(),
+  closeSession: vi.fn(),
+  createPage: vi.fn(),
+  closePage: vi.fn(),
+  permissionsForOwner: vi.fn(),
+  subscribeSessionEvents: vi.fn(),
 }));
 
 describe("Runtimes", () => {
@@ -203,6 +233,18 @@ describe("Runtimes", () => {
     mock.engineState.loadAll.mockReset();
     mock.engineState.install.mockReset();
     mock.engineState.clearError.mockReset();
+    mock.sessionState.sessions = [];
+    mock.sessionState.pages = {};
+    mock.sessionState.loading = false;
+    mock.sessionState.busy = null;
+    mock.sessionState.error = null;
+    mock.sessionState.load.mockReset();
+    mock.sessionState.loadPages.mockReset();
+    mock.sessionState.create.mockReset();
+    mock.sessionState.close.mockReset();
+    mock.sessionState.createPage.mockReset();
+    mock.sessionState.closePage.mockReset();
+    mock.sessionState.clearError.mockReset();
     mock.listProfiles.mockReset();
     mock.listProfiles.mockResolvedValue([]);
   });

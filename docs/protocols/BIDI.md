@@ -1,9 +1,23 @@
 ````markdown
 # Keres Browser — BiDi
 
-**Version:** 1.0  
-**Status:** Implemented (status-only, Stage 5, 2026-08)  
+**Version:** 1.1  
+**Status:** Implemented (status + session, Stage 9, 2026-08)  
 **Date:** August 2026
+
+> **Stage 9 status (2026-08):** BiDi sessions are implemented as a live protocol
+> connection behind the engine-neutral `BrowserSession` adapter
+> (`src-tauri/src/engines/protocol/bidi_session.rs` over the shared
+> `ProtocolClient`). The adapter is shared by **stock Gecko and the Camoufox
+> variant** (ADR-007: variants never substitute protocols silently). A session
+> is established with `session.new`, subscriptions with `session.subscribe`, and
+> page lifecycle maps onto `browsingContext.getTree/create/close` plus the
+> `contextCreated/contextDestroyed/navigationStarted/navigationCommitted/
+> domContentLoaded/load` events. The session ends when the WebSocket closes (no
+> working `session.end`); commands are sent one at a time. Full page-level
+> automation arrives with the Automation API (Stage 10). The Camoufox stock-BiDi
+> contract is validated by the `KERES_TEST_CAMOUFOX=1` live gate. See
+> `docs/architecture/SESSION_ARCHITECTURE.md`.
 
 > **Stage 5 status (2026-08):** a minimal BiDi integration exists for the Gecko
 > engine in `src-tauri/src/engines/gecko/bidi/`. Empirical findings from a live
@@ -25,6 +39,7 @@
 > The implemented client sends `session.new` and `browsingContext.getTree`
 > (status probing). Page/element/navigation automation and full session
 > management are later-stage contracts and remain **not** implemented.
+
 
 ---
 

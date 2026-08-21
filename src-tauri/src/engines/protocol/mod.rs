@@ -16,7 +16,13 @@ use crate::errors::KeresError;
 use crate::runtime::model::{Engine, RuntimeEndpoint};
 
 pub mod bidi;
+pub mod bidi_session;
 pub mod cdp;
+pub mod cdp_session;
+pub mod client;
+pub mod session;
+
+pub use session::{session_for, BrowserSession};
 
 /// Normalized, protocol-neutral status snapshot. `pages` are serialized Keres
 /// page objects (Stage 6 §10); engines may leave the list empty at status level.
@@ -56,18 +62,15 @@ impl ProtocolStatus {
 /// Status-level contract each engine's protocol adapter implements.
 pub trait BrowserProtocol: Send + Sync {
     /// The engine this adapter serves. Contract metadata for the session stage.
-    #[allow(dead_code)]
     fn engine(&self) -> Engine;
 
-    #[allow(dead_code)]
     fn protocol(&self) -> &'static str;
 
     /// Probes a live endpoint and returns a normalized status snapshot.
     fn probe_status(&self, endpoint: &RuntimeEndpoint) -> Result<ProtocolStatus, KeresError>;
 
-    /// Returns the adapter's native event translator. Contract for the session
-    /// stage (9), which subscribes to live event streams.
-    #[allow(dead_code)]
+    /// Returns the adapter's native event translator. Consumed by the session
+    /// layer (Stage 9) to normalize live protocol events.
     fn event_translator(&self) -> Arc<dyn EventTranslator>;
 
     /// Subscribes to the browser event stream. Not available until sessions

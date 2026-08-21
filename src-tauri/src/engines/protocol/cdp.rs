@@ -16,12 +16,10 @@ use crate::runtime::model::{Engine, RuntimeEndpoint};
 pub struct CdpAdapter;
 
 impl BrowserProtocol for CdpAdapter {
-    #[allow(dead_code)] // contract metadata; invoked by the session stage
     fn engine(&self) -> Engine {
         Engine::Chromium
     }
 
-    #[allow(dead_code)]
     fn protocol(&self) -> &'static str {
         "cdp"
     }
@@ -45,7 +43,6 @@ impl BrowserProtocol for CdpAdapter {
         ))
     }
 
-    #[allow(dead_code)] // contract for the session stage (9)
     fn event_translator(&self) -> Arc<dyn EventTranslator> {
         Arc::new(CdpEventTranslator)
     }

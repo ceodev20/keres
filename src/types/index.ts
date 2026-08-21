@@ -6,6 +6,8 @@ export type ErrorCategory =
   | "PROFILE"
   | "ENGINE"
   | "FINGERPRINT"
+  | "NETWORK"
+  | "SESSION"
   | "IPC"
   | "PLATFORM"
   | "SECURITY"
@@ -158,6 +160,97 @@ export interface RuntimeEventPayload {
 }
 
 export type EngineSource = "managed" | "system" | "env" | "none";
+
+export type SessionState =
+  | "CREATED"
+  | "STARTING"
+  | "READY"
+  | "ACTIVE"
+  | "IDLE"
+  | "CLOSING"
+  | "CLOSED"
+  | "FAILED"
+  | "INTERRUPTED"
+  | "RECOVERING";
+
+export type SessionOwner =
+  | { type: "user"; id: string | null }
+  | { type: "agent"; id: string }
+  | { type: "task"; id: string }
+  | { type: "system" }
+  | { type: "apiClient"; id: string };
+
+export interface SessionPermissions {
+  sessionRead: boolean;
+  sessionControl: boolean;
+  pageList: boolean;
+  pageCreate: boolean;
+  pageClose: boolean;
+}
+
+export interface SessionCapabilities {
+  engine: Engine;
+  protocol: string;
+  pageOps: boolean;
+  navigationEvents: boolean;
+  webdriverDisclosure: boolean;
+  webdriverValue: boolean;
+}
+
+export interface SessionDescriptor {
+  sessionId: string;
+  runtimeId: string;
+  profileId: string | null;
+  engine: Engine;
+  state: SessionState;
+  owner: SessionOwner;
+  capabilities: SessionCapabilities;
+  pageCount: number;
+  createdAtMs: number;
+  startedAtMs: number | null;
+  lastActivityAtMs: number;
+}
+
+export interface CreateSessionRequest {
+  runtimeId: string;
+  owner: SessionOwner;
+}
+
+export type PageState =
+  "CREATED" | "LOADING" | "READY" | "ACTIVE" | "CLOSING" | "CLOSED" | "FAILED";
+
+export interface PageModel {
+  pageId: string;
+  sessionId: string;
+  nativeId: string;
+  url: string;
+  title: string;
+  state: PageState;
+  createdAtMs: number;
+}
+
+export type SessionEventType =
+  | "SESSION_CREATED"
+  | "SESSION_READY"
+  | "SESSION_ACTIVE"
+  | "SESSION_IDLE"
+  | "SESSION_INTERRUPTED"
+  | "SESSION_RECOVERING"
+  | "SESSION_RECOVERED"
+  | "SESSION_FAILED"
+  | "SESSION_CLOSING"
+  | "SESSION_CLOSED"
+  | "PAGE_CREATED"
+  | "PAGE_CLOSED"
+  | "PAGE_UPDATED"
+  | "PAGE_CRASHED"
+  | "BROWSER_EVENT";
+
+export interface SessionEventPayload {
+  type: SessionEventType;
+  sessionId: string;
+  [key: string]: unknown;
+}
 
 export interface EngineStatus {
   engine: Engine;

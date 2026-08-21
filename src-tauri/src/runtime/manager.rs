@@ -54,6 +54,13 @@ impl RuntimeManager {
         }
     }
 
+    /// The runtime event bus. Subscribers observe lifecycle events (created,
+    /// started, stopped, crashed, failed). Consumed by the session layer (Stage
+    /// 9) to invalidate sessions bound to a runtime that stopped or crashed.
+    pub fn events(&self) -> Arc<EventBus> {
+        Arc::clone(&self.events)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn create_runtime(
         &self,

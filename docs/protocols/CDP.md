@@ -1,9 +1,20 @@
 ````markdown
 # Keres Browser — CDP
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented (status + session, Stage 9, 2026-08)  
 **Date:** August 2026
+
+> **Stage 9 status (2026-08):** CDP sessions are implemented as a live protocol
+> connection behind the engine-neutral `BrowserSession` adapter
+> (`src-tauri/src/engines/protocol/cdp_session.rs` over the shared
+> `ProtocolClient`). The adapter owns a persistent browser-level WebSocket
+> (`/devtools/browser/<id>`), exposes page lifecycle (list via
+> `Target.getTargets`, create via `Target.createTarget`, close via
+> `Target.closeTarget`), and forwards `Target.targetCreated/targetDestroyed/
+> targetInfoChanged` events for page bookkeeping. Full page-level automation
+> (DOM/navigation/input/evaluate) requires per-target sessions and arrives with
+> the Automation API (Stage 10). See `docs/architecture/SESSION_ARCHITECTURE.md`.
 
 ---
 

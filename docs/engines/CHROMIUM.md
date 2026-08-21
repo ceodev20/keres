@@ -5,6 +5,16 @@
 **Status:** Implemented (Stage 7, 2026-08; Stage 7A hardening)  
 **Date:** August 2026
 
+> **Stage 9 status (2026-08):** Chromium sessions are live CDP connections
+> behind the engine-neutral `BrowserSession` adapter
+> (`src-tauri/src/engines/protocol/cdp_session.rs`): page lifecycle
+> (list/create/close) plus `Target.*` event bookkeeping at the browser level.
+> `SessionCapabilities`: `pageOps`/`navigationEvents` supported,
+> `webdriverDisclosure` supported (flag-controlled), `webdriverValue` `true`.
+> Per-target sessions (needed for page-level DOM/navigation/input automation)
+> arrive with the Automation API (Stage 10). See
+> `docs/architecture/SESSION_ARCHITECTURE.md`.
+
 > **Stage 8 status (2026-08):** the Chromium provider now applies a profile's
 > network configuration at launch. A proxy profile produces `--proxy-server=<url>`
 > (credentials embedded when the profile references stored keyring credentials)
