@@ -1,8 +1,7 @@
-````markdown
 # Keres Browser — MCP
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented (Stage 11 — see `api/MCP_API.md` and `decisions/ADR-011-native-mcp.md`)  
 **Date:** August 2026
 
 ---

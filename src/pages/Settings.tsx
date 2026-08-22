@@ -5,6 +5,7 @@ import { updateConfig } from "../services/ipc";
 import { logError, logInfo } from "../services/logger";
 import { useAppStore } from "../stores/appStore";
 import { LoadingState } from "../components/LoadingState";
+import { McpCard } from "../components/McpCard";
 import type { LogLevel, Theme } from "../types";
 
 const THEMES: Theme[] = ["system", "light", "dark"];
@@ -124,6 +125,8 @@ export function Settings() {
           ) : null}
         </div>
       </form>
+
+      <McpCard />
     </div>
   );
 }

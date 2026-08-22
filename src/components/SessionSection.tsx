@@ -10,6 +10,7 @@ import type {
   SessionOwner,
   SessionState,
 } from "../types";
+import { AutomationConsole } from "./AutomationConsole";
 
 const SESSION_STATE_STYLES: Record<SessionState, string> = {
   CREATED: "bg-slate-100 text-slate-700",
@@ -252,25 +253,28 @@ function SessionCard({
                 <li
                   key={page.pageId}
                   data-testid="page-row"
-                  className="flex items-center justify-between gap-3 rounded-md border border-slate-100 bg-slate-50 px-3 py-2"
+                  className="rounded-md border border-slate-100 bg-slate-50 px-3 py-2"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate text-sm text-slate-700" data-testid="page-title">
-                      {page.title || "(untitled)"}
-                    </p>
-                    <p className="truncate text-xs text-slate-500">
-                      <span className="font-mono">{page.pageId}</span> · {page.url} ·{" "}
-                      <span className="text-slate-400">{page.state}</span>
-                    </p>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm text-slate-700" data-testid="page-title">
+                        {page.title || "(untitled)"}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">
+                        <span className="font-mono">{page.pageId}</span> · {page.url} ·{" "}
+                        <span className="text-slate-400">{page.state}</span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onClosePage(page.pageId)}
+                      className="shrink-0 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Close
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => onClosePage(page.pageId)}
-                    className="shrink-0 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    Close
-                  </button>
+                  <AutomationConsole session={session} page={page} />
                 </li>
               ))}
             </ul>

@@ -24,14 +24,19 @@ const BIDI_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 /// responses in command order. Commands must carry distinct numeric `id`
 /// fields (1-based). A BiDi `error`-typed response for any command fails the
 /// whole call with `ENGINE_BIDI_SESSION_FAILED`.
+///
+/// The connection is ended gracefully afterwards: `session.end` is sent
+/// (best-effort) and the WebSocket receives a Close frame. Firefox keeps a
+/// BiDi session active until it is explicitly ended — without this, a status
+/// probe would block a later `session.new` with "Maximum number of active
+/// sessions".
 pub async fn run_commands(
     ws_url: &str,
     commands: Vec<serde_json::Value>,
 ) -> Result<Vec<serde_json::Value>, KeresError> {
-    let (socket, _) = connect_async(ws_url)
+    let (mut socket, _) = connect_async(ws_url)
         .await
         .map_err(|error| KeresError::engine_bidi_connect_failed(format!("{error}")))?;
-    let (mut sink, mut stream) = socket.split();
 
     let mut responses = Vec::with_capacity(commands.len());
     for command in commands {
@@ -39,11 +44,12 @@ pub async fn run_commands(
             .get("id")
             .and_then(|value| value.as_u64())
             .unwrap_or(0);
-        sink.send(Message::Text(command.to_string()))
+        socket
+            .send(Message::Text(command.to_string()))
             .await
             .map_err(|error| KeresError::engine_bidi_connect_failed(format!("{error}")))?;
 
-        let response = await_response(&mut stream, id).await?;
+        let response = await_response(&mut socket, id).await?;
         if response.get("type").and_then(|t| t.as_str()) == Some("error") {
             return Err(KeresError::engine_bidi_session_failed(format!(
                 "command {id} failed: {}",
@@ -52,7 +58,43 @@ pub async fn run_commands(
         }
         responses.push(response);
     }
+    // Graceful end: explicitly end the session (best-effort) then close the
+    // WebSocket with a Close frame. Firefox keeps a BiDi session active until
+    // `session.end` — without it a later `session.new` fails with "Maximum
+    // number of active sessions". This mirrors the working `BidiSession::close`
+    // path: a normal command id, the response awaited, then `socket.close`.
+    let _ = socket
+        .send(Message::Text(
+            serde_json::json!({ "id": 99_000, "method": "session.end", "params": {} }).to_string(),
+        ))
+        .await;
+    let _ =
+        tokio::time::timeout(Duration::from_millis(500), drain_until(&mut socket, 99_000)).await;
+    let _ = tokio::time::timeout(Duration::from_millis(500), socket.close(None)).await;
     Ok(responses)
+}
+
+/// Reads frames until a response with the expected `id` arrives (or the
+/// connection closes), ignoring events and errors. Used for best-effort
+/// cleanup where a failure to end the session must not fail the caller.
+async fn drain_until(
+    socket: &mut (impl futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+              + Unpin),
+    expected_id: u64,
+) {
+    loop {
+        match socket.next().await {
+            Some(Ok(Message::Text(text))) => {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if value.get("id").and_then(|v| v.as_u64()) == Some(expected_id) {
+                        return;
+                    }
+                }
+            }
+            Some(Ok(_)) => continue,
+            _ => return,
+        }
+    }
 }
 
 /// Reads frames until a response with the expected `id` arrives, ignoring

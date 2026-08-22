@@ -1,9 +1,19 @@
 ````markdown
 # Keres Browser — Automation Architecture
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 2.0  
+**Status:** Implemented (Stage 10, 2026-08)  
 **Date:** August 2026
+
+> **Stage 10 status (2026-08):** the engine-neutral Automation API described
+> here is implemented. The authoritative source is `src-tauri/src/automation/`
+> (model, errors, capabilities, events, refs, waits, manager) plus the
+> `AutomationBackend` implementations on the protocol adapters in
+> `src-tauri/src/engines/protocol/` (`automation.rs`, `cdp_session.rs`,
+> `bidi_session.rs`). Camoufox rides the same BiDi backend as stock Gecko
+> (ADR-007). Live cross-engine contract gates: `KERES_TEST_CHROMIUM=1`,
+> `KERES_TEST_GECKO=1`, `KERES_TEST_CAMOUFOX=1`. See `api/AUTOMATION_API.md`
+> (Implemented) and `decisions/ADR-010-automation-api.md`.
 
 ---
 
@@ -264,6 +274,23 @@ Local automation endpoints should:
 
 > **Keres should provide one reliable automation layer that works consistently across Chromium, Gecko, Playwright, MCP, and future automation clients without exposing unnecessary implementation complexity.**
 
+```
+
+## 17. Stage 10 Implementation Notes
+
+- **Backend contract:** `AutomationBackend` (`engines/protocol/automation.rs`)
+  implemented by `CdpSession` and `BidiSession`; `session_for` returns
+  `Box<dyn AutomationSession>` (`BrowserSession + AutomationBackend`) so the
+  session layer and the Automation Manager share the same live connection.
+- **Operations:** typed `AutomationOperation` enum (`automation/model.rs`),
+  executed through `AutomationManager::execute` via the pipeline
+  session→permission→capability→input→execute→normalize→event.
+- **Element refs:** snapshots return `el_...` refs resolved lazily via stable
+  CSS paths; invalidated on navigation (`ELEMENT_STALE`).
+- **Cancellation:** cooperative, keyed by `action_id`; waits poll with
+  cancellation checks at each safe point.
+- **Camoufox:** same BiDi adapter as stock Gecko; capability matrix honest per
+  engine; `KERES_TEST_CAMOUFOX=1` runs the shared automation contract.
 ```
 
 ```

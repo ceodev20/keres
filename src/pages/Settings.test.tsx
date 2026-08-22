@@ -5,12 +5,13 @@ import { Settings } from "./Settings";
 
 const mock = vi.hoisted(() => {
   const config = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     application: { windowTitle: "Keres", theme: "system", language: "en" },
     runtime: { runtimeDir: "runtimes" },
     storage: { dataDir: null, cacheDir: null, logDir: null },
     logging: { level: "info", maxFileSizeBytes: 5242880, maxFiles: 10 },
     update: { enabled: true, channel: "stable", checkOnStartup: true },
+    mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
   } as const;
   return {
     config,
@@ -21,6 +22,20 @@ const mock = vi.hoisted(() => {
 
 vi.mock("../services/ipc", () => ({
   updateConfig: mock.updateConfig,
+}));
+
+vi.mock("../services/mcp", () => ({
+  getMcpStatus: vi.fn().mockResolvedValue({
+    enabled: true,
+    running: true,
+    port: 9378,
+    url: "http://127.0.0.1:9378/mcp",
+    defaultPreset: "browse_and_interact",
+    connections: 0,
+  }),
+  configureMcp: vi.fn(),
+  rotateMcpToken: vi.fn().mockResolvedValue(undefined),
+  revealMcpToken: vi.fn().mockResolvedValue("t".repeat(32)),
 }));
 
 vi.mock("../services/logger", () => ({

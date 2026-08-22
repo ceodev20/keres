@@ -62,6 +62,12 @@ pub const USER_CHROME_CSS: &str = "\
 /// An optional credential-free proxy URL adds its `network.proxy.*` prefs
 /// (Stage 8). A proxy with embedded credentials is refused by the network
 /// layer before it reaches here.
+///
+/// When no proxy is configured (Direct), the proxy prefs are **explicitly
+/// reset** (`network.proxy.type = 0` plus empty host/port values). Firefox
+/// persists `network.proxy.*` into `prefs.js` on a proxied launch, and
+/// `user.js` overrides it at startup — so without an explicit reset a profile
+/// switched back to Direct would keep using the old proxy.
 pub fn write_profile_prefs(
     profile_dir: &Path,
     environment: Option<&EnvironmentManifest>,
@@ -88,8 +94,25 @@ pub fn write_profile_prefs(
         for (name, value) in network_prefs(proxy_url)? {
             contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
         }
+    } else {
+        write_direct_proxy_reset(&mut contents);
     }
     crate::storage::atomic_write(&profile_dir.join("user.js"), contents.as_bytes())
+}
+
+/// Writes the prefs that force Direct connection and clear any proxy prefs
+/// Firefox may have persisted into `prefs.js` from a previous proxied launch.
+fn write_direct_proxy_reset(contents: &mut String) {
+    contents.push_str("user_pref(\"network.proxy.type\", 0);\n");
+    contents.push_str("user_pref(\"network.proxy.no_proxies_on\", \"\");\n");
+    contents.push_str("user_pref(\"network.proxy.http\", \"\");\n");
+    contents.push_str("user_pref(\"network.proxy.http_port\", 0);\n");
+    contents.push_str("user_pref(\"network.proxy.ssl\", \"\");\n");
+    contents.push_str("user_pref(\"network.proxy.ssl_port\", 0);\n");
+    contents.push_str("user_pref(\"network.proxy.socks\", \"\");\n");
+    contents.push_str("user_pref(\"network.proxy.socks_port\", 0);\n");
+    contents.push_str("user_pref(\"network.proxy.socks_version\", 5);\n");
+    contents.push_str("user_pref(\"network.proxy.socks_remote_dns\", true);\n");
 }
 
 /// Removes a stale `compatibility.ini` left by a newer browser version.
@@ -179,6 +202,25 @@ mod tests {
         assert!(user_js.contains("user_pref(\"network.proxy.socks_port\", 1080);"));
         assert!(user_js.contains("user_pref(\"network.proxy.socks_version\", 5);"));
         assert!(user_js.contains("user_pref(\"network.proxy.socks_remote_dns\", true);"));
+    }
+
+    #[test]
+    fn direct_mode_explicitly_resets_proxy_prefs() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        // First a proxied launch...
+        write_profile_prefs(&profile_dir, None, Some("http://proxy.example.com:8080")).unwrap();
+        // ...then the user switches the profile back to Direct.
+        write_profile_prefs(&profile_dir, None, None).unwrap();
+
+        let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
+        // Direct mode must override any persisted proxy from a previous launch.
+        assert!(user_js.contains("user_pref(\"network.proxy.type\", 0);"));
+        assert!(!user_js.contains("user_pref(\"network.proxy.type\", 1);"));
+        // Host/port prefs are reset so no stale values survive.
+        assert!(user_js.contains("user_pref(\"network.proxy.http\", \"\");"));
+        assert!(user_js.contains("user_pref(\"network.proxy.socks\", \"\");"));
+        assert!(!user_js.contains("proxy.example.com"));
     }
 
     #[test]

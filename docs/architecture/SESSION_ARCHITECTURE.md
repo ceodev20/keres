@@ -132,6 +132,18 @@ Stage 9 enforces a per-operation permission boundary for the session's own opera
 agents more rights arrives in later stages (AGENTS.md §19); the boundary here is the honest
 default, not a product promise about future agent capabilities.
 
+**Stage 10:** `SessionPermission` is extended with automation scopes
+(`AutomationNavigate`, `AutomationInput`, `AutomationScreenshot`,
+`AutomationSnapshot`, `AutomationEvaluate`, `AutomationCookies`,
+`AutomationStorage`, `AutomationDownloads`, `AutomationNetworkObserve`). Local
+users/system get everything; programmatic owners (agent/task/api_client) default
+to **observation only** (snapshot + network observe) — they cannot drive the
+browser or read sensitive data until the central authorization layer grants more
+(AGENTS.md §19). The protocol session adapters also implement the Stage 10
+`AutomationBackend`, so the session's live connection serves both the session
+layer and the Automation Manager (`session_for` returns
+`Box<dyn AutomationSession>`).
+
 ---
 
 ## 7. Capabilities (honest per engine)

@@ -11,4 +11,6 @@ pub mod process;
 pub mod version_probe;
 
 #[cfg(test)]
+pub(crate) mod live_automation;
+#[cfg(test)]
 pub(crate) mod test_support;

@@ -12,6 +12,8 @@ pub enum ErrorCategory {
     Fingerprint,
     Network,
     Session,
+    Automation,
+    Mcp,
     Ipc,
     Platform,
     Security,
@@ -91,6 +93,52 @@ impl KeresError {
 
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new("INTERNAL_ERROR", ErrorCategory::Internal, message)
+    }
+
+    /// An MCP tool argument failed schema or semantic validation. Never
+    /// includes the raw argument payload (it may contain page content).
+    /// Forward contract: handlers currently surface argument problems as
+    /// JSON-RPC invalid-params; this code is reserved for typed surfaces.
+    #[allow(dead_code)]
+    pub fn mcp_invalid_argument(message: impl Into<String>) -> Self {
+        Self::new("MCP_INVALID_ARGUMENT", ErrorCategory::Mcp, message)
+    }
+
+    /// The MCP connection is not authorized to invoke the requested tool.
+    pub fn mcp_permission_denied(tool: impl std::fmt::Display) -> Self {
+        Self::new(
+            "MCP_PERMISSION_DENIED",
+            ErrorCategory::Mcp,
+            format!("tool {tool} requires an access level not granted to this connection"),
+        )
+    }
+
+    /// The requested MCP tool does not exist.
+    #[allow(dead_code)]
+    pub fn mcp_tool_not_found(tool: impl std::fmt::Display) -> Self {
+        Self::new(
+            "MCP_TOOL_NOT_FOUND",
+            ErrorCategory::Mcp,
+            format!("unknown tool: {tool}"),
+        )
+    }
+
+    /// Transport-level MCP failure (listener, framing, discovery).
+    #[allow(dead_code)]
+    pub fn mcp_transport(message: impl Into<String>) -> Self {
+        Self::new("MCP_TRANSPORT_ERROR", ErrorCategory::Mcp, message)
+    }
+
+    /// Reserved for the Human-in-the-Loop architecture (Stage 23). Returned
+    /// when a policy classifies an action as requiring human approval; the
+    /// approval flow itself does not exist yet.
+    #[allow(dead_code)]
+    pub fn mcp_approval_required(action: impl Into<String>) -> Self {
+        Self::new(
+            "APPROVAL_REQUIRED",
+            ErrorCategory::Mcp,
+            format!("{} requires explicit user approval", action.into()),
+        )
     }
 
     pub fn to_dto(&self) -> KeresErrorDto {

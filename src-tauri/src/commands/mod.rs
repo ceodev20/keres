@@ -1,7 +1,9 @@
 pub mod app;
+pub mod automation;
 pub mod config;
 pub mod engine;
 pub mod environment;
+pub mod mcp;
 pub mod network;
 pub mod paths;
 pub mod profile;

@@ -1,10 +1,12 @@
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
+use crate::automation::manager::AutomationManager;
 use crate::config::manager::ConfigManager;
 use crate::config::AppConfig;
 use crate::engines::EngineRegistry;
 use crate::fingerprint::manager::EnvironmentManager;
+use crate::mcp_app::McpState;
 use crate::network::manager::NetworkManager;
 use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
@@ -17,9 +19,11 @@ pub struct AppState {
     pub config_manager: ConfigManager,
     pub runtime: Arc<RuntimeManager>,
     pub sessions: Arc<SessionManager>,
+    pub automation: Arc<AutomationManager>,
     pub profiles: Arc<ProfileManager>,
     pub environments: Arc<EnvironmentManager>,
     pub network: Arc<NetworkManager>,
     pub engines: Arc<EngineRegistry>,
+    pub mcp: Arc<McpState>,
     pub started_at: Instant,
 }

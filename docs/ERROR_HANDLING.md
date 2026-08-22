@@ -69,6 +69,34 @@
 > which would imply the user closed it. All recoverable; error context never
 > contains cookies, tokens, or proxy credentials.
 
+> **Stage 10 status (2026-08):** the `Automation` error category is implemented in
+> `src-tauri/src/automation/errors.rs`. Codes: `INVALID_URL`, `NAVIGATION_FAILED`,
+> `NAVIGATION_TIMEOUT`, `ELEMENT_NOT_FOUND`, `ELEMENT_NOT_INTERACTABLE`,
+> `ELEMENT_STALE`, `INVALID_LOCATOR`, `ACTION_TIMEOUT`, `ACTION_CANCELLED`,
+> `ACTION_NOT_FOUND`, `SCRIPT_ERROR`, `SCRIPT_TIMEOUT` (reserved),
+> `FRAME_NOT_FOUND` (reserved), `DIALOG_UNAVAILABLE` (reserved),
+> `DOWNLOAD_FAILED` (reserved), `AUTOMATION_PERMISSION_DENIED`,
+> `BATCH_PARTIAL_FAILURE`, `CAPABILITY_UNSUPPORTED`. Operation outcomes are
+> structured `ActionResult`s (status/data/error); a failed automation action
+> returns `ActionResult.status = FAILED/TIMEOUT/CANCELLED` with the embedded
+> error, while infrastructure failures (unknown session, panic) propagate as
+> top-level errors. Context never contains cookies, tokens, screenshot bytes, or
+> proxy credentials.
+
+> **Stage 11 status (2026-08):** the `Mcp` error category is implemented in
+> `src-tauri/src/errors/mod.rs`. Codes: `MCP_INVALID_ARGUMENT` (reserved — argument
+> problems surface as JSON-RPC invalid-params today), `MCP_PERMISSION_DENIED`
+> (preset does not allow the tool), `MCP_TOOL_NOT_FOUND` (reserved),
+> `MCP_TRANSPORT_ERROR` (listener/framing/discovery), and `APPROVAL_REQUIRED`
+> (reserved for Human-in-the-Loop, Stage 23). MCP surfaces map Keres errors onto
+> stable JSON-RPC extension codes: `-32001` permission denied,
+> `-32002` capability unsupported (incl. honest per-engine rows for Camoufox),
+> `-32003` approval required, `-32004` server busy; every other failure travels as
+> `-32000` with the full structured Keres error DTO under `data`, so agents see
+> `code/category/message/recoverable` without CDP/BiDi internals. Error context never
+> contains tokens (`token`/`authorization` are redacted from all logs), tool argument
+> payloads, or page content.
+
 
 ---
 

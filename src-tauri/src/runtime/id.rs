@@ -7,6 +7,8 @@ static PAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ENVIRONMENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CREDENTIAL_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[allow(dead_code)]
+static ACTION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -55,6 +57,13 @@ pub fn next_environment_id() -> String {
 pub fn next_credential_id() -> String {
     let counter = CREDENTIAL_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("credential_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique automation action id (Stage 10). Independent of session
+/// and page ids so actions can be correlated across logs and cancellation.
+pub fn next_action_id() -> String {
+    let counter = ACTION_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("action_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]
@@ -124,5 +133,14 @@ mod tests {
         assert!(id
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'));
+    }
+
+    #[test]
+    fn action_ids_are_unique_and_prefixed() {
+        let a = next_action_id();
+        let b = next_action_id();
+        assert_ne!(a, b);
+        assert!(a.starts_with("action_"));
+        assert!(b.starts_with("action_"));
     }
 }

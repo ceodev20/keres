@@ -284,4 +284,33 @@ mod tests {
         provider.cleanup("it_launch");
         assert!(!provider.manager().scratch_dir("it_launch").exists());
     }
+
+    /// Live cross-engine automation contract over real Gecko BiDi.
+    #[test]
+    fn automation_contract_over_real_gecko() {
+        if std::env::var_os("KERES_TEST_GECKO").is_none() {
+            eprintln!("skipping: set KERES_TEST_GECKO=1 to run the live automation contract");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let provider = provider(&temp);
+        if provider.version() == "not-installed" {
+            eprintln!("skipping: no Gecko runtime resolvable on this machine");
+            return;
+        }
+        let mut config = config("it_automation");
+        config.headless = true;
+        let mut spawned = provider.spawn(&config).expect("spawn should succeed");
+        let endpoint = spawned.endpoint.clone().expect("BiDi endpoint discovered");
+        crate::engines::common::live_automation::run_automation_contract(
+            crate::runtime::model::Engine::Gecko,
+            &endpoint,
+        )
+        .expect("automation contract should pass on Gecko");
+        spawned
+            .process
+            .terminate()
+            .expect("terminate should succeed");
+        provider.cleanup("it_automation");
+    }
 }

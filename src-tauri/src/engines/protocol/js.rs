@@ -1,0 +1,478 @@
+//! Shared JavaScript expressions for the CDP and BiDi automation adapters
+//! (Stage 10).
+//!
+//! Both protocols can evaluate the same JavaScript to resolve locators, drive
+//! element-level DOM work, and collect snapshots. Keeping the expressions here
+//! guarantees the two adapters behave identically and makes the behavior
+//! testable in isolation. The expressions are plain ES5-compatible code that
+//! runs inside the page — never in Keres' process, and never near Keres
+//! secrets.
+
+use serde_json::json;
+
+use crate::automation::model::{Locator, SnapshotLimits, StorageType};
+
+/// Builds a JS expression that resolves the given [`Locator`] to a DOM element
+/// (or `null`). The expression is an IIFE so it can be embedded into
+/// `Runtime.evaluate`/`script.evaluate` with arguments inlined. Each strategy
+/// provides exactly the fields the finder consumes (`value`/`exact`, `role`/
+/// `name`, ...) so no strategy can read a missing field.
+pub fn locator_find_expression(locator: &Locator) -> String {
+    let arg = match locator {
+        Locator::Css { selector } => {
+            json!({ "strategy": "css", "value": selector })
+        }
+        Locator::XPath { expression } => {
+            json!({ "strategy": "xpath", "value": expression })
+        }
+        Locator::Text { text, exact } => {
+            json!({ "strategy": "text", "value": text, "exact": exact })
+        }
+        Locator::Role { role, name } => {
+            json!({ "strategy": "role", "role": role, "name": name })
+        }
+        Locator::Label { text } => {
+            json!({ "strategy": "label", "value": text, "exact": false })
+        }
+        Locator::Placeholder { text } => {
+            json!({ "strategy": "placeholder", "value": text })
+        }
+        Locator::TestId { id } => {
+            json!({ "strategy": "testid", "value": id })
+        }
+    };
+    format!("({})", locator_finder(arg.to_string()))
+}
+
+/// The locator-finder function body. Takes a `{strategy,value,name,exact}`
+/// object and returns the first matching element or `null`.
+fn locator_finder(arg_json: String) -> String {
+    format!(
+        r#"(function() {{
+  const arg = {arg_json};
+  const all = (sel) => Array.from(document.querySelectorAll(sel));
+  const textOf = (el) => (el.innerText || el.textContent || "").trim();
+  const defaultRole = (el) => {{
+    const t = el.tagName.toLowerCase();
+    if (t === "button") return "button";
+    if (t === "a") return "link";
+    if (t === "input") {{
+      const ty = (el.type || "").toLowerCase();
+      if (ty === "checkbox") return "checkbox";
+      if (ty === "radio") return "radio";
+      return "textbox";
+    }}
+    if (t === "textarea") return "textbox";
+    if (t === "select") return "combobox";
+    if (t === "label") return "label";
+    if (t === "h1" || t === "h2" || t === "h3" || t === "h4" || t === "h5" || t === "h6") return "heading";
+    return null;
+  }};
+  switch (arg.strategy) {{
+    case "css":
+      return document.querySelector(arg.value);
+    case "xpath": {{
+      const result = document.evaluate(arg.value, document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null);
+      return result.singleNodeValue;
+    }}
+    case "text": {{
+      const candidates = all("a,button,span,p,div,label,h1,h2,h3,h4,h5,h6,input,textarea,select,[role],td,li");
+      for (const el of candidates) {{
+        const text = textOf(el);
+        if (arg.exact ? text === arg.value : text.indexOf(arg.value) !== -1) return el;
+      }}
+      return null;
+    }}
+    case "role": {{
+      const candidates = all("[role],a,button,input,textarea,select,label");
+      for (const el of candidates) {{
+        const role = el.getAttribute("role") || defaultRole(el);
+        if (role === arg.role) {{
+          if (arg.name) {{
+            const name = el.getAttribute("aria-label") || textOf(el) || el.value || "";
+            if (name.indexOf(arg.name) !== -1) return el;
+          }} else {{
+            return el;
+          }}
+        }}
+      }}
+      return null;
+    }}
+    case "label": {{
+      const labels = all("label");
+      for (const label of labels) {{
+        const text = textOf(label);
+        if (arg.exact ? text === arg.value : text.indexOf(arg.value) !== -1) {{
+          const forId = label.getAttribute("for");
+          if (forId) {{
+            const control = document.getElementById(forId);
+            if (control) return control;
+          }}
+          const embedded = label.querySelector("input,textarea,select,button");
+          if (embedded) return embedded;
+          return label;
+        }}
+      }}
+      return null;
+    }}
+    case "placeholder": {{
+      const candidates = all("input,textarea");
+      for (const el of candidates) {{
+        if ((el.getAttribute("placeholder") || "") === arg.value) return el;
+      }}
+      return null;
+    }}
+    case "testid": {{
+      const candidates = all("[data-testid],[data-test-id]");
+      for (const el of candidates) {{
+        if (el.getAttribute("data-testid") === arg.value || el.getAttribute("data-test-id") === arg.value) return el;
+      }}
+      return null;
+    }}
+  }}
+  return null;
+}})()"#,
+        arg_json = arg_json
+    )
+}
+
+/// Builds the snapshot collector expression. Returns a JSON-serializable object
+/// with `url`, `title`, `elements`, and `truncated`.
+pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
+    let limits_json = json!({
+        "maxElements": limits.max_elements,
+        "maxTextLength": limits.max_text_length,
+        "interactiveOnly": limits.interactive_only,
+        "visibleOnly": limits.visible_only,
+    });
+    format!(
+        r#"(function() {{
+  const limits = {limits_json};
+  const out = [];
+  const maxElements = limits.maxElements;
+  const maxText = limits.maxTextLength;
+  const interactiveOnly = limits.interactiveOnly;
+  const visibleOnly = limits.visibleOnly;
+  const interactive = (el) =>
+    ["A","BUTTON","INPUT","TEXTAREA","SELECT","OPTION","LABEL"].indexOf(el.tagName) !== -1 || el.getAttribute("role");
+  const roleOf = (el) => {{
+    if (el.getAttribute("role")) return el.getAttribute("role");
+    const t = el.tagName.toLowerCase();
+    if (t === "button") return "button";
+    if (t === "a") return "link";
+    if (t === "input") {{
+      const ty = (el.type || "").toLowerCase();
+      if (ty === "checkbox") return "checkbox";
+      if (ty === "radio") return "radio";
+      return "textbox";
+    }}
+    if (t === "textarea") return "textbox";
+    if (t === "select") return "combobox";
+    if (t === "label") return "label";
+    if (t === "img") return "image";
+    if (["h1","h2","h3","h4","h5","h6"].indexOf(t) !== -1) return "heading";
+    return null;
+  }};
+  const visible = (el) => {{
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && el.offsetParent !== null;
+  }};
+  const cssPath = (el) => {{
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === 1 && node.tagName !== "BODY") {{
+      let index = 1;
+      let sibling = node.previousElementSibling;
+      while (sibling) {{
+        if (sibling.tagName === node.tagName) index++;
+        sibling = sibling.previousElementSibling;
+      }}
+      parts.unshift(node.tagName.toLowerCase() + ":nth-of-type(" + index + ")");
+      node = node.parentElement;
+    }}
+    if (parts.length === 0) return "body";
+    return "body > " + parts.join(" > ");
+  }};
+  const visit = (el, depth) => {{
+    if (out.length >= maxElements) return true;
+    if (depth > 64) return false;
+    if (["SCRIPT","STYLE","NOSCRIPT","TEMPLATE","HEAD"].indexOf(el.tagName) !== -1) return false;
+    const vis = visible(el);
+    if (visibleOnly && !vis) return false;
+    const isInteractive = !!interactive(el);
+    if (interactiveOnly && !isInteractive) {{
+      for (const child of el.children) if (visit(child, depth + 1)) return true;
+      return false;
+    }}
+    let text = null;
+    if (el.childElementCount === 0 || textOf(el) !== "") {{
+      text = textOf(el).slice(0, maxText);
+      if (text === "") text = null;
+    }}
+    const attributes = {{}};
+    for (const a of ["href","type","aria-label","placeholder","title","data-testid","name"]) {{
+      const v = el.getAttribute(a);
+      if (v !== null) attributes[a] = v;
+    }}
+    const node = {{
+      tag: el.tagName.toLowerCase(),
+      role: roleOf(el),
+      name: el.getAttribute("aria-label") || (el.getAttribute("name") || null),
+      text: text,
+      value: (el.tagName === "INPUT" || el.tagName === "TEXTAREA") ? (el.value || null) : null,
+      states: {{
+        visible: vis,
+        enabled: !el.disabled,
+        checked: !!el.checked,
+        editable: !el.disabled && !el.readOnly && el.tagName !== "SELECT" && el.tagName !== "A"
+      }},
+      attributes: attributes,
+      selector: cssPath(el),
+      children: []
+    }};
+    out.push(node);
+    for (const child of el.children) {{
+      if (visit(child, depth + 1)) return true;
+    }}
+    return false;
+  }};
+  function textOf(el) {{ return (el.innerText || el.textContent || "").trim(); }}
+  const root = document.body || document.documentElement;
+  if (root) visit(root, 0);
+  return {{ url: location.href, title: document.title, elements: out, truncated: out.length >= maxElements }};
+}})()"#,
+        limits_json = limits_json
+    )
+}
+
+/// Expression computing a stable, unique CSS path for an element (same
+/// `nth-of-type` chaining the snapshot collector uses). Used to turn a located
+/// element into a selector that can be re-resolved later.
+pub fn css_path_expression() -> &'static str {
+    r#"(function(el) {
+  const parts = [];
+  let node = el;
+  while (node && node.nodeType === 1 && node.tagName !== "BODY") {
+    let index = 1;
+    let sibling = node.previousElementSibling;
+    while (sibling) {
+      if (sibling.tagName === node.tagName) index++;
+      sibling = sibling.previousElementSibling;
+    }
+    parts.unshift(node.tagName.toLowerCase() + ":nth-of-type(" + index + ")");
+    node = node.parentElement;
+  }
+  if (parts.length === 0) return "body";
+  return "body > " + parts.join(" > ");
+})"#
+}
+
+/// Expression resolving a [`Locator`] to a stable CSS selector string (or
+/// `null` if no element matches). Resolving elements to selectors avoids the
+/// protocol object-id/shared-id lifetime issues across engines.
+pub fn resolve_selector_expression(locator: &Locator) -> String {
+    let find = locator_find_expression(locator);
+    format!(
+        "(function() {{ const el = {find}; if (!el) return null; return ({})(el); }})()",
+        css_path_expression()
+    )
+}
+
+/// Expression returning the element's bounding-rect center and size.
+pub fn element_rect_expression() -> &'static str {
+    r#"(function(sel) {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: r.width, height: r.height };
+})"#
+}
+
+/// Expression setting an input's value and dispatching input/change events
+/// (the standard fill semantics).
+pub fn fill_expression() -> &'static str {
+    r#"(function(sel, value) {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  el.focus();
+  el.value = value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
+})"#
+}
+
+/// Expression focusing an element (the basis for `type_text`/`press`).
+pub fn focus_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.focus(); return true; })"#
+}
+
+pub fn blur_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.blur(); return true; })"#
+}
+
+/// Expression checking or unchecking a checkbox/radio.
+pub fn check_expression(checked: bool) -> &'static str {
+    if checked {
+        r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; if (!el.checked) el.click(); return true; })"#
+    } else {
+        r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; if (el.checked) el.click(); return true; })"#
+    }
+}
+
+/// Expression clicking an element via the DOM (the reliable click path for
+/// engines whose BiDi pointer synthesis does not emit click events).
+pub fn click_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.click(); return true; })"#
+}
+
+/// Expression double-clicking an element (two DOM clicks + a dblclick event).
+pub fn double_click_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.click(); el.click(); el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); return true; })"#
+}
+
+/// Expression selecting options by value or text.
+pub fn select_option_expression() -> &'static str {
+    r#"(function(sel, values) {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const wanted = Array.isArray(values) ? values : [values];
+  for (const opt of Array.from(el.options)) {
+    if (wanted.indexOf(opt.value) !== -1 || wanted.indexOf(opt.text) !== -1) opt.selected = true;
+  }
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+  return true;
+})"#
+}
+
+/// Expression scrolling an element into view.
+pub fn scroll_into_view_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ behavior: "instant", block: "center" }); return true; })"#
+}
+
+/// Expression reading visible text.
+pub fn get_text_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return (el.innerText || el.textContent || "").trim(); })"#
+}
+
+pub fn get_attribute_expression() -> &'static str {
+    r#"(function(sel, name) { const el = document.querySelector(sel); if (!el) return null; const v = el.getAttribute(name); return v === null ? null : v; })"#
+}
+
+pub fn get_property_expression() -> &'static str {
+    r#"(function(sel, name) { const el = document.querySelector(sel); if (!el) return null; const v = el[name]; if (typeof v === "object") return JSON.stringify(v); return v; })"#
+}
+
+pub fn get_html_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return el.outerHTML; })"#
+}
+
+pub fn is_visible_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.offsetParent !== null; })"#
+}
+
+pub fn is_enabled_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return !el.disabled; })"#
+}
+
+pub fn is_checked_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return !!el.checked; })"#
+}
+
+pub fn is_editable_expression() -> &'static str {
+    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return !el.disabled && !el.readOnly && el.tagName !== "SELECT" && el.tagName !== "A"; })"#
+}
+
+/// Expression reading a storage area (local or session) into an array of
+/// `{key, value}` objects.
+pub fn storage_get_expression(storage_type: StorageType) -> String {
+    let area = match storage_type {
+        StorageType::Local => "localStorage",
+        StorageType::Session => "sessionStorage",
+    };
+    format!(
+        r#"(function() {{
+  const s = {area};
+  const out = [];
+  for (let i = 0; i < s.length; i++) {{
+    const k = s.key(i);
+    out.push({{ key: k, value: s.getItem(k) }});
+  }}
+  return out;
+}})()"#
+    )
+}
+
+pub fn storage_set_expression(storage_type: StorageType) -> String {
+    let area = match storage_type {
+        StorageType::Local => "localStorage",
+        StorageType::Session => "sessionStorage",
+    };
+    format!(r#"(function(key, value) {{ {area}.setItem(key, value); return true; }})"#)
+}
+
+pub fn storage_remove_expression(storage_type: StorageType) -> String {
+    let area = match storage_type {
+        StorageType::Local => "localStorage",
+        StorageType::Session => "sessionStorage",
+    };
+    format!(r#"(function(key) {{ {area}.removeItem(key); return true; }})"#)
+}
+
+pub fn storage_clear_expression(storage_type: StorageType) -> String {
+    let area = match storage_type {
+        StorageType::Local => "localStorage",
+        StorageType::Session => "sessionStorage",
+    };
+    format!(r#"(function() {{ {area}.clear(); return true; }})"#)
+}
+
+/// Expression returning the current URL and ready state (used by waits).
+pub fn page_state_expression() -> &'static str {
+    r#"(function() { return { url: location.href, readyState: document.readyState, resourceCount: performance.getEntriesByType("resource").length }; })()"#
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locator_expression_embeds_strategy_and_value() {
+        let expression = locator_find_expression(&Locator::Css {
+            selector: "#submit".to_string(),
+        });
+        assert!(expression.contains("css"));
+        assert!(expression.contains("#submit"));
+        assert!(expression.contains("document.querySelector"));
+    }
+
+    #[test]
+    fn locator_expression_quotes_values_as_json() {
+        // The value is embedded via JSON, so a quote inside the value is
+        // escaped rather than breaking out of the JS string literal.
+        let expression = locator_find_expression(&Locator::Css {
+            selector: "\"; alert(1); //".to_string(),
+        });
+        assert!(expression.contains(r#"\"; alert(1); //"#));
+    }
+
+    #[test]
+    fn snapshot_expression_embeds_limits() {
+        let expression = snapshot_expression(&SnapshotLimits::default());
+        assert!(expression.contains("maxElements"));
+        assert!(expression.contains("200"));
+    }
+
+    #[test]
+    fn storage_expressions_target_the_right_area() {
+        assert!(storage_get_expression(StorageType::Local).contains("localStorage"));
+        assert!(storage_get_expression(StorageType::Session).contains("sessionStorage"));
+        assert!(storage_set_expression(StorageType::Session).contains("sessionStorage"));
+    }
+
+    #[test]
+    fn check_expression_reflects_target_state() {
+        assert!(check_expression(true).contains("if (!el.checked)"));
+        assert!(check_expression(false).contains("if (el.checked)"));
+    }
+}

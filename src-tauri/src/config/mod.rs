@@ -4,7 +4,10 @@ use crate::errors::KeresError;
 
 pub mod manager;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+
+/// Default TCP port for the local MCP server. Bound to `127.0.0.1` only.
+pub const MCP_DEFAULT_PORT: u16 = 9378;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +72,50 @@ pub struct AppConfig {
     pub storage: StorageSettings,
     pub logging: LoggingSettings,
     pub update: UpdateSettings,
+    /// Local MCP server settings (Stage 11). `default` so v1 configs
+    /// deserialize; `migrate` bumps them to the current schema version.
+    #[serde(default)]
+    pub mcp: McpSettings,
+}
+
+/// Access preset applied to every MCP connection. The choice belongs to the
+/// user (made in Settings), never to the connecting client — a client that
+/// could grant itself privileges would defeat the boundary (AGENTS.md §19).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAccessPreset {
+    ObserveOnly,
+    #[default]
+    BrowseAndInteract,
+    FullyAutomate,
+}
+
+impl McpAccessPreset {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            McpAccessPreset::ObserveOnly => "observe_only",
+            McpAccessPreset::BrowseAndInteract => "browse_and_interact",
+            McpAccessPreset::FullyAutomate => "fully_automate",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpSettings {
+    pub enabled: bool,
+    pub port: u16,
+    pub default_preset: McpAccessPreset,
+}
+
+impl Default for McpSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: MCP_DEFAULT_PORT,
+            default_preset: McpAccessPreset::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,13 +183,36 @@ impl Default for AppConfig {
                 channel: "stable".to_string(),
                 check_on_startup: true,
             },
+            mcp: McpSettings::default(),
         }
+    }
+}
+
+/// Validates MCP settings that came from user input (port range). Structural
+/// validity is guaranteed by the schema; only cross-field rules live here.
+impl McpSettings {
+    pub fn validate(&self) -> Result<(), KeresError> {
+        if self.port < 1024 {
+            return Err(KeresError::configuration(format!(
+                "mcp port {} must be 1024 or higher",
+                self.port
+            )));
+        }
+        Ok(())
     }
 }
 
 pub fn migrate(config: AppConfig) -> Result<AppConfig, KeresError> {
     match config.schema_version {
         CONFIG_SCHEMA_VERSION => Ok(config),
+        // v1 -> v2: the MCP settings section did not exist. It was defaulted
+        // during deserialization (`#[serde(default)]`); bump the version.
+        1 if CONFIG_SCHEMA_VERSION == 2 => {
+            let mut migrated = config;
+            migrated.schema_version = CONFIG_SCHEMA_VERSION;
+            migrated.mcp.validate()?;
+            Ok(migrated)
+        }
         version if version < CONFIG_SCHEMA_VERSION => Err(KeresError::configuration(format!(
             "config schema version {version} is older than supported version {CONFIG_SCHEMA_VERSION}; no migration path exists yet"
         ))),
@@ -180,6 +250,51 @@ mod tests {
     fn migrate_accepts_current_version() {
         let config = AppConfig::default();
         assert!(migrate(config).is_ok());
+    }
+
+    #[test]
+    fn v1_config_gains_default_mcp_section() {
+        let json = serde_json::json!({
+            "schemaVersion": 1,
+            "application": { "windowTitle": "Keres", "theme": "system", "language": "en" },
+            "runtime": { "runtimeDir": "runtimes" },
+            "storage": {},
+            "logging": { "level": "info", "maxFileSizeBytes": 5242880, "maxFiles": 10 },
+            "update": { "enabled": true, "channel": "stable", "checkOnStartup": true }
+        });
+        let config: AppConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(config.schema_version, 1);
+        assert!(!config.mcp.enabled || config.mcp.enabled); // defaulted struct
+        let migrated = migrate(config).unwrap();
+        assert_eq!(migrated.schema_version, CONFIG_SCHEMA_VERSION);
+        assert_eq!(migrated.mcp.port, MCP_DEFAULT_PORT);
+        assert_eq!(
+            migrated.mcp.default_preset,
+            McpAccessPreset::BrowseAndInteract
+        );
+    }
+
+    #[test]
+    fn mcp_settings_reject_low_ports() {
+        let settings = McpSettings {
+            port: 80,
+            ..McpSettings::default()
+        };
+        assert!(settings.validate().is_err());
+        let valid = McpSettings::default();
+        assert!(valid.validate().is_ok());
+    }
+
+    #[test]
+    fn access_preset_serializes_snake_case() {
+        assert_eq!(
+            serde_json::to_value(McpAccessPreset::ObserveOnly).unwrap(),
+            "observe_only"
+        );
+        assert_eq!(
+            serde_json::to_value(McpAccessPreset::FullyAutomate).unwrap(),
+            "fully_automate"
+        );
     }
 
     #[test]

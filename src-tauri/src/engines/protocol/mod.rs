@@ -15,13 +15,16 @@ use crate::engines::core::events::EventTranslator;
 use crate::errors::KeresError;
 use crate::runtime::model::{Engine, RuntimeEndpoint};
 
+pub mod automation;
 pub mod bidi;
 pub mod bidi_session;
 pub mod cdp;
 pub mod cdp_session;
 pub mod client;
+pub mod js;
 pub mod session;
 
+pub use automation::{AutomationBackend, AutomationSession};
 pub use session::{session_for, BrowserSession};
 
 /// Normalized, protocol-neutral status snapshot. `pages` are serialized Keres

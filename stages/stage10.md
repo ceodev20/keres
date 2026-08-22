@@ -1,1883 +1,321 @@
-Stage 10 — Automation API
-
-Keres Browser
-
----
-
-1. Purpose
-
-Stage 10 establishes the Keres Automation API.
-
-This is the layer that turns a running Keres Session into a controllable browser.
-
-It provides a stable, engine-independent interface for:
-
-- Navigation
-- Page interaction
-- Element discovery
-- Keyboard and mouse input
-- Waiting
-- Screenshots
-- Browser state inspection
-- JavaScript execution
-- Cookies and storage
-- Downloads
-- Frames
-- Network observation
-- Browser events
-- Task cancellation
-
-The API must work above Chromium and Gecko without exposing CDP, BiDi, or engine-specific implementation details to normal consumers.
-
-The most important architectural rule is:
-
-«Automation consumers talk to Keres, not directly to browser engines.»
-
----
-
-2. Position in the Architecture
-
-Stage 10 sits directly above the Session System.
-
-User / Application / Agent
-          │
-          ▼
-   Keres Automation API
-          │
-          ▼
-       Session
-          │
-          ▼
-       Runtime
-          │
-          ▼
-    Engine Adapter
-       ┌──┴──┐
-       ▼     ▼
-   Chromium Gecko
-
-The Automation API is therefore the bridge between the browser runtime and:
-
-- Desktop UX
-- CLI
-- Native MCP
-- AI agents
-- Playwright compatibility
-- Future remote clients
-
----
-
-3. Core Principle
-
-«One Keres automation contract, multiple browser engines.»
-
-Consumers should not need to ask:
-
-"Is this Chromium?"
-
-or:
-
-"Should I use CDP or BiDi?"
-
-They should simply ask Keres:
-
-Navigate
-Click
-Fill
-Screenshot
-Read
-Wait
-
-Keres determines how the selected engine performs the operation.
-
----
-
-4. What Stage 10 Owns
-
-Stage 10 owns:
-
-Automation API
-Navigation
-Page interaction
-Element interaction
-Input
-Waiting
-Screenshots
-Snapshots
-JavaScript evaluation
-Cookies
-Storage
-Downloads
-Frames
-Browser events
-Network observation
-Action cancellation
-Automation errors
-Automation capabilities
-
-Stage 10 does not own:
-
-Profile management
-Runtime lifecycle
-Network configuration
-AI reasoning
-Task scheduling
-MCP transport
-Cloud deployment
-PWA
-Enterprise management
-
-Those belong to other layers.
-
----
-
-5. Design Philosophy
-
-The API should follow Keres' broader product principle:
-
-«Choices over configurations.»
-
-The API should be powerful internally but simple for consumers.
-
-For example, a consumer should not need to construct:
-
-CDP connection
-Target session
-Execution context
-Runtime target
-Browser context
-
-Instead:
-
-session.navigate(...)
-session.click(...)
-session.fill(...)
-
-Keres handles the underlying complexity.
-
----
-
-6. Automation Architecture
-
-                    Automation API
-                          │
-        ┌─────────────────┼─────────────────┐
-        │                 │                 │
-        ▼                 ▼                 ▼
-   Navigation        Interaction        Observation
-        │                 │                 │
-        └─────────────────┼─────────────────┘
-                          ▼
-                       Session
-                          │
-                          ▼
-                   Automation Adapter
-                    ┌─────┴─────┐
-                    ▼           ▼
-                 Chromium      Gecko
-                    │           │
-                   CDP         BiDi
-
-Engine-specific protocols remain below the Keres abstraction.
-
----
-
-7. Automation Context
-
-Automation operations should always execute within an explicit session.
-
-Session
-   ↓
-Automation Context
-   ↓
-Pages
-   ↓
-Actions
-
-Conceptually:
-
-AutomationContext
-├── session_id
-├── permissions
-├── capabilities
-├── active_page
-└── cancellation
-
-This prevents automation requests from accidentally operating on an unrelated profile.
-
----
-
-8. Page Targeting
-
-Operations must have explicit page targets.
-
-For example:
-
-session.pages()
-
-returns:
-
-Page A
-Page B
-Page C
-
-The consumer can select:
-
-page_id
-
-before performing actions.
-
-The API should never depend on a global "current page" hidden somewhere in application state.
-
----
-
-9. Navigation API
-
-The first navigation operations should include:
-
-navigate(url)
-reload()
-go_back()
-go_forward()
-stop()
-
-Example:
-
-page.navigate("https://example.com")
-
-The implementation should validate URLs before sending them to the browser.
-
----
-
-10. Navigation Result
-
-Navigation should return structured information.
-
-Conceptually:
-
-{
-  "page_id": "page_123",
-  "url": "https://example.com",
-  "status": "completed"
-}
-
-Where available, Keres may expose:
-
-HTTP status
-final URL
-navigation duration
-document state
-
-The API should not assume that every engine provides identical information.
-
----
-
-11. Navigation Policies
-
-Navigation should eventually support policies such as:
-
-wait_until:
-  - commit
-  - dom_content_loaded
-  - load
-  - network_idle
-
-The default should be sensible and simple.
-
-Advanced callers can select a different policy.
-
----
-
-12. Element Targeting
-
-Automation requires a stable method of identifying elements.
-
-Keres should support common targeting strategies:
-
-CSS
-XPath
-Text
-Role
-Label
-Placeholder
-Test ID
-Accessibility attributes
-
-However, the API should avoid forcing consumers to use only one locator strategy.
-
----
-
-13. Locator Abstraction
-
-Conceptually:
-
-Locator
-├── strategy
-├── value
-├── page_id
-└── timeout
-
-Example:
-
-page.locator("button")
-
-or:
-
-page.get_by_role("button", "Submit")
-
-The exact API can evolve, but locator semantics should remain Keres-owned.
-
----
-
-14. Locator Resolution
-
-The automation system should resolve locators at operation time.
-
-Locator
-   ↓
-Resolve
-   ↓
-Element
-   ↓
-Action
-
-This is preferable to storing fragile DOM references for long periods.
-
----
-
-15. Element Actions
-
-Initial actions should include:
-
-click()
-double_click()
-fill()
-type()
-press()
-check()
-uncheck()
-select_option()
-hover()
-focus()
-blur()
-scroll_into_view()
-
-The API should expose higher-level operations rather than forcing consumers to construct low-level mouse events.
-
----
-
-16. Click Semantics
-
-A click should handle common browser conditions where practical.
-
-For example:
-
-Locator
- ↓
-Resolve
- ↓
-Verify interactable
- ↓
-Scroll
- ↓
-Click
- ↓
-Return result
-
-Failure should produce a structured error explaining why the action failed.
-
----
-
-17. Keyboard
-
-The API should support:
-
-type()
-press()
-key_down()
-key_up()
-insert_text()
-
-Example:
-
-page.keyboard.press("Enter")
-
-Keyboard operations should remain scoped to a session/page.
-
----
-
-18. Mouse
-
-Mouse operations should include:
-
-move()
-click()
-double_click()
-down()
-up()
-wheel()
-
-Advanced coordinates should be supported where necessary.
-
-The API should not require ordinary automation consumers to manage browser-specific input protocols.
-
----
-
-19. Waiting
-
-Waiting is one of the most important parts of reliable automation.
-
-Keres should support:
-
-wait_for_selector()
-wait_for_element()
-wait_for_url()
-wait_for_navigation()
-wait_for_load_state()
-wait_for_function()
-wait()
-
-The system should prefer condition-based waiting over arbitrary delays.
-
-Bad:
-
-sleep(5000)
-
-Preferred:
-
-wait_for_element(...)
-
----
-
-20. Timeout Model
-
-Every potentially blocking operation should have a timeout.
-
-Conceptually:
-
-Operation
-├── timeout
-└── cancellation
-
-The API should provide sensible defaults while allowing callers to override them.
-
----
-
-21. Cancellation
-
-Every long-running automation operation should be cancellable.
-
-Automation
-   ↓
-Running
-   ↓
-Cancel
-   ↓
-Cancellation Requested
-   ↓
-Operation Stops
-
-Cancellation must propagate through:
-
-Automation API
-       ↓
-Session
-       ↓
-Engine Adapter
-       ↓
-Browser
-
----
-
-22. Action Identity
-
-Each automation operation should receive an action ID.
-
-Example:
-
-action_7f92
-
-This allows:
-
-- Logging
-- Cancellation
-- Debugging
-- Audit
-- Agent observation
-- Error correlation
-
-Conceptually:
-
-Session
-  ↓
-Action ID
-  ↓
-Operation
-
----
-
-23. Automation Results
-
-Results should be structured.
-
-Example:
-
-{
-  "action_id": "action_123",
-  "status": "completed",
-  "duration_ms": 842
-}
-
-When an operation returns data:
-
-{
-  "action_id": "action_124",
-  "status": "completed",
-  "data": {
-    "text": "Welcome back"
-  }
-}
-
-Consumers should not need to parse raw engine responses.
-
----
-
-24. Screenshots
-
-The API should support:
-
-page.screenshot()
-
-Options may include:
-
-full_page
-viewport
-format
-quality
-path
-
-The API should return a Keres-managed result rather than exposing engine-specific screenshot implementations.
-
----
-
-25. Screenshot Security
-
-Screenshots can contain sensitive information.
-
-Therefore:
-
-- Access requires appropriate permission.
-- Temporary files must be protected.
-- Screenshots should not be unnecessarily persisted.
-- Remote screenshot retrieval must be authorized.
-- Logs must never contain screenshot contents.
-
----
-
-26. Page Snapshots
-
-Keres should support structured page snapshots for automation and AI.
-
-Conceptually:
-
-page.snapshot()
-
-A snapshot may contain:
-
-URL
-Title
-Visible text
-DOM structure
-Accessibility information
-Interactive elements
-Element identifiers
-
-The snapshot system should optimize for machine consumption rather than simply returning raw HTML.
-
----
-
-27. Snapshot Architecture
-
-Browser Page
-     ↓
-Snapshot Collector
-     ↓
-Normalizer
-     ↓
-Keres Snapshot
-     ↓
-Automation / Agent
-
-The resulting representation should be as engine-independent as possible.
-
----
-
-28. DOM Access
-
-The API may expose controlled DOM operations.
-
-Examples:
-
-get_text()
-get_attribute()
-get_property()
-get_html()
-
-However, consumers should not be encouraged to depend on unstable internal DOM implementation details.
-
----
-
-29. JavaScript Evaluation
-
-Keres should support:
-
-evaluate(script)
-
-and possibly:
-
-evaluate(function, arguments)
-
-This capability must be permission-controlled.
-
-JavaScript execution can bypass higher-level automation boundaries and therefore should not automatically be available to every agent.
-
----
-
-30. JavaScript Isolation
-
-JavaScript evaluation should be scoped to:
-
-Session
- ↓
-Page
- ↓
-Execution Context
-
-The API must not provide arbitrary access to:
-
-- Operating-system processes
-- Local filesystem
-- Keres secrets
-- Profile storage
-- Internal Rust state
-
-unless explicitly exposed through an authorized API.
-
----
-
-31. Cookies
-
-Keres should provide cookie operations:
-
-get_cookies()
-set_cookie()
-delete_cookie()
-clear_cookies()
-
-These operations belong to the automation layer but must respect profile and session permissions.
-
----
-
-32. Cookie Security
-
-Cookie access is sensitive.
-
-Permissions should distinguish:
-
-Read cookies
-Write cookies
-Delete cookies
-
-An agent that can navigate a website does not automatically need access to all cookies.
-
----
-
-33. Storage
-
-The API may provide:
-
-localStorage
-sessionStorage
-
-operations.
-
-For example:
-
-get_storage()
-set_storage()
-remove_storage()
-clear_storage()
-
-Storage operations must be scoped to the appropriate page/origin.
-
----
-
-34. Downloads
-
-The API should support download observation.
-
-Conceptually:
-
-download.started
-download.progress
-download.completed
-download.failed
-
-Consumers may request:
-
-wait_for_download()
-
-or inspect active downloads.
-
----
-
-35. Download Security
-
-Downloads must not automatically grant arbitrary filesystem access to automation callers.
-
-The system should separate:
-
-Browser downloaded file
-
-from:
-
-Caller can access file
-
-This distinction becomes especially important for remote agents.
-
----
-
-36. Frames
-
-The API should support frame discovery and interaction.
-
-Conceptually:
-
-Page
- ├── Main Frame
- ├── Frame A
- └── Frame B
-
-Operations should be able to target:
-
-frame_id
-
-or resolve frames through supported locators.
-
----
-
-37. Dialogs
-
-Browser dialogs should be observable.
-
-Examples:
-
-alert
-confirm
-prompt
-beforeunload
-
-Events:
-
-dialog.opened
-dialog.closed
-
-Consumers should be able to:
-
-accept()
-dismiss()
-provide_input()
-
----
-
-38. Browser Events
-
-The Automation API should expose normalized events.
-
-Examples:
-
-page.created
-page.closed
-page.url_changed
-page.title_changed
-navigation.started
-navigation.completed
-dialog.opened
-download.started
-download.completed
-console.message
-page.error
-
-Not every engine will expose identical underlying events.
-
-The Keres adapter should normalize where possible.
-
----
-
-39. Console and Errors
-
-Keres should expose browser-side diagnostic events.
-
-Examples:
-
-console.log
-console.warn
-console.error
-page.error
-uncaught.exception
-
-These should be available to debugging and automation consumers.
-
----
-
-40. Network Observation
-
-Stage 10 should expose network observation where supported.
-
-Examples:
-
-request.started
-request.completed
-request.failed
-response.received
-
-The API should distinguish observation from network configuration.
-
-Network configuration belongs to Stage 8.
-
----
-
-41. Network Interception
-
-Network interception may be supported where the selected engine provides reliable capabilities.
-
-Possible operations:
-
-block request
-modify request
-modify response
-continue request
-abort request
-
-However, interception should be capability-based.
-
-If an engine does not safely support a feature:
-
-CAPABILITY_UNSUPPORTED
-
-should be returned rather than silently doing something different.
-
----
-
-42. Browser Context
-
-Where engine semantics require a context abstraction, Keres may expose a Keres-level context.
-
-Session
-  ↓
-Context
-  ↓
-Pages
-
-However, the architecture should not force Chromium's terminology onto Gecko.
-
-Keres should use its own conceptual model.
-
----
-
-43. Capability System
-
-Automation features should be capability-aware.
-
-Example:
-
-Automation Capabilities
-
-Navigation          ✓
-Screenshots         ✓
-JavaScript          ✓
-Downloads           ✓
-Network Events      ✓
-Request Intercept   ✓
-BiDi                ✗
-
-Consumers can inspect capabilities before attempting advanced operations.
-
----
-
-44. Capability Negotiation
-
-The flow should be:
-
-Caller
-  ↓
-Check Capability
-  ↓
-Supported?
- ┌───────┴───────┐
- ▼               ▼
-Yes              No
- ↓                ↓
-Execute          Return
-                 structured
-                 error
-
-This is preferable to silently falling back to incompatible behavior.
-
----
-
-45. Engine Adapters
-
-The Automation API should use engine adapters.
-
-Automation API
-       │
-       ▼
-Automation Adapter
-   ┌───┴────┐
-   ▼        ▼
-Chromium   Gecko
- Adapter   Adapter
-   │        │
-  CDP      BiDi
-
-The adapters translate Keres operations into engine-specific commands.
-
----
-
-46. Chromium Adapter
-
-The Chromium adapter may internally use:
-
-CDP
-
-and other appropriate Chromium mechanisms.
-
-But the rest of Keres should never need to depend directly on CDP.
-
-For example:
-
-Keres:
-page.click(locator)
-
-may internally become:
-
-Chromium
- ↓
-CDP
- ↓
-DOM / Input
-
-The CDP details remain hidden.
-
----
-
-47. Gecko Adapter
-
-The Gecko adapter may internally use:
-
-WebDriver BiDi
-
-or another supported Gecko mechanism.
-
-The public operation remains:
-
-page.click(locator)
-
-rather than:
-
-bidi.click(...)
-
----
-
-48. Automation Normalization
-
-Different engines may return slightly different information.
-
-Keres should normalize common concepts.
-
-For example:
-
-Chromium response
-       ↓
-Normalizer
-       ↓
-Keres NavigationResult
-       ↑
-Normalizer
-       ↑
-Gecko response
-
-Normalization should not invent information that the engine does not provide.
-
----
-
-49. Unsupported Operations
-
-If an operation is unavailable:
-
-CAPABILITY_UNSUPPORTED
-
-should include:
-
-operation
-engine
-capability
-reason
-
-Example:
-
-This operation is not supported by the selected browser engine.
-
-The system must not silently switch engines.
-
----
-
-50. Automation Permissions
-
-Automation permissions should be explicit.
-
-Example:
-
-Automation Permissions
-
-Navigation       ✓
-Interaction      ✓
-Screenshots      ✓
-JavaScript       ✗
-Cookies          ✗
-Downloads        ✓
-Network          ✗
-
-This will become particularly important when AI agents begin controlling sessions.
-
----
-
-51. Human vs Agent Permissions
-
-The API should not assume that all callers are equal.
-
-Possible caller types:
-
-Desktop User
-CLI User
-API Client
-Agent
-Scheduled Task
-System
-
-Each can receive different capabilities.
-
-For example:
-
-Human
-→ full browser interaction
-
-Agent
-→ navigation + interaction + snapshots
-
-Untrusted automation
-→ navigation only
-
----
-
-52. Automation Context Security
-
-Every automation request should contain enough context to establish:
-
-Who?
-Which profile?
-Which session?
-Which page?
-Which operation?
-Which permissions?
-
-Conceptually:
-
-AutomationRequest
-├── caller
-├── profile_id
-├── session_id
-├── page_id
-├── action
-└── parameters
-
----
-
-53. Action Pipeline
-
-Every operation should pass through a consistent pipeline.
-
-Request
-  ↓
-Authentication
-  ↓
-Session Validation
-  ↓
-Ownership Check
-  ↓
-Permission Check
-  ↓
-Capability Check
-  ↓
-Input Validation
-  ↓
-Execution
-  ↓
-Result Normalization
-  ↓
-Event / Audit
-  ↓
-Response
-
-This pipeline becomes extremely important once AI agents are introduced.
-
----
-
-54. Action Cancellation Pipeline
-
-Caller
-  ↓
-Action
-  ↓
-Running
-  ↓
-Cancellation Request
-  ↓
-Permission / Ownership Validation
-  ↓
-Engine Adapter
-  ↓
-Browser
-  ↓
-Cancelled
-
-Cancellation should return a deterministic result.
-
----
-
-55. Action Timeouts
-
-Timeouts should be enforced by Keres rather than relying entirely on browser-engine behavior.
-
-Action
-  ↓
-Timer
-  ↓
-Engine Operation
-
-When timeout occurs:
-
-Action Timeout
-   ↓
-Cancel
-   ↓
-Cleanup
-   ↓
-Return
-
----
-
-56. Error Architecture
-
-Automation errors should use Keres-owned categories.
-
-Examples:
-
-INVALID_URL
-NAVIGATION_TIMEOUT
-NAVIGATION_FAILED
-ELEMENT_NOT_FOUND
-ELEMENT_NOT_INTERACTABLE
-ACTION_TIMEOUT
-ACTION_CANCELLED
-SCRIPT_ERROR
-SCRIPT_TIMEOUT
-PAGE_CLOSED
-SESSION_CLOSED
-CAPABILITY_UNSUPPORTED
-PERMISSION_DENIED
-ENGINE_ERROR
-
-Engine-specific errors may be retained internally for diagnostics.
-
----
-
-57. Error Response
-
-Conceptually:
-
-{
-  "code": "ELEMENT_NOT_FOUND",
-  "message": "The requested element could not be found.",
-  "action_id": "action_123",
-  "session_id": "session_456",
-  "page_id": "page_789"
-}
-
-Sensitive information should not be included.
-
----
-
-58. Automation Logging
-
-Each meaningful operation should generate structured telemetry.
-
-Example:
-
-automation.action.started
-automation.action.completed
-automation.action.failed
-automation.action.cancelled
-
-Metadata may include:
-
-action_id
-session_id
-page_id
-operation
-duration
-result_status
-
-Do not automatically log:
-
-password
-cookie values
-tokens
-secret data
-
----
-
-59. Audit Boundary
-
-Stage 10 should emit enough structured information for the later Audit Architecture.
-
-The Automation API itself should not become the complete audit system.
-
-It should produce events such as:
-
-automation.action.completed
-automation.action.failed
-automation.permission.denied
-
-The Audit layer can consume them later.
-
----
-
-60. Agent Readiness
-
-The Automation API is intentionally designed to become the tool layer underneath Keres agents.
-
-The future architecture becomes:
-
-Agent
-   ↓
-Agent Runtime
-   ↓
-Tool
-   ↓
-Automation API
-   ↓
-Session
-   ↓
-Browser
-
-An agent should not directly operate CDP or BiDi.
-
----
-
-61. Native MCP Readiness
-
-Stage 11 will expose many Automation API operations through MCP.
-
-For example:
-
-MCP Tool
-  ↓
-browser.navigate
-  ↓
-Keres Automation API
-  ↓
-Session
-
-or:
-
-MCP Tool
-  ↓
-browser.click
-  ↓
-Keres Automation API
-  ↓
-Session
-
-This means the MCP layer becomes a transport/tool interface rather than another browser automation implementation.
-
----
-
-62. Playwright Readiness
-
-Stage 12 can later map Playwright concepts onto Keres.
-
-Playwright
-     ↓
-Compatibility Adapter
-     ↓
-Keres Automation API
-     ↓
-Session
-
-Therefore Playwright compatibility does not need to become part of the core architecture.
-
----
-
-63. Desktop UX Readiness
-
-The desktop application can consume the same API.
-
-Keres Desktop
-      ↓
-Automation API
-      ↓
-Session
-      ↓
-Browser
-
-This allows the UI to perform operations using the same infrastructure as agents.
-
-That prevents the desktop application and AI system from developing separate browser-control implementations.
-
----
-
-64. CLI Readiness
-
-The CLI can expose automation later.
-
-Example:
-
-keres page navigate <page> <url>
-
-keres page screenshot <page>
-
-keres page snapshot <page>
-
-These should call the same Automation API.
-
----
-
-65. Remote Client Readiness
-
-Future remote clients can use:
-
-PWA
-CLI
-API
-Agent
-Desktop
-
-while the underlying architecture remains:
-
-Remote Client
-      ↓
-Authenticated API
-      ↓
-Automation API
-      ↓
-Session
-      ↓
-Runtime
-
-The browser itself remains local to the runtime host.
-
----
-
-66. Data Model
-
-The core objects should conceptually be:
-
-AutomationContext
-Action
-Locator
-NavigationResult
-Snapshot
-Screenshot
-Download
-Dialog
-Capability
-AutomationError
-
-These should be Keres-owned domain objects.
-
----
-
-67. Example Automation Flow
-
-A basic automation task:
-
-Open page
-   ↓
-Navigate
-   ↓
-Wait for page
-   ↓
-Find element
-   ↓
-Fill form
-   ↓
-Click button
-   ↓
-Wait for navigation
-   ↓
-Take snapshot
-   ↓
-Return result
-
-Internally:
-
-Agent / User
-      ↓
-Automation API
-      ↓
-Session
-      ↓
-Page
-      ↓
-Automation Adapter
-      ↓
-Chromium / Gecko
-
----
-
-68. Example Agent Flow
-
-Later, an agent may receive a task:
-
-"Open the pricing page and tell me the current enterprise price."
-
-The agent should use:
-
-browser.navigate
-browser.snapshot
-browser.locator
-browser.get_text
-
-through Keres.
-
-It should not need to know:
-
-CDP
-BiDi
-Chromium target IDs
-Gecko browsing contexts
-
----
-
-69. Example Human Flow
-
-A human user may interact through the desktop UI:
-
-User clicks link
-      ↓
-Desktop UX
-      ↓
-Automation API
-      ↓
-Session
-      ↓
-Browser
-
-The exact same browser infrastructure is used.
-
-This is an important architectural property.
-
----
-
-70. Browser Control as a Shared Primitive
-
-Keres should treat browser control as a platform primitive.
-
-                 Browser Control
-                       │
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-      Human          Agent           CLI
-        │              │              │
-        └──────────────┼──────────────┘
-                       ▼
-                Automation API
-                       │
-                     Session
-                       │
-                     Browser
-
-This avoids building separate automation systems for every interface.
-
----
-
-71. Testing Strategy
-
-Unit Tests
-
-Test:
-
-- Locator parsing
-- URL validation
-- Timeout handling
-- Action state
-- Error normalization
-- Permission checks
-- Capability checks
-- Cancellation
-
-Chromium Integration Tests
-
-Test:
-
-- Navigation
-- Click
-- Fill
-- Keyboard
-- Screenshots
-- Snapshots
-- JavaScript
-- Cookies
-- Storage
-- Downloads
-- Frames
-- Dialogs
-- Network events
-
-Gecko Integration Tests
-
-Run the equivalent compatibility suite.
-
-Cross-Engine Tests
-
-The same high-level operation should produce equivalent expected behavior across supported engines.
-
-Example:
-
-Keres Test
-    │
-    ├── Chromium
-    │
-    └── Gecko
-
----
-
-72. Compatibility Matrix
-
-Keres should maintain a capability matrix.
-
-Capability| Chromium| Gecko
-Navigation| ✓| ✓
-Click| ✓| ✓
-Fill| ✓| ✓
-Keyboard| ✓| ✓
-Screenshot| ✓| ✓
-Snapshot| ✓| ✓
-JavaScript| ✓| ✓
-Cookies| ✓| ✓
-Storage| ✓| ✓
-Downloads| ✓| ✓
-Frames| ✓| ✓
-Dialogs| ✓| ✓
-Network Events| ✓| ✓
-Network Interception| Capability-dependent| Capability-dependent
-
-The matrix should be generated from actual tests where practical rather than manually claiming support.
-
----
-
-73. Performance
-
-The Automation API should minimize unnecessary communication.
-
-Bad:
-
-Agent
- ↓
-API
- ↓
-Engine
- ↓
-API
- ↓
-Agent
-
-for every tiny browser property.
-
-Where appropriate, Keres should support batched operations.
-
-Example:
-
-snapshot()
-
-can return multiple useful properties in one operation.
-
----
-
-74. Batch Operations
-
-The API may support:
-
-batch([
-  navigate(...),
-  wait_for(...),
-  click(...)
-])
-
-However, batching must preserve:
-
-- Ordering
-- Cancellation
-- Permissions
-- Errors
-- Action IDs
-- Observability
-
-Batching should not become an alternative execution engine.
-
----
-
-75. Idempotency
-
-Where practical, operations should define whether they are idempotent.
-
-Examples:
-
-reload()
-
-is not necessarily idempotent.
-
-get_text()
-
-is read-only.
-
-set_storage()
-
-may be deterministic.
-
-This matters for retries and agent recovery.
-
----
-
-76. Retry Policy
-
-Keres should not blindly retry browser actions.
-
-For example:
-
-Click failed
-
-does not automatically mean:
-
-Click again
-
-Retries should be operation-aware.
-
-Potential retryable conditions:
-
-transport interruption
-temporary engine communication failure
-
-Potentially non-retryable:
-
-element not found
-permission denied
-invalid URL
-unsupported capability
-
----
-
-77. Security Requirements
-
-The Automation API must enforce:
-
-- Session authorization
-- Profile isolation
-- Permission checks
-- Capability checks
-- Input validation
-- URL validation
-- JavaScript restrictions
-- Cookie access controls
-- Download access controls
-- Screenshot access controls
-- Secret redaction
-- Cancellation authorization
-
-No automation request should bypass the Session and authorization boundaries.
-
----
-
-78. URL Security
-
-Navigation should validate URLs before execution.
-
-The system should be aware of dangerous schemes and local-resource access.
-
-For example:
-
-javascript:
-file:
-data:
-
-should not automatically receive the same trust level as:
-
-https:
-http:
-
-Policies can determine what is allowed.
-
----
-
-79. File Access
-
-Browser automation should not automatically imply filesystem access.
-
-The separation should remain:
-
-Browser
-   ↓
-Download
-   ↓
-Keres-controlled file
-   ↓
-Permission
-   ↓
-Caller
-
-This becomes especially important for remote and AI-controlled sessions.
-
----
-
-80. Secret Protection
-
-Automation APIs must never expose:
-
-- Proxy passwords
-- Authentication tokens
-- Stored credentials
-- Private encryption keys
-- Internal secrets
-
-unless an explicitly authorized security operation requires access.
-
-Even JavaScript evaluation must not provide an unintended path to Keres secrets.
-
----
-
-81. Observability
-
-Automation operations should be measurable.
-
-Useful metrics include:
-
-automation_actions_total
-automation_action_duration
-automation_action_failures
-automation_timeouts
-automation_cancellations
-navigation_duration
-snapshot_duration
-screenshot_duration
-
-Metrics should be scoped by:
-
-engine
-operation
-session
-
-without recording sensitive content.
-
----
-
-82. Stage 10 Exit Criteria
+````markdown
+# Stage 10 — Automation API
+
+**Status:** Planning → Implemented (2026-08)
+**Last Updated:** August 2026
+**Parent:** `stages/STAGES.md` roadmap (Stage 10 — Automation API)
+**Companion docs:** `docs/architecture/AUTOMATION_ARCHITECTURE.md`, `api/AUTOMATION_API.md`,
+`decisions/ADR-010-automation-api.md`, `docs/ERROR_HANDLING.md`,
+`docs/protocols/CDP.md`, `docs/protocols/BIDI.md`, `docs/engines/ENGINE_COMPATIBILITY.md`,
+`docs/architecture/SESSION_ARCHITECTURE.md`, `docs/MEMORY.md`
+
+## Phase Progress
+
+| Phase | Content | Status |
+| ----- | ------- | ------ |
+| A | Automation module foundation (`automation/`: model, errors, capabilities, action ids, SessionPermission extension) | Done |
+| B | CDP page backend (per-target flattened sessions, navigation) | Done |
+| C | BiDi page backend (shared Gecko + Camoufox, navigation) | Done |
+| D | Locators + element-ref registry (snapshot refs, staleness) | Done |
+| E | Element actions & input pipeline (click/fill/type/check/select/hover/focus/scroll) | Done |
+| F | Keyboard/mouse/scroll page-level | Done |
+| G | Waits / timeouts / cancellation / action pipeline | Done |
+| H | Snapshots & screenshots (viewport/full-page/element) | Done |
+| I | JavaScript evaluation (permission-gated) | Done |
+| J | Cookies / storage / frames / dialogs / downloads / network observation | Done |
+| K | Batch operations + normalized events (`automation://event`) | Done |
+| L | IPC (`commands/automation.rs`) + wiring + minimal `AutomationConsole` frontend | Done |
+| M | Tests (hermetic manager suite + live cross-engine gates) + clippy/fmt/release | Done |
+| N | Docs + ADR-010 + validation gate | Done |
+
+---
+
+## Objective
+
+Turn a running Keres Session into a controllable browser behind one engine-neutral
+Automation API. Consumers (desktop UX, CLI, MCP, agents, Playwright compatibility) talk
+only to the Automation Manager; CDP (Chromium) and BiDi (Gecko **and Camoufox**) stay
+below it.
+
+```text
+Automation API  →  Session  →  Runtime  →  Engine Adapter (CdpSession | BidiSession)
+```
+
+> **User goal:** "I can navigate a page, find and act on elements, wait for conditions,
+> capture snapshots and screenshots, evaluate scripts, and read cookies/storage — without
+> ever dealing with CDP targets, BiDi contexts, object ids, or shared ids."
+
+---
+
+## Confirmed Scope Decisions
+
+| Decision | Choice |
+| -------- | ------ |
+| Subsystem location | Top-level `src-tauri/src/automation/` (model, errors, capabilities, events, refs, waits, manager); protocol work extends the existing `engines/protocol/` adapters; `BrowserSession` trait stays stable (Stage 9 contract) |
+| Backend contract | New `AutomationBackend` implemented by `CdpSession` and `BidiSession`; `session_for` returns `Box<dyn AutomationSession>` (`BrowserSession + AutomationBackend`) so session + automation share the same live connection |
+| Scope | Full STAGES.md surface, phased; capability-dependent items (downloads observation, network interception) honestly `CAPABILITY_UNSUPPORTED` |
+| IPC surface | Typed tagged-enum `automation_execute(session_id, operation) -> ActionResult` + `automation_capabilities`, `automation_open_dialogs`, `automation_cancel`. A structured enum, never a generic stringly-typed executor (AGENTS.md §15) |
+| Element targeting | **Both** Keres `Locator` (css/xpath/text/role/label/placeholder/test_id) resolved at operation time, **and** ephemeral snapshot refs (`el_...`, page-scoped, invalidated on navigation → `ELEMENT_STALE`) |
+| Permissions | `SessionPermission` extended with automation scopes. Defaults: User/System full; Agent/Task/ApiClient **observation only** (snapshot + network observe) until central auth (AGENTS.md §19) |
+| Timeouts/cancellation | Keres-enforced timeouts (waits poll with deadlines); cooperative cancellation keyed by `action_id` (`action_<millis>_<counter>`), checked at each safe point |
+| URL safety | Scheme allowlist default http/https + `about:blank`; `javascript:`/`file:`/`data:` rejected (`INVALID_URL`) |
+| Events | Normalized vocabulary on new `automation://event` channel (existing bus pattern) |
+| Errors | `ErrorCategory::Automation` + codes (see `docs/ERROR_HANDLING.md`); operation outcomes are structured `ActionResult`s |
+| Frontend | Minimal `AutomationConsole` inside each session page row (navigate, snapshot refs, screenshot preview, evaluate); full automation UX is Stage 14 |
+| Dependencies | None new; `tokio`/`serde_json` reused |
+
+---
+
+## Verified Current State (grounding for the implementer)
+
+Confirmed in the repo at Stage 9 close; re-verified before editing.
+
+- `session/` layer: `SessionManager` (one active session per running runtime), owners,
+  permissions (User/System full; Agent/Task/ApiClient read+observe), event forwarder on
+  `session://event`, crash/stop recovery boundaries. `SessionFactory` returned
+  `Box<dyn BrowserSession>`.
+- `engines/protocol/`: `BrowserSession` trait (page lifecycle only), shared
+  `ProtocolClient` (persistent WS, one-command-at-a-time, id-routed responses, broadcast
+  events, 30 s command timeout), `CdpSession` (browser-level CDP only), `BidiSession`
+  (shared Gecko + Camoufox), `adapter_for` (Camoufox → BiDi).
+- `engines/core/events.rs`: `BrowserEventKind` + `EventTranslator` vocabulary.
+- `runtime/id.rs`: `next_session_id`/`next_page_id`; no action ids.
+- `errors/mod.rs`: `ErrorCategory` without `Automation`.
+- Frontend: `services/session.ts`, `stores/sessionStore.ts`, `components/SessionSection.tsx`
+  (session cards + pages), types in `src/types/index.ts`.
+- Validation gate baseline: 521 Rust + 55 TS tests.
+
+---
+
+## Phase A — Automation Module Foundation (`src-tauri/src/automation/`)
+
+- `model.rs` — Keres-owned domain objects: `Locator` (tagged), `ElementTarget`
+  (`Locator`/`Ref`), `NavigationWaitUntil`, `NavigationResult`, `ActionResult`/`ActionStatus`,
+  `SnapshotLimits`/`PageSnapshot`/`SnapshotElement`/`ElementStates`, `ScreenshotOptions`/
+  `ScreenshotData`/`ScreenshotMode`/`ScreenshotFormat`, `CookieModel`, `StorageType`/
+  `StorageEntry`, `FrameInfo`, `DialogInfo`/`DialogKind`, `DownloadHandle`/`DownloadState`,
+  `NetworkRequestSummary`, `WaitForSelectorState`, `LoadState`, `UrlPattern`, the full
+  `AutomationOperation` tagged enum (including `Batch { actions: Vec<BatchAction> }`),
+  `BatchAction`/`BatchResult`, `AutomationRequest`, `timeouts`, `allocate_action_id`.
+- `errors.rs` — `ErrorCategory::Automation` + stable codes (`INVALID_URL`,
+  `NAVIGATION_FAILED/TIMEOUT`, `ELEMENT_NOT_FOUND/NOT_INTERACTABLE/STALE`, `INVALID_LOCATOR`,
+  `ACTION_TIMEOUT/CANCELLED/NOT_FOUND`, `SCRIPT_ERROR/TIMEOUT`, `FRAME_NOT_FOUND`,
+  `DIALOG_UNAVAILABLE`, `DOWNLOAD_FAILED`, `AUTOMATION_PERMISSION_DENIED`,
+  `BATCH_PARTIAL_FAILURE`, `CAPABILITY_UNSUPPORTED`); forward-contract codes marked
+  `#[allow(dead_code)]` per repo convention.
+- `capabilities.rs` — `AutomationCapabilities::for_engine` honest per engine
+  (`AUT_CAP_*` keys); Camoufox shares the BiDi row (ADR-007); network observation is
+  Chromium-only; downloads/interception deferred.
+- `events.rs` — `AutomationEvent` (+ `AUTOMATION_EVENT_CHANNEL = "automation://event"`),
+  `AutomationEventBus`, `action_event` helper. Unused-contract variants (dialog/console/
+  download/network) marked `#[allow(dead_code)]`.
+- `refs.rs` — `ElementRefRegistry`: `el_...` refs mapped to stable CSS-path locators,
+  page-scoped, TTL, `invalidate_page`/`clear`; `resolve` → `ELEMENT_STALE`.
+- `waits.rs` — `validate_navigation_url`, `url_matches`/`glob_match`, `poll_until`,
+  `sleep_cancellable` (cooperative interruption).
+- `runtime/id.rs` — added `next_action_id()` (`action_<millis>_<counter>`).
+- `session/model.rs` — `SessionPermission` + `SessionPermissions` extended with the nine
+  automation scopes; owner defaults (agents observation-only). `session/manager.rs`
+  `permission_label` updated; added `AutomationContext` + `automation_context`,
+  `resolve_native_page`, `with_backend` helpers.
+
+## Phase B — CDP Page Backend (`engines/protocol/cdp_session.rs` + `client.rs`)
+
+- `ProtocolClient::command_with_session` — top-level `{id, method, params, sessionId}`
+  envelope for CDP flattened sessions.
+- `Target.attachToTarget { targetId, flatten: true }` per page; enable
+  `Runtime.enable`/`Page.enable`/`Network.enable`; cache session ids per target.
+- Navigation: `Page.navigate`/`Page.reload`/`Page.getNavigationHistory` +
+  `navigateToHistoryEntry`; `wait_for_load` polls `page_state_expression`.
+- Locators: `Runtime.evaluate` → object id; `Runtime.callFunctionOn` for element actions.
+- Input: `Input.dispatchMouseEvent` (real clicks at element rect center),
+  `Input.dispatchKeyEvent` + `Input.insertText`; key/shortcut mapping table.
+- `Page.captureScreenshot` (viewport / full-page via `captureBeyondViewport` + clip /
+  element clip); `Page.getFrameTree`; `Page.handleJavaScriptDialog`;
+  `Network.getCookies/setCookie/deleteCookies/clearBrowserCookies`.
+- Internal event watcher keeps dialog + network-observation caches in sync (dedicated
+  std thread; never blocks commands). Downloads/interception stay default
+  `CAPABILITY_UNSUPPORTED`.
+
+## Phase C — BiDi Page Backend (shared Gecko + Camoufox) (`engines/protocol/bidi_session.rs`)
+
+- Same `AutomationBackend`; **shared by stock Gecko and Camoufox** (ADR-007 — never a
+  silent protocol substitution).
+- Navigation: `browsingContext.navigate` (wait: none/interactive/complete) / `reload` /
+  `traverseHistory` (delta ±1).
+- Locators: `script.evaluate` with `maxDomDepth:0` returns node shared ids; actions via
+  `script.callFunction` + `input.performActions` (real pointer/key input).
+- Screenshot: `browsingContext.captureScreenshot` (viewport/document origin).
+- Cookies: `storage.getCookies/setCookie/deleteCookies` (context partition).
+- Frames: `browsingContext.getTree` (root, maxDepth -1, excluding root context).
+- Dialogs: `browsingContext.userPromptOpened` event + `handleUserPrompt`.
+- `bidi_key_value` maps named keys to BiDi unicode key values.
+- Downloads/network observation/interception stay default `CAPABILITY_UNSUPPORTED`
+  (honest until the live gate exercises a stable contract).
+
+## Phase D — Locators + Element Refs
+
+- `resolve_element(page, locator) -> NativeElementHandle` per backend.
+- Snapshots return elements with a stable `selector` (CSS nth-of-type path built in JS);
+  the manager registers `el_...` refs → `Locator::Css { selector }` per session.
+- `ElementTarget::Ref` resolves via the registry then re-resolves on the page; a vanished
+  element → `ELEMENT_STALE`. Navigation invalidates the page's refs.
+- Wait ops (`wait_for_selector/url/load_state/function/timeout`) run at the manager level
+  with polling + cancellation + explicit timeouts (never blocking the connection for the
+  whole wait).
+
+## Phase E–F — Element Actions, Keyboard, Mouse
+
+- click/double_click/fill/type/press/select_option/check/uncheck/hover/focus/blur/
+  scroll_into_view/scroll; key_down/key_up/insert_text; mouse move/click_at/down/up/wheel.
+- Clicks/hovers use the element's bounding-rect center with real protocol input events;
+  fill uses the standard value + `input`/`change` dispatch; both honest per engine
+  (emulation via JS where the protocol has no native sugar is documented, never silent).
+
+## Phase G — Waits / Timeouts / Cancellation / Action Pipeline
+
+- Pipeline per operation: session validation → permission → capability → input validation
+  → execution → result normalization → event. Waits bypass the page-lock for their
+  duration (poll `evaluate`/`resolve_element` with `poll_until`).
+- Cancellation registry keyed by `action_id`; `cancel(action_id)` sets a flag; waits
+  `interrupt` at each safe point → `ACTION_CANCELLED`. Batch stops at the first failure
+  and reports `BatchResult { completed, failed, remaining, results }`.
+
+## Phase H — Snapshots & Screenshots
+
+- Snapshot collector JS produces a compact, deterministic, AI-friendly tree
+  (url/title/elements with role/name/text/value/states/attributes/selector, limits
+  `max_elements`/`max_text_length`/`interactive_only`/`visible_only`, `truncated`).
+- Screenshots: viewport/full-page/element; PNG/JPEG+quality; returned as base64
+  `ScreenshotData` over IPC; permission-gated; never logged.
+
+## Phase I — JavaScript Evaluation
+
+- `Evaluate { page_id, script }` scoped to the page execution context, JSON-safe
+  serialization, `SCRIPT_ERROR` on exceptions, `AutomationEvaluate` permission-gated.
+- No path to Keres internals/secrets (runs inside the page only).
+
+## Phase J — Cookies / Storage / Frames / Dialogs / Downloads / Network
+
+- Cookies: read/write/delete/clear with distinct `AutomationCookies` permission; values
+  never logged. Storage (local/session) via evaluate-backed expressions.
+- Frames: `list_frames` (CDP `Page.getFrameTree` / BiDi `getTree`).
+- Dialogs: observe + accept/dismiss/provide_input (`Page.handleJavaScriptDialog` /
+  `browsingContext.handleUserPrompt`).
+- Downloads observation and network interception: `CAPABILITY_UNSUPPORTED` this stage
+  (honest capability rows).
+
+## Phase K — Batch + Events
+
+- `Batch { actions: Vec<BatchAction> }` sequential, per-action ids, stop-on-first-failure.
+- `automation://event` normalized vocabulary (Action*/Navigation*/Dialog/Console/PageError/
+  Download/Network/PermissionDenied) for the Audit Architecture (Stage 38).
+
+## Phase L — IPC + Wiring + Minimal Frontend
+
+- `commands/automation.rs`: `automation_execute` (async `spawn_blocking`),
+  `automation_capabilities`, `automation_open_dialogs`, `automation_cancel`. Registered in
+  `lib.rs`; `AppState.automation`; `build_automation` wires the bus to Tauri.
+- Frontend: types (`Locator`, `ElementTarget`, `AutomationOperation`, `ActionResult`,
+  `PageSnapshot`, `ScreenshotData`, `AutomationCapabilities`, ...; `ErrorCategory +=
+  "AUTOMATION"`; `SessionPermissions` += automation fields); `services/automation.ts`;
+  `stores/automationStore.ts`; `components/AutomationConsole.tsx` (URL bar + Go/reload,
+  snapshot tree with Click/Fill refs, screenshot preview, evaluate box, error banner);
+  rendered per page row in `SessionSection`.
+
+## Phase M — Tests
+
+- **Rust (590 total):** model serde (locators, targets, operations, snapshot limits);
+  errors; capabilities honesty (incl. Camoufox row); refs registry (stale/expiry/page
+  mismatch/invalidation); waits (poll/timeout/interrupt, URL patterns/globs, URL
+  validation); key mapping (CDP named keys/shortcuts, BiDi unicode); snapshot parsing;
+  cookie mapping; frame collection; and a hermetic `AutomationManager` suite against a
+  fake `AutomationSession` + fake backend (navigate/evaluate/invalid URL/permission
+  denied for agents/observation for agents/capability gate/ref lifecycle/locator click/
+  wait timeout/wait success/batch stop-on-failure/cancel-interrupts-wait/unknown cancel).
+- **Live cross-engine gates (skipped unless enabled, never fake-success):** shared
+  `engines/common/live_automation.rs::run_automation_contract` (navigate → inject form →
+  fill locator → click ref → evaluate → snapshot → screenshot → cookies) wired into
+  `KERES_TEST_CHROMIUM=1`, `KERES_TEST_GECKO=1`, `KERES_TEST_CAMOUFOX=1`.
+- **TS (61 total):** `AutomationConsole` (navigate, snapshot + actionable refs, click ref,
+  screenshot preview, evaluate, error banner); existing suites updated for the
+  AutomationConsole inside page rows.
+- **Docs:** `ADR-010-automation-api.md`; `docs/architecture/AUTOMATION_ARCHITECTURE.md` +
+  `api/AUTOMATION_API.md` → Implemented; `docs/ERROR_HANDLING.md` (Automation category);
+  `docs/protocols/CDP.md` + `BIDI.md` (Stage 10 notes); `docs/engines/ENGINE_COMPATIBILITY.md`
+  (Stage 10 automation matrix incl. Camoufox row); `SESSION_ARCHITECTURE.md`;
+  `stages/stage10.md` → Implemented; `docs/MEMORY.md`.
+
+### Validation gate (all green)
+
+```text
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test                       # 590 Rust tests
+cargo check --release
+npm lint / typecheck / format:check / test / build   # 61 TS tests
+```
+
+---
+
+## Camoufox in Stage 10 (explicit)
+
+- Camoufox rides the **same `BidiSession`/`AutomationBackend` as stock Gecko**; every
+  BiDi automation operation covers it with zero separate adapter (ADR-007 — variants never
+  substitute protocols silently).
+- Honest capability rows: `automation.network_observe`, `automation.downloads`,
+  `automation.network_intercept` are `Unsupported` for Camoufox (shared with Gecko) until
+  the live gate exercises a stable BiDi contract.
+- The `KERES_TEST_CAMOUFOX=1` gate runs the **full shared automation contract**
+  (navigate → fill → click → evaluate → snapshot → screenshot → cookies) against a real
+  Camoufox runtime — skipped, never fake-success. If a Camoufox build stops speaking
+  stock BiDi on any operation, capability/`CAPABILITY_UNSUPPORTED` is reported honestly.
+
+---
+
+## Non-Goals
+
+Stage 10 must not implement:
+
+- MCP tools (Stage 11), Playwright compatibility (12), compatibility lab (13).
+- Multiple sessions per runtime / incognito contexts (Stage 12).
+- The central authorization/permission engine granting agents write access (Stage 23).
+- Network interception policy, download tracking, full session UX (Stage 14).
+- Any fake runtime/session: live engine tests are gated and never fake-success.
+
+---
+
+## Exit Criteria
 
 Stage 10 is complete when:
 
-- Keres exposes an engine-independent Automation API.
-- Navigation works through the API.
-- Page targeting works.
-- Locators work.
-- Click and interaction operations work.
-- Keyboard operations work.
-- Mouse operations work.
-- Waiting works.
-- Timeouts work.
-- Cancellation works.
-- Screenshots work.
-- Page snapshots work.
-- JavaScript evaluation works with permission controls.
-- Cookie operations work with permission controls.
-- Storage operations work.
-- Downloads can be observed safely.
-- Frames are supported.
-- Browser dialogs are supported.
-- Browser events are normalized.
-- Network observation is available where supported.
-- Capabilities are exposed.
-- Unsupported capabilities fail explicitly.
-- Chromium and Gecko use separate internal adapters.
-- Consumers do not need to know CDP or BiDi.
-- Automation errors are normalized.
-- Automation actions are observable.
-- Desktop can consume the API.
-- CLI can consume the API.
-- Native MCP can consume the API in Stage 11.
-- AI agents can eventually consume the API without direct engine access.
-- Automated cross-engine tests exist.
+- A stable, engine-neutral Automation API exists above sessions; consumers never touch CDP
+  or BiDi identifiers.
+- Navigation, page targeting, locators, clicks/interaction, keyboard, mouse, scrolling,
+  waiting, timeouts, cancellation, screenshots, snapshots, evaluation, cookies, storage,
+  frames, dialogs, and batch operations work through the API.
+- Permissions separate observation from control; sensitive operations are individually
+  gated; unsupported capabilities fail explicitly (`CAPABILITY_UNSUPPORTED`).
+- Chromium (per-target CDP) and Gecko **and Camoufox** (shared BiDi) operate through one
+  `AutomationBackend` contract with honest per-engine capabilities.
+- Operation outcomes are structured `ActionResult`s; `automation://event` carries the
+  normalized vocabulary without secrets.
+- The minimal `AutomationConsole` lets a user drive the primary operations; the IPC
+  surface maps 1:1 onto future MCP tools.
+- ADR-010 records the architecture; companion docs updated; validation gate green.
+- No scope creep into Stages 11–14 (non-goals enforced).
 
 ---
 
-83. Final Architecture
+## Risks
 
-After Stage 10, the core Keres architecture becomes:
-
-                         Keres
-                           │
-                 ┌─────────┴─────────┐
-                 │                   │
-              Profiles            Runtime
-                 │                   │
-                 └─────────┬─────────┘
-                           │
-                        Session
-                           │
-                    Automation API
-                           │
-                 ┌─────────┴─────────┐
-                 │                   │
-          Chromium Adapter      Gecko Adapter
-                 │                   │
-                CDP                 BiDi
-                 │                   │
-                 ▼                   ▼
-             Chromium             Gecko
-
-And the future consumer architecture becomes:
-
-                   Keres Automation
-                          │
-        ┌─────────────────┼─────────────────┐
-        │                 │                 │
-      Desktop            MCP              CLI
-        │                 │                 │
-        │                 ▼                 │
-        │              Agent               │
-        │                 │                 │
-        └─────────────────┼─────────────────┘
-                          ▼
-                   Automation API
-                          │
-                       Session
-                          │
-                       Browser
-
-The critical rule is:
-
-«There should be exactly one core browser-control system in Keres.»
-
-Humans, agents, MCP, CLI, PWA, and future integrations should consume that system rather than each creating their own way of controlling Chromium or Gecko.
-
-This keeps Keres simple internally while allowing the product to become much more powerful externally.
+| Risk | Mitigation |
+| ---- | ---------- |
+| CDP per-target `sessionId` routing complexity | `command_with_session` envelope; id-based response routing already handled by `ProtocolClient`; attach/detach bookkeeping; events attributed via `sessionId`. |
+| BiDi one-command-at-a-time limits throughput | Existing discipline retained; batch executes sequentially; waits poll without holding the connection. |
+| Element-ref staleness semantics across engines | Ref = stable CSS path re-resolved at action time; TTL + page scoping + navigation invalidation → `ELEMENT_STALE`, never silent wrong-element actions. |
+| Camoufox stock-BiDi divergence on new domains (input/network) | Shared adapter + `KERES_TEST_CAMOUFOX=1` contract gate; honest capability rows (ADR-007). |
+| Large scope | Phased phases with green gates between; capability-dependent items honestly deferred. |
+| Screenshot/download sensitivity | Permission-gated, base64 over IPC, never logged; download observation deferred. |
+| Cancellation of synchronous commands | Cooperative at safe points (waits/interrupt); `ProtocolClient` command timeout bounds single commands; documented deterministic `ACTION_CANCELLED`. |
+````

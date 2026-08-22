@@ -1,9 +1,11 @@
-//! Session-level protocol adapters (Stage 9).
+//! Session-level protocol adapters (Stage 9) and their automation backend
+//! (Stage 10).
 //!
 //! [`BrowserSession`] is the engine-neutral contract for a live automation
 //! connection over CDP (Chromium) or BiDi (Gecko and Camoufox). It owns the
-//! persistent protocol connection and exposes page lifecycle operations only —
-//! navigation, input, evaluation and the rest arrive with the Automation API
+//! persistent protocol connection and exposes page lifecycle operations; the
+//! Automation API operations (navigation, input, evaluation, snapshots, ...)
+//! arrive through the [`AutomationBackend`] implemented by the same adapters
 //! (Stage 10).
 //!
 //! Camoufox is an explicit Gecko variant and rides the same BiDi session path as
@@ -14,6 +16,7 @@
 
 use tokio::sync::broadcast;
 
+use crate::engines::protocol::automation::AutomationSession;
 use crate::engines::protocol::bidi_session::BidiSession;
 use crate::engines::protocol::cdp_session::CdpSession;
 use crate::errors::KeresError;
@@ -57,7 +60,7 @@ pub trait BrowserSession: Send {
 pub fn session_for(
     engine: Engine,
     endpoint: &RuntimeEndpoint,
-) -> Result<Box<dyn BrowserSession>, KeresError> {
+) -> Result<Box<dyn AutomationSession>, KeresError> {
     match engine {
         Engine::Chromium => {
             let session = CdpSession::connect(endpoint)?;

@@ -206,7 +206,8 @@ pub fn runtime_endpoint(
 /// Probes a live browser over its automation protocol (CDP for Chromium, BiDi
 /// for Gecko) and returns a normalized status snapshot. Proves the automation
 /// endpoint is live, not just the process. Routed through the protocol adapter
-/// so callers never depend on CDP or BiDi shapes directly.
+/// so callers never depend on CDP or BiDi shapes directly. Runs off the async
+/// runtime (blocking HTTP/WS probe) via `spawn_blocking`.
 #[tauri::command]
 pub async fn runtime_cdp_status(
     state: State<'_, AppState>,
@@ -221,14 +222,21 @@ pub async fn runtime_cdp_status(
         .runtime
         .get_runtime_endpoint(&runtime_id)
         .map_err(KeresErrorDto::from)?;
-    crate::engines::protocol::adapter_for(Engine::Chromium)
-        .probe_status(&endpoint)
+    let adapter = crate::engines::protocol::adapter_for(Engine::Chromium);
+    tauri::async_runtime::spawn_blocking(move || adapter.probe_status(&endpoint))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "cdp status task panicked: {error}"
+            )))
+        })?
         .map_err(KeresErrorDto::from)
 }
 
 /// Probes a live Gecko browser over WebDriver BiDi and returns a normalized
 /// status snapshot, including its top-level browsing contexts. Routed through
-/// the protocol adapter so callers never depend on BiDi shapes directly.
+/// the protocol adapter so callers never depend on BiDi shapes directly. Runs
+/// off the async runtime via `spawn_blocking`.
 #[tauri::command]
 pub async fn runtime_bidi_status(
     state: State<'_, AppState>,
@@ -243,7 +251,13 @@ pub async fn runtime_bidi_status(
         .runtime
         .get_runtime_endpoint(&runtime_id)
         .map_err(KeresErrorDto::from)?;
-    crate::engines::protocol::adapter_for(Engine::Gecko)
-        .probe_status(&endpoint)
+    let adapter = crate::engines::protocol::adapter_for(Engine::Gecko);
+    tauri::async_runtime::spawn_blocking(move || adapter.probe_status(&endpoint))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "bidi status task panicked: {error}"
+            )))
+        })?
         .map_err(KeresErrorDto::from)
 }

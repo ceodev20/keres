@@ -1,9 +1,20 @@
 ````markdown
 # Keres Browser — AUTOMATION_API
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 2.0  
+**Status:** Implemented (Stage 10, 2026-08)  
 **Date:** August 2026
+
+> **Stage 10 status (2026-08):** the operations below are implemented behind
+> the typed `automation_execute` IPC command
+> (`src-tauri/src/commands/automation.rs`) and the `AutomationManager` pipeline
+> (`src-tauri/src/automation/`). Consumers send an `AutomationOperation` tagged
+> enum and receive a structured `ActionResult` (`actionId`, `status`,
+> `durationMs`, `data`, `error`). Capability-dependent features (downloads
+> observation, network interception) return `CAPABILITY_UNSUPPORTED` honestly;
+> see `automation/capabilities.rs` and `docs/engines/ENGINE_COMPATIBILITY.md`.
+> Camoufox rides the same BiDi backend as Gecko. Live contract gates:
+> `KERES_TEST_CHROMIUM=1` / `KERES_TEST_GECKO=1` / `KERES_TEST_CAMOUFOX=1`.
 
 ---
 

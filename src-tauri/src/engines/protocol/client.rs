@@ -95,6 +95,34 @@ impl ProtocolClient {
     ) -> Result<serde_json::Value, KeresError> {
         let id = COMMAND_ID.fetch_add(1, Ordering::Relaxed);
         let payload = serde_json::json!({ "id": id, "method": method, "params": params });
+        self.send_command(id, payload)
+    }
+
+    /// Sends a command scoped to a CDP flattened session (`sessionId` in the
+    /// top-level envelope). Required for page-level automation over the
+    /// browser-level connection (Stage 10): commands for a specific target are
+    /// dispatched through `Target.attachToTarget`'s session id.
+    pub fn command_with_session(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+        session_id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        let id = COMMAND_ID.fetch_add(1, Ordering::Relaxed);
+        let payload = serde_json::json!({
+            "id": id,
+            "method": method,
+            "params": params,
+            "sessionId": session_id
+        });
+        self.send_command(id, payload)
+    }
+
+    fn send_command(
+        &self,
+        id: u64,
+        payload: serde_json::Value,
+    ) -> Result<serde_json::Value, KeresError> {
         let (reply_tx, reply_rx) = oneshot::channel();
         let message = ClientMessage::Command(Command {
             id,
@@ -197,6 +225,18 @@ async fn client_task<S>(
                         }
                     }
                     Some(ClientMessage::Shutdown) | None => {
+                        // Send a graceful WebSocket Close frame so the browser
+                        // ends the session deterministically. For BiDi the
+                        // session is bound to its connection; dropping the
+                        // socket without a close frame can leave Firefox
+                        // reporting the session still active, so a later
+                        // `session.new` fails with "Maximum number of active
+                        // sessions".
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(500),
+                            socket.close(None),
+                        )
+                        .await;
                         shutdown(&closed, protocol, pending);
                         return;
                     }

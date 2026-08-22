@@ -47,6 +47,11 @@ pub enum SessionOwner {
 /// Capability-level permissions evaluated before every privileged operation.
 /// The central authorization layer (later stages) supplies the policy; this
 /// stage establishes the boundary and defaults.
+///
+/// Automation permissions (Stage 10) separate browser actions from observation:
+/// an owner may navigate and interact without reading cookies, or snapshot a
+/// page without writing storage. Programmatic owners default to observation
+/// only until the central authorization layer grants more (AGENTS.md §19).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum SessionPermission {
@@ -55,6 +60,15 @@ pub enum SessionPermission {
     PageList,
     PageCreate,
     PageClose,
+    AutomationNavigate,
+    AutomationInput,
+    AutomationScreenshot,
+    AutomationSnapshot,
+    AutomationEvaluate,
+    AutomationCookies,
+    AutomationStorage,
+    AutomationDownloads,
+    AutomationNetworkObserve,
 }
 
 /// The permission set attached to a session, derived from its owner.
@@ -66,6 +80,15 @@ pub struct SessionPermissions {
     pub page_list: bool,
     pub page_create: bool,
     pub page_close: bool,
+    pub automation_navigate: bool,
+    pub automation_input: bool,
+    pub automation_screenshot: bool,
+    pub automation_snapshot: bool,
+    pub automation_evaluate: bool,
+    pub automation_cookies: bool,
+    pub automation_storage: bool,
+    pub automation_downloads: bool,
+    pub automation_network_observe: bool,
 }
 
 impl SessionPermissions {
@@ -76,13 +99,22 @@ impl SessionPermissions {
             page_list: true,
             page_create: true,
             page_close: true,
+            automation_navigate: true,
+            automation_input: true,
+            automation_screenshot: true,
+            automation_snapshot: true,
+            automation_evaluate: true,
+            automation_cookies: true,
+            automation_storage: true,
+            automation_downloads: true,
+            automation_network_observe: true,
         }
     }
 
     /// Default permission boundary per owner. Local users and Keres itself
     /// receive full control; programmatic owners (agents, tasks, API clients)
     /// receive read/observe rights until the central authorization layer grants
-    /// more (AGENTS.md §19). This is the honest Stage 9 default, not a product
+    /// more (AGENTS.md §19). This is the honest Stage 10 default, not a product
     /// promise about future agent capabilities.
     pub fn for_owner(owner: &SessionOwner) -> Self {
         match owner {
@@ -95,6 +127,18 @@ impl SessionPermissions {
                 page_list: true,
                 page_create: false,
                 page_close: false,
+                // Programmatic owners can observe (snapshot, network
+                // observation) but not drive the browser or read sensitive
+                // data until central authorization grants more.
+                automation_navigate: false,
+                automation_input: false,
+                automation_screenshot: false,
+                automation_snapshot: true,
+                automation_evaluate: false,
+                automation_cookies: false,
+                automation_storage: false,
+                automation_downloads: false,
+                automation_network_observe: true,
             },
         }
     }
@@ -106,6 +150,15 @@ impl SessionPermissions {
             SessionPermission::PageList => self.page_list,
             SessionPermission::PageCreate => self.page_create,
             SessionPermission::PageClose => self.page_close,
+            SessionPermission::AutomationNavigate => self.automation_navigate,
+            SessionPermission::AutomationInput => self.automation_input,
+            SessionPermission::AutomationScreenshot => self.automation_screenshot,
+            SessionPermission::AutomationSnapshot => self.automation_snapshot,
+            SessionPermission::AutomationEvaluate => self.automation_evaluate,
+            SessionPermission::AutomationCookies => self.automation_cookies,
+            SessionPermission::AutomationStorage => self.automation_storage,
+            SessionPermission::AutomationDownloads => self.automation_downloads,
+            SessionPermission::AutomationNetworkObserve => self.automation_network_observe,
         }
     }
 }
@@ -310,6 +363,30 @@ mod tests {
         assert!(!perms.allows(SessionPermission::PageCreate));
         assert!(!perms.allows(SessionPermission::PageClose));
         assert!(!perms.allows(SessionPermission::SessionControl));
+    }
+
+    #[test]
+    fn programmatic_owners_get_observation_only_automation() {
+        let perms = SessionPermissions::for_owner(&SessionOwner::Agent {
+            id: "agent_1".to_string(),
+        });
+        assert!(perms.allows(SessionPermission::AutomationSnapshot));
+        assert!(perms.allows(SessionPermission::AutomationNetworkObserve));
+        assert!(!perms.allows(SessionPermission::AutomationNavigate));
+        assert!(!perms.allows(SessionPermission::AutomationInput));
+        assert!(!perms.allows(SessionPermission::AutomationEvaluate));
+        assert!(!perms.allows(SessionPermission::AutomationCookies));
+        assert!(!perms.allows(SessionPermission::AutomationStorage));
+    }
+
+    #[test]
+    fn local_users_get_full_automation() {
+        let perms = SessionPermissions::for_owner(&SessionOwner::User { id: None });
+        assert!(perms.allows(SessionPermission::AutomationNavigate));
+        assert!(perms.allows(SessionPermission::AutomationInput));
+        assert!(perms.allows(SessionPermission::AutomationEvaluate));
+        assert!(perms.allows(SessionPermission::AutomationCookies));
+        assert!(perms.allows(SessionPermission::AutomationStorage));
     }
 
     #[test]

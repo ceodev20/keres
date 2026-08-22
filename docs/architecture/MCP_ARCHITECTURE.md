@@ -1,8 +1,8 @@
 ````markdown
 # Keres Browser — MCP Architecture
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented (Stage 11 — see `decisions/ADR-011-native-mcp.md`)  
 **Date:** August 2026
 
 ---
@@ -290,6 +290,23 @@ The MCP server must:
 ## 17. Architecture Goal
 
 > **Keres should make AI-agent browser automation native: install Keres, authorize an agent, select the profiles it may use, and let the existing Keres runtime handle the rest.**
+
+---
+
+## 18. Implementation Notes (Stage 11)
+
+- Core: `src-tauri/src/mcp/` — `server.rs` (transport-independent dispatcher),
+  `protocol.rs` (hand-rolled JSON-RPC 2.0 + MCP lifecycle, pinned `2025-06-18`),
+  `registry.rs`/`tools.rs` (39 tiered tools over the Automation API), `preset.rs`
+  (user-chosen access presets → session permissions), `auth.rs` (keyring bearer token,
+  constant-time verify, rotation), `http.rs` (loopback HTTP transport), `stdio_proxy.rs`
+  (`keres --mcp-stdio`, forwards into the in-app server).
+- Lifecycle: `src-tauri/src/mcp_app.rs` applies settings idempotently and publishes
+  `<data_dir>/mcp/endpoint.json` for stdio discovery.
+- Authorization: presets are user choices; clients cannot self-elevate. Tier filtering
+  at `tools/list` plus enforcement at `tools/call`. Session permissions derive from the
+  preset via `SessionManager::create_session_with_permissions`.
+- The stable tool/error contract lives in `api/MCP_API.md`.
 
 ```
 

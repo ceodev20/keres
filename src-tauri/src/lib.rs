@@ -1,9 +1,12 @@
+mod automation;
 mod commands;
 mod config;
 mod engines;
 mod errors;
 mod fingerprint;
 mod logging;
+mod mcp;
+mod mcp_app;
 mod network;
 mod platform;
 mod profile;
@@ -17,11 +20,17 @@ use std::time::{Duration, Instant};
 
 use tauri::Manager;
 
+use automation::events::{AutomationEvent, AutomationEventBus};
+use automation::manager::AutomationManager;
 use config::manager::ConfigManager;
 use engines::core::selection::RegistrySelector;
 use engines::EngineRegistry;
 use fingerprint::manager::EnvironmentManager;
 use fingerprint::repository::EnvironmentRepository;
+use mcp::auth::TokenService;
+use mcp::backend::ManagerToolBackend;
+use mcp::server::ServerCore;
+use mcp_app::McpState;
 use network::credential_store::{CredentialStore, KeyringCredentialStore};
 use network::events::{NetworkEvent, NetworkEventBus};
 use network::manager::NetworkManager;
@@ -112,8 +121,29 @@ fn build_sessions(app: &tauri::AppHandle, runtime: &Arc<RuntimeManager>) -> Arc<
     manager
 }
 
+fn build_automation(
+    app: &tauri::AppHandle,
+    sessions: &Arc<SessionManager>,
+) -> Arc<AutomationManager> {
+    let events = Arc::new(AutomationEventBus::new());
+    let emitter = app.clone();
+    events.subscribe(Box::new(move |event: &AutomationEvent| {
+        use tauri::Emitter;
+        let _ = emitter.emit(automation::AUTOMATION_EVENT_CHANNEL, event);
+    }));
+    AutomationManager::new(Arc::clone(sessions), events)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // The stdio MCP proxy runs before Tauri initializes: it must own
+    // stdin/stdout exclusively, and the logging plugin must never write to a
+    // channel that speaks JSON-RPC.
+    if mcp::stdio_proxy::requested() {
+        let code = mcp::stdio_proxy::run();
+        std::process::exit(code);
+    }
+
     let default_config = config::AppConfig::default();
 
     let app = tauri::Builder::default()
@@ -136,6 +166,7 @@ pub fn run() {
             let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
             let runtime = build_runtime(app.handle(), &engines);
             let sessions = build_sessions(app.handle(), &runtime);
+            let automation = build_automation(app.handle(), &sessions);
             let environment_runtime = runtime.clone();
             let environments = Arc::new(EnvironmentManager::new(
                 EnvironmentRepository::new(storage.profiles_dir.clone()),
@@ -157,16 +188,35 @@ pub fn run() {
                 Arc::clone(&network),
             );
 
+            // Native MCP (Stage 11): one transport-independent core behind the
+            // loopback HTTP transport; the stdio proxy forwards into it.
+            let mcp_tokens = Arc::new(TokenService::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
+            ));
+            let mcp_core = Arc::new(ServerCore::new(Arc::new(ManagerToolBackend {
+                sessions: Arc::clone(&sessions),
+                profiles: Arc::clone(&profiles),
+                automation: Arc::clone(&automation),
+            })));
+            let mcp = Arc::new(McpState::new(
+                mcp_core,
+                mcp_tokens,
+                storage.data_dir.clone(),
+            ));
+            mcp.apply_settings(&config.mcp)?;
+
             app.manage(AppState {
                 storage,
                 config: RwLock::new(config),
                 config_manager,
                 runtime: runtime.clone(),
                 sessions,
+                automation,
                 profiles,
                 environments,
                 network,
                 engines,
+                mcp,
                 started_at: Instant::now(),
             });
 
@@ -224,6 +274,14 @@ pub fn run() {
             commands::session::session_create_page,
             commands::session::session_close_page,
             commands::session::session_permissions_for_owner,
+            commands::automation::automation_execute,
+            commands::automation::automation_capabilities,
+            commands::automation::automation_open_dialogs,
+            commands::automation::automation_cancel,
+            commands::mcp::mcp_status,
+            commands::mcp::mcp_configure,
+            commands::mcp::mcp_rotate_token,
+            commands::mcp::mcp_reveal_token,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");
@@ -231,6 +289,9 @@ pub fn run() {
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<AppState>() {
+                // MCP first: disconnecting clients must not race runtime
+                // shutdown, and the endpoint file must not outlive us.
+                state.mcp.stop();
                 state.sessions.shutdown_all();
                 state.runtime.shutdown_all();
             }

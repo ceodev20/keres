@@ -348,4 +348,33 @@ mod tests {
         provider.cleanup("it_launch");
         assert!(!provider.manager().scratch_dir("it_launch").exists());
     }
+
+    /// Live cross-engine automation contract over real Chromium CDP.
+    #[test]
+    fn automation_contract_over_real_chromium() {
+        if std::env::var_os("KERES_TEST_CHROMIUM").is_none() {
+            eprintln!("skipping: set KERES_TEST_CHROMIUM=1 to run the live automation contract");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let provider = provider(&temp);
+        if provider.version() == "not-installed" {
+            eprintln!("skipping: no Chromium runtime resolvable on this machine");
+            return;
+        }
+        let mut config = config("it_automation");
+        config.headless = true;
+        let mut spawned = provider.spawn(&config).expect("spawn should succeed");
+        let endpoint = spawned.endpoint.clone().expect("CDP endpoint discovered");
+        crate::engines::common::live_automation::run_automation_contract(
+            crate::runtime::model::Engine::Chromium,
+            &endpoint,
+        )
+        .expect("automation contract should pass on Chromium");
+        spawned
+            .process
+            .terminate()
+            .expect("terminate should succeed");
+        provider.cleanup("it_automation");
+    }
 }

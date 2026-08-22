@@ -338,4 +338,35 @@ mod tests {
         provider.cleanup("it_launch");
         assert!(!provider.manager().scratch_dir("it_launch").exists());
     }
+
+    /// Live cross-engine automation contract over real Camoufox BiDi. Camoufox
+    /// rides the same BiDi adapter as stock Gecko, so the shared contract is the
+    /// validation gate that the variant still speaks stock BiDi (ADR-007).
+    #[test]
+    fn automation_contract_over_real_camoufox() {
+        if std::env::var_os("KERES_TEST_CAMOUFOX").is_none() {
+            eprintln!("skipping: set KERES_TEST_CAMOUFOX=1 to run the live automation contract");
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let provider = provider(&temp);
+        if provider.version() == "not-installed" {
+            eprintln!("skipping: no Camoufox runtime resolvable on this machine");
+            return;
+        }
+        let mut config = config("it_automation");
+        config.headless = true;
+        let mut spawned = provider.spawn(&config).expect("spawn should succeed");
+        let endpoint = spawned.endpoint.clone().expect("BiDi endpoint discovered");
+        crate::engines::common::live_automation::run_automation_contract(
+            crate::runtime::model::Engine::Camoufox,
+            &endpoint,
+        )
+        .expect("automation contract should pass on Camoufox");
+        spawned
+            .process
+            .terminate()
+            .expect("terminate should succeed");
+        provider.cleanup("it_automation");
+    }
 }

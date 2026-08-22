@@ -56,6 +56,18 @@ impl EnvGuard {
             lock,
         }
     }
+
+    /// Removes `key` for the duration of the guard (same locking discipline).
+    pub fn remove(key: &'static str) -> Self {
+        let lock = acquire_env_lock();
+        let previous = std::env::var_os(key);
+        std::env::remove_var(key);
+        Self {
+            key,
+            previous,
+            lock,
+        }
+    }
 }
 
 impl Drop for EnvGuard {

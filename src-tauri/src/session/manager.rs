@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::engines::protocol::session_for;
-use crate::engines::protocol::BrowserSession;
+use crate::engines::protocol::AutomationSession;
 use crate::errors::KeresError;
 use crate::runtime::events::RuntimeEvent;
 use crate::runtime::manager::RuntimeManager;
@@ -34,13 +34,22 @@ use crate::session::model::{
 
 pub const MAX_CONCURRENT_SESSIONS: usize = 64;
 
+/// The engine + permissions a ready session exposes to the Automation Manager
+/// (Stage 10). Kept separate from the protocol connection.
+pub struct AutomationContext {
+    pub engine: Engine,
+    pub permissions: SessionPermissions,
+}
+
 /// Produces the protocol session for an engine/endpoint. Injected so the
 /// manager is testable without a real browser; production uses [`session_for`].
+/// The produced session is both a [`BrowserSession`] and an automation backend
+/// (Stage 10) so the same live connection serves both layers.
 pub type SessionFactory = Box<
     dyn Fn(
             Engine,
             &crate::runtime::model::RuntimeEndpoint,
-        ) -> Result<Box<dyn BrowserSession>, KeresError>
+        ) -> Result<Box<dyn AutomationSession>, KeresError>
         + Send
         + Sync,
 >;
@@ -51,7 +60,7 @@ pub(crate) struct SessionEntry {
     pub runtime_id: String,
     pub engine: Engine,
     pub model: Mutex<SessionModel>,
-    pub browser: Mutex<Box<dyn BrowserSession>>,
+    pub browser: Mutex<Box<dyn AutomationSession>>,
     close_requested: AtomicBool,
 }
 
@@ -108,6 +117,22 @@ impl SessionManager {
         runtime_id: &str,
         owner: SessionOwner,
     ) -> Result<SessionDescriptor, KeresError> {
+        let permissions = SessionPermissions::for_owner(&owner);
+        self.create_session_with_permissions(runtime_id, owner, permissions)
+    }
+
+    /// Creates a session with explicit permissions instead of owner defaults.
+    ///
+    /// Used by the MCP layer (Stage 11): an MCP connection owns its sessions as
+    /// [`SessionOwner::ApiClient`], whose defaults are observation-only, but the
+    /// user explicitly granted an access preset in Settings. The override is a
+    /// user-authorized policy, never a silent escalation (AGENTS.md §19/§51).
+    pub fn create_session_with_permissions(
+        &self,
+        runtime_id: &str,
+        owner: SessionOwner,
+        permissions: SessionPermissions,
+    ) -> Result<SessionDescriptor, KeresError> {
         // The runtime must exist, be running, and expose an endpoint.
         let runtime = self
             .runtime
@@ -156,7 +181,6 @@ impl SessionManager {
 
         let session_id = allocate_session_id();
         let capabilities = SessionCapabilities::for_engine(runtime.engine);
-        let permissions = SessionPermissions::for_owner(&owner);
         let now = now_millis();
         let model = SessionModel {
             session_id: session_id.clone(),
@@ -220,6 +244,52 @@ impl SessionManager {
             .collect();
         descriptors.sort_by(|a, b| a.session_id.cmp(&b.session_id));
         descriptors
+    }
+
+    // --- automation access (Stage 10) --------------------------------------
+
+    /// The engine + permissions of a ready session, used by the Automation
+    /// Manager to enforce ownership, permission, and capability checks.
+    pub fn automation_context(&self, session_id: &str) -> Result<AutomationContext, KeresError> {
+        let entry = self.entry(session_id)?;
+        let model = entry.model.lock().unwrap();
+        ensure_ready(&model)?;
+        Ok(AutomationContext {
+            engine: model.engine,
+            permissions: model.permissions.clone(),
+        })
+    }
+
+    /// Resolves a Keres page id to its native protocol id (CDP target id /
+    /// BiDi context id) after validating the session and page ownership.
+    pub fn resolve_native_page(
+        &self,
+        session_id: &str,
+        page_id: &str,
+    ) -> Result<String, KeresError> {
+        let entry = self.entry(session_id)?;
+        let model = entry.model.lock().unwrap();
+        ensure_ready(&model)?;
+        let native_id = model
+            .pages
+            .iter()
+            .find(|page| page.page_id == page_id)
+            .map(|page| page.native_id.clone())
+            .ok_or_else(|| KeresError::page_not_found(page_id))?;
+        Ok(native_id)
+    }
+
+    /// Runs `f` against the session's live automation backend. All protocol
+    /// traffic is serialized through this lock, preserving the one-command-at-a-
+    /// time contract both protocols require.
+    pub fn with_backend<R>(
+        &self,
+        session_id: &str,
+        f: impl FnOnce(&mut Box<dyn AutomationSession>) -> Result<R, KeresError>,
+    ) -> Result<R, KeresError> {
+        let entry = self.entry(session_id)?;
+        let mut browser = entry.browser.lock().expect("session browser lock poisoned");
+        f(&mut browser)
     }
 
     pub fn close_session(&self, session_id: &str) -> Result<(), KeresError> {
@@ -585,6 +655,15 @@ fn permission_label(permission: SessionPermission) -> &'static str {
         SessionPermission::PageList => "list pages",
         SessionPermission::PageCreate => "create pages",
         SessionPermission::PageClose => "close pages",
+        SessionPermission::AutomationNavigate => "navigate the browser",
+        SessionPermission::AutomationInput => "send browser input",
+        SessionPermission::AutomationScreenshot => "take screenshots",
+        SessionPermission::AutomationSnapshot => "capture page snapshots",
+        SessionPermission::AutomationEvaluate => "evaluate scripts",
+        SessionPermission::AutomationCookies => "access cookies",
+        SessionPermission::AutomationStorage => "access storage",
+        SessionPermission::AutomationDownloads => "access downloads",
+        SessionPermission::AutomationNetworkObserve => "observe network activity",
     }
 }
 
@@ -875,6 +954,12 @@ mod tests {
         }
     }
 
+    impl crate::engines::protocol::AutomationBackend for FakeSession {
+        fn engine(&self) -> Engine {
+            Engine::Chromium
+        }
+    }
+
     // --- harness.
 
     fn test_runtime_manager() -> Arc<RuntimeManager> {
@@ -897,7 +982,9 @@ mod tests {
     }
 
     fn fake_factory() -> SessionFactory {
-        Box::new(|_engine, _endpoint| Ok(Box::new(FakeSession::new()) as Box<dyn BrowserSession>))
+        Box::new(
+            |_engine, _endpoint| Ok(Box::new(FakeSession::new()) as Box<dyn AutomationSession>),
+        )
     }
 
     fn started_runtime(runtime: &Arc<RuntimeManager>) -> String {

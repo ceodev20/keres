@@ -1,0 +1,1864 @@
+//! Automation Manager (Stage 10).
+//!
+//! The engine-neutral service that turns a live session into a controllable
+//! browser. Every operation passes through the same pipeline:
+//!
+//! ```text
+//! Request â†’ Session validation â†’ Permission â†’ Capability â†’ Input validation
+//!   â†’ Execution â†’ Result normalization â†’ Event/Audit â†’ Response
+//! ```
+//!
+//! The manager talks only to the session's [`AutomationBackend`]; CDP and BiDi
+//! stay below. It also owns per-session element refs and cooperative
+//! cancellation. This is the single browser-control system every consumer
+//! (desktop UX, CLI, MCP, agents, Playwright compatibility) goes through.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use crate::automation::capabilities::{AutomationCapabilities, AUT_CAP_BATCH};
+use crate::automation::events::{action_event, AutomationEvent, AutomationEventBus};
+use crate::automation::model::{
+    timeouts, ActionResult, ActionStatus, AutomationOperation, AutomationRequest, BatchResult,
+    DialogInfo, ElementTarget, LoadState, Locator, NavigationResult, PageSnapshot, ScreenshotData,
+    SnapshotElement, StorageEntry, UrlPattern, WaitForSelectorState,
+};
+use crate::automation::refs::ElementRefRegistry;
+use crate::automation::waits::{
+    poll_until, sleep_cancellable, url_matches, validate_navigation_url,
+};
+use crate::errors::KeresError;
+use crate::session::manager::SessionManager;
+use crate::session::model::SessionPermission;
+
+pub struct AutomationManager {
+    sessions: Arc<SessionManager>,
+    events: Arc<AutomationEventBus>,
+    refs: Mutex<HashMap<String, Arc<ElementRefRegistry>>>,
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl AutomationManager {
+    pub fn new(sessions: Arc<SessionManager>, events: Arc<AutomationEventBus>) -> Arc<Self> {
+        Arc::new(Self {
+            sessions,
+            events,
+            refs: Mutex::new(HashMap::new()),
+            running: Mutex::new(HashMap::new()),
+        })
+    }
+
+    // --- public API ---------------------------------------------------------
+
+    pub fn capabilities(&self, session_id: &str) -> Result<AutomationCapabilities, KeresError> {
+        let context = self.sessions.automation_context(session_id)?;
+        Ok(AutomationCapabilities::for_engine(context.engine))
+    }
+
+    pub fn open_dialogs(&self, session_id: &str) -> Result<Vec<DialogInfo>, KeresError> {
+        self.sessions.automation_context(session_id)?;
+        self.sessions
+            .with_backend(session_id, |backend| Ok(backend.open_dialogs()))
+    }
+
+    /// Executes a single automation operation through the full pipeline.
+    pub fn execute(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {
+        let action_id = crate::automation::model::allocate_action_id(request.action_id);
+        let started = crate::runtime::model::now_millis();
+        let operation_name = operation_name(&request.operation);
+
+        // The session context also validates the session is ready.
+        let context = self.sessions.automation_context(&request.session_id)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.running
+            .lock()
+            .expect("running actions lock poisoned")
+            .insert(action_id.clone(), Arc::clone(&cancel));
+
+        self.events.publish(AutomationEvent::ActionStarted {
+            session_id: request.session_id.clone(),
+            action_id: action_id.clone(),
+            operation: operation_name.to_string(),
+        });
+
+        // Batch is handled recursively; each sub-action is validated itself.
+        if let AutomationOperation::Batch { actions } = &request.operation {
+            let batch_result = self.run_batch(&request.session_id, actions, &cancel);
+            let status = if batch_result.failed {
+                ActionStatus::Failed
+            } else {
+                ActionStatus::Completed
+            };
+            self.finish_action(
+                &request.session_id,
+                &action_id,
+                operation_name,
+                status,
+                started,
+                &cancel,
+            );
+            return Ok(ActionResult::completed(
+                action_id,
+                started,
+                Some(serde_json::to_value(batch_result).unwrap_or_default()),
+            ));
+        }
+
+        let result = self.run_operation(&request.session_id, &request.operation, &cancel);
+
+        // Navigation invalidates element refs for the navigated page: the old
+        // DOM is gone, so refs must not silently resolve to new elements.
+        if let AutomationOperation::Navigate { page_id, .. } = &request.operation {
+            if result.is_ok() {
+                self.refs_for(&request.session_id).invalidate_page(page_id);
+            }
+        }
+
+        let (status, data, error) = match result {
+            Ok(data) => (ActionStatus::Completed, Some(data), None),
+            Err(error) if error.code == "ACTION_CANCELLED" => {
+                (ActionStatus::Cancelled, None, Some(error.to_dto()))
+            }
+            Err(error) if error.code == "ACTION_TIMEOUT" => {
+                (ActionStatus::Timeout, None, Some(error.to_dto()))
+            }
+            Err(error) => (ActionStatus::Failed, None, Some(error.to_dto())),
+        };
+
+        if let AutomationOperation::Navigate { page_id, url, .. } = &request.operation {
+            match status {
+                ActionStatus::Completed => {
+                    self.events.publish(AutomationEvent::NavigationCompleted {
+                        session_id: request.session_id.clone(),
+                        page_id: page_id.clone(),
+                        url: url.clone(),
+                        http_status: None,
+                    })
+                }
+                ActionStatus::Failed | ActionStatus::Timeout => {
+                    self.events.publish(AutomationEvent::NavigationFailed {
+                        session_id: request.session_id.clone(),
+                        page_id: page_id.clone(),
+                        url: url.clone(),
+                        code: error
+                            .as_ref()
+                            .map(|e| e.code.clone())
+                            .unwrap_or_else(|| "NAVIGATION_FAILED".to_string()),
+                    })
+                }
+                _ => {}
+            }
+        }
+
+        self.finish_action(
+            &request.session_id,
+            &action_id,
+            operation_name,
+            status,
+            started,
+            &cancel,
+        );
+        let _ = context;
+
+        Ok(ActionResult {
+            action_id,
+            status,
+            duration_ms: crate::runtime::model::now_millis().saturating_sub(started),
+            data,
+            error,
+        })
+    }
+
+    /// Cancels a running action at its next safe point.
+    pub fn cancel(&self, action_id: &str) -> Result<(), KeresError> {
+        let running = self.running.lock().expect("running actions lock poisoned");
+        let cancel = running
+            .get(action_id)
+            .cloned()
+            .ok_or_else(|| KeresError::action_not_found(action_id))?;
+        cancel.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    // --- pipeline -----------------------------------------------------------
+
+    fn run_operation(
+        &self,
+        session_id: &str,
+        operation: &AutomationOperation,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let context = self.sessions.automation_context(session_id)?;
+        // Permission + capability gates.
+        let permission = operation.permission();
+        if !context.permissions.allows(permission) {
+            self.events.publish(AutomationEvent::PermissionDenied {
+                session_id: session_id.to_string(),
+                operation: operation_name(operation).to_string(),
+                owner: "session owner".to_string(),
+            });
+            return Err(KeresError::automation_permission_denied(
+                "session",
+                permission_label(permission),
+            ));
+        }
+        let capabilities = AutomationCapabilities::for_engine(context.engine);
+        if !capabilities.supports(operation.capability()) {
+            return Err(KeresError::automation_capability_unsupported(
+                context.engine,
+                operation.capability(),
+                None,
+            ));
+        }
+
+        // Wait operations poll with cancellation; they never hold the backend
+        // connection for their full duration.
+        if let Some(wait) = self.try_wait_operation(session_id, operation, cancel) {
+            return wait;
+        }
+
+        // Page-scoped operations resolve the native page first.
+        let native_page = match operation.page_id() {
+            Some(page_id) => Some(self.sessions.resolve_native_page(session_id, page_id)?),
+            None => None,
+        };
+
+        let data = self.sessions.with_backend(session_id, |backend| {
+            self.dispatch(backend, native_page.as_deref(), operation, session_id)
+        })?;
+
+        Ok(data.unwrap_or(serde_json::Value::Null))
+    }
+
+    fn dispatch(
+        &self,
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        native_page: Option<&str>,
+        operation: &AutomationOperation,
+        session_id: &str,
+    ) -> Result<Option<serde_json::Value>, KeresError> {
+        let page = native_page.ok_or_else(|| KeresError::page_not_found("no page target"))?;
+        match operation {
+            AutomationOperation::Navigate {
+                url, wait_until, ..
+            } => {
+                validate_navigation_url(url)?;
+                let wait = wait_until.unwrap_or_default();
+                let result: NavigationResult = backend.navigate(page, url, wait)?;
+                Ok(Some(serde_json::to_value(result).unwrap_or_default()))
+            }
+            AutomationOperation::Reload { .. } => {
+                backend.reload(page)?;
+                Ok(None)
+            }
+            AutomationOperation::Back { .. } => {
+                backend.go_back(page)?;
+                Ok(None)
+            }
+            AutomationOperation::Forward { .. } => {
+                backend.go_forward(page)?;
+                Ok(None)
+            }
+            AutomationOperation::Click {
+                target,
+                click_count,
+                ..
+            } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.click(page, &handle, click_count.unwrap_or(1))?;
+                Ok(None)
+            }
+            AutomationOperation::DoubleClick { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.double_click(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Fill { target, value, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.fill(page, &handle, value)?;
+                Ok(None)
+            }
+            AutomationOperation::TypeText { target, text, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.type_text(page, &handle, text)?;
+                Ok(None)
+            }
+            AutomationOperation::Press { target, key, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.press(page, &handle, key)?;
+                Ok(None)
+            }
+            AutomationOperation::SelectOption { target, values, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.select_option(page, &handle, values)?;
+                Ok(None)
+            }
+            AutomationOperation::Check { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.check(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Uncheck { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.uncheck(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Hover { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.hover(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Focus { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.focus(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Blur { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.blur(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::ScrollIntoView { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.scroll_into_view(page, &handle)?;
+                Ok(None)
+            }
+            AutomationOperation::Scroll { x, y, .. } => {
+                backend.scroll(page, *x, *y)?;
+                Ok(None)
+            }
+            AutomationOperation::KeyDown { key, .. } => {
+                backend.key_down(page, key)?;
+                Ok(None)
+            }
+            AutomationOperation::KeyUp { key, .. } => {
+                backend.key_up(page, key)?;
+                Ok(None)
+            }
+            AutomationOperation::InsertText { text, .. } => {
+                backend.insert_text(page, text)?;
+                Ok(None)
+            }
+            AutomationOperation::MouseMove { x, y, .. } => {
+                backend.mouse_move(page, *x, *y)?;
+                Ok(None)
+            }
+            AutomationOperation::MouseClick {
+                x, y, click_count, ..
+            } => {
+                backend.mouse_click_at(page, *x, *y, *click_count)?;
+                Ok(None)
+            }
+            AutomationOperation::MouseDown { .. } => {
+                backend.mouse_down(page)?;
+                Ok(None)
+            }
+            AutomationOperation::MouseUp { .. } => {
+                backend.mouse_up(page)?;
+                Ok(None)
+            }
+            AutomationOperation::Wheel {
+                delta_x, delta_y, ..
+            } => {
+                backend.wheel(page, *delta_x, *delta_y)?;
+                Ok(None)
+            }
+            AutomationOperation::Evaluate { script, .. } => {
+                let value = backend.evaluate(page, script)?;
+                Ok(Some(value))
+            }
+            AutomationOperation::Snapshot { limits, .. } => {
+                let limits = limits.unwrap_or_default();
+                let mut snapshot: PageSnapshot = backend.snapshot(page, &limits)?;
+                self.register_snapshot_refs(
+                    session_id,
+                    operation.page_id().unwrap(),
+                    &mut snapshot,
+                );
+                Ok(Some(serde_json::to_value(snapshot).unwrap_or_default()))
+            }
+            AutomationOperation::Screenshot { options, .. } => {
+                let data: ScreenshotData = backend.screenshot(page, options)?;
+                Ok(Some(serde_json::to_value(data).unwrap_or_default()))
+            }
+            AutomationOperation::ScreenshotElement {
+                target,
+                format,
+                quality,
+                ..
+            } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                let data: ScreenshotData =
+                    backend.screenshot_element(page, &handle, format, *quality)?;
+                Ok(Some(serde_json::to_value(data).unwrap_or_default()))
+            }
+            AutomationOperation::GetText { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.get_text(page, &handle)?)))
+            }
+            AutomationOperation::GetAttribute { target, name, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(
+                    backend.get_attribute(page, &handle, name)?
+                )))
+            }
+            AutomationOperation::GetProperty { target, name, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(backend.get_property(page, &handle, name)?))
+            }
+            AutomationOperation::GetHtml { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.get_html(page, &handle)?)))
+            }
+            AutomationOperation::IsVisible { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.is_visible(page, &handle)?)))
+            }
+            AutomationOperation::IsEnabled { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.is_enabled(page, &handle)?)))
+            }
+            AutomationOperation::IsChecked { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.is_checked(page, &handle)?)))
+            }
+            AutomationOperation::IsEditable { target, .. } => {
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                Ok(Some(serde_json::json!(backend.is_editable(page, &handle)?)))
+            }
+            AutomationOperation::GetCookies { .. } => {
+                let cookies = backend.get_cookies(page)?;
+                Ok(Some(serde_json::to_value(cookies).unwrap_or_default()))
+            }
+            AutomationOperation::SetCookie { cookie, .. } => {
+                backend.set_cookie(page, cookie)?;
+                Ok(None)
+            }
+            AutomationOperation::DeleteCookie { name, url, .. } => {
+                backend.delete_cookie(page, name, url)?;
+                Ok(None)
+            }
+            AutomationOperation::ClearCookies { .. } => {
+                backend.clear_cookies(page)?;
+                Ok(None)
+            }
+            AutomationOperation::GetStorage { storage_type, .. } => {
+                let storage: Vec<StorageEntry> = backend.get_storage(page, *storage_type)?;
+                Ok(Some(serde_json::to_value(storage).unwrap_or_default()))
+            }
+            AutomationOperation::SetStorage {
+                storage_type,
+                key,
+                value,
+                ..
+            } => {
+                backend.set_storage(page, *storage_type, key, value)?;
+                Ok(None)
+            }
+            AutomationOperation::RemoveStorage {
+                storage_type, key, ..
+            } => {
+                backend.remove_storage(page, *storage_type, key)?;
+                Ok(None)
+            }
+            AutomationOperation::ClearStorage { storage_type, .. } => {
+                backend.clear_storage(page, *storage_type)?;
+                Ok(None)
+            }
+            AutomationOperation::ListFrames { .. } => {
+                let frames = backend.list_frames(page)?;
+                Ok(Some(serde_json::to_value(frames).unwrap_or_default()))
+            }
+            AutomationOperation::DialogAccept { .. } => {
+                backend.dialog_accept(page)?;
+                Ok(None)
+            }
+            AutomationOperation::DialogDismiss { .. } => {
+                backend.dialog_dismiss(page)?;
+                Ok(None)
+            }
+            AutomationOperation::DialogInput { text, .. } => {
+                backend.dialog_input(page, text)?;
+                Ok(None)
+            }
+            AutomationOperation::ListDownloads => {
+                let downloads = backend.list_downloads()?;
+                Ok(Some(serde_json::to_value(downloads).unwrap_or_default()))
+            }
+            AutomationOperation::ListNetworkRequests { .. } => {
+                let requests = backend.list_network_requests(page)?;
+                Ok(Some(serde_json::to_value(requests).unwrap_or_default()))
+            }
+            AutomationOperation::Batch { .. } => Err(KeresError::batch_failed(
+                0,
+                "a batch cannot contain a nested batch",
+            )),
+            // Wait operations run through `try_wait_operation` before dispatch;
+            // reaching here is a programming error.
+            AutomationOperation::WaitForSelector { .. }
+            | AutomationOperation::WaitForUrl { .. }
+            | AutomationOperation::WaitForLoadState { .. }
+            | AutomationOperation::WaitForFunction { .. }
+            | AutomationOperation::WaitForTimeout { .. } => {
+                Err(KeresError::internal("wait operations run in the manager"))
+            }
+        }
+    }
+
+    /// Wait operations are handled at the manager level with cooperative
+    /// cancellation and explicit timeouts.
+    fn try_wait_operation(
+        &self,
+        session_id: &str,
+        operation: &AutomationOperation,
+        cancel: &Arc<AtomicBool>,
+    ) -> Option<Result<serde_json::Value, KeresError>> {
+        let interrupt = interrupt_closure(cancel);
+        let timeout = match operation {
+            AutomationOperation::WaitForSelector { timeout_ms, .. }
+            | AutomationOperation::WaitForUrl { timeout_ms, .. }
+            | AutomationOperation::WaitForLoadState { timeout_ms, .. }
+            | AutomationOperation::WaitForFunction { timeout_ms, .. } => {
+                timeout_ms.unwrap_or(timeouts::WAIT_MS)
+            }
+            AutomationOperation::WaitForTimeout { ms, .. } => *ms,
+            _ => return None,
+        };
+
+        let run = self.sessions.with_backend(session_id, |backend| {
+            match operation {
+                AutomationOperation::WaitForSelector {
+                    page_id,
+                    locator,
+                    state,
+                    ..
+                } => {
+                    let native = self
+                        .sessions
+                        .resolve_native_page(session_id, page_id)
+                        .map_err(|e| KeresError::element_not_found(e.message))?;
+                    self.wait_for_selector(backend, &native, locator, *state, timeout, &interrupt)?;
+                }
+                AutomationOperation::WaitForUrl {
+                    page_id, pattern, ..
+                } => {
+                    let native = self
+                        .sessions
+                        .resolve_native_page(session_id, page_id)
+                        .map_err(|e| KeresError::navigation_failed(e.message))?;
+                    self.wait_for_url(backend, &native, pattern, timeout, &interrupt)?;
+                }
+                AutomationOperation::WaitForLoadState { page_id, state, .. } => {
+                    let native = self
+                        .sessions
+                        .resolve_native_page(session_id, page_id)
+                        .map_err(|e| KeresError::navigation_failed(e.message))?;
+                    let desired = *state;
+                    poll_until(
+                        || self.load_state_reached(backend, &native, desired),
+                        &interrupt,
+                        timeout,
+                        timeouts::WAIT_INTERVAL_MS,
+                    )?;
+                }
+                AutomationOperation::WaitForFunction {
+                    page_id, script, ..
+                } => {
+                    let native = self
+                        .sessions
+                        .resolve_native_page(session_id, page_id)
+                        .map_err(|e| KeresError::script_error(e.message))?;
+                    poll_until(
+                        || {
+                            let value = backend.evaluate(&native, script)?;
+                            Ok(!value.is_null() && value != serde_json::json!(false))
+                        },
+                        &interrupt,
+                        timeout,
+                        timeouts::WAIT_INTERVAL_MS,
+                    )?;
+                }
+                AutomationOperation::WaitForTimeout { ms, .. } => {
+                    sleep_cancellable(*ms, &interrupt)?;
+                }
+                _ => unreachable!("try_wait_operation only handles waits"),
+            }
+            Ok(())
+        });
+
+        match run {
+            Ok(()) => Some(Ok(serde_json::Value::Null)),
+            Err(error) => Some(Err(error)),
+        }
+    }
+
+    fn wait_for_selector(
+        &self,
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        native: &str,
+        locator: &Locator,
+        state: WaitForSelectorState,
+        timeout_ms: u64,
+        interrupt: &dyn Fn() -> Result<(), KeresError>,
+    ) -> Result<(), KeresError> {
+        poll_until(
+            || match state {
+                WaitForSelectorState::Attached => match backend.resolve_element(native, locator) {
+                    Ok(_) => Ok(true),
+                    Err(error) if error.code == "ELEMENT_NOT_FOUND" => Ok(false),
+                    Err(error) => Err(error),
+                },
+                WaitForSelectorState::Detached => match backend.resolve_element(native, locator) {
+                    Ok(_) => Ok(false),
+                    Err(error) if error.code == "ELEMENT_NOT_FOUND" => Ok(true),
+                    Err(error) => Err(error),
+                },
+                WaitForSelectorState::Visible => match backend.resolve_element(native, locator) {
+                    Ok(handle) => backend.is_visible(native, &handle),
+                    Err(error) if error.code == "ELEMENT_NOT_FOUND" => Ok(false),
+                    Err(error) => Err(error),
+                },
+                WaitForSelectorState::Hidden => match backend.resolve_element(native, locator) {
+                    Ok(handle) => Ok(!backend.is_visible(native, &handle)?),
+                    Err(error) if error.code == "ELEMENT_NOT_FOUND" => Ok(true),
+                    Err(error) => Err(error),
+                },
+            },
+            interrupt,
+            timeout_ms,
+            timeouts::WAIT_INTERVAL_MS,
+        )
+    }
+
+    fn wait_for_url(
+        &self,
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        native: &str,
+        pattern: &UrlPattern,
+        timeout_ms: u64,
+        interrupt: &dyn Fn() -> Result<(), KeresError>,
+    ) -> Result<(), KeresError> {
+        poll_until(
+            || {
+                let state = backend.evaluate(native, "location.href")?;
+                let url = state.as_str().unwrap_or_default();
+                Ok(url_matches(pattern, url))
+            },
+            interrupt,
+            timeout_ms,
+            timeouts::WAIT_INTERVAL_MS,
+        )
+    }
+
+    fn load_state_reached(
+        &self,
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        native: &str,
+        state: LoadState,
+    ) -> Result<bool, KeresError> {
+        let value = backend.evaluate(native, "document.readyState")?;
+        let ready = value.as_str().unwrap_or_default();
+        Ok(match state {
+            LoadState::DomContentLoaded => ready != "loading",
+            LoadState::Load | LoadState::NetworkIdle => ready == "complete",
+        })
+    }
+
+    fn run_batch(
+        &self,
+        session_id: &str,
+        actions: &[crate::automation::model::BatchAction],
+        cancel: &Arc<AtomicBool>,
+    ) -> BatchResult {
+        let started = crate::runtime::model::now_millis();
+        let mut results = Vec::new();
+        for (index, batch_action) in actions.iter().enumerate() {
+            if cancel.load(Ordering::SeqCst) {
+                return BatchResult {
+                    completed: index,
+                    failed: true,
+                    remaining: actions.len().saturating_sub(index),
+                    results,
+                };
+            }
+            let action_id =
+                crate::automation::model::allocate_action_id(batch_action.action_id.clone());
+            let result = self.run_operation(session_id, &batch_action.operation, cancel);
+            match result {
+                Ok(data) => {
+                    results.push(ActionResult::completed(action_id, started, Some(data)));
+                }
+                Err(error) => {
+                    results.push(ActionResult {
+                        action_id,
+                        status: if error.code == "ACTION_CANCELLED" {
+                            ActionStatus::Cancelled
+                        } else {
+                            ActionStatus::Failed
+                        },
+                        duration_ms: crate::runtime::model::now_millis().saturating_sub(started),
+                        data: None,
+                        error: Some(error.to_dto()),
+                    });
+                    return BatchResult {
+                        completed: index,
+                        failed: true,
+                        remaining: actions.len().saturating_sub(index + 1),
+                        results,
+                    };
+                }
+            }
+        }
+        BatchResult {
+            completed: actions.len(),
+            failed: false,
+            remaining: 0,
+            results,
+        }
+    }
+
+    // --- element targeting --------------------------------------------------
+
+    fn resolve_target(
+        &self,
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        session_id: &str,
+        page_id: &str,
+        target: &ElementTarget,
+        native_page: &str,
+    ) -> Result<String, KeresError> {
+        match target {
+            ElementTarget::Locator { locator } => backend.resolve_element(native_page, locator),
+            ElementTarget::Ref { ref_id } => {
+                let refs = self.refs_for(session_id);
+                let locator = refs.resolve(ref_id, page_id)?;
+                backend
+                    .resolve_element(native_page, &locator)
+                    .map_err(|error| {
+                        if error.code == "ELEMENT_NOT_FOUND" {
+                            KeresError::element_stale(format!(
+                                "ref {ref_id} no longer resolves on the page"
+                            ))
+                        } else {
+                            error
+                        }
+                    })
+            }
+        }
+    }
+
+    fn register_snapshot_refs(&self, session_id: &str, page_id: &str, snapshot: &mut PageSnapshot) {
+        let refs = self.refs_for(session_id);
+        fn walk(refs: &ElementRefRegistry, page_id: &str, elements: &mut Vec<SnapshotElement>) {
+            for element in elements {
+                if let Some(selector) = element.selector.clone() {
+                    element.ref_id = refs.insert(Locator::Css { selector }, page_id);
+                }
+                walk(refs, page_id, &mut element.children);
+            }
+        }
+        walk(&refs, page_id, &mut snapshot.elements);
+    }
+
+    fn refs_for(&self, session_id: &str) -> Arc<ElementRefRegistry> {
+        let mut refs = self.refs.lock().expect("element refs lock poisoned");
+        refs.entry(session_id.to_string())
+            .or_insert_with(|| Arc::new(ElementRefRegistry::new()))
+            .clone()
+    }
+
+    fn finish_action(
+        &self,
+        session_id: &str,
+        action_id: &str,
+        operation: &str,
+        status: ActionStatus,
+        started: u64,
+        cancel: &Arc<AtomicBool>,
+    ) {
+        action_event(
+            &self.events,
+            session_id,
+            action_id,
+            operation,
+            status,
+            crate::runtime::model::now_millis().saturating_sub(started),
+        );
+        let _ = cancel;
+        self.running
+            .lock()
+            .expect("running actions lock poisoned")
+            .remove(action_id);
+    }
+}
+
+// --- helpers ----------------------------------------------------------------
+
+fn interrupt_closure(cancel: &Arc<AtomicBool>) -> impl Fn() -> Result<(), KeresError> {
+    let cancel = Arc::clone(cancel);
+    move || {
+        if cancel.load(Ordering::SeqCst) {
+            Err(KeresError::action_cancelled("the operation"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn operation_name(operation: &AutomationOperation) -> &'static str {
+    match operation {
+        AutomationOperation::Navigate { .. } => "navigate",
+        AutomationOperation::Reload { .. } => "reload",
+        AutomationOperation::Back { .. } => "back",
+        AutomationOperation::Forward { .. } => "forward",
+        AutomationOperation::Click { .. } => "click",
+        AutomationOperation::DoubleClick { .. } => "double_click",
+        AutomationOperation::Fill { .. } => "fill",
+        AutomationOperation::TypeText { .. } => "type",
+        AutomationOperation::Press { .. } => "press",
+        AutomationOperation::SelectOption { .. } => "select_option",
+        AutomationOperation::Check { .. } => "check",
+        AutomationOperation::Uncheck { .. } => "uncheck",
+        AutomationOperation::Hover { .. } => "hover",
+        AutomationOperation::Focus { .. } => "focus",
+        AutomationOperation::Blur { .. } => "blur",
+        AutomationOperation::Scroll { .. } => "scroll",
+        AutomationOperation::ScrollIntoView { .. } => "scroll_into_view",
+        AutomationOperation::KeyDown { .. } => "key_down",
+        AutomationOperation::KeyUp { .. } => "key_up",
+        AutomationOperation::InsertText { .. } => "insert_text",
+        AutomationOperation::MouseMove { .. } => "mouse_move",
+        AutomationOperation::MouseClick { .. } => "mouse_click",
+        AutomationOperation::MouseDown { .. } => "mouse_down",
+        AutomationOperation::MouseUp { .. } => "mouse_up",
+        AutomationOperation::Wheel { .. } => "wheel",
+        AutomationOperation::WaitForSelector { .. } => "wait_for_selector",
+        AutomationOperation::WaitForUrl { .. } => "wait_for_url",
+        AutomationOperation::WaitForLoadState { .. } => "wait_for_load_state",
+        AutomationOperation::WaitForFunction { .. } => "wait_for_function",
+        AutomationOperation::WaitForTimeout { .. } => "wait_for_timeout",
+        AutomationOperation::Evaluate { .. } => "evaluate",
+        AutomationOperation::Snapshot { .. } => "snapshot",
+        AutomationOperation::Screenshot { .. } => "screenshot",
+        AutomationOperation::ScreenshotElement { .. } => "screenshot_element",
+        AutomationOperation::GetText { .. } => "get_text",
+        AutomationOperation::GetAttribute { .. } => "get_attribute",
+        AutomationOperation::GetProperty { .. } => "get_property",
+        AutomationOperation::GetHtml { .. } => "get_html",
+        AutomationOperation::IsVisible { .. } => "is_visible",
+        AutomationOperation::IsEnabled { .. } => "is_enabled",
+        AutomationOperation::IsChecked { .. } => "is_checked",
+        AutomationOperation::IsEditable { .. } => "is_editable",
+        AutomationOperation::GetCookies { .. } => "get_cookies",
+        AutomationOperation::SetCookie { .. } => "set_cookie",
+        AutomationOperation::DeleteCookie { .. } => "delete_cookie",
+        AutomationOperation::ClearCookies { .. } => "clear_cookies",
+        AutomationOperation::GetStorage { .. } => "get_storage",
+        AutomationOperation::SetStorage { .. } => "set_storage",
+        AutomationOperation::RemoveStorage { .. } => "remove_storage",
+        AutomationOperation::ClearStorage { .. } => "clear_storage",
+        AutomationOperation::ListFrames { .. } => "list_frames",
+        AutomationOperation::DialogAccept { .. } => "dialog_accept",
+        AutomationOperation::DialogDismiss { .. } => "dialog_dismiss",
+        AutomationOperation::DialogInput { .. } => "dialog_input",
+        AutomationOperation::ListDownloads => "list_downloads",
+        AutomationOperation::ListNetworkRequests { .. } => "list_network_requests",
+        AutomationOperation::Batch { .. } => "batch",
+    }
+}
+
+impl AutomationOperation {
+    fn page_id(&self) -> Option<&str> {
+        match self {
+            AutomationOperation::Navigate { page_id, .. }
+            | AutomationOperation::Reload { page_id }
+            | AutomationOperation::Back { page_id }
+            | AutomationOperation::Forward { page_id }
+            | AutomationOperation::Click { page_id, .. }
+            | AutomationOperation::DoubleClick { page_id, .. }
+            | AutomationOperation::Fill { page_id, .. }
+            | AutomationOperation::TypeText { page_id, .. }
+            | AutomationOperation::Press { page_id, .. }
+            | AutomationOperation::SelectOption { page_id, .. }
+            | AutomationOperation::Check { page_id, .. }
+            | AutomationOperation::Uncheck { page_id, .. }
+            | AutomationOperation::Hover { page_id, .. }
+            | AutomationOperation::Focus { page_id, .. }
+            | AutomationOperation::Blur { page_id, .. }
+            | AutomationOperation::Scroll { page_id, .. }
+            | AutomationOperation::ScrollIntoView { page_id, .. }
+            | AutomationOperation::KeyDown { page_id, .. }
+            | AutomationOperation::KeyUp { page_id, .. }
+            | AutomationOperation::InsertText { page_id, .. }
+            | AutomationOperation::MouseMove { page_id, .. }
+            | AutomationOperation::MouseClick { page_id, .. }
+            | AutomationOperation::MouseDown { page_id }
+            | AutomationOperation::MouseUp { page_id }
+            | AutomationOperation::Wheel { page_id, .. }
+            | AutomationOperation::WaitForSelector { page_id, .. }
+            | AutomationOperation::WaitForUrl { page_id, .. }
+            | AutomationOperation::WaitForLoadState { page_id, .. }
+            | AutomationOperation::WaitForFunction { page_id, .. }
+            | AutomationOperation::WaitForTimeout { page_id, .. }
+            | AutomationOperation::Evaluate { page_id, .. }
+            | AutomationOperation::Snapshot { page_id, .. }
+            | AutomationOperation::Screenshot { page_id, .. }
+            | AutomationOperation::ScreenshotElement { page_id, .. }
+            | AutomationOperation::GetText { page_id, .. }
+            | AutomationOperation::GetAttribute { page_id, .. }
+            | AutomationOperation::GetProperty { page_id, .. }
+            | AutomationOperation::GetHtml { page_id, .. }
+            | AutomationOperation::IsVisible { page_id, .. }
+            | AutomationOperation::IsEnabled { page_id, .. }
+            | AutomationOperation::IsChecked { page_id, .. }
+            | AutomationOperation::IsEditable { page_id, .. }
+            | AutomationOperation::GetCookies { page_id }
+            | AutomationOperation::SetCookie { page_id, .. }
+            | AutomationOperation::DeleteCookie { page_id, .. }
+            | AutomationOperation::ClearCookies { page_id }
+            | AutomationOperation::GetStorage { page_id, .. }
+            | AutomationOperation::SetStorage { page_id, .. }
+            | AutomationOperation::RemoveStorage { page_id, .. }
+            | AutomationOperation::ClearStorage { page_id, .. }
+            | AutomationOperation::ListFrames { page_id }
+            | AutomationOperation::DialogAccept { page_id }
+            | AutomationOperation::DialogDismiss { page_id }
+            | AutomationOperation::DialogInput { page_id, .. }
+            | AutomationOperation::ListNetworkRequests { page_id } => Some(page_id),
+            AutomationOperation::ListDownloads | AutomationOperation::Batch { .. } => None,
+        }
+    }
+
+    fn permission(&self) -> SessionPermission {
+        match self {
+            AutomationOperation::Navigate { .. }
+            | AutomationOperation::Reload { .. }
+            | AutomationOperation::Back { .. }
+            | AutomationOperation::Forward { .. }
+            | AutomationOperation::WaitForUrl { .. }
+            | AutomationOperation::WaitForLoadState { .. }
+            | AutomationOperation::WaitForTimeout { .. } => SessionPermission::AutomationNavigate,
+            AutomationOperation::Click { .. }
+            | AutomationOperation::DoubleClick { .. }
+            | AutomationOperation::Fill { .. }
+            | AutomationOperation::TypeText { .. }
+            | AutomationOperation::Press { .. }
+            | AutomationOperation::SelectOption { .. }
+            | AutomationOperation::Check { .. }
+            | AutomationOperation::Uncheck { .. }
+            | AutomationOperation::Hover { .. }
+            | AutomationOperation::Focus { .. }
+            | AutomationOperation::Blur { .. }
+            | AutomationOperation::Scroll { .. }
+            | AutomationOperation::ScrollIntoView { .. }
+            | AutomationOperation::KeyDown { .. }
+            | AutomationOperation::KeyUp { .. }
+            | AutomationOperation::InsertText { .. }
+            | AutomationOperation::MouseMove { .. }
+            | AutomationOperation::MouseClick { .. }
+            | AutomationOperation::MouseDown { .. }
+            | AutomationOperation::MouseUp { .. }
+            | AutomationOperation::Wheel { .. }
+            | AutomationOperation::DialogAccept { .. }
+            | AutomationOperation::DialogDismiss { .. }
+            | AutomationOperation::DialogInput { .. } => SessionPermission::AutomationInput,
+            AutomationOperation::Screenshot { .. }
+            | AutomationOperation::ScreenshotElement { .. } => {
+                SessionPermission::AutomationScreenshot
+            }
+            AutomationOperation::Snapshot { .. }
+            | AutomationOperation::GetText { .. }
+            | AutomationOperation::GetAttribute { .. }
+            | AutomationOperation::GetProperty { .. }
+            | AutomationOperation::GetHtml { .. }
+            | AutomationOperation::IsVisible { .. }
+            | AutomationOperation::IsEnabled { .. }
+            | AutomationOperation::IsChecked { .. }
+            | AutomationOperation::IsEditable { .. }
+            | AutomationOperation::WaitForSelector { .. }
+            | AutomationOperation::WaitForFunction { .. }
+            | AutomationOperation::ListFrames { .. } => SessionPermission::AutomationSnapshot,
+            AutomationOperation::Evaluate { .. } => SessionPermission::AutomationEvaluate,
+            AutomationOperation::GetCookies { .. }
+            | AutomationOperation::SetCookie { .. }
+            | AutomationOperation::DeleteCookie { .. }
+            | AutomationOperation::ClearCookies { .. } => SessionPermission::AutomationCookies,
+            AutomationOperation::GetStorage { .. }
+            | AutomationOperation::SetStorage { .. }
+            | AutomationOperation::RemoveStorage { .. }
+            | AutomationOperation::ClearStorage { .. } => SessionPermission::AutomationStorage,
+            AutomationOperation::ListDownloads => SessionPermission::AutomationDownloads,
+            AutomationOperation::ListNetworkRequests { .. } => {
+                SessionPermission::AutomationNetworkObserve
+            }
+            AutomationOperation::Batch { .. } => SessionPermission::AutomationNavigate,
+        }
+    }
+
+    fn capability(&self) -> &'static str {
+        use crate::automation::capabilities as caps;
+        match self {
+            AutomationOperation::Navigate { .. }
+            | AutomationOperation::Reload { .. }
+            | AutomationOperation::Back { .. }
+            | AutomationOperation::Forward { .. } => caps::AUT_CAP_NAVIGATION,
+            AutomationOperation::Click { .. }
+            | AutomationOperation::DoubleClick { .. }
+            | AutomationOperation::Fill { .. }
+            | AutomationOperation::TypeText { .. }
+            | AutomationOperation::Press { .. }
+            | AutomationOperation::SelectOption { .. }
+            | AutomationOperation::Check { .. }
+            | AutomationOperation::Uncheck { .. }
+            | AutomationOperation::Hover { .. }
+            | AutomationOperation::Focus { .. }
+            | AutomationOperation::Blur { .. }
+            | AutomationOperation::Scroll { .. }
+            | AutomationOperation::ScrollIntoView { .. } => caps::AUT_CAP_INPUT,
+            AutomationOperation::KeyDown { .. }
+            | AutomationOperation::KeyUp { .. }
+            | AutomationOperation::InsertText { .. } => caps::AUT_CAP_KEYBOARD,
+            AutomationOperation::MouseMove { .. }
+            | AutomationOperation::MouseClick { .. }
+            | AutomationOperation::MouseDown { .. }
+            | AutomationOperation::MouseUp { .. }
+            | AutomationOperation::Wheel { .. } => caps::AUT_CAP_MOUSE,
+            AutomationOperation::WaitForSelector { .. }
+            | AutomationOperation::WaitForUrl { .. }
+            | AutomationOperation::WaitForLoadState { .. }
+            | AutomationOperation::WaitForFunction { .. }
+            | AutomationOperation::WaitForTimeout { .. } => caps::AUT_CAP_WAITS,
+            AutomationOperation::Evaluate { .. } => caps::AUT_CAP_EVALUATION,
+            AutomationOperation::Snapshot { .. } => caps::AUT_CAP_SNAPSHOTS,
+            AutomationOperation::Screenshot { .. }
+            | AutomationOperation::ScreenshotElement { .. } => caps::AUT_CAP_SCREENSHOTS,
+            AutomationOperation::GetText { .. }
+            | AutomationOperation::GetAttribute { .. }
+            | AutomationOperation::GetProperty { .. }
+            | AutomationOperation::GetHtml { .. }
+            | AutomationOperation::IsVisible { .. }
+            | AutomationOperation::IsEnabled { .. }
+            | AutomationOperation::IsChecked { .. }
+            | AutomationOperation::IsEditable { .. }
+            | AutomationOperation::ListFrames { .. } => caps::AUT_CAP_SNAPSHOTS,
+            AutomationOperation::GetCookies { .. }
+            | AutomationOperation::SetCookie { .. }
+            | AutomationOperation::DeleteCookie { .. }
+            | AutomationOperation::ClearCookies { .. } => caps::AUT_CAP_COOKIES,
+            AutomationOperation::GetStorage { .. }
+            | AutomationOperation::SetStorage { .. }
+            | AutomationOperation::RemoveStorage { .. }
+            | AutomationOperation::ClearStorage { .. } => caps::AUT_CAP_STORAGE,
+            AutomationOperation::DialogAccept { .. }
+            | AutomationOperation::DialogDismiss { .. }
+            | AutomationOperation::DialogInput { .. } => caps::AUT_CAP_DIALOGS,
+            AutomationOperation::ListDownloads => caps::AUT_CAP_DOWNLOADS,
+            AutomationOperation::ListNetworkRequests { .. } => caps::AUT_CAP_NETWORK_OBSERVE,
+            AutomationOperation::Batch { .. } => AUT_CAP_BATCH,
+        }
+    }
+}
+
+fn permission_label(permission: SessionPermission) -> &'static str {
+    match permission {
+        SessionPermission::AutomationNavigate => "navigate the browser",
+        SessionPermission::AutomationInput => "send browser input",
+        SessionPermission::AutomationScreenshot => "take screenshots",
+        SessionPermission::AutomationSnapshot => "capture page snapshots",
+        SessionPermission::AutomationEvaluate => "evaluate scripts",
+        SessionPermission::AutomationCookies => "access cookies",
+        SessionPermission::AutomationStorage => "access storage",
+        SessionPermission::AutomationDownloads => "access downloads",
+        SessionPermission::AutomationNetworkObserve => "observe network activity",
+        _ => "perform this operation",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automation::model::{
+        AutomationOperation, AutomationRequest, BatchAction, Locator, NavigationWaitUntil,
+        SnapshotLimits,
+    };
+    use crate::engines::protocol::session::NativePage;
+    use crate::engines::protocol::BrowserSession;
+    use crate::runtime::events::EventBus;
+    use crate::runtime::health::HealthMonitor;
+    use crate::runtime::manager::RuntimeManager;
+    use crate::runtime::model::{RuntimeConfig, RuntimeEndpoint};
+    use crate::runtime::process::ManagedProcess;
+    use crate::runtime::provider::{ProviderRegistry, RuntimeProvider, SpawnedRuntime};
+    use crate::runtime::registry::RuntimeRegistry;
+    use crate::runtime::state::RuntimeState;
+    use crate::session::manager::SessionManager;
+    use crate::session::model::SessionOwner;
+    use serde_json::Value;
+    use std::time::Duration;
+
+    struct TestProvider;
+
+    impl RuntimeProvider for TestProvider {
+        fn id(&self) -> &str {
+            "test"
+        }
+        fn family(&self) -> crate::runtime::model::Engine {
+            crate::runtime::model::Engine::Chromium
+        }
+        fn version(&self) -> String {
+            "0.0.0-test".to_string()
+        }
+        fn capabilities(&self) -> crate::runtime::model::RuntimeCapabilities {
+            crate::runtime::model::RuntimeCapabilities {
+                protocol: "cdp".to_string(),
+                ..Default::default()
+            }
+        }
+        fn spawn(&self, _config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
+            #[cfg(windows)]
+            let mut command = {
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/C", "ping -n 2147483647 127.0.0.1 > nul"]);
+                c
+            };
+            #[cfg(unix)]
+            let mut command = {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", "sleep 2147483647"]);
+                c
+            };
+            let process = ManagedProcess::spawn("test-runtime", &mut command)?;
+            Ok(SpawnedRuntime {
+                process,
+                endpoint: Some(RuntimeEndpoint {
+                    protocol: "cdp".to_string(),
+                    host: "127.0.0.1".to_string(),
+                    port: 1,
+                    address: "http://127.0.0.1:1".to_string(),
+                }),
+            })
+        }
+    }
+
+    /// A controllable in-memory backend exercising the manager pipeline.
+    struct FakeBackend {
+        element_present: std::sync::atomic::AtomicBool,
+        page_url: std::sync::atomic::AtomicU64,
+    }
+
+    impl FakeBackend {
+        fn new() -> Self {
+            Self {
+                element_present: std::sync::atomic::AtomicBool::new(true),
+                page_url: std::sync::atomic::AtomicU64::new(0),
+            }
+        }
+        fn url(&self) -> &'static str {
+            match self.page_url.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => "https://example.com",
+                _ => "https://example.com/pricing",
+            }
+        }
+    }
+
+    impl BrowserSession for FakeBackend {
+        fn protocol(&self) -> &'static str {
+            "test"
+        }
+        fn list_pages(&self) -> Result<Vec<NativePage>, KeresError> {
+            Ok(vec![NativePage {
+                native_id: "native_1".to_string(),
+                url: self.url().to_string(),
+                title: "Example".to_string(),
+            }])
+        }
+        fn create_page(&self) -> Result<NativePage, KeresError> {
+            Ok(NativePage {
+                native_id: "native_2".to_string(),
+                url: "about:blank".to_string(),
+                title: String::new(),
+            })
+        }
+        fn close_page(&self, native_id: &str) -> Result<(), KeresError> {
+            let _ = native_id;
+            Ok(())
+        }
+        fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
+            let (_, rx) = tokio::sync::broadcast::channel(16);
+            rx
+        }
+        fn close(&self) {}
+    }
+
+    impl crate::engines::protocol::AutomationBackend for FakeBackend {
+        fn engine(&self) -> crate::runtime::model::Engine {
+            crate::runtime::model::Engine::Chromium
+        }
+        fn navigate(
+            &self,
+            _native_page_id: &str,
+            url: &str,
+            _wait: NavigationWaitUntil,
+        ) -> Result<NavigationResult, KeresError> {
+            if url.contains("pricing") {
+                self.page_url.store(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            Ok(NavigationResult {
+                page_id: "native_1".to_string(),
+                url: url.to_string(),
+                status: crate::automation::model::NavigationStatus::Completed,
+                title: None,
+                http_status: Some(200),
+                duration_ms: 1,
+            })
+        }
+        fn resolve_element(
+            &self,
+            _native_page_id: &str,
+            _locator: &Locator,
+        ) -> Result<crate::engines::protocol::automation::NativeElementHandle, KeresError> {
+            if self
+                .element_present
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                Ok("handle_1".to_string())
+            } else {
+                Err(KeresError::element_not_found("test element absent"))
+            }
+        }
+        fn click(
+            &self,
+            _native_page_id: &str,
+            _handle: &str,
+            _count: u32,
+        ) -> Result<(), KeresError> {
+            Ok(())
+        }
+        fn fill(
+            &self,
+            _native_page_id: &str,
+            _handle: &str,
+            _value: &str,
+        ) -> Result<(), KeresError> {
+            Ok(())
+        }
+        fn evaluate(&self, _native_page_id: &str, script: &str) -> Result<Value, KeresError> {
+            if script.contains("location.href") {
+                return Ok(Value::String(self.url().to_string()));
+            }
+            if script.contains("readyState") {
+                return Ok(Value::String("complete".to_string()));
+            }
+            Ok(Value::Bool(true))
+        }
+        fn snapshot(
+            &self,
+            native_page_id: &str,
+            _limits: &SnapshotLimits,
+        ) -> Result<PageSnapshot, KeresError> {
+            Ok(PageSnapshot {
+                page_id: native_page_id.to_string(),
+                url: self.url().to_string(),
+                title: "Example".to_string(),
+                elements: vec![SnapshotElement {
+                    ref_id: String::new(),
+                    tag: "button".to_string(),
+                    role: Some("button".to_string()),
+                    name: Some("Submit".to_string()),
+                    text: Some("Submit".to_string()),
+                    value: None,
+                    states: Default::default(),
+                    attributes: Default::default(),
+                    selector: Some("body > button:nth-of-type(1)".to_string()),
+                    children: vec![],
+                }],
+                truncated: false,
+            })
+        }
+        fn is_visible(&self, _native_page_id: &str, _handle: &str) -> Result<bool, KeresError> {
+            Ok(true)
+        }
+        fn screenshot(
+            &self,
+            _native_page_id: &str,
+            _options: &crate::automation::model::ScreenshotOptions,
+        ) -> Result<crate::automation::model::ScreenshotData, KeresError> {
+            Ok(crate::automation::model::ScreenshotData {
+                format: crate::automation::model::ScreenshotFormat::Png,
+                mime: "image/png".to_string(),
+                base64: "aGVsbG8=".to_string(),
+                width: 100,
+                height: 100,
+            })
+        }
+        fn get_cookies(
+            &self,
+            _native_page_id: &str,
+        ) -> Result<Vec<crate::automation::model::CookieModel>, KeresError> {
+            Ok(vec![])
+        }
+    }
+
+    fn test_runtime_manager() -> Arc<RuntimeManager> {
+        let registry = Arc::new(RuntimeRegistry::new());
+        let providers = Arc::new(ProviderRegistry::new());
+        providers.register(Arc::new(TestProvider));
+        let events = Arc::new(EventBus::new());
+        let health = Arc::new(HealthMonitor::new(
+            Arc::clone(&registry),
+            Arc::clone(&events),
+            Duration::from_millis(10),
+        ));
+        RuntimeManager::new(
+            registry,
+            providers,
+            events,
+            health,
+            crate::runtime::model::ResourceLimits::default(),
+        )
+    }
+
+    struct Harness {
+        manager: Arc<AutomationManager>,
+        sessions: Arc<SessionManager>,
+        runtime: Arc<RuntimeManager>,
+        session_id: String,
+        page_id: String,
+    }
+
+    fn harness_with(owner: SessionOwner) -> Harness {
+        let runtime = test_runtime_manager();
+        let sessions = SessionManager::with_factory(
+            Arc::clone(&runtime),
+            Arc::new(crate::session::events::SessionEventBus::new()),
+            Box::new(|_engine, _endpoint| {
+                Ok(Box::new(FakeBackend::new())
+                    as Box<dyn crate::engines::protocol::AutomationSession>)
+            }),
+        );
+        let manager =
+            AutomationManager::new(Arc::clone(&sessions), Arc::new(AutomationEventBus::new()));
+        let created = runtime
+            .create_runtime(
+                crate::runtime::model::Engine::Chromium,
+                None,
+                None,
+                None,
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        let started = runtime.start_runtime(&created.runtime_id).unwrap();
+        assert_eq!(started.state, RuntimeState::Running);
+        let session = sessions.create_session(&created.runtime_id, owner).unwrap();
+        // Sync the page the browser already owns into the session model
+        // (list_pages requires only PageList, allowed for every owner).
+        let pages = sessions.list_pages(&session.session_id).unwrap();
+        let page = pages.first().expect("fake backend exposes a page");
+        let page_id = page.page_id.clone();
+        Harness {
+            manager,
+            sessions,
+            runtime,
+            session_id: session.session_id,
+            page_id,
+        }
+    }
+
+    fn harness() -> Harness {
+        harness_with(SessionOwner::User { id: None })
+    }
+
+    impl Harness {
+        fn execute(&self, operation: AutomationOperation) -> Result<ActionResult, KeresError> {
+            self.manager.execute(AutomationRequest {
+                session_id: self.session_id.clone(),
+                action_id: None,
+                operation,
+            })
+        }
+        fn shutdown(&self) {
+            self.sessions.shutdown_all();
+            self.runtime.shutdown_all();
+        }
+    }
+
+    #[test]
+    fn navigate_completes_with_structured_result() {
+        let h = harness();
+        let result = h
+            .execute(AutomationOperation::Navigate {
+                page_id: h.page_id.clone(),
+                url: "https://example.com/pricing".to_string(),
+                wait_until: None,
+            })
+            .unwrap();
+        assert_eq!(result.status, ActionStatus::Completed);
+        assert!(result.action_id.starts_with("action_"));
+        let data = result.data.unwrap();
+        assert_eq!(data["status"], "COMPLETED");
+        h.shutdown();
+    }
+
+    #[test]
+    fn invalid_urls_are_rejected() {
+        let h = harness();
+        let action = h
+            .execute(AutomationOperation::Navigate {
+                page_id: h.page_id.clone(),
+                url: "javascript:alert(1)".to_string(),
+                wait_until: None,
+            })
+            .unwrap();
+        assert_eq!(action.status, ActionStatus::Failed);
+        assert_eq!(action.error.as_ref().unwrap().code, "INVALID_URL");
+        h.shutdown();
+    }
+
+    #[test]
+    fn evaluate_returns_serialized_data() {
+        let h = harness();
+        let result = h
+            .execute(AutomationOperation::Evaluate {
+                page_id: h.page_id.clone(),
+                script: "location.href".to_string(),
+            })
+            .unwrap();
+        assert_eq!(result.status, ActionStatus::Completed);
+        assert_eq!(result.data.unwrap(), "https://example.com");
+        h.shutdown();
+    }
+
+    #[test]
+    fn agents_are_denied_navigation() {
+        let h = harness_with(SessionOwner::Agent {
+            id: "agent_1".to_string(),
+        });
+        let action = h
+            .execute(AutomationOperation::Navigate {
+                page_id: h.page_id.clone(),
+                url: "https://example.com".to_string(),
+                wait_until: None,
+            })
+            .unwrap();
+        assert_eq!(action.status, ActionStatus::Failed);
+        assert_eq!(
+            action.error.as_ref().unwrap().code,
+            "AUTOMATION_PERMISSION_DENIED"
+        );
+        h.shutdown();
+    }
+
+    #[test]
+    fn agents_may_snapshot() {
+        let h = harness_with(SessionOwner::Agent {
+            id: "agent_1".to_string(),
+        });
+        let result = h
+            .execute(AutomationOperation::Snapshot {
+                page_id: h.page_id.clone(),
+                limits: None,
+            })
+            .unwrap();
+        assert_eq!(result.status, ActionStatus::Completed);
+        h.shutdown();
+    }
+
+    #[test]
+    fn unsupported_capabilities_fail_explicitly() {
+        let h = harness();
+        let action = h.execute(AutomationOperation::ListDownloads).unwrap();
+        assert_eq!(action.status, ActionStatus::Failed);
+        assert_eq!(
+            action.error.as_ref().unwrap().code,
+            "CAPABILITY_UNSUPPORTED"
+        );
+        h.shutdown();
+    }
+
+    #[test]
+    fn snapshot_refs_enable_click_then_stale_after_navigation() {
+        let h = harness();
+        let snapshot_result = h
+            .execute(AutomationOperation::Snapshot {
+                page_id: h.page_id.clone(),
+                limits: None,
+            })
+            .unwrap();
+        let elements = snapshot_result.data.unwrap();
+        let ref_id = elements["elements"][0]["refId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(ref_id.starts_with("el_"));
+
+        let click_result = h
+            .execute(AutomationOperation::Click {
+                page_id: h.page_id.clone(),
+                target: ElementTarget::Ref {
+                    ref_id: ref_id.clone(),
+                },
+                click_count: None,
+            })
+            .unwrap();
+        assert_eq!(click_result.status, ActionStatus::Completed);
+
+        // Navigation invalidates refs.
+        h.execute(AutomationOperation::Navigate {
+            page_id: h.page_id.clone(),
+            url: "https://example.com/pricing".to_string(),
+            wait_until: None,
+        })
+        .unwrap();
+        let stale = h
+            .execute(AutomationOperation::Click {
+                page_id: h.page_id.clone(),
+                target: ElementTarget::Ref { ref_id },
+                click_count: None,
+            })
+            .unwrap();
+        assert_eq!(stale.status, ActionStatus::Failed);
+        assert_eq!(stale.error.as_ref().unwrap().code, "ELEMENT_STALE");
+        h.shutdown();
+    }
+
+    #[test]
+    fn locator_click_works() {
+        let h = harness();
+        let result = h
+            .execute(AutomationOperation::Click {
+                page_id: h.page_id.clone(),
+                target: ElementTarget::Locator {
+                    locator: Locator::Css {
+                        selector: "#submit".to_string(),
+                    },
+                },
+                click_count: Some(1),
+            })
+            .unwrap();
+        assert_eq!(result.status, ActionStatus::Completed);
+        h.shutdown();
+    }
+
+    #[test]
+    fn wait_for_url_times_out_honestly() {
+        let h = harness();
+        // The fake stays on example.com; waiting for a never-matching pattern
+        // must time out rather than hang forever.
+        let action = h
+            .execute(AutomationOperation::WaitForUrl {
+                page_id: h.page_id.clone(),
+                pattern: UrlPattern::Contains("never-appears".to_string()),
+                timeout_ms: Some(50),
+            })
+            .unwrap();
+        assert_eq!(action.status, ActionStatus::Timeout);
+        assert_eq!(action.error.as_ref().unwrap().code, "ACTION_TIMEOUT");
+        h.shutdown();
+    }
+
+    #[test]
+    fn wait_for_load_state_succeeds() {
+        let h = harness();
+        let result = h.execute(AutomationOperation::WaitForLoadState {
+            page_id: h.page_id.clone(),
+            state: LoadState::Load,
+            timeout_ms: Some(500),
+        });
+        assert_eq!(result.unwrap().status, ActionStatus::Completed);
+        h.shutdown();
+    }
+
+    #[test]
+    fn batch_stops_at_first_failure() {
+        let h = harness();
+        let result = h.execute(AutomationOperation::Batch {
+            actions: vec![
+                BatchAction {
+                    action_id: Some("b_1".to_string()),
+                    operation: Box::new(AutomationOperation::Navigate {
+                        page_id: h.page_id.clone(),
+                        url: "https://example.com".to_string(),
+                        wait_until: None,
+                    }),
+                },
+                BatchAction {
+                    action_id: Some("b_2".to_string()),
+                    operation: Box::new(AutomationOperation::Navigate {
+                        page_id: h.page_id.clone(),
+                        url: "javascript:bad()".to_string(),
+                        wait_until: None,
+                    }),
+                },
+                BatchAction {
+                    action_id: Some("b_3".to_string()),
+                    operation: Box::new(AutomationOperation::Reload {
+                        page_id: h.page_id.clone(),
+                    }),
+                },
+            ],
+        });
+        let action = result.unwrap();
+        let batch: BatchResult = serde_json::from_value(action.data.unwrap()).unwrap();
+        assert!(batch.failed);
+        assert_eq!(batch.completed, 1);
+        assert_eq!(batch.remaining, 1);
+        assert_eq!(batch.results.len(), 2);
+        assert_eq!(batch.results[0].action_id, "b_1");
+        assert_eq!(batch.results[1].error.as_ref().unwrap().code, "INVALID_URL");
+        h.shutdown();
+    }
+
+    #[test]
+    fn cancel_interrupts_a_running_wait() {
+        let h = harness();
+        let manager = Arc::clone(&h.manager);
+        let session_id = h.session_id.clone();
+        let page_id = h.page_id.clone();
+        let handle = std::thread::spawn(move || {
+            manager.execute(AutomationRequest {
+                session_id,
+                action_id: Some("action_cancel_test".to_string()),
+                operation: AutomationOperation::WaitForTimeout {
+                    page_id,
+                    ms: 30_000,
+                },
+            })
+        });
+        std::thread::sleep(Duration::from_millis(150));
+        h.manager.cancel("action_cancel_test").unwrap();
+        let result = handle.join().unwrap().unwrap();
+        assert_eq!(result.status, ActionStatus::Cancelled);
+        h.shutdown();
+    }
+
+    #[test]
+    fn unknown_action_cancel_is_structured() {
+        let h = harness();
+        let error = h.manager.cancel("action_missing").unwrap_err();
+        assert_eq!(error.code, "ACTION_NOT_FOUND");
+        h.shutdown();
+    }
+
+    #[test]
+    fn operation_permissions_are_mapped() {
+        assert_eq!(
+            AutomationOperation::Navigate {
+                page_id: "p".into(),
+                url: "https://x".into(),
+                wait_until: None,
+            }
+            .permission(),
+            SessionPermission::AutomationNavigate
+        );
+        assert_eq!(
+            AutomationOperation::Evaluate {
+                page_id: "p".into(),
+                script: "1".into(),
+            }
+            .permission(),
+            SessionPermission::AutomationEvaluate
+        );
+        assert_eq!(
+            AutomationOperation::GetCookies {
+                page_id: "p".into()
+            }
+            .permission(),
+            SessionPermission::AutomationCookies
+        );
+    }
+
+    #[test]
+    fn operation_capabilities_are_mapped() {
+        assert_eq!(
+            AutomationOperation::Snapshot {
+                page_id: "p".into(),
+                limits: None,
+            }
+            .capability(),
+            crate::automation::capabilities::AUT_CAP_SNAPSHOTS
+        );
+        assert_eq!(
+            AutomationOperation::ListNetworkRequests {
+                page_id: "p".into()
+            }
+            .capability(),
+            crate::automation::capabilities::AUT_CAP_NETWORK_OBSERVE
+        );
+    }
+
+    #[test]
+    fn operation_names_are_stable() {
+        assert_eq!(
+            operation_name(&AutomationOperation::Navigate {
+                page_id: "p".into(),
+                url: "https://x".into(),
+                wait_until: None,
+            }),
+            "navigate"
+        );
+        assert_eq!(
+            operation_name(&AutomationOperation::Fill {
+                page_id: "p".into(),
+                target: ElementTarget::Locator {
+                    locator: Locator::Css {
+                        selector: "#x".into()
+                    }
+                },
+                value: "v".into(),
+            }),
+            "fill"
+        );
+    }
+
+    #[test]
+    fn request_round_trips() {
+        let request = AutomationRequest {
+            session_id: "s_1".into(),
+            action_id: None,
+            operation: AutomationOperation::Navigate {
+                page_id: "p_1".into(),
+                url: "https://example.com".into(),
+                wait_until: None,
+            },
+        };
+        let json = serde_json::to_value(&request).unwrap();
+        assert_eq!(json["sessionId"], "s_1");
+        assert_eq!(json["operation"]["type"], "navigate");
+        let batch_action: BatchAction = BatchAction {
+            action_id: Some("b".into()),
+            operation: Box::new(AutomationOperation::Reload {
+                page_id: "p_1".into(),
+            }),
+        };
+        assert_eq!(batch_action.action_id.as_deref(), Some("b"));
+    }
+}

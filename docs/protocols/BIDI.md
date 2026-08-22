@@ -19,6 +19,19 @@
 > contract is validated by the `KERES_TEST_CAMOUFOX=1` live gate. See
 > `docs/architecture/SESSION_ARCHITECTURE.md`.
 
+> **Stage 10 status (2026-08):** the BiDi adapter now implements the full
+> `AutomationBackend` (`src-tauri/src/engines/protocol/automation.rs`), shared
+> by **stock Gecko and Camoufox** (ADR-007). Navigation (`browsingContext.navigate/
+> reload/traverseHistory`), evaluation (`script.evaluate`), locators (shared ids
+> from `script.evaluate` with `maxDomDepth:0`), element actions
+> (`script.callFunction` + `input.performActions`), snapshots/screenshots
+> (`browsingContext.captureScreenshot`), cookies (`storage.*`), storage, frames
+> (`browsingContext.getTree`), and dialogs (`browsingContext.handleUserPrompt` +
+> `userPromptOpened` event tracking) are engine-neutral via `AutomationManager`.
+> Downloads observation, network observation, and interception are
+> `CAPABILITY_UNSUPPORTED` until a stable BiDi contract is exercised by the live
+> gate (including Camoufox).
+
 > **Stage 5 status (2026-08):** a minimal BiDi integration exists for the Gecko
 > engine in `src-tauri/src/engines/gecko/bidi/`. Empirical findings from a live
 > Firefox 153.0.4 instance:

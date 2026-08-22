@@ -1,4 +1,4 @@
-export type ErrorCategory =
+﻿export type ErrorCategory =
   | "CONFIGURATION"
   | "STORAGE"
   | "RUNTIME"
@@ -8,6 +8,8 @@ export type ErrorCategory =
   | "FINGERPRINT"
   | "NETWORK"
   | "SESSION"
+  | "AUTOMATION"
+  | "MCP"
   | "IPC"
   | "PLATFORM"
   | "SECURITY"
@@ -52,6 +54,29 @@ export interface UpdateSettings {
   checkOnStartup: boolean;
 }
 
+export type McpAccessPreset = "observe_only" | "browse_and_interact" | "fully_automate";
+
+export interface McpSettings {
+  enabled: boolean;
+  port: number;
+  defaultPreset: McpAccessPreset;
+}
+
+export interface McpStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number | null;
+  url: string | null;
+  defaultPreset: McpAccessPreset;
+  connections: number;
+}
+
+export interface McpUpdates {
+  enabled?: boolean;
+  port?: number;
+  preset?: McpAccessPreset;
+}
+
 export interface AppConfig {
   schemaVersion: number;
   application: ApplicationSettings;
@@ -59,6 +84,7 @@ export interface AppConfig {
   storage: StorageSettings;
   logging: LoggingSettings;
   update: UpdateSettings;
+  mcp: McpSettings;
 }
 
 export interface ConfigUpdates {
@@ -186,6 +212,15 @@ export interface SessionPermissions {
   pageList: boolean;
   pageCreate: boolean;
   pageClose: boolean;
+  automationNavigate: boolean;
+  automationInput: boolean;
+  automationScreenshot: boolean;
+  automationSnapshot: boolean;
+  automationEvaluate: boolean;
+  automationCookies: boolean;
+  automationStorage: boolean;
+  automationDownloads: boolean;
+  automationNetworkObserve: boolean;
 }
 
 export interface SessionCapabilities {
@@ -573,3 +608,270 @@ export interface EnvironmentUpdateRequest {
   canvas?: CanvasPolicy;
   navigatorWebdriver?: boolean;
 }
+
+// --- Stage 10: Automation API ---------------------------------------------
+
+export type AutomationSupport = "supported" | "unsupported";
+
+export interface AutomationCapabilityReport {
+  name: string;
+  support: AutomationSupport;
+  note: string | null;
+}
+
+export interface AutomationCapabilities {
+  engine: Engine;
+  protocol: string;
+  capabilities: AutomationCapabilityReport[];
+}
+
+export type Locator =
+  | { type: "css"; selector: string }
+  | { type: "xpath"; expression: string }
+  | { type: "text"; text: string; exact: boolean }
+  | { type: "role"; role: string; name: string | null }
+  | { type: "label"; text: string }
+  | { type: "placeholder"; text: string }
+  | { type: "testId"; id: string };
+
+export type ElementTarget = { type: "locator"; locator: Locator } | { type: "ref"; refId: string };
+
+export type NavigationWaitUntil = "COMMIT" | "DOM_CONTENT_LOADED" | "LOAD" | "network_idle";
+
+export type ActionStatus = "COMPLETED" | "FAILED" | "CANCELLED" | "TIMEOUT";
+
+export interface ActionResult {
+  actionId: string;
+  status: ActionStatus;
+  durationMs: number;
+  data: unknown | null;
+  error: KeresErrorDto | null;
+}
+
+export interface SnapshotLimits {
+  maxElements: number;
+  maxTextLength: number;
+  interactiveOnly: boolean;
+  visibleOnly: boolean;
+}
+
+export interface ElementStates {
+  visible: boolean;
+  enabled: boolean;
+  checked: boolean;
+  editable: boolean;
+}
+
+export interface SnapshotElement {
+  refId: string;
+  tag: string;
+  role: string | null;
+  name: string | null;
+  text: string | null;
+  value: string | null;
+  states: ElementStates;
+  attributes: Record<string, string>;
+  selector: string | null;
+  children: SnapshotElement[];
+}
+
+export interface PageSnapshot {
+  pageId: string;
+  url: string;
+  title: string;
+  elements: SnapshotElement[];
+  truncated: boolean;
+}
+
+export type ScreenshotFormat = "PNG" | "JPEG";
+export type ScreenshotMode = "VIEWPORT" | "FULL_PAGE" | "ELEMENT";
+
+export interface ScreenshotOptions {
+  mode: ScreenshotMode;
+  format: ScreenshotFormat;
+  quality: number | null;
+  fullPage: boolean;
+}
+
+export interface ScreenshotData {
+  format: ScreenshotFormat;
+  mime: string;
+  base64: string;
+  width: number;
+  height: number;
+}
+
+export interface CookieModel {
+  name: string;
+  value: string;
+  domain: string;
+  path: string;
+  secure: boolean;
+  httpOnly: boolean;
+  sameSite: string | null;
+  expiresMs: number | null;
+}
+
+export type StorageType = "LOCAL" | "SESSION";
+
+export interface StorageEntry {
+  key: string;
+  value: string;
+}
+
+export interface FrameInfo {
+  frameId: string;
+  parentId: string | null;
+  url: string;
+  name: string | null;
+}
+
+export type DialogKind = "ALERT" | "CONFIRM" | "PROMPT" | "BEFORE_UNLOAD" | "OTHER";
+
+export interface DialogInfo {
+  pageId: string;
+  kind: DialogKind;
+  message: string;
+  defaultValue: string | null;
+}
+
+export type DownloadState = "IN_PROGRESS" | "COMPLETED" | "FAILED" | "CANCELLED";
+
+export interface DownloadHandle {
+  id: string;
+  url: string;
+  filename: string;
+  mime: string | null;
+  state: DownloadState;
+  sizeBytes: number | null;
+}
+
+export interface NetworkRequestSummary {
+  requestId: string;
+  url: string;
+  method: string;
+  resourceType: string | null;
+  status: number | null;
+  startedAtMs: number;
+  completedAtMs: number | null;
+  failed: boolean;
+}
+
+export type WaitForSelectorState = "VISIBLE" | "HIDDEN" | "ATTACHED" | "DETACHED";
+export type LoadState = "DOM_CONTENT_LOADED" | "LOAD" | "NETWORK_IDLE";
+
+export type UrlPattern =
+  | { type: "exact"; value: string }
+  | { type: "glob"; value: string }
+  | { type: "contains"; value: string };
+
+export interface BatchAction {
+  actionId: string | null;
+  operation: AutomationOperation;
+}
+
+export interface BatchResult {
+  completed: number;
+  failed: boolean;
+  remaining: number;
+  results: ActionResult[];
+}
+
+export interface AutomationRequest {
+  sessionId: string;
+  actionId: string | null;
+  operation: AutomationOperation;
+}
+
+export type AutomationOperation =
+  | { type: "navigate"; pageId: string; url: string; waitUntil?: NavigationWaitUntil }
+  | { type: "reload"; pageId: string }
+  | { type: "back"; pageId: string }
+  | { type: "forward"; pageId: string }
+  | { type: "click"; pageId: string; target: ElementTarget; clickCount?: number }
+  | { type: "doubleClick"; pageId: string; target: ElementTarget }
+  | { type: "fill"; pageId: string; target: ElementTarget; value: string }
+  | { type: "type"; pageId: string; target: ElementTarget; text: string }
+  | { type: "press"; pageId: string; target: ElementTarget; key: string }
+  | { type: "selectOption"; pageId: string; target: ElementTarget; values: string[] }
+  | { type: "check"; pageId: string; target: ElementTarget }
+  | { type: "uncheck"; pageId: string; target: ElementTarget }
+  | { type: "hover"; pageId: string; target: ElementTarget }
+  | { type: "focus"; pageId: string; target: ElementTarget }
+  | { type: "blur"; pageId: string; target: ElementTarget }
+  | { type: "scroll"; pageId: string; x: number; y: number }
+  | { type: "scrollIntoView"; pageId: string; target: ElementTarget }
+  | { type: "keyDown"; pageId: string; key: string }
+  | { type: "keyUp"; pageId: string; key: string }
+  | { type: "insertText"; pageId: string; text: string }
+  | { type: "mouseMove"; pageId: string; x: number; y: number }
+  | { type: "mouseClick"; pageId: string; x: number; y: number; clickCount: number }
+  | { type: "mouseDown"; pageId: string }
+  | { type: "mouseUp"; pageId: string }
+  | { type: "wheel"; pageId: string; deltaX: number; deltaY: number }
+  | {
+      type: "waitForSelector";
+      pageId: string;
+      locator: Locator;
+      state: WaitForSelectorState;
+      timeoutMs?: number;
+    }
+  | { type: "waitForUrl"; pageId: string; pattern: UrlPattern; timeoutMs?: number }
+  | { type: "waitForLoadState"; pageId: string; state: LoadState; timeoutMs?: number }
+  | { type: "waitForFunction"; pageId: string; script: string; timeoutMs?: number }
+  | { type: "waitForTimeout"; pageId: string; ms: number }
+  | { type: "evaluate"; pageId: string; script: string }
+  | { type: "snapshot"; pageId: string; limits?: SnapshotLimits }
+  | { type: "screenshot"; pageId: string; options: ScreenshotOptions }
+  | {
+      type: "screenshotElement";
+      pageId: string;
+      target: ElementTarget;
+      format: ScreenshotFormat;
+      quality?: number;
+    }
+  | { type: "getText"; pageId: string; target: ElementTarget }
+  | { type: "getAttribute"; pageId: string; target: ElementTarget; name: string }
+  | { type: "getProperty"; pageId: string; target: ElementTarget; name: string }
+  | { type: "getHtml"; pageId: string; target: ElementTarget }
+  | { type: "isVisible"; pageId: string; target: ElementTarget }
+  | { type: "isEnabled"; pageId: string; target: ElementTarget }
+  | { type: "isChecked"; pageId: string; target: ElementTarget }
+  | { type: "isEditable"; pageId: string; target: ElementTarget }
+  | { type: "getCookies"; pageId: string }
+  | { type: "setCookie"; pageId: string; cookie: CookieModel }
+  | { type: "deleteCookie"; pageId: string; name: string; url: string }
+  | { type: "clearCookies"; pageId: string }
+  | { type: "getStorage"; pageId: string; storageType: StorageType }
+  | { type: "setStorage"; pageId: string; storageType: StorageType; key: string; value: string }
+  | { type: "removeStorage"; pageId: string; storageType: StorageType; key: string }
+  | { type: "clearStorage"; pageId: string; storageType: StorageType }
+  | { type: "listFrames"; pageId: string }
+  | { type: "dialogAccept"; pageId: string }
+  | { type: "dialogDismiss"; pageId: string }
+  | { type: "dialogInput"; pageId: string; text: string }
+  | { type: "listDownloads" }
+  | { type: "listNetworkRequests"; pageId: string }
+  | { type: "batch"; actions: BatchAction[] };
+
+export type AutomationEventPayload = {
+  type:
+    | "ACTION_STARTED"
+    | "ACTION_COMPLETED"
+    | "ACTION_FAILED"
+    | "ACTION_CANCELLED"
+    | "NAVIGATION_STARTED"
+    | "NAVIGATION_COMPLETED"
+    | "NAVIGATION_FAILED"
+    | "DIALOG_OPENED"
+    | "DIALOG_CLOSED"
+    | "CONSOLE_MESSAGE"
+    | "PAGE_ERROR"
+    | "DOWNLOAD_STARTED"
+    | "DOWNLOAD_FINISHED"
+    | "NETWORK_REQUEST"
+    | "NETWORK_RESPONSE"
+    | "PERMISSION_DENIED";
+  sessionId: string;
+  [key: string]: unknown;
+};

@@ -323,6 +323,38 @@ active session per running runtime is enforced (BiDi binds a session to its
 WebSocket); multiple sessions per runtime arrive with Playwright-style contexts
 (Stage 12).
 
+### Stage 10 automation capability matrix (implemented)
+
+Automation-level capabilities are reported per engine by `AutomationCapabilities`
+(`src-tauri/src/automation/capabilities.rs`) and enforced by the Automation
+Manager before every operation. Gecko and Camoufox share the BiDi adapter
+(ADR-007) and claim only what the shared live contract exercises.
+
+| Capability | Chromium | Gecko | Camoufox |
+| ---------- | -------- | ----- | -------- |
+| `automation.navigation` | Supported | Supported | Supported |
+| `automation.locators` | Supported | Supported | Supported |
+| `automation.input` | Supported | Supported | Supported |
+| `automation.keyboard` | Supported | Supported | Supported |
+| `automation.mouse` | Supported | Supported | Supported |
+| `automation.waits` | Supported | Supported | Supported |
+| `automation.snapshots` | Supported | Supported | Supported |
+| `automation.screenshots` | Supported | Supported | Supported |
+| `automation.evaluation` | Supported | Supported | Supported |
+| `automation.cookies` | Supported | Supported | Supported |
+| `automation.storage` | Supported | Supported | Supported |
+| `automation.frames` | Supported | Supported | Supported |
+| `automation.dialogs` | Supported | Supported | Supported |
+| `automation.downloads` | Unsupported (deferred) | Unsupported (deferred) | Unsupported (deferred) |
+| `automation.network_observe` | Supported | Unsupported (not exercised) | Unsupported (not exercised) |
+| `automation.network_intercept` | Unsupported (deferred) | Unsupported (deferred) | Unsupported (deferred) |
+| `automation.batch` | Supported | Supported | Supported |
+
+Unsupported operations return `CAPABILITY_UNSUPPORTED` — never a silent fallback
+to different behavior. The live cross-engine contract is exercised by
+`KERES_TEST_CHROMIUM=1` / `KERES_TEST_GECKO=1` / `KERES_TEST_CAMOUFOX=1`
+(`src-tauri/src/engines/common/live_automation.rs`).
+
 This matrix must be updated as implementations change.
 
 ---

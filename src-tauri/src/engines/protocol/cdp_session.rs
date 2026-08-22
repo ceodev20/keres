@@ -1,24 +1,46 @@
-//! CDP session adapter (Stage 9).
+//! CDP session adapter (Stages 9â€“10).
 //!
 //! Wraps a persistent Chromium DevTools Protocol connection at the **browser**
 //! level (the `/devtools/browser/<id>` WebSocket). Page lifecycle operations
 //! map onto `Target.getTargets` / `Target.createTarget` / `Target.closeTarget`;
-//! events (`Target.targetCreated`, `targetDestroyed`, `targetInfoChanged`) are
-//! forwarded for page bookkeeping. Per-target sessions (needed for page-level
-//! DOM/navigation/input automation) arrive with the Automation API (Stage 10).
+//! automation operations (Stage 10) attach to a page target
+//! (`Target.attachToTarget` with `flatten: true`) and dispatch commands through
+//! the per-target session id, so navigation, input, evaluation, snapshots, and
+//! screenshots never leak CDP details into shared layers.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
+use serde_json::Value;
 use tokio::sync::broadcast;
 
+use crate::automation::model::{
+    CookieModel, DialogInfo, DialogKind, FrameInfo, NavigationResult, NavigationStatus,
+    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, ScreenshotData, ScreenshotFormat,
+    ScreenshotMode, ScreenshotOptions, SnapshotElement, SnapshotLimits, StorageEntry, StorageType,
+};
 use crate::engines::chromium::cdp::status::probe_http;
+use crate::engines::protocol::automation::AutomationBackend;
 use crate::engines::protocol::client::ProtocolClient;
+use crate::engines::protocol::js;
 use crate::engines::protocol::session::NativePage;
 use crate::errors::KeresError;
-use crate::runtime::model::RuntimeEndpoint;
+use crate::runtime::model::{Engine, RuntimeEndpoint};
+
+/// Per-target CDP flattened-session state.
+struct TargetState {
+    session_id: String,
+    domains_enabled: bool,
+}
 
 pub struct CdpSession {
     client: Arc<ProtocolClient>,
+    targets: Mutex<HashMap<String, TargetState>>,
+    session_to_target: Arc<Mutex<HashMap<String, String>>>,
+    dialogs: Arc<Mutex<HashMap<String, DialogInfo>>>,
+    network: Arc<Mutex<HashMap<String, Vec<NetworkRequestSummary>>>>,
+    watcher_started: AtomicBool,
 }
 
 impl CdpSession {
@@ -30,11 +52,448 @@ impl CdpSession {
             &info.web_socket_debugger_url,
             "cdp",
         ))?;
-        Ok(Self { client })
+        let session = Self {
+            client,
+            targets: Mutex::new(HashMap::new()),
+            session_to_target: Arc::new(Mutex::new(HashMap::new())),
+            dialogs: Arc::new(Mutex::new(HashMap::new())),
+            network: Arc::new(Mutex::new(HashMap::new())),
+            watcher_started: AtomicBool::new(false),
+        };
+        session.start_watcher();
+        Ok(session)
+    }
+
+    /// Ensures a target session is attached for `target_id`, enabling the
+    /// domains automation needs. Returns the per-target session id.
+    fn ensure_target(&self, target_id: &str) -> Result<String, KeresError> {
+        let mut targets = self.targets.lock().expect("cdp target map poisoned");
+        if let Some(state) = targets.get(target_id) {
+            if state.domains_enabled {
+                return Ok(state.session_id.clone());
+            }
+        }
+        let result = self
+            .client
+            .command(
+                "Target.attachToTarget",
+                serde_json::json!({ "targetId": target_id, "flatten": true }),
+            )
+            .map_err(|error| self.automation_error("attach to target", error))?;
+        let session_id = result
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                KeresError::engine_cdp_connect_failed("attachToTarget returned no sessionId")
+            })?
+            .to_string();
+
+        // Enable the domains automation needs. Enabling a domain twice is
+        // harmless, so idempotency is safe.
+        for domain in ["Runtime.enable", "Page.enable", "Network.enable"] {
+            self.client
+                .command_with_session(domain, serde_json::json!({}), &session_id)?;
+        }
+        self.session_to_target
+            .lock()
+            .expect("cdp session map poisoned")
+            .insert(session_id.clone(), target_id.to_string());
+        targets.insert(
+            target_id.to_string(),
+            TargetState {
+                session_id: session_id.clone(),
+                domains_enabled: true,
+            },
+        );
+        Ok(session_id)
+    }
+
+    /// Runs a command on the target's flattened session.
+    fn command_on(
+        &self,
+        target_id: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, KeresError> {
+        let session_id = self.ensure_target(target_id)?;
+        self.client
+            .command_with_session(method, params, &session_id)
+            .map_err(|error| self.automation_error(method, error))
+    }
+
+    /// Evaluates an expression on the target with return-by-value, mapping
+    /// script exceptions onto `SCRIPT_ERROR`.
+    fn evaluate_value(&self, target_id: &str, expression: &str) -> Result<Value, KeresError> {
+        let result = self.command_on(
+            target_id,
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": expression,
+                "returnByValue": true,
+                "awaitPromise": true
+            }),
+        )?;
+        self.remote_object_value(&result)
+    }
+
+    /// Evaluates an expression and returns a node object id (element handle).
+    fn remote_object_value(&self, result: &Value) -> Result<Value, KeresError> {
+        if let Some(exception) = result.get("exceptionDetails") {
+            // `exceptionDetails.text` is just "Uncaught"; the real message
+            // lives in `exception.description` (e.g. "TypeError: ...").
+            let text = exception
+                .get("exception")
+                .and_then(|e| e.get("description"))
+                .and_then(|v| v.as_str())
+                .or_else(|| exception.get("text").and_then(|v| v.as_str()))
+                .unwrap_or("script evaluation failed")
+                .to_string();
+            return Err(KeresError::script_error(text));
+        }
+        let remote = result.get("result").cloned().unwrap_or_default();
+        Ok(remote.get("value").cloned().unwrap_or(Value::Null))
+    }
+
+    /// Resolves a locator to a stable CSS selector. Resolving to a selector
+    /// (rather than a CDP object id) makes element actions robust across
+    /// navigation and free of object-id lifetime issues.
+    fn resolve_element_selector(
+        &self,
+        target_id: &str,
+        locator: &crate::automation::model::Locator,
+    ) -> Result<String, KeresError> {
+        let expression = js::resolve_selector_expression(locator);
+        let value = self.evaluate_value(target_id, &expression)?;
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| KeresError::element_not_found("the locator did not match an element"))
+    }
+
+    /// Runs a selector-based JS function on the page, returning the by-value
+    /// result. `args` is an array of CDP-style `{ "value": ... }` call
+    /// arguments appended after the selector (values are unwrapped).
+    fn evaluate_on_selector(
+        &self,
+        target_id: &str,
+        selector: &str,
+        function_declaration: &str,
+        args: Value,
+    ) -> Result<Value, KeresError> {
+        let selector_json = serde_json::to_string(selector).unwrap_or_default();
+        let mut parts = vec![selector_json];
+        if let Some(items) = args.as_array() {
+            for item in items {
+                let inner = item.get("value").cloned().unwrap_or_else(|| item.clone());
+                parts.push(serde_json::to_string(&inner).unwrap_or_default());
+            }
+        }
+        self.evaluate_value(
+            target_id,
+            &format!("({function_declaration})({})", parts.join(", ")),
+        )
+    }
+
+    /// Returns the element's bounding-rect center.
+    fn element_rect(
+        &self,
+        target_id: &str,
+        selector: &str,
+    ) -> Result<(f64, f64, f64, f64), KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            selector,
+            js::element_rect_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok((
+            value.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            value.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0),
+        ))
+    }
+
+    fn dispatch_mouse(
+        &self,
+        target_id: &str,
+        event_type: &str,
+        x: f64,
+        y: f64,
+        button: &str,
+        click_count: u32,
+    ) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Input.dispatchMouseEvent",
+            serde_json::json!({
+                "type": event_type,
+                "x": x,
+                "y": y,
+                "button": button,
+                "clickCount": click_count
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn wait_for_load(&self, target_id: &str, wait: NavigationWaitUntil) -> Result<(), KeresError> {
+        let deadline = crate::runtime::model::now_millis().saturating_add(30_000);
+        loop {
+            // A transient evaluate error (execution context destroyed during the
+            // navigation transition) means "still navigating": retry rather than
+            // fail, bounded by the deadline.
+            let state = match self.evaluate_value(target_id, js::page_state_expression()) {
+                Ok(state) => state,
+                Err(error) => {
+                    if crate::runtime::model::now_millis() >= deadline {
+                        return Err(error);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+            };
+            let ready = state
+                .get("readyState")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let done = match wait {
+                NavigationWaitUntil::Commit | NavigationWaitUntil::DomContentLoaded => {
+                    ready != "loading"
+                }
+                NavigationWaitUntil::Load | NavigationWaitUntil::NetworkIdle => ready == "complete",
+            };
+            if done {
+                return Ok(());
+            }
+            if crate::runtime::model::now_millis() >= deadline {
+                return Err(KeresError::navigation_timeout(target_id));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    fn navigate_to_history_entry(&self, target_id: &str, index: i64) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Page.navigateToHistoryEntry",
+            serde_json::json!({ "entryIndex": index }),
+        )?;
+        Ok(())
+    }
+
+    fn dispatch_key(
+        &self,
+        target_id: &str,
+        event_type: &str,
+        key: &str,
+        code: &str,
+        vk: i32,
+        modifiers: i32,
+    ) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Input.dispatchKeyEvent",
+            serde_json::json!({
+                "type": event_type,
+                "key": key,
+                "code": code,
+                "windowsVirtualKeyCode": vk,
+                "nativeVirtualKeyCode": vk,
+                "modifiers": modifiers
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn parse_snapshot(&self, value: Value, target_id: &str) -> Result<PageSnapshot, KeresError> {
+        let elements = value.get("elements").cloned().unwrap_or_default();
+        let truncated = value
+            .get("truncated")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        Ok(PageSnapshot {
+            page_id: target_id.to_string(),
+            url: value
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            title: value
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            elements: parse_snapshot_elements(&elements),
+            truncated,
+        })
+    }
+
+    /// Background task keeping dialogs and network observation in sync with the
+    /// protocol event stream. Runs on a dedicated std thread so it never blocks
+    /// automation commands.
+    fn start_watcher(&self) {
+        if self.watcher_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let events = self.client.subscribe_events();
+        let session_to_target = Arc::clone(&self.session_to_target);
+        let dialogs = Arc::clone(&self.dialogs);
+        let network = Arc::clone(&self.network);
+        std::thread::Builder::new()
+            .name("cdp-automation-watcher".to_string())
+            .spawn(move || {
+                let mut rx = events;
+                loop {
+                    match rx.blocking_recv() {
+                        Ok(value) => {
+                            let session_id = value
+                                .get("sessionId")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            if session_id.is_empty() {
+                                continue;
+                            }
+                            let target =
+                                session_to_target.lock().unwrap().get(&session_id).cloned();
+                            let Some(target) = target else { continue };
+                            let method = value
+                                .get("method")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default();
+                            let params = value.get("params").cloned().unwrap_or_default();
+                            match method {
+                                "Page.javascriptDialogOpening" => {
+                                    let message = params
+                                        .get("message")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let kind = match params
+                                        .get("type")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                    {
+                                        "alert" => DialogKind::Alert,
+                                        "confirm" => DialogKind::Confirm,
+                                        "prompt" => DialogKind::Prompt,
+                                        "beforeunload" => DialogKind::BeforeUnload,
+                                        _ => DialogKind::Other,
+                                    };
+                                    let default_value = params
+                                        .get("defaultPrompt")
+                                        .and_then(|v| v.as_str())
+                                        .map(str::to_string);
+                                    let page_id = target.clone();
+                                    dialogs.lock().unwrap().insert(
+                                        target,
+                                        DialogInfo {
+                                            page_id,
+                                            kind,
+                                            message,
+                                            default_value,
+                                        },
+                                    );
+                                }
+                                "Page.javascriptDialogClosed" => {
+                                    dialogs.lock().unwrap().remove(&target);
+                                }
+                                "Network.requestWillBeSent" => {
+                                    let request =
+                                        params.get("request").cloned().unwrap_or_default();
+                                    let summary = NetworkRequestSummary {
+                                        request_id: params
+                                            .get("requestId")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        url: request
+                                            .get("url")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        method: request
+                                            .get("method")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or_default()
+                                            .to_string(),
+                                        resource_type: params
+                                            .get("type")
+                                            .and_then(|v| v.as_str())
+                                            .map(str::to_string),
+                                        status: None,
+                                        started_at_ms: crate::runtime::model::now_millis(),
+                                        completed_at_ms: None,
+                                        failed: false,
+                                    };
+                                    network
+                                        .lock()
+                                        .unwrap()
+                                        .entry(target)
+                                        .or_default()
+                                        .push(summary);
+                                }
+                                "Network.responseReceived" => {
+                                    let request_id = params
+                                        .get("requestId")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default();
+                                    let status = params
+                                        .get("response")
+                                        .and_then(|r| r.get("status"))
+                                        .and_then(|v| v.as_u64())
+                                        .map(|s| s as u16);
+                                    let mut map = network.lock().unwrap();
+                                    if let Some(summary) = map.get_mut(&target).and_then(|list| {
+                                        list.iter_mut().find(|s| s.request_id == request_id)
+                                    }) {
+                                        summary.status = status;
+                                    }
+                                }
+                                "Network.loadingFinished" => {
+                                    let request_id = params
+                                        .get("requestId")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default();
+                                    let mut map = network.lock().unwrap();
+                                    if let Some(summary) = map.get_mut(&target).and_then(|list| {
+                                        list.iter_mut().find(|s| s.request_id == request_id)
+                                    }) {
+                                        summary.completed_at_ms =
+                                            Some(crate::runtime::model::now_millis());
+                                    }
+                                }
+                                "Network.loadingFailed" => {
+                                    let request_id = params
+                                        .get("requestId")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default();
+                                    let mut map = network.lock().unwrap();
+                                    if let Some(summary) = map.get_mut(&target).and_then(|list| {
+                                        list.iter_mut().find(|s| s.request_id == request_id)
+                                    }) {
+                                        summary.failed = true;
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+            .expect("failed to spawn CDP automation watcher");
+    }
+
+    fn automation_error(&self, operation: &str, error: KeresError) -> KeresError {
+        log::warn!("cdp automation {operation} failed: {}", error.message);
+        error
     }
 }
 
-impl crate::engines::protocol::session::BrowserSession for CdpSession {
+impl crate::engines::protocol::BrowserSession for CdpSession {
     fn protocol(&self) -> &'static str {
         "cdp"
     }
@@ -82,7 +541,6 @@ impl crate::engines::protocol::session::BrowserSession for CdpSession {
                 KeresError::engine_cdp_connect_failed("createTarget returned no targetId")
             })?
             .to_string();
-        // Fetch url/title from the fresh target.
         let info = self.client.command(
             "Target.getTargetInfo",
             serde_json::json!({ "targetId": native_id }),
@@ -117,5 +575,1029 @@ impl crate::engines::protocol::session::BrowserSession for CdpSession {
 
     fn close(&self) {
         self.client.close();
+    }
+}
+
+impl AutomationBackend for CdpSession {
+    fn engine(&self) -> Engine {
+        Engine::Chromium
+    }
+
+    fn navigate(
+        &self,
+        target_id: &str,
+        url: &str,
+        wait: NavigationWaitUntil,
+    ) -> Result<NavigationResult, KeresError> {
+        let started = crate::runtime::model::now_millis();
+        let session_id = self.ensure_target(target_id)?;
+        let result = self
+            .client
+            .command_with_session(
+                "Page.navigate",
+                serde_json::json!({ "url": url }),
+                &session_id,
+            )
+            .map_err(|error| self.automation_error("navigate", error))?;
+        if let Some(text) = result.get("errorText").and_then(|v| v.as_str()) {
+            if !text.is_empty() {
+                return Err(KeresError::navigation_failed(text));
+            }
+        }
+        if wait != NavigationWaitUntil::Commit {
+            self.wait_for_load(target_id, wait)?;
+        }
+        Ok(NavigationResult {
+            page_id: target_id.to_string(),
+            url: url.to_string(),
+            status: NavigationStatus::Completed,
+            title: None,
+            http_status: None,
+            duration_ms: crate::runtime::model::now_millis().saturating_sub(started),
+        })
+    }
+
+    fn reload(&self, target_id: &str) -> Result<(), KeresError> {
+        self.command_on(target_id, "Page.reload", serde_json::json!({}))?;
+        Ok(())
+    }
+
+    fn go_back(&self, target_id: &str) -> Result<(), KeresError> {
+        let history = self.command_on(
+            target_id,
+            "Page.getNavigationHistory",
+            serde_json::json!({}),
+        )?;
+        let current = history
+            .get("currentIndex")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        if current > 0 {
+            self.navigate_to_history_entry(target_id, current - 1)?;
+        }
+        Ok(())
+    }
+
+    fn go_forward(&self, target_id: &str) -> Result<(), KeresError> {
+        let history = self.command_on(
+            target_id,
+            "Page.getNavigationHistory",
+            serde_json::json!({}),
+        )?;
+        let current = history
+            .get("currentIndex")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let entries = history
+            .get("entries")
+            .and_then(|v| v.as_array())
+            .map(|a| a.len() as i64)
+            .unwrap_or(0);
+        if current < entries.saturating_sub(1) {
+            self.navigate_to_history_entry(target_id, current + 1)?;
+        }
+        Ok(())
+    }
+
+    fn resolve_element(
+        &self,
+        target_id: &str,
+        locator: &crate::automation::model::Locator,
+    ) -> Result<crate::engines::protocol::automation::NativeElementHandle, KeresError> {
+        self.resolve_element_selector(target_id, locator)
+    }
+
+    fn click(&self, target_id: &str, handle: &str, click_count: u32) -> Result<(), KeresError> {
+        let (x, y, _, _) = self.element_rect(target_id, handle)?;
+        let count = click_count.max(1);
+        self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
+        self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
+        Ok(())
+    }
+
+    fn double_click(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        let (x, y, _, _) = self.element_rect(target_id, handle)?;
+        for count in [1, 2] {
+            self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
+            self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
+        }
+        Ok(())
+    }
+
+    fn fill(&self, target_id: &str, handle: &str, value: &str) -> Result<(), KeresError> {
+        let result = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::fill_expression(),
+            serde_json::json!([{ "value": value }]),
+        )?;
+        if result != Value::Bool(true) {
+            return Err(KeresError::element_not_interactable(
+                "fill target is not an editable input",
+            ));
+        }
+        Ok(())
+    }
+
+    fn type_text(&self, target_id: &str, handle: &str, text: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::focus_expression(),
+            serde_json::json!([]),
+        )?;
+        self.insert_text(target_id, text)
+    }
+
+    fn press(&self, target_id: &str, handle: &str, key: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::focus_expression(),
+            serde_json::json!([]),
+        )?;
+        let (base, code, vk, modifiers) = keyboard_key(key)?;
+        self.dispatch_key(target_id, "keyDown", &base, &code, vk, modifiers)?;
+        self.dispatch_key(target_id, "keyUp", &base, &code, vk, modifiers)?;
+        Ok(())
+    }
+
+    fn select_option(
+        &self,
+        target_id: &str,
+        handle: &str,
+        values: &[String],
+    ) -> Result<(), KeresError> {
+        let values_json: Vec<Value> = values.iter().map(|v| serde_json::json!(v)).collect();
+        let result = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::select_option_expression(),
+            serde_json::json!([{ "value": values_json }]),
+        )?;
+        if result != Value::Bool(true) {
+            return Err(KeresError::element_not_interactable(
+                "select target is not a <select>",
+            ));
+        }
+        Ok(())
+    }
+
+    fn check(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::check_expression(true),
+            serde_json::json!([]),
+        )?;
+        Ok(())
+    }
+
+    fn uncheck(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::check_expression(false),
+            serde_json::json!([]),
+        )?;
+        Ok(())
+    }
+
+    fn hover(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        let (x, y, _, _) = self.element_rect(target_id, handle)?;
+        self.dispatch_mouse(target_id, "mouseMoved", x, y, "none", 0)?;
+        Ok(())
+    }
+
+    fn focus(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::focus_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(())
+    }
+
+    fn blur(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::blur_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(())
+    }
+
+    fn scroll_into_view(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::scroll_into_view_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(())
+    }
+
+    fn scroll(&self, target_id: &str, x: i64, y: i64) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Input.dispatchMouseEvent",
+            serde_json::json!({
+                "type": "mouseWheel",
+                "x": 0,
+                "y": 0,
+                "deltaX": x,
+                "deltaY": y
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn key_down(&self, target_id: &str, key: &str) -> Result<(), KeresError> {
+        let (base, code, vk, modifiers) = keyboard_key(key)?;
+        self.dispatch_key(target_id, "keyDown", &base, &code, vk, modifiers)
+    }
+
+    fn key_up(&self, target_id: &str, key: &str) -> Result<(), KeresError> {
+        let (base, code, vk, modifiers) = keyboard_key(key)?;
+        self.dispatch_key(target_id, "keyUp", &base, &code, vk, modifiers)
+    }
+
+    fn insert_text(&self, target_id: &str, text: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Input.insertText",
+            serde_json::json!({ "text": text }),
+        )?;
+        Ok(())
+    }
+
+    fn mouse_move(&self, target_id: &str, x: f64, y: f64) -> Result<(), KeresError> {
+        self.dispatch_mouse(target_id, "mouseMoved", x, y, "none", 0)
+    }
+
+    fn mouse_click_at(
+        &self,
+        target_id: &str,
+        x: f64,
+        y: f64,
+        click_count: u32,
+    ) -> Result<(), KeresError> {
+        let count = click_count.max(1);
+        self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
+        self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)
+    }
+
+    fn mouse_down(&self, target_id: &str) -> Result<(), KeresError> {
+        self.dispatch_mouse(target_id, "mousePressed", 0.0, 0.0, "left", 1)
+    }
+
+    fn mouse_up(&self, target_id: &str) -> Result<(), KeresError> {
+        self.dispatch_mouse(target_id, "mouseReleased", 0.0, 0.0, "left", 1)
+    }
+
+    fn wheel(&self, target_id: &str, delta_x: f64, delta_y: f64) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Input.dispatchMouseEvent",
+            serde_json::json!({
+                "type": "mouseWheel",
+                "x": 0,
+                "y": 0,
+                "deltaX": delta_x,
+                "deltaY": delta_y
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn get_text(&self, target_id: &str, handle: &str) -> Result<String, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::get_text_expression(),
+            serde_json::json!([]),
+        )?;
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| KeresError::element_not_found("text unavailable"))
+    }
+
+    fn get_attribute(
+        &self,
+        target_id: &str,
+        handle: &str,
+        name: &str,
+    ) -> Result<Option<String>, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::get_attribute_expression(),
+            serde_json::json!([{ "value": name }]),
+        )?;
+        if value.is_null() {
+            Ok(None)
+        } else {
+            Ok(value.as_str().map(str::to_string))
+        }
+    }
+
+    fn get_property(&self, target_id: &str, handle: &str, name: &str) -> Result<Value, KeresError> {
+        self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::get_property_expression(),
+            serde_json::json!([{ "value": name }]),
+        )
+    }
+
+    fn get_html(&self, target_id: &str, handle: &str) -> Result<String, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::get_html_expression(),
+            serde_json::json!([]),
+        )?;
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| KeresError::element_not_found("html unavailable"))
+    }
+
+    fn is_visible(&self, target_id: &str, handle: &str) -> Result<bool, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::is_visible_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(value.as_bool().unwrap_or(false))
+    }
+
+    fn is_enabled(&self, target_id: &str, handle: &str) -> Result<bool, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::is_enabled_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(value.as_bool().unwrap_or(false))
+    }
+
+    fn is_checked(&self, target_id: &str, handle: &str) -> Result<bool, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::is_checked_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(value.as_bool().unwrap_or(false))
+    }
+
+    fn is_editable(&self, target_id: &str, handle: &str) -> Result<bool, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::is_editable_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(value.as_bool().unwrap_or(false))
+    }
+
+    fn evaluate(&self, target_id: &str, script: &str) -> Result<Value, KeresError> {
+        self.evaluate_value(target_id, script)
+    }
+
+    fn snapshot(
+        &self,
+        target_id: &str,
+        limits: &SnapshotLimits,
+    ) -> Result<PageSnapshot, KeresError> {
+        let expression = js::snapshot_expression(limits);
+        let value = self.evaluate_value(target_id, &expression)?;
+        self.parse_snapshot(value, target_id)
+    }
+
+    fn screenshot(
+        &self,
+        target_id: &str,
+        options: &ScreenshotOptions,
+    ) -> Result<ScreenshotData, KeresError> {
+        let (clip, full_page, width, height) = self.screenshot_geometry(target_id, options)?;
+        let result = self.capture_screenshot(target_id, options, clip.as_ref(), full_page)?;
+        let data = result
+            .get("data")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| KeresError::script_error("screenshot returned no data"))?
+            .to_string();
+        Ok(ScreenshotData {
+            format: options.format,
+            mime: if options.format == ScreenshotFormat::Png {
+                "image/png"
+            } else {
+                "image/jpeg"
+            }
+            .to_string(),
+            base64: data,
+            width,
+            height,
+        })
+    }
+
+    fn screenshot_element(
+        &self,
+        target_id: &str,
+        handle: &str,
+        format: &ScreenshotFormat,
+        quality: Option<u8>,
+    ) -> Result<ScreenshotData, KeresError> {
+        let (x, y, w, h) = self.element_rect(target_id, handle)?;
+        let clip = serde_json::json!({
+            "x": x - w / 2.0,
+            "y": y - h / 2.0,
+            "width": w,
+            "height": h,
+            "scale": 1
+        });
+        let options = ScreenshotOptions {
+            mode: ScreenshotMode::Viewport,
+            format: *format,
+            quality,
+            full_page: false,
+        };
+        let result = self.capture_screenshot(target_id, &options, Some(&clip), false)?;
+        let data = result
+            .get("data")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| KeresError::script_error("screenshot returned no data"))?
+            .to_string();
+        Ok(ScreenshotData {
+            format: *format,
+            mime: if *format == ScreenshotFormat::Png {
+                "image/png"
+            } else {
+                "image/jpeg"
+            }
+            .to_string(),
+            base64: data,
+            width: w as u32,
+            height: h as u32,
+        })
+    }
+
+    fn get_cookies(&self, target_id: &str) -> Result<Vec<CookieModel>, KeresError> {
+        let url = self.evaluate_value(target_id, "location.href")?;
+        let url = url.as_str().unwrap_or_default();
+        let result = self.command_on(
+            target_id,
+            "Network.getCookies",
+            serde_json::json!({ "urls": [url] }),
+        )?;
+        let cookies = result
+            .get("cookies")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(cookies
+            .into_iter()
+            .filter_map(|cookie| cdp_cookie_to_model(&cookie))
+            .collect())
+    }
+
+    fn set_cookie(&self, target_id: &str, cookie: &CookieModel) -> Result<(), KeresError> {
+        let url = self.evaluate_value(target_id, "location.href")?;
+        let url = url.as_str().unwrap_or_default();
+        self.command_on(
+            target_id,
+            "Network.setCookie",
+            serde_json::json!({
+                "name": cookie.name,
+                "value": cookie.value,
+                "url": url,
+                "domain": cookie.domain,
+                "path": cookie.path,
+                "secure": cookie.secure,
+                "httpOnly": cookie.http_only
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn delete_cookie(&self, target_id: &str, name: &str, url: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Network.deleteCookies",
+            serde_json::json!({ "name": name, "url": url }),
+        )?;
+        Ok(())
+    }
+
+    fn clear_cookies(&self, target_id: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Network.clearBrowserCookies",
+            serde_json::json!({}),
+        )?;
+        Ok(())
+    }
+
+    fn get_storage(
+        &self,
+        target_id: &str,
+        storage_type: StorageType,
+    ) -> Result<Vec<StorageEntry>, KeresError> {
+        let expression = js::storage_get_expression(storage_type);
+        let value = self.evaluate_value(target_id, &expression)?;
+        Ok(value
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|entry| {
+                Some(StorageEntry {
+                    key: entry.get("key")?.as_str()?.to_string(),
+                    value: entry.get("value")?.as_str()?.to_string(),
+                })
+            })
+            .collect())
+    }
+
+    fn set_storage(
+        &self,
+        target_id: &str,
+        storage_type: StorageType,
+        key: &str,
+        value: &str,
+    ) -> Result<(), KeresError> {
+        let expression = js::storage_set_expression(storage_type);
+        let key_json = serde_json::to_string(key).unwrap_or_default();
+        let value_json = serde_json::to_string(value).unwrap_or_default();
+        self.evaluate_value(
+            target_id,
+            &format!("({expression})({key_json}, {value_json})"),
+        )?;
+        Ok(())
+    }
+
+    fn remove_storage(
+        &self,
+        target_id: &str,
+        storage_type: StorageType,
+        key: &str,
+    ) -> Result<(), KeresError> {
+        let expression = js::storage_remove_expression(storage_type);
+        let key_json = serde_json::to_string(key).unwrap_or_default();
+        self.evaluate_value(target_id, &format!("({expression})({key_json})"))?;
+        Ok(())
+    }
+
+    fn clear_storage(&self, target_id: &str, storage_type: StorageType) -> Result<(), KeresError> {
+        let expression = js::storage_clear_expression(storage_type);
+        self.evaluate_value(target_id, &expression)?;
+        Ok(())
+    }
+
+    fn list_frames(&self, target_id: &str) -> Result<Vec<FrameInfo>, KeresError> {
+        let result = self.command_on(target_id, "Page.getFrameTree", serde_json::json!({}))?;
+        let mut frames = Vec::new();
+        collect_cdp_frames(
+            result.get("frameTree").cloned().unwrap_or_default(),
+            None,
+            &mut frames,
+        );
+        Ok(frames)
+    }
+
+    fn dialog_accept(&self, target_id: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Page.handleJavaScriptDialog",
+            serde_json::json!({ "accept": true }),
+        )?;
+        Ok(())
+    }
+
+    fn dialog_dismiss(&self, target_id: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Page.handleJavaScriptDialog",
+            serde_json::json!({ "accept": false }),
+        )?;
+        Ok(())
+    }
+
+    fn dialog_input(&self, target_id: &str, text: &str) -> Result<(), KeresError> {
+        self.command_on(
+            target_id,
+            "Page.handleJavaScriptDialog",
+            serde_json::json!({ "accept": true, "promptText": text }),
+        )?;
+        Ok(())
+    }
+
+    fn open_dialogs(&self) -> Vec<DialogInfo> {
+        self.dialogs
+            .lock()
+            .expect("dialog cache poisoned")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    fn list_network_requests(
+        &self,
+        target_id: &str,
+    ) -> Result<Vec<NetworkRequestSummary>, KeresError> {
+        let network = self.network.lock().expect("network cache poisoned");
+        Ok(network.get(target_id).cloned().unwrap_or_default())
+    }
+}
+
+impl CdpSession {
+    fn screenshot_geometry(
+        &self,
+        target_id: &str,
+        options: &ScreenshotOptions,
+    ) -> Result<(Option<Value>, bool, u32, u32), KeresError> {
+        match options.mode {
+            ScreenshotMode::Viewport => {
+                let size = self
+                    .evaluate_value(target_id, "({w: window.innerWidth, h: window.innerHeight})")?;
+                let w = size.get("w").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+                let h = size.get("h").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+                Ok((None, false, w, h))
+            }
+            ScreenshotMode::FullPage => {
+                let size = self.evaluate_value(
+                    target_id,
+                    "({w: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth), h: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)})",
+                )?;
+                let w = size.get("w").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+                let h = size.get("h").and_then(|v| v.as_f64()).unwrap_or(0.0) as u32;
+                Ok((
+                    Some(
+                        serde_json::json!({ "x": 0, "y": 0, "width": w, "height": h, "scale": 1 }),
+                    ),
+                    true,
+                    w,
+                    h,
+                ))
+            }
+            ScreenshotMode::Element => {
+                // Element screenshots go through `screenshot_element`; the
+                // generic path captures the viewport honestly.
+                Ok((None, false, 0, 0))
+            }
+        }
+    }
+
+    fn capture_screenshot(
+        &self,
+        target_id: &str,
+        options: &ScreenshotOptions,
+        clip: Option<&Value>,
+        full_page: bool,
+    ) -> Result<Value, KeresError> {
+        let format = match options.format {
+            ScreenshotFormat::Png => "png",
+            ScreenshotFormat::Jpeg => "jpeg",
+        };
+        let mut params = serde_json::json!({
+            "format": format,
+            "captureBeyondViewport": full_page
+        });
+        if options.quality.is_some() && options.format == ScreenshotFormat::Jpeg {
+            params["quality"] = serde_json::json!(options.quality.unwrap_or(90));
+        }
+        if let Some(clip) = clip {
+            params["clip"] = clip.clone();
+        }
+        self.command_on(target_id, "Page.captureScreenshot", params)
+    }
+}
+
+fn parse_snapshot_elements(value: &Value) -> Vec<SnapshotElement> {
+    value
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|node| snapshot_element_from_json(&node))
+        .collect()
+}
+
+fn snapshot_element_from_json(node: &Value) -> SnapshotElement {
+    let children = node
+        .get("children")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|child| snapshot_element_from_json(&child))
+        .collect();
+    let attributes = node
+        .get("attributes")
+        .and_then(|v| v.as_object())
+        .map(|map| {
+            map.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                .collect()
+        })
+        .unwrap_or_default();
+    let states = node.get("states").cloned().unwrap_or_default();
+    SnapshotElement {
+        ref_id: node
+            .get("refId")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        tag: node
+            .get("tag")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        role: node
+            .get("role")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        name: node
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        text: node
+            .get("text")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        value: node
+            .get("value")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        states: crate::automation::model::ElementStates {
+            visible: states
+                .get("visible")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            enabled: states
+                .get("enabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            checked: states
+                .get("checked")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            editable: states
+                .get("editable")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        },
+        attributes,
+        selector: node
+            .get("selector")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        children,
+    }
+}
+
+fn collect_cdp_frames(value: Value, parent_id: Option<String>, out: &mut Vec<FrameInfo>) {
+    let frame = value.get("frame").cloned().unwrap_or_default();
+    let frame_id = frame
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if !frame_id.is_empty() {
+        out.push(FrameInfo {
+            frame_id: frame_id.clone(),
+            parent_id: parent_id.clone(),
+            url: frame
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            name: frame
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        });
+    }
+    for child in value
+        .get("childFrames")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        collect_cdp_frames(child, Some(frame_id.clone()), out);
+    }
+}
+
+fn cdp_cookie_to_model(value: &Value) -> Option<CookieModel> {
+    let name = value.get("name")?.as_str()?.to_string();
+    let value_str = value.get("value")?.as_str()?.to_string();
+    Some(CookieModel {
+        name,
+        value: value_str,
+        domain: value
+            .get("domain")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        path: value
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        secure: value
+            .get("secure")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        http_only: value
+            .get("httpOnly")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        same_site: value
+            .get("sameSite")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        expires_ms: value
+            .get("expires")
+            .and_then(|v| v.as_f64())
+            .map(|s| (s * 1000.0) as u64),
+    })
+}
+
+/// Maps a key name (or character) to CDP `{key, code, windowsVirtualKeyCode, modifiers}`.
+fn keyboard_key(key: &str) -> Result<(String, String, i32, i32), KeresError> {
+    let (modifiers, base) = split_shortcut(key);
+    let (key_name, code, vk) = named_key(base)?;
+    Ok((key_name, code, vk, modifiers))
+}
+
+fn split_shortcut(key: &str) -> (i32, &str) {
+    let parts: Vec<&str> = key.split('+').collect();
+    let mut modifiers = 0;
+    let mut base = key;
+    let mut i = 0;
+    while i < parts.len() {
+        match parts[i].to_lowercase().as_str() {
+            "control" | "ctrl" => modifiers |= 2,
+            "shift" => modifiers |= 8,
+            "alt" => modifiers |= 1,
+            "meta" | "win" | "command" => modifiers |= 4,
+            _ => {
+                base = parts[i];
+                break;
+            }
+        }
+        i += 1;
+    }
+    (modifiers, base)
+}
+
+fn named_key(key: &str) -> Result<(String, String, i32), KeresError> {
+    let lower = key.to_lowercase();
+    let named: &[(&str, &str, &str, i32)] = &[
+        ("enter", "Enter", "Enter", 13),
+        ("escape", "Escape", "Escape", 27),
+        ("tab", "Tab", "Tab", 9),
+        ("backspace", "Backspace", "Backspace", 8),
+        ("delete", "Delete", "Delete", 46),
+        ("arrowup", "ArrowUp", "ArrowUp", 38),
+        ("arrowdown", "ArrowDown", "ArrowDown", 40),
+        ("arrowleft", "ArrowLeft", "ArrowLeft", 37),
+        ("arrowright", "ArrowRight", "ArrowRight", 39),
+        ("home", "Home", "Home", 36),
+        ("end", "End", "End", 35),
+        ("pageup", "PageUp", "PageUp", 33),
+        ("pagedown", "PageDown", "PageDown", 34),
+        ("space", " ", "Space", 32),
+    ];
+    if let Some((_, name, code, vk)) = named.iter().find(|(n, ..)| *n == lower) {
+        return Ok((name.to_string(), code.to_string(), *vk));
+    }
+    if lower.starts_with('f') && lower.len() > 1 {
+        if let Ok(num) = lower[1..].parse::<i32>() {
+            if (1..=12).contains(&num) {
+                let name = format!("F{num}");
+                return Ok((name.clone(), name.clone(), 111 + num));
+            }
+        }
+    }
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() == 1 {
+        let c = chars[0];
+        let upper = c.to_ascii_uppercase();
+        let code = if c.is_ascii_alphanumeric() {
+            format!("Key{upper}")
+        } else {
+            "Unidentified".to_string()
+        };
+        return Ok((upper.to_string(), code, c as i32));
+    }
+    Err(KeresError::invalid_locator(format!("unknown key {key}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_keys_map_to_cdp_fields() {
+        let (key, code, vk) = named_key("Enter").unwrap();
+        assert_eq!(key, "Enter");
+        assert_eq!(code, "Enter");
+        assert_eq!(vk, 13);
+        let (key, code, vk) = named_key("ArrowDown").unwrap();
+        assert_eq!(key, "ArrowDown");
+        assert_eq!(vk, 40);
+        assert_eq!(code, "ArrowDown");
+    }
+
+    #[test]
+    fn characters_map_to_upper_case_keys() {
+        let (key, code, vk) = named_key("a").unwrap();
+        assert_eq!(key, "A");
+        assert_eq!(code, "KeyA");
+        assert_eq!(vk, 'a' as i32);
+    }
+
+    #[test]
+    fn function_keys_map() {
+        let (key, code, vk) = named_key("F5").unwrap();
+        assert_eq!(key, "F5");
+        assert_eq!(vk, 116);
+        let _ = code;
+    }
+
+    #[test]
+    fn unknown_keys_error() {
+        assert!(named_key("NonsenseKey").is_err());
+    }
+
+    #[test]
+    fn shortcuts_split_modifiers() {
+        let (modifiers, base) = split_shortcut("Control+a");
+        assert_eq!(modifiers, 2);
+        assert_eq!(base, "a");
+        let (modifiers, base) = split_shortcut("Control+Shift+Enter");
+        assert_eq!(modifiers, 10);
+        assert_eq!(base, "Enter");
+    }
+
+    #[test]
+    fn snapshot_parses_elements() {
+        let json = serde_json::json!([
+            {
+                "refId": "el_1",
+                "tag": "button",
+                "role": "button",
+                "name": "Submit",
+                "text": "Submit",
+                "value": null,
+                "states": { "visible": true, "enabled": true, "checked": false, "editable": false },
+                "attributes": { "type": "submit" },
+                "children": []
+            }
+        ]);
+        let elements = parse_snapshot_elements(&json);
+        assert_eq!(elements.len(), 1);
+        assert_eq!(elements[0].role.as_deref(), Some("button"));
+        assert!(elements[0].states.visible);
+    }
+
+    #[test]
+    fn cdp_cookie_mapping() {
+        let json = serde_json::json!({
+            "name": "session",
+            "value": "abc",
+            "domain": ".example.com",
+            "path": "/",
+            "secure": true,
+            "httpOnly": true,
+            "sameSite": "Lax",
+            "expires": 1_700_000_000.0
+        });
+        let cookie = cdp_cookie_to_model(&json).unwrap();
+        assert_eq!(cookie.name, "session");
+        assert_eq!(cookie.value, "abc");
+        assert!(cookie.secure);
+        assert!(cookie.http_only);
+        assert_eq!(cookie.same_site.as_deref(), Some("Lax"));
+    }
+
+    #[test]
+    fn frames_collected_recursively() {
+        let json = serde_json::json!({
+            "frame": { "id": "main", "url": "https://a", "name": "top" },
+            "childFrames": [
+                { "frame": { "id": "child", "url": "https://b", "name": null }, "childFrames": [] }
+            ]
+        });
+        let mut frames = Vec::new();
+        collect_cdp_frames(json, None, &mut frames);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1].parent_id.as_deref(), Some("main"));
     }
 }

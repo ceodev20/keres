@@ -16,6 +16,20 @@
 > (DOM/navigation/input/evaluate) requires per-target sessions and arrives with
 > the Automation API (Stage 10). See `docs/architecture/SESSION_ARCHITECTURE.md`.
 
+> **Stage 10 status (2026-08):** the CDP adapter now implements the full
+> `AutomationBackend` (`src-tauri/src/engines/protocol/automation.rs`) using
+> **per-target flattened sessions**: `Target.attachToTarget { flatten: true }`
+> returns a per-target `sessionId`, and automation commands are dispatched
+> through `ProtocolClient::command_with_session` on that session. Navigation
+> (`Page.navigate/reload`, `Page.getNavigationHistory` +
+> `navigateToHistoryEntry`), evaluation (`Runtime.evaluate` / `Runtime.callFunctionOn`),
+> locators (object ids from `Runtime.evaluate`), input (`Input.dispatchMouseEvent`/
+> `dispatchKeyEvent`/`insertText`), snapshots/screenshots (`Page.captureScreenshot`),
+> cookies (`Network.*`), storage, frames (`Page.getFrameTree`), and dialogs
+> (`Page.handleJavaScriptDialog` + event tracking) are engine-neutral via
+> `AutomationManager`. Download tracking and request interception are
+> `CAPABILITY_UNSUPPORTED` this stage.
+
 ---
 
 ## 1. Purpose
