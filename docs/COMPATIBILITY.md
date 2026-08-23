@@ -27,8 +27,10 @@ Keres supports:
 | -------- | --------------------------- | -------------- |
 | Chromium | General web compatibility   | CDP            |
 | Gecko    | Firefox-based compatibility | WebDriver BiDi |
+| Camoufox | Patched-Gecko variant (explicit choice; ADR-007) | WebDriver BiDi (shared adapter) |
 
-Both engines must implement the common Keres browser-runtime interface.
+All engines implement the common Keres browser-runtime interface. Camoufox is
+never selected automatically and never silently substituted for stock Gecko.
 
 ---
 
@@ -138,6 +140,24 @@ MCP
 ```
 
 Critical workflows must be tested on every supported platform before release.
+
+### 9.1 The Compatibility Lab (Stage 13)
+
+Since Stage 13, cross-engine compatibility is measured — not claimed — by the
+Compatibility & Detection Lab (`src-tauri/src/lab/`, `ADR-013`):
+
+- One unified framework runs the same probes against Chromium (CDP), Gecko
+  (BiDi), and Camoufox (BiDi) through the production session/automation seams.
+- Declared browser identity is checked against observed behavior according to
+  each engine's honest capability matrix; documented engine realities surface
+  as `ExpectedDifference`, never hidden.
+- Cross-profile isolation, network reachability, and the automation contract
+  are part of every run; profile-isolation failures are release-blocking.
+- Results are versioned against baselines and classified by severity so engine
+  and fingerprint changes can be regression-checked before release.
+
+Keres measures consistency and compatibility. It does not promise universal
+invisibility or bypass of third-party detection systems.
 
 ---
 

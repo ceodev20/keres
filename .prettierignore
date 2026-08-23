@@ -6,3 +6,4 @@ src-tauri/icons
 docs
 stages
 AGENTS.md
+**/.pytest_cache

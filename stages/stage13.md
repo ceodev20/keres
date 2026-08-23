@@ -1,1603 +1,339 @@
-Stage 13 — Compatibility & Detection Lab
-
-Keres Browser
-
----
-
-1. Purpose
-
-Stage 13 creates the testing and validation layer for Keres browser behavior across:
-
-- Chromium
-- Gecko
-- Engine variants
-- Browser profiles
-- Fingerprint configuration
-- Web APIs
-- Automation
-- Network behavior
-- Browser identity consistency
-
-The purpose is not to build a system that promises to make Keres "undetectable."
-
-The purpose is to make Keres measurable, consistent, regression-tested, and technically honest.
-
-The core principle is:
-
-«If Keres changes browser behavior, we should be able to measure the change before shipping it.»
-
----
-
-2. Why This Stage Exists
-
-Stages 4–12 establish the browser platform:
-
-Chromium
-Gecko
-Profiles
-Fingerprint Architecture
-Network
-Sessions
-Automation
-MCP
-Playwright
-
-At this point, Keres has many interacting components.
-
-A change to one component can unintentionally affect another.
-
-For example:
-
-Engine Update
-      ↓
-WebGL Behavior Changes
-      ↓
-Fingerprint Changes
-      ↓
-Profile Consistency Changes
-      ↓
-Automation Behavior Changes
-
-Stage 13 provides the laboratory needed to detect these regressions.
-
----
-
-3. Architectural Position
-
-                     Keres
-                       │
-        ┌──────────────┼──────────────┐
-        │              │              │
-      Engine         Profile       Automation
-        │              │              │
-        └──────────────┼──────────────┘
-                       │
-                       ▼
-             Compatibility Lab
-                       │
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-   Browser Tests   Identity Tests   Automation Tests
-        │              │              │
-        └──────────────┼──────────────┘
-                       ▼
-                 Test Results
-                       │
-                       ▼
-                 Regression Data
-
-The Compatibility Lab should remain separate from the production runtime.
-
----
-
-4. What Stage 13 Owns
-
-Stage 13 owns:
-
-- Browser compatibility tests
-- Engine compatibility tests
-- Fingerprint consistency tests
-- Web API tests
-- Rendering tests
-- WebGL tests
-- Canvas tests
-- Font tests
-- Media capability tests
-- WebRTC tests
-- Locale/timezone tests
-- Screen characteristics
-- Hardware characteristics
-- Automation behavior tests
-- MCP compatibility regression tests
-- Playwright compatibility regression tests
-- Version regression tests
-- Cross-engine comparisons
-- Test fixtures
-- Test baselines
-- Compatibility reports
-- Regression detection
-
----
-
-5. What Stage 13 Does Not Own
-
-Stage 13 does not own:
-
-- Production browser engines
-- Profile management
-- Runtime lifecycle
-- Agent reasoning
-- MCP implementation
-- Playwright implementation
-- Network architecture
-- Production fingerprint generation
-
-It tests those systems.
-
-It does not replace them.
-
----
-
-6. Detection Philosophy
-
-Keres should never define success as:
-
-«"No website can detect Keres."»
-
-That is technically unrealistic.
-
-Instead, Keres measures:
-
-Consistency
-Compatibility
-Stability
-Predictability
-Regression
-
-The goal is to make each profile behave according to its declared configuration without unintended contradictions.
-
----
-
-7. Compatibility vs Detection
-
-These are related but distinct.
-
-Compatibility
-
-Does the browser behave correctly?
-
-JavaScript
-CSS
-Web APIs
-Media
-Storage
-Navigation
-Automation
-
-Identity Consistency
-
-Do the browser characteristics make sense together?
-
-OS
-Browser
-Locale
-Timezone
-Fonts
-Screen
-WebGL
-Hardware
-Media
-
-Detection Research
-
-How do real-world detection mechanisms react to the browser?
-
-This is useful for measuring changes, but Keres should not promise universal bypass.
-
----
-
-8. Laboratory Architecture
-
-┌──────────────────────────────────────┐
-│          Compatibility Lab           │
-│                                      │
-│ Test Runner                          │
-│ Test Profiles                        │
-│ Test Engines                         │
-│ Test Pages                           │
-│ Measurement Collectors               │
-│ Baseline Store                       │
-│ Regression Analyzer                  │
-│ Report Generator                     │
-└──────────────────┬───────────────────┘
-                   │
-          ┌────────┴────────┐
-          ▼                 ▼
-      Chromium            Gecko
-          │                 │
-          └────────┬────────┘
-                   ▼
-             Measurements
-                   │
-                   ▼
-             Test Results
-
----
-
-9. Test Runner
-
-The lab needs a unified test runner capable of executing the same test suite against different configurations.
-
-Conceptually:
-
-Test
- │
- ├── Chromium
- │
- ├── Gecko
- │
- ├── Profile A
- │
- └── Profile B
-
-This allows meaningful comparisons.
-
----
-
-10. Test Matrix
-
-The test matrix should eventually include dimensions such as:
-
-Engine
-Engine Version
-OS
-Profile Configuration
-Locale
-Timezone
-Network Configuration
-Display Configuration
-Automation Mode
-
-Example:
-
-Chromium
-+
-Windows profile
-+
-en-US
-+
-America/New_York
-
-versus:
-
-Gecko
-+
-Windows profile
-+
-en-US
-+
-America/New_York
-
----
-
-11. Test Profiles
-
-Testing should use deterministic profiles.
-
-Each test profile should have:
-
-Profile ID
-Engine
-OS Identity
-Locale
-Timezone
-Screen Configuration
-Hardware Configuration
-Network Configuration
-Fingerprint Seed
-
-The exact schema should reuse the production Profile Architecture.
-
----
-
-12. Deterministic Test Seeds
-
-Fingerprint and identity tests require reproducibility.
-
-Therefore test profiles should support deterministic seeds.
-
-Example:
-
-Test Profile A
-Seed = 12345
-
-Running the same test again should produce the same expected identity unless the underlying engine intentionally changes.
-
----
-
-13. Baseline System
-
-The lab needs a baseline system.
-
-Conceptually:
-
-Known Good Version
-        ↓
-Baseline
-        ↓
-Current Version
-        ↓
-Comparison
-
-A baseline should record expected behavior rather than merely storing screenshots.
-
----
-
-14. Baseline Categories
-
-Baselines may cover:
-
-API behavior
-Rendering behavior
-WebGL output
-Canvas behavior
-Font availability
-Media capabilities
-Navigator values
-Screen values
-Timezone
-Locale
-Storage behavior
-Automation behavior
-
----
-
-15. Fingerprint Snapshot
-
-A test should be able to produce a structured fingerprint snapshot.
-
-Conceptually:
-
-{
-  "browser": {},
-  "screen": {},
-  "webgl": {},
-  "canvas": {},
-  "fonts": {},
-  "media": {},
-  "locale": {},
-  "timezone": {},
-  "hardware": {}
-}
-
-The exact schema should be owned by the Fingerprint Architecture.
-
-The lab consumes it for testing.
-
----
-
-16. Browser Identity Consistency
-
-The lab should test whether related properties make sense together.
-
-Example:
-
-OS
- ↓
-Browser
- ↓
-Fonts
- ↓
-WebGL
- ↓
-Screen
- ↓
-Locale
- ↓
-Hardware
-
-The test should identify contradictions rather than simply count how many properties are different.
-
----
-
-17. Example Consistency Test
-
-Suppose a profile declares:
-
-OS = Windows
-
-but exposes characteristics strongly associated with another platform.
-
-The lab should report:
-
-IDENTITY_INCONSISTENCY
-
-rather than silently accepting the profile.
-
----
-
-18. WebGL Testing
-
-WebGL behavior should be measured.
-
-Tests may collect:
-
-Vendor
-Renderer
-Version
-Extensions
-Supported capabilities
-Limits
-Rendering behavior
-
-The purpose is to ensure that Keres' configuration produces a coherent result.
-
----
-
-19. WebGL Regression Testing
-
-Example:
-
-Baseline
-Renderer = X
-Extensions = Y
-Limits = Z
-
-After an engine update:
-
-Renderer = X
-Extensions = Y
-Limits = W
-
-The lab identifies:
-
-WEBGL_REGRESSION
-
-for investigation.
-
----
-
-20. Canvas Testing
-
-Canvas behavior should be tested across:
-
-2D canvas
-Text rendering
-Image rendering
-Pixel output
-WebGL canvas
-
-The lab should detect unexpected changes.
-
-Canvas tests must account for legitimate platform differences.
-
-A pixel-level difference does not automatically mean a failure.
-
----
-
-21. Fonts
-
-Font tests should measure:
-
-Expected fonts
-Available fonts
-Font fallback
-Rendering behavior
-Platform-specific differences
-
-The goal is consistency with the profile's declared environment.
-
----
-
-22. Media Capabilities
-
-Media behavior should be tested.
-
-Examples:
-
-Audio codecs
-Video codecs
-MediaDevices
-Camera availability
-Microphone availability
-Media capabilities
-
-The lab should distinguish:
-
-Expected unavailable
-Unexpected unavailable
-Unexpected available
-
----
-
-23. WebRTC
-
-WebRTC testing should verify:
-
-RTCPeerConnection
-ICE behavior
-Media device exposure
-Network behavior
-Permission behavior
-
-Tests should focus on correctness and consistency.
-
----
-
-24. Navigator APIs
-
-Important browser APIs include:
-
-navigator.userAgent
-navigator.platform
-navigator.language
-navigator.languages
-navigator.hardwareConcurrency
-navigator.deviceMemory
-navigator.maxTouchPoints
-navigator.webdriver
-
-The lab should verify that these values agree with the selected profile and engine.
-
----
-
-25. Screen APIs
-
-Test:
-
-screen.width
-screen.height
-screen.availWidth
-screen.availHeight
-devicePixelRatio
-colorDepth
-pixelDepth
-
-The values should form a coherent configuration.
-
----
-
-26. Locale and Timezone
-
-Tests should verify consistency between:
-
-Browser locale
-Language
-Timezone
-Date formatting
-Number formatting
-Intl APIs
-
-Example:
-
-Locale = en-US
-Timezone = America/New_York
-
-should produce coherent JavaScript internationalization behavior.
-
----
-
-27. Hardware Characteristics
-
-Where exposed by the browser, test:
-
-CPU concurrency
-Memory information
-Touch capability
-GPU information
-Device characteristics
-
-These should be treated as a coherent group.
-
----
-
-28. Permissions
-
-Test browser permission behavior for:
-
-Camera
-Microphone
-Location
-Notifications
-Clipboard
-Storage
-
-The expected behavior must be determined by profile and user policy.
-
----
-
-29. Storage
-
-Test:
-
-Cookies
-LocalStorage
-SessionStorage
-IndexedDB
-Cache
-Service Workers
-
-The test must verify profile isolation.
-
----
-
-30. Profile Isolation Test
-
-Example:
-
-Profile A
-  ↓
-Set cookie X
-
-Profile B
-  ↓
-Check cookie X
-
-Expected:
-
-Cookie X does not exist in Profile B.
-
-This is one of the most important regression tests in Keres.
-
----
-
-31. Network Tests
-
-The lab should verify:
-
-Direct connection
-HTTP proxy
-HTTPS proxy
-SOCKS5
-Proxy authentication
-DNS behavior
-
-The goal is to ensure the selected network configuration is actually being used.
-
----
-
-32. Network Identity Consistency
-
-Where applicable, the lab should compare:
-
-Configured timezone
-Locale
-Network region
-Browser identity
-
-and report obvious inconsistencies for investigation.
-
-The system should not claim that these values can always be perfectly aligned.
-
----
-
-33. Automation Tests
-
-The lab must verify that automation works without unexpectedly changing browser behavior.
-
-Tests should cover:
-
-Navigation
-Click
-Fill
-Type
-Keyboard
-Mouse
-Snapshot
-Screenshot
-Evaluation
-
----
-
-34. Automation Signal Tests
-
-Some automation environments expose browser signals.
-
-The lab may measure known automation-related behavior such as:
-
-webdriver-related APIs
-automation configuration
-browser launch characteristics
-
-The purpose is regression detection.
-
-It is not a promise that all automation detection mechanisms can be bypassed.
-
----
-
-35. MCP Regression Tests
-
-Stage 11 MCP behavior should be tested here.
-
-Example:
-
-Agent
- ↓
-MCP
- ↓
-browser.navigate
- ↓
-Automation API
- ↓
-Browser
-
-The lab verifies that MCP still behaves correctly after engine/runtime changes.
-
----
-
-36. Playwright Regression Tests
-
-Stage 12 compatibility should also be tested.
-
-Example:
-
-Playwright
- ↓
-Keres Adapter
- ↓
-Automation API
- ↓
-Browser
-
-The same automation workflow should be tested against supported engines.
-
----
-
-37. Cross-Engine Testing
-
-A central purpose of Stage 13 is comparing:
-
-Chromium
-
-and:
-
-Gecko
-
-under equivalent profile configurations.
-
-The lab should identify meaningful differences.
-
-It should not assume the engines must be byte-for-byte identical.
-
----
-
-38. Engine Capability Matrix
-
-The lab should generate a capability matrix.
-
-Example:
-
-| Capability      | Chromium | Gecko |
-|-----------------|----------|-------|
-| Navigation      | Pass     | Pass  |
-| WebGL           | Pass     | Pass  |
-| Screenshot      | Pass     | Pass  |
-| PDF             | Pass     | N/A   |
-| Network Control | Pass     | Pass  |
-
-This matrix should be generated from actual tests where possible.
-
----
-
-39. Compatibility Categories
-
-Each test should have a clear status:
-
-PASS
-FAIL
-WARNING
-UNSUPPORTED
-EXPECTED_DIFFERENCE
-
-This prevents legitimate engine differences from being treated as bugs.
-
----
-
-40. Regression Detection
-
-A regression occurs when a previously accepted behavior unexpectedly changes.
-
-Example:
-
-Version 1
-WebGL = PASS
-
-Version 2
-WebGL = FAIL
-
-The lab should automatically flag the change.
-
----
-
-41. Severity
-
-Regression severity may be classified as:
-
-INFO
-LOW
-MEDIUM
-HIGH
-CRITICAL
-
-Examples:
-
-Changed browser title behavior
-→ LOW
-
-Profile isolation failure
-→ CRITICAL
-
-Unexpected permission exposure
-→ CRITICAL
-
----
-
-42. Regression Reports
-
-A report should explain:
-
-Test
-Expected
-Actual
-Difference
-Engine
-Version
-Profile
-Severity
-Reproduction
-
-Example:
-
-WEBGL_RENDERER_CHANGED
-
-Engine: Chromium
-Version: 141
-Profile: windows-default
-
-Expected:
-Renderer A
-
-Actual:
-Renderer B
-
-Severity:
-Medium
-
----
-
-43. No Black-Box Scoring
-
-Avoid creating a simplistic score such as:
-
-Keres Detection Score = 94%
-
-Such a score can be misleading.
-
-Instead, provide concrete measurements.
-
-Users and developers can understand:
-
-What changed?
-Why?
-Where?
-
----
-
-44. Test Fixtures
-
-Tests should use controlled pages.
-
-Examples:
-
-about:blank
-Local test server
-Static HTML fixtures
-Web API fixtures
-Rendering fixtures
-Storage fixtures
-Network fixtures
-
-The lab should avoid depending entirely on third-party websites.
-
----
-
-45. Local Test Server
-
-Keres should maintain a dedicated local test server for browser tests.
-
-Conceptually:
-
-Keres Test Runner
-      ↓
-Local Test Server
-      ↓
-Browser
-
-This makes tests deterministic and reduces dependency on internet availability.
-
----
-
-46. External Compatibility Tests
-
-External websites may still be useful for supplementary testing.
-
-However:
-
-«External websites must never be the only source of truth for Keres compatibility.»
-
-Their behavior can change without notice.
-
----
-
-47. Detection Research Harness
-
-Keres may maintain an isolated research harness for studying browser behavior under real-world detection techniques.
-
-The harness should record:
-
-Test
-Environment
-Configuration
-Observed result
-Date
-Engine
-Version
-
-It should be used for research and regression analysis.
-
----
-
-48. Detection Claims
-
-Keres documentation should avoid statements such as:
-
-"Undetectable"
-"Impossible to fingerprint"
-"Guaranteed to bypass detection"
-
-Instead:
-
-"Tested against..."
-"Observed behavior..."
-"Compatible with..."
-"Known limitation..."
-
-This keeps the product technically credible.
-
----
-
-49. Privacy
-
-The Compatibility Lab may collect sensitive browser data during tests.
-
-Test results should therefore be treated carefully.
-
-Avoid storing:
-
-Real user cookies
-Real authentication tokens
-Private browsing data
-Production profile contents
-
-Use dedicated test profiles.
-
----
-
-50. Production Separation
-
-The lab must never mutate production profiles.
-
-Production
-    │
-    X
-    │
-Compatibility Lab
-
-Instead:
-
-Production Profile
-       ↓
-Safe Test Clone
-       ↓
-Compatibility Lab
-
-where needed.
-
----
-
-51. Test Profile Factory
-
-Keres should eventually provide:
-
-Test Profile Factory
-
-that creates deterministic profiles for testing.
-
-Example:
-
-create_test_profile(
-    engine = chromium,
-    platform = windows,
-    locale = en-US,
-    timezone = America/New_York
-)
-
-The factory should use the production profile schema.
-
----
-
-52. Snapshot Storage
-
-The lab should store structured test snapshots.
-
-Conceptually:
-
-tests/
-├── chromium/
-│   ├── version-140/
-│   └── version-141/
-│
-├── gecko/
-│   ├── version-141/
-│   └── version-142/
-│
-└── profiles/
-    ├── windows/
-    └── macos/
-
-The exact repository structure may differ.
-
----
-
-53. Test Data Versioning
-
-Baselines should be versioned.
-
-A baseline should identify:
-
-Keres version
-Engine version
-Test suite version
-Operating system
-Test profile version
-
-This makes regressions reproducible.
-
----
-
-54. CI Integration
-
-Stage 13 should integrate with CI.
-
-Every important engine/runtime change should trigger relevant compatibility tests.
-
-Conceptually:
-
-Code Change
-     ↓
-Build
-     ↓
-Unit Tests
-     ↓
-Compatibility Lab
-     ↓
-Regression Analysis
-     ↓
-Release Decision
-
----
-
-55. Engine Update Pipeline
-
-Engine updates should automatically run:
-
-Compatibility Tests
-Fingerprint Tests
-Automation Tests
-MCP Tests
-Playwright Tests
-
-before being accepted.
-
----
-
-56. Release Gate
-
-Critical failures should block release.
-
-Example:
-
-Profile Isolation
-FAIL
-       ↓
-Release BLOCKED
-
-while:
-
-Minor Rendering Difference
-WARNING
-       ↓
-Review Required
-
----
-
-57. Automated Regression Comparison
-
-The system should compare:
-
-Previous accepted baseline
-
-against:
-
-Current candidate
-
-and produce a diff.
-
-Conceptually:
-
-Baseline
-   │
-   ├── Navigator: unchanged
-   ├── WebGL: changed
-   ├── Canvas: unchanged
-   └── Fonts: unchanged
-
----
-
-58. Rendering Tests
-
-Rendering tests should measure important browser rendering behavior.
-
-Potential areas:
-
-Canvas
-WebGL
-CSS
-Fonts
-SVG
-Images
-Video
-
-Visual regression tests should allow for expected platform-specific variation.
-
----
-
-59. Visual Baselines
-
-Where screenshots are used, the system should support tolerance thresholds.
-
-A tiny antialiasing difference should not automatically fail a test.
-
-The system should distinguish:
-
-Expected rendering variance
-
-from:
-
-Unexpected rendering regression
-
----
-
-60. Browser API Coverage
-
-The lab should maintain a growing list of important browser APIs.
-
-Examples:
-
-Navigator
-Screen
-Intl
-WebGL
-Canvas
-MediaDevices
-WebRTC
-Storage
-Permissions
-Clipboard
-Notifications
-WebSockets
-Service Workers
-
-New APIs can be added as Keres evolves.
-
----
-
-61. Test Metadata
-
-Every test should identify:
-
-Test ID
-Category
-Engine
-Version
-Platform
-Profile
-Required Capability
-Expected Result
-Actual Result
-Severity
-
-This makes results machine-readable.
-
----
-
-62. Machine-Readable Results
-
-Results should be exportable as structured data.
-
-Conceptually:
-
-{
-  "test_id": "webgl.renderer",
-  "engine": "chromium",
-  "status": "pass",
-  "severity": "info"
-}
-
-This allows CI and release tooling to consume results automatically.
-
----
-
-63. Human-Readable Reports
-
-Developers should also receive readable reports.
-
-Example:
-
-Keres Compatibility Report
-
-Engine: Chromium 141
-Platform: Windows
-Profile: Test-Windows-01
-
-Passed:       182
-Failed:         2
-Warnings:       5
-Unsupported:    7
-
-Critical:
-0
-
-High:
-1
-
----
-
-64. Developer UX
-
-The lab should make debugging easy.
-
-A developer should be able to answer:
-
-What changed?
-Which engine?
-Which version?
-Which profile?
-Which test?
-Can I reproduce it?
-
-without manually inspecting dozens of logs.
-
----
-
-65. CLI
-
-Technical users should eventually be able to run commands such as:
-
-keres test compatibility
-
-keres test fingerprint
-
-keres test engine chromium
-
-keres test engine gecko
-
-keres test regression
-
-The exact command structure can be finalized during implementation.
-
----
-
-66. Desktop UX
-
-The desktop application should eventually provide a simple diagnostics interface.
-
-Instead of exposing hundreds of tests:
-
-Diagnostics
-├── Browser Health
-├── Profile Health
-├── Compatibility
-├── Automation
-└── Network
-
-Advanced users can expand the detailed results.
-
-This follows Keres' choices-first philosophy.
-
----
-
-67. Choices-First Diagnostics
-
-Normal users should see:
-
-Browser Health
-
-✓ Browser engine healthy
-✓ Profile healthy
-✓ Network healthy
-✓ Storage healthy
-✓ Automation healthy
-
-rather than:
-
-WebGL Vendor
-Canvas Hash
-Navigator Property
-CDP Target
-BiDi Context
-
-Technical information remains available under advanced diagnostics.
-
----
-
-68. Enterprise Diagnostics
-
-Enterprise administrators may eventually see:
-
-Organization
- ↓
-Machine
- ↓
-Keres Version
- ↓
-Engine Version
- ↓
-Profile Health
- ↓
-Compatibility Health
-
-without exposing private browsing contents.
-
----
-
-69. Security Testing
-
-Stage 13 should include security-oriented browser tests.
-
-Examples:
-
-Profile isolation
-Filesystem isolation
-Permission enforcement
-MCP authorization
-Remote authentication
-Session ownership
-Secret protection
-
-These should be release-blocking where appropriate.
-
----
-
-70. Agent Safety Testing
-
-Because Keres will eventually support autonomous agents, the lab should test:
-
-Agent
- ↓
-MCP
- ↓
-Sensitive Tool
- ↓
-Permission
- ↓
-Approval
-
-and verify that an agent cannot bypass approval through another interface.
-
----
-
-71. Cross-Interface Testing
-
-The same action should produce consistent security behavior regardless of origin.
-
-For example:
-
-Keres UI
-MCP
-Playwright
-Agent Runtime
-CLI
-
-must all respect the same underlying authorization rules.
-
-The Automation API and permission architecture remain the enforcement point.
-
----
-
-72. Test Architecture
-
-                Test Runner
-                    │
-          ┌─────────┼─────────┐
-          │         │         │
-       Engine    Profile   Interface
-        Tests     Tests      Tests
-          │         │         │
-          └─────────┼─────────┘
-                    ▼
-              Measurements
-                    │
-                    ▼
-               Comparison
-                    │
-             ┌──────┴──────┐
-             ▼             ▼
-          Baseline       Current
-             │             │
-             └──────┬──────┘
-                    ▼
-              Regression
-                    │
-                    ▼
-                 Report
-
----
-
-73. Stage 13 Deliverables
-
-The stage should produce:
-
-Compatibility
-
-- Browser API test suite
-- Engine compatibility suite
-- Rendering tests
-- Storage tests
-- Permission tests
-- Network tests
-
-Identity
-
-- Fingerprint snapshot tests
-- WebGL tests
-- Canvas tests
-- Font tests
-- Media tests
-- Hardware tests
-- Locale/timezone tests
-- Identity consistency tests
-
-Automation
-
-- Automation regression suite
-- MCP regression suite
-- Playwright regression suite
-
-Infrastructure
-
-- Test profile factory
-- Test runner
-- Baseline system
-- Regression analyzer
-- Machine-readable reports
-- Human-readable reports
-- CI integration
-
----
-
-74. What Stage 13 Should Enable
-
-After Stage 13, Keres development should be able to follow this loop:
-
-Implement
-   ↓
-Test
-   ↓
-Measure
-   ↓
-Compare
-   ↓
-Investigate
-   ↓
-Fix
-   ↓
-Baseline
-
-rather than:
-
-Implement
-   ↓
-Hope
-   ↓
-Release
-
----
-
-75. Exit Criteria
+# Stage 13 — Compatibility & Detection Lab
+
+**Status:** Planning → Implemented (2026-08)
+**Last Updated:** August 2026
+**Parent:** `stages/STAGES.md` roadmap (Stage 13 — Compatibility & Detection Lab)
+**Companion docs:** `docs/TESTING.md`, `docs/COMPATIBILITY.md`,
+`docs/engines/ENGINE_COMPATIBILITY.md`, `engines/gecko/camoufox/README.md` §6–7,
+`decisions/ADR-013-compatibility-lab.md`, `docs/ERROR_HANDLING.md`,
+`docs/MEMORY.md`
+
+## Phase Progress
+
+| Phase | Content | Status |
+| ----- | ------- | ------ |
+| A | Lab foundation (`src-tauri/src/lab/`: model, errors, matrix, deterministic test-profile factory) | Done |
+| B | Local fixture server + JS probe library (engine-neutral measurement collectors) | Done |
+| C | Baseline store + regression analyzer + severity rules + release gate + reports | Done |
+| D | Core suites: browser API compatibility, identity consistency, storage isolation, network behavior | Done |
+| E | Camoufox first-class: identity verification vs manifest (CAMOU_CONFIG conformance), §6 gate completion, EXPECTED_DIFFERENCE catalog | Done |
+| F | Interface regression aggregation (automation contract per engine; MCP/Playwright gate ingestion) | Done |
+| G | Detection research harness (env-gated external probes, observation records) | Done |
+| H | CI/docs: ADR-013, TESTING/COMPATIBILITY/ERROR_HANDLING updates, camoufox README, MEMORY | Done |
+
+### Implementation record (2026-08)
+
+- `src-tauri/src/lab/` created (test-only module, `#![cfg(test)]` — never
+  ships): `model.rs` (`LabStatus`
+  Pass/Fail/Warning/Unsupported/ExpectedDifference, `Severity` Info→Critical,
+  `LabCheck`/`SuiteResult`/`LabRunMetadata`/`LabReport`, aggregation + release
+  gate), `errors.rs` (`ErrorCategory::Lab` + `LAB_BASELINE_NOT_FOUND` /
+  `LAB_BASELINE_CORRUPTED` / `LAB_ENGINE_UNAVAILABLE`), `matrix.rs` (engine ×
+  seed expansion with env filter `KERES_TEST_LAB_ENGINES`), `factory.rs`
+  (deterministic manifests from fixed seeds via the production generator),
+  `probes.rs` (JS probe library returning JSON; dpr read from
+  `window.devicePixelRatio` — Firefox has no `screen.devicePixelRatio`),
+  `fixtures.rs` (embedded pages + loopback HTTP server on port 0 with graceful
+  close for cookie/storage/network tests),
+  `collect.rs` (probe → structured measurements over the session backend),
+  `identity.rs` (declared-manifest ↔ observed conformance analyzer driven by
+  the honest capability matrices; per-engine EXPECTED_DIFFERENCE catalog:
+  stock-Gecko forced webdriver under BiDi, Camoufox UA re-branding accepted
+  as family proof, CAMOU_CONFIG dpr gap documented),
+  `baseline.rs` (versioned JSON baselines + value-level diffing),
+  `suites.rs` (API compatibility, network reachability, release-blocking
+  cross-profile cookie isolation), `report.rs` (machine JSON + human
+  markdown), `research.rs` (env-gated digest-only observation records),
+  `runner.rs` (matrix orchestration over real providers — engines resolve
+  from the production managed-install location so Camoufox is reachable;
+  BiDi sessions strictly serialized because stock Gecko allows exactly one
+  active session), `live.rs` (env-gated gates).
+- Live gate executed green on this machine (`KERES_TEST_LAB=1`,
+  2026-08): **Chromium 151** 16 pass/0 fail · **Gecko 154** 15 pass/0 fail +
+  1 ExpectedDifference (forced webdriver) · **Camoufox 152.0.4-beta.28**
+  **21 pass/0 fail** with in-page masking conformance vs its manifest;
+  cross-profile isolation passed on all three engines; automation contracts
+  passed; **release gate PASSED**. Research harness exercised
+  (`KERES_TEST_RESEARCH=1`) recording digest-only observations.
+  The Camoufox leg formally closes the pending
+  `engines/gecko/camoufox/README.md` §6 stock-BiDi validation gate.
+- Validation gate at close: **756 Rust tests** hermetic green (70 in the lab)
+  + clippy `-D warnings`; **97 TS** observed via direct project runs (71 web +
+  25 gateway package + 2 live skips); fmt/lint/typecheck/format green. Live
+  gates skip without runtimes and never fake success.
+
+---
+
+## Objective
+
+Build the testing and measurement laboratory that makes Keres' browser behavior
+**measurable, consistent, and regression-tested** before it ships:
+
+```text
+Test Runner ─▶ Matrix (engine × deterministic profile)
+                   ├─ Chromium (CdpSession)
+                   ├─ Gecko   (BidiSession)
+                   └─ Camoufox(BidiSession)   ← first-class variant
+             ▶ Collectors (JS probes via AutomationBackend.evaluate)
+             ▶ Identity analyzer (manifest ↔ observed, capability-aware)
+             ▶ Baseline compare ▶ Regression analyzer ▶ Reports ▶ Release gate
+```
+
+The central rule is fixed in the vision and `stages/STAGES.md`:
+
+> «Stage 13 does not make Keres invisible. It makes Keres measurable.»
+
+Keres measures consistency, compatibility, stability, predictability, and
+regression. It does not promise universal invisibility or bypass of third-party
+detection systems (AGENTS §4, vision §48).
+
+## Confirmed Scope Decisions
+
+| Decision | Choice |
+| -------- | ------ |
+| Plan format | Phased rewrite of this file (stage12 pattern); the former vision text lives in git history, principles stay in STAGES.md §13 |
+| Camoufox role | **Full first-class engine**: a dimension of every matrix cell, an explicit CAMOU_CONFIG-conformance suite proving observed == declared identity, formal completion of the pending README §6 stock-BiDi validation gate, and a maintained EXPECTED_DIFFERENCE catalog vs stock Gecko |
+| Detection research | Env-gated harness (`KERES_TEST_RESEARCH=1`) recording structured observations of public research pages; local fixtures remain the source of truth; never release-gating |
+| Scoring | No black-box score. Concrete per-test measurements only («what changed, where, why») |
+| Production separation | The lab spawns its own throwaway scratch runtimes with factory-generated environments; it never touches production profiles |
+
+## Verified Current State (grounding for the implementer)
+
+Confirmed in the repo at Stage 12A close:
+
+- `engines/common/live_automation.rs::run_automation_contract` — shared
+  automation contract already exercised by all three engines' live gates.
+- Per-engine live gates exist and skip without runtimes:
+  `KERES_TEST_CHROMIUM=1`, `KERES_TEST_GECKO=1`, `KERES_TEST_CAMOUFOX=1`.
+  Providers spawn headless via `Provider::new(runtime_dir)` + `spawn(&RuntimeConfig)`
+  + `cleanup(runtime_id)` — the lab reuses exactly this pattern.
+- `fingerprint/` layer: `EnvironmentGenerator::generate(environment_id, seed,
+  preset, engine)` is deterministic for `(seed, generator_version)`;
+  `EnvironmentManifest` travels inside `RuntimeConfig.environment`; providers
+  translate it (Chromium args, Gecko prefs, Camoufox `CAMOU_CONFIG`).
+- Honest capability matrices: `chromium_capability_matrix()` /
+  `gecko_capability_matrix()` / `camoufox_capability_matrix()`. Fingerprint
+  levels encode exactly what each engine claims to represent — these levels
+  drive which identity checks are hard assertions vs informational.
+- Sessions: `session_for(engine, endpoint) -> Box<dyn AutomationSession>`
+  exposes `evaluate(native_page_id, script) -> serde_json::Value` on CDP and
+  BiDi alike — the single measurement channel.
+- Known honest signals already documented: Gecko/Camoufox BiDi forces
+  `navigator.webdriver=true` on stock Gecko (Camoufox always false); Chromium
+  reports false on plain launches; `--enable-automation` flips it deliberately.
+- Baselines have no prior infrastructure; `ureq` (socks-proxy feature) and
+  `sha2` are existing dependencies usable by the research harness.
+- Test counts at start: 683 Rust + 115 TS + 33 Python; CI runs hermetic suites
+  only (frontend job + backend matrix), live gates are developer-run.
+
+## Phase A — Lab Foundation (`src-tauri/src/lab/`)
+
+- `mod.rs` — constants (`LAB_SCHEMA_VERSION = 1`, suite ids, env-flag names);
+  `lab_enabled()` / `research_enabled()` helpers reading
+  `KERES_TEST_LAB` / `KERES_TEST_RESEARCH`.
+- `model.rs` — serde camelCase types:
+  - `LabStatus`: `Pass | Fail | Warning | Unsupported | ExpectedDifference`.
+    Five statuses so legitimate engine differences never count as bugs
+    (vision §39).
+  - `Severity`: `Info | Low | Medium | High | Critical`.
+  - `LabCheck { test_id, category, status, severity, detail, expected, observed }`
+    — one measurement assertion; `observed` carries the raw value for baselines.
+  - `SuiteResult { suite_id, engine, engine_version, checks, started_at_ms, duration_ms }`.
+  - `LabRunMetadata { keres_version, os, arch, suite_versions }`.
+  - `LabReport { metadata, suites, regressions?, gate }` with aggregation
+    helpers and `release_gate()` (any Fail@Critical ⇒ BLOCKED; any Fail/WARNING
+    ⇒ REVIEW_REQUIRED; else PASSED).
+- `errors.rs` — `ErrorCategory::Lab` (+ Display arm) with
+  `LAB_BASELINE_NOT_FOUND`, `LAB_BASELINE_CORRUPTED`,
+  `LAB_ENGINE_UNAVAILABLE`.
+- `matrix.rs` — `MatrixCell { engine, profile_engine, seed }`; expansion over
+  all three engines × fixed seeds; `KERES_TEST_LAB_ENGINES=chromium,gecko,...`
+  filters (default: all).
+- `factory.rs` — `test_manifest(engine, seed)` builds a deterministic
+  `EnvironmentManifest` through the production generator with pinned
+  environment id and timestamps; hermetic determinism tests (same seed ⇒ equal
+  manifest bytes modulo timestamps).
+
+## Phase B — Fixture Server + Probes
+
+- `probes.rs` — JS sources as consts, each an IIFE returning a JSON string:
+  navigator (userAgent/platform/languages/hardwareConcurrency/deviceMemory/
+  maxTouchPoints/webdriver), screen (width/height/avail/colorDepth/dpr),
+  Intl (locale + resolvedOptions().timeZone), WebGL (vendor/renderer/
+  unmasked vendor+renderer via debug ext, context existence), canvas (2D +
+  toDataURL hash of fixed drawing), fonts (width-probe availability of common
+  families), media (enumerateDevices counts + canPlayType samples), WebRTC
+  (RTCPeerConnection existence), storage (localStorage/sessionStorage round-trip),
+  cookies (document.cookie read). Probes must be engine-neutral: same script on
+  CDP and BiDi.
+- `fixtures.rs` — embedded static pages served by a minimal loopback HTTP server
+  (`std::net::TcpListener` on `127.0.0.1:0`, connection-per-request threads,
+  `stop()`): `/lab/blank`, `/lab/cookies/set?name=&value=` (Set-Cookie header),
+  `/lab/cookies/read` (JS renders document.cookie into the DOM). Real-socket
+  unit tests use `ureq`. This gives cookies an HTTP origin so the isolation
+  suite works headless.
+
+## Phase C — Baselines, Runner, Reports
+
+- `baseline.rs` — `BaselineRecord { schema_version, metadata, entries }`;
+  save/load against a directory of JSON files named
+  `<engine>-<suite>.json`; `diff(current, baseline) -> Vec<Regression>` with
+  severity rules:
+  - entry missing in baseline → Low;
+  - status downgrade Pass→Fail: Critical when the check category is profile
+    isolation or security, otherwise High;
+  - config-derived observed value changed (identity surfaces) → Medium;
+  - host-derived value changed (WebGL strings, fonts, codecs) → Info/Low.
+  Corrupted baseline files surface `LAB_BASELINE_CORRUPTED`, never silent skips.
+- `runner.rs` — orchestrates a matrix run: spawn provider headless with the
+  factory manifest → `session_for` → navigate to fixture blank → collectors →
+  identity analysis → optional baseline diff → terminate + cleanup. Also wraps
+  the Stage 10 automation contract as an interface-suite entry per engine.
+- `report.rs` — machine report = `serde_json` pretty print of `LabReport`;
+  human report = markdown summary (per-suite counts, failures with expected/
+  actual, gate decision). No composite score anywhere.
+
+## Phase D — Core Suites
+
+- `suites/api.rs` — universal web-platform presence (JSON/Promise/canvas2D/
+  localStorage/Intl/RTCPeerConnection/permissions.query). Truly universal APIs
+  failing ⇒ Fail; engine-specific surface ⇒ Unsupported/informational.
+- `suites/identity.rs` (the heart) — declared-vs-observed conformance driven by
+  the engine's own capability matrix level:
+  - `Supported` ⇒ hard match (Fail on mismatch): locale languages (all three
+    engines), timezone (Camoufox), display metrics (Camoufox), WebGL
+    renderer/vendor when the manifest declares them (Camoufox), media device
+    counts (Camoufox), navigator.platform/os coherence (Camoufox).
+  - `Partial` ⇒ compare informationally: mismatch ⇒ Warning with expected/
+    observed recorded (Chromium/Gecko display+timezone).
+  - `Unsupported` ⇒ status Unsupported, values still recorded for baselines.
+  - Behavior honesty: expected webdriver value comes from the manifest preset
+    adjusted by the documented per-engine reality (stock Gecko under BiDi is
+    always true ⇒ ExpectedDifference with the ADR-007 note; Chromium and
+    Camoufox hard-assert false for standard presets).
+  - Canvas/fonts: recorded for every engine; asserted only where an engine
+    claims control AND the policy is representable (kept informational this
+    stage — flake-prone GPU/font hosts must not fail the gate falsely).
+- `suites/isolation.rs` — two scratch runtimes of the same engine, different
+  data dirs: set cookie in A via fixture page, read in B ⇒ must be absent.
+  Fail ⇒ Critical (release-blocking, vision §30/§56).
+- `suites/network.rs` — in-browser fetch of the fixture server URL succeeds
+  (traffic flows through whatever proxy path the runtime resolved); result
+  recorded per engine (proxy-path verification itself remains
+  `NetworkManager::test`'s job — the lab asserts browser-level reachability).
+
+## Phase E — Camoufox First-Class
+
+- Every matrix cell includes Camoufox; nothing is Chromium/Gecko-only.
+- `identity.rs` implements the CAMOU_CONFIG conformance table 1:1 with
+  `camoufox/masking.rs` keys: screen.*, navigator.language(s), locale:*,
+  timezone, navigator.platform, navigator.hardwareConcurrency, mediaDevices
+  counts, webGl.renderer/vendor — observed values must equal the manifest.
+- Stock-Gecko differential: the same suite runs on both engines; differences
+  land in the EXPECTED_DIFFERENCE catalog (e.g. stock Gecko cannot mask
+  display/timezone under Standard ⇒ Unsupported there, Supported here) instead
+  of being treated as bugs.
+- The Camoufox leg of the live lab run IS the formal execution of
+  `engines/gecko/camoufox/README.md` §6 (launch with generated manifest →
+  verify stock-BiDi contract → evaluate navigator/screen/UA vs manifest →
+  compare against stock Gecko baseline). Gate evidence recorded in the README.
+- `fingerprint.behavior` limitation stays honestly asserted:
+  `navigator.webdriver === false` even under automation presets (capability
+  Unsupported with note), verified in-page.
+
+## Phase F — Interface Regression Aggregation
+
+- The runner records per-engine automation-contract results (Stage 10
+  `run_automation_contract`) as suite entries so the lab report is one artifact
+  covering engine + automation health.
+- `LabReport::ingest(suite_result)` lets CI merge outcomes of the existing
+  MCP (`mcp/http.rs`) and Playwright gateway live gates into a combined report
+  without duplicating those stacks. No second permission/backend system.
+
+## Phase G — Detection Research Harness
+
+- `research.rs` — gated by `KERES_TEST_RESEARCH=1` with URLs from
+  `KERES_TEST_RESEARCH_URLS` (comma-separated). Each probe records a
+  `ResearchObservation { label, http_status, elapsed_ms, sha256_hex, byte_len,
+  at_ms }` via `ureq` (15 s timeout). Response bodies are never persisted —
+  only digests and metadata (privacy §49). Observations are appended to the
+  machine report; they inform regression analysis and never gate releases.
+
+## Phase H — CI + Docs
+
+- Hermetic lab tests join the default `cargo test` run (no engines needed);
+  live gates stay developer-run env flags, documented in TESTING.md.
+- `decisions/ADR-013-compatibility-lab.md` — lab-not-runtime separation,
+  five-status model, capability-driven assertion strength, baseline versioning,
+  no-score rule, research-harness privacy boundary.
+- Updates: `docs/TESTING.md`, `docs/COMPATIBILITY.md`,
+  `docs/ERROR_HANDLING.md` (Lab category), `docs/engines/ENGINE_COMPATIBILITY.md`
+  (measurement note), `engines/gecko/camoufox/README.md` §6/§7 (gate evidence),
+  `stages/stage13.md` → Implemented record, `docs/MEMORY.md`.
+
+---
+
+## Camoufox in Stage 13 (explicit)
+
+- **First-class matrix dimension**: every suite runs on Camoufox through the
+  same BiDi adapter as stock Gecko (ADR-007: no separate protocol path, no
+  silent substitution).
+- **Declared-identity proof**: the masking conformance suite verifies in-page
+  that what `CAMOU_CONFIG` declares is what the page actually observes — the
+  strongest statement Keres can honestly make about the variant.
+- **§6 closure**: the pending validation-gate evidence since Stage 7A is
+  produced by `KERES_TEST_LAB=1` (or the narrower `KERES_TEST_CAMOUFOX=1`
+  provider tests) against a real managed Camoufox install.
+- **Honest limitations preserved**: behavior disclosure unsupported (webdriver
+  always false), extensions unsupported, authenticated HTTP/HTTPS proxies
+  refused — all surfaced as Unsupported/ExpectedDifference cells, never hidden.
+- **No undetectability claims** anywhere in code, notes, or docs.
+
+## Non-Goals
+
+Stage 13 must not implement:
+
+- Any production runtime feature change; the lab consumes Stages 4–12 contracts
+  as-is.
+- Production-profile mutation (factory profiles + scratch dirs only).
+- Composite detection scores, "undetectable" language, or third-party-site
+  dependence for correctness (external research is supplementary and gated).
+- A CLI/UI surface for the lab (developer tooling via cargo test this stage;
+  diagnostics UX belongs to Stage 14's choices-first design).
+- New engine capabilities to make tests pass (capability matrices are inputs,
+  not outputs).
+
+## Exit Criteria
 
 Stage 13 is complete when:
 
-- A unified compatibility test runner exists.
-- Chromium and Gecko can be tested through the same framework.
-- Deterministic test profiles can be created.
-- Browser API compatibility is measurable.
-- WebGL behavior is measurable.
-- Canvas behavior is measurable.
-- Font behavior is measurable.
-- Media capabilities are measurable.
-- WebRTC behavior is measurable.
-- Locale and timezone behavior is measurable.
-- Hardware characteristics are measurable.
-- Storage isolation is tested.
-- Network behavior is tested.
-- Automation behavior is tested.
-- MCP behavior is regression-tested.
-- Playwright behavior is regression-tested.
-- Cross-engine differences are measurable.
-- Baselines can be created and versioned.
-- Regressions can be detected automatically.
-- Results can be consumed by CI.
-- Human-readable diagnostic reports exist.
-- Critical security regressions can block releases.
-- Production profiles are isolated from test environments.
-- The lab does not make "undetectable" claims.
-- Detection research is treated as measurement rather than a guarantee.
-- Engine updates can be validated before release.
+- One unified framework measures Chromium, Gecko, and Camoufox through the same
+  session/automation contracts.
+- Deterministic test profiles (fixed seeds) reproduce identical manifests.
+- Browser APIs, navigator/screen/Intl/hardware values, WebGL, canvas, fonts,
+  media, WebRTC, and cookies are measured per engine and recorded.
+- Declared identity is checked against observed identity according to each
+  engine's honest capability matrix (Supported⇒hard, Partial⇒warn,
+  Unsupported⇒record-only).
+- Profile isolation is tested cross-runtime and is release-blocking.
+- Baselines can be saved, versioned, and diffed; regressions are classified
+  with severities; reports exist in machine (JSON) and human (markdown) form.
+- The Camoufox masking conformance suite passes against a real Camoufox
+  runtime, closing the README §6 gate with recorded evidence.
+- Automation, MCP, and Playwright regression outcomes are aggregated into the
+  lab report story without duplicated stacks.
+- The research harness exists behind env flags and stores observations only.
+- Hermetic suites join CI; live gates skip without runtimes and never fake
+  success; critical failures block the release gate.
+- No undetectability claims and no black-box scores exist anywhere.
 
----
+## Risks
 
-76. Final Architecture After Stage 13
-
-                         KERES
-                           │
-        ┌──────────────────┼──────────────────┐
-        │                  │                  │
-     Chromium             Gecko           Interfaces
-        │                  │                  │
-        └──────────────────┼──────────────────┘
-                           │
-                    Keres Runtime
-                           │
-                    Automation API
-                           │
-          ┌────────────────┼────────────────┐
-          │                │                │
-         MCP          Playwright           UI
-          │                │                │
-          └────────────────┼────────────────┘
-                           │
-                           ▼
-                 Compatibility Lab
-                           │
-        ┌──────────────────┼──────────────────┐
-        ▼                  ▼                  ▼
-    API Tests        Identity Tests     Automation Tests
-        │                  │                  │
-        └──────────────────┼──────────────────┘
-                           ▼
-                    Baseline System
-                           │
-                           ▼
-                  Regression Analyzer
-                           │
-                           ▼
-                    Release Gate
-
----
-
-77. Architectural Rule
-
-«Stage 13 does not make Keres invisible. It makes Keres measurable.»
-
-That distinction is important.
-
-Keres should know exactly what its engines, profiles, automation interfaces, and browser identities are doing.
-
-When an engine changes, Keres should be able to tell us what changed.
-
-When a fingerprint configuration changes, Keres should be able to tell us whether the resulting browser identity remains coherent.
-
-When MCP or Playwright changes, Keres should be able to tell us whether browser automation still works.
-
-That gives Keres the engineering foundation required for the later Desktop + Agent UX and Autonomous Agent Runtime stages without relying on assumptions about how the browser behaves.
+| Risk | Mitigation |
+| ---- | ---------- |
+| Host-dependent values (GPUs, fonts, codecs) churn baselines | Config-derived vs host-derived field split; host fields recorded but low-severity; tolerance thresholds for Partial surfaces |
+| Headless rendering variance causes flaky hard asserts | Hard asserts restricted to Supported capability cells with deterministic semantics (locale/timezone/screen/media counts); canvas/fonts informational this stage |
+| Camoufox beta drift changes masking keys | Conformance table mirrors `masking.rs` 1:1 and is unit-tested against it; upstream key changes surface as explicit diffs, not silent passes |
+| Live suite duration | Engines run sequentially, headless, with bounded startup timeouts; matrix filter env var trims local iterations |
+| Research harness touches third-party sites | Env-gated, opt-in, digest-only persistence, never in CI defaults, never release-gating |
+| Lab accretes production logic | Module boundary enforced: `lab/` depends on engines/fingerprint/session types, nothing depends on `lab/` except tests and docs |

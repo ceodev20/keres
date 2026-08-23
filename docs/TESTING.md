@@ -217,6 +217,46 @@ Existing functionality must be tested after changes to:
 - Storage
 - Networking
 
+### 12.1 Compatibility & Detection Lab (Stage 13)
+
+The lab (`src-tauri/src/lab/`, test-only module — see `ADR-013`) is Keres'
+regression laboratory. It measures observable browser behavior across
+Chromium, Gecko, and Camoufox through the same sessions/Automation API that
+production uses, and never ships in the binary.
+
+What it measures:
+
+- Browser API compatibility (scripting, storage, Intl, canvas, WebGL, WebRTC,
+  permissions)
+- Declared-vs-observed identity conformance per engine, driven by each
+  engine's honest capability matrix (`Supported` ⇒ hard assert, `Partial` ⇒
+  warning, `Unsupported` ⇒ record-only)
+- Cross-profile cookie isolation (CRITICAL — release-blocking)
+- In-browser network reachability through the fixture origin
+- The Stage 10 automation contract per engine
+- Camoufox `CAMOU_CONFIG` masking conformance against a real runtime
+  (`engines/gecko/camoufox/README.md` §6 gate)
+
+How to run:
+
+```text
+cargo test                                   # hermetic lab logic only (CI default)
+KERES_TEST_LAB=1 cargo test                  # full live matrix vs resolvable engines
+KERES_TEST_LAB=1 KERES_TEST_LAB_ENGINES=camoufox cargo test   # single engine
+KERES_TEST_LAB_BASELINE_DIR=<dir> …          # diff against / record baselines
+KERES_TEST_RESEARCH=1 KERES_TEST_RESEARCH_URLS=<urls> cargo test   # research harness
+```
+
+Rules:
+
+- Live gates skip loudly when no engine is resolvable; tests never fake success.
+- Reports land in `%TEMP%\keres-lab-report.json` / `.md` (machine + human);
+  there is deliberately no composite score.
+- Findings at FAIL status fail the gate; `Unsupported` and
+  `ExpectedDifference` results do not.
+- Baseline diffs classify regressions by severity; profile-isolation failures
+  BLOCK releases.
+
 ---
 
 ## 13. Performance Testing

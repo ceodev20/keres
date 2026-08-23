@@ -4,6 +4,9 @@ mod config;
 mod engines;
 mod errors;
 mod fingerprint;
+mod gateway;
+mod gateway_app;
+mod lab;
 mod logging;
 mod mcp;
 mod mcp_app;
@@ -27,6 +30,9 @@ use engines::core::selection::RegistrySelector;
 use engines::EngineRegistry;
 use fingerprint::manager::EnvironmentManager;
 use fingerprint::repository::EnvironmentRepository;
+use gateway::auth::TokenService as GatewayTokenService;
+use gateway::core::GatewayCore;
+use gateway_app::GatewayState;
 use mcp::auth::TokenService;
 use mcp::backend::ManagerToolBackend;
 use mcp::server::ServerCore;
@@ -188,22 +194,39 @@ pub fn run() {
                 Arc::clone(&network),
             );
 
-            // Native MCP (Stage 11): one transport-independent core behind the
-            // loopback HTTP transport; the stdio proxy forwards into it.
-            let mcp_tokens = Arc::new(TokenService::new(
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
-            ));
-            let mcp_core = Arc::new(ServerCore::new(Arc::new(ManagerToolBackend {
+            // Native MCP (Stage 11) + Automation Gateway (Stage 12): both are
+            // interfaces onto the SAME browser-control seam (ManagerToolBackend),
+            // each with its own transport and keyring-scoped token.
+            let backend = Arc::new(ManagerToolBackend {
                 sessions: Arc::clone(&sessions),
                 profiles: Arc::clone(&profiles),
                 automation: Arc::clone(&automation),
-            })));
+            });
+            let mcp_tokens = Arc::new(TokenService::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
+            ));
+            let mcp_core = Arc::new(ServerCore::new(
+                Arc::clone(&backend) as Arc<dyn mcp::backend::ToolBackend>
+            ));
             let mcp = Arc::new(McpState::new(
                 mcp_core,
                 mcp_tokens,
                 storage.data_dir.clone(),
             ));
             mcp.apply_settings(&config.mcp)?;
+
+            let gateway_core = Arc::new(GatewayCore::new(
+                Arc::clone(&backend) as Arc<dyn mcp::backend::ToolBackend>
+            ));
+            gateway_core.set_preset(config.mcp.default_preset);
+            let gateway = Arc::new(GatewayState::new(
+                gateway_core,
+                Arc::new(GatewayTokenService::new(
+                    Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
+                )),
+                storage.data_dir.clone(),
+            ));
+            gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
 
             app.manage(AppState {
                 storage,
@@ -217,6 +240,7 @@ pub fn run() {
                 network,
                 engines,
                 mcp,
+                gateway,
                 started_at: Instant::now(),
             });
 
@@ -282,6 +306,11 @@ pub fn run() {
             commands::mcp::mcp_configure,
             commands::mcp::mcp_rotate_token,
             commands::mcp::mcp_reveal_token,
+            commands::gateway::gateway_status,
+            commands::gateway::gateway_configure,
+            commands::gateway::gateway_rotate_token,
+            commands::gateway::gateway_reveal_token,
+            commands::gateway::dev_access_configure,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");
@@ -289,9 +318,10 @@ pub fn run() {
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
             if let Some(state) = app_handle.try_state::<AppState>() {
-                // MCP first: disconnecting clients must not race runtime
-                // shutdown, and the endpoint file must not outlive us.
+                // Interface layers first: disconnecting clients must not race
+                // runtime shutdown, and endpoint files must not outlive us.
                 state.mcp.stop();
+                state.gateway.stop();
                 state.sessions.shutdown_all();
                 state.runtime.shutdown_all();
             }

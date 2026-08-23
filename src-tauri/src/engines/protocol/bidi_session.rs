@@ -1,7 +1,7 @@
-//! BiDi session adapter (Stages 9â€“10).
+//! BiDi session adapter (Stages 9Ã¢â‚¬â€œ10).
 //!
 //! Wraps a persistent WebDriver BiDi connection. **Shared by stock Gecko and the
-//! Camoufox variant** â€” both expose a BiDi endpoint at `ws://<host>:<port>/session`
+//! Camoufox variant** Ã¢â‚¬â€ both expose a BiDi endpoint at `ws://<host>:<port>/session`
 //! and are resolved through the same adapter (ADR-007: engine variants never
 //! substitute protocols silently).
 //!
@@ -13,6 +13,7 @@
 //! - DOM node references are returned as `{type:"node", sharedId}` values and
 //!   reused as `script.callFunction` arguments.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,10 +22,14 @@ use tokio::sync::broadcast;
 
 use crate::automation::model::{
     CookieModel, DialogInfo, DialogKind, FrameInfo, NavigationResult, NavigationStatus,
-    NavigationWaitUntil, PageSnapshot, ScreenshotData, ScreenshotFormat, ScreenshotMode,
-    ScreenshotOptions, SnapshotElement, SnapshotLimits, StorageEntry, StorageType,
+    NavigationWaitUntil, PageSnapshot, RouteAction, ScreenshotData, ScreenshotFormat,
+    ScreenshotMode, ScreenshotOptions, SnapshotElement, SnapshotLimits, StorageEntry, StorageType,
+    UrlPattern,
 };
-use crate::engines::protocol::automation::AutomationBackend;
+use crate::automation::waits::url_matches;
+use crate::engines::protocol::automation::{
+    encode_frame_handle, parse_element_handle, AutomationBackend,
+};
 use crate::engines::protocol::client::ProtocolClient;
 use crate::engines::protocol::js;
 use crate::engines::protocol::session::NativePage;
@@ -43,22 +48,69 @@ const PAGE_LIFECYCLE_EVENTS: &[&str] = &[
     "log.entryAdded",
 ];
 
+/// One declarative network rule registered for a context.
+#[derive(Clone)]
+struct RouteRule {
+    pattern: UrlPattern,
+    action: RouteAction,
+}
+
 pub struct BidiSession {
     client: Arc<ProtocolClient>,
     #[allow(dead_code)]
     session_id: String,
     dialogs: Arc<Mutex<HashMap<String, DialogInfo>>>,
+    /// Declarative network routes per top-level context (Stage 12B). The
+    /// capability matrix gates execution until validated live.
+    routes: Arc<Mutex<HashMap<String, Vec<RouteRule>>>>,
+    intercepts: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     watcher_started: AtomicBool,
 }
 
 type HashMap<K, V> = std::collections::HashMap<K, V>;
 
+/// Firefox's RemoteAgent occasionally stalls answering the very first
+/// `session.new` on a cold start (observed 10â€“30 s). A single 10 s response
+/// timeout therefore turned first connects into flaky failures â€” and each
+/// leaked attempt consumed one of Firefox's scarce active sessions ("Maximum
+/// number of active sessions" on the next try). Retry the establishment
+/// command a bounded number of times; only a response timeout retries, every
+/// other error (or the session cap itself) fails immediately.
+const SESSION_NEW_ATTEMPTS: u32 = 3;
+const SESSION_NEW_RETRY_GAP: std::time::Duration = std::time::Duration::from_millis(800);
+
+fn establish_session(client: &ProtocolClient) -> Result<Value, KeresError> {
+    new_with_retry(|| client.command("session.new", serde_json::json!({ "capabilities": {} })))
+}
+
+fn new_with_retry<F>(mut send: F) -> Result<Value, KeresError>
+where
+    F: FnMut() -> Result<Value, KeresError>,
+{
+    let mut last: Option<KeresError> = None;
+    for attempt in 1..=SESSION_NEW_ATTEMPTS {
+        match send() {
+            Ok(value) => return Ok(value),
+            Err(error) if error.code == "ENGINE_BIDI_RESPONSE_TIMEOUT" => {
+                log::warn!(
+                    target: "keres::engines::protocol",
+                    "bidi session.new attempt {attempt}/{} timed out; retrying",
+                    SESSION_NEW_ATTEMPTS
+                );
+                last = Some(error);
+                std::thread::sleep(SESSION_NEW_RETRY_GAP);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(last.unwrap_or_else(|| KeresError::engine_bidi_session_failed("session.new failed")))
+}
+
 impl BidiSession {
     pub fn connect(endpoint: &RuntimeEndpoint) -> Result<Self, KeresError> {
         let ws_url = format!("ws://{}:{}/session", endpoint.host, endpoint.port);
         let client = tauri::async_runtime::block_on(ProtocolClient::connect(&ws_url, "bidi"))?;
-        let session_new =
-            client.command("session.new", serde_json::json!({ "capabilities": {} }))?;
+        let session_new = establish_session(&client)?;
         let session_id = session_new
             .get("sessionId")
             .and_then(|v| v.as_str())
@@ -75,6 +127,8 @@ impl BidiSession {
             client,
             session_id,
             dialogs: Arc::new(Mutex::new(HashMap::new())),
+            routes: Arc::new(Mutex::new(HashMap::new())),
+            intercepts: Arc::new(Mutex::new(HashMap::new())),
             watcher_started: AtomicBool::new(false),
         };
         session.start_watcher();
@@ -105,10 +159,13 @@ impl BidiSession {
     fn evaluate_on_selector(
         &self,
         context: &str,
-        selector: &str,
+        handle: &str,
         function_declaration: &str,
         args: Value,
     ) -> Result<Value, KeresError> {
+        // Handles may be frame-scoped (encoded by `resolve_frame_element`);
+        // such actions evaluate directly in the child browsing context.
+        let (frame, selector) = parse_element_handle(handle);
         let selector_json = serde_json::to_string(selector).unwrap_or_default();
         let mut parts = vec![selector_json];
         if let Some(items) = args.as_array() {
@@ -117,10 +174,8 @@ impl BidiSession {
                 parts.push(serde_json::to_string(&inner).unwrap_or_default());
             }
         }
-        self.evaluate_value(
-            context,
-            &format!("({function_declaration})({})", parts.join(", ")),
-        )
+        let expression = format!("({function_declaration})({})", parts.join(", "));
+        self.evaluate_value(frame.unwrap_or(context), &expression)
     }
 
     /// Resolves a locator to a stable CSS selector.
@@ -266,6 +321,8 @@ impl BidiSession {
         }
         let events = self.client.subscribe_events();
         let dialogs = Arc::clone(&self.dialogs);
+        let client = Arc::clone(&self.client);
+        let routes = Arc::clone(&self.routes);
         std::thread::Builder::new()
             .name("bidi-automation-watcher".to_string())
             .spawn(move || {
@@ -320,6 +377,95 @@ impl BidiSession {
                                         .unwrap_or_default();
                                     dialogs.lock().unwrap().remove(context);
                                 }
+                                "network.beforeRequestSent"
+                                    if params
+                                        .get("isBlocked")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false) =>
+                                {
+                                    // Declarative routes for blocked requests.
+                                    // Execution is capability-gated upstream;
+                                    // this handler only sees traffic when the
+                                    // matrix claims interception support. The
+                                    // arm guard skips non-blocked requests,
+                                    // which carry no route semantics.
+                                    let request_id = params
+                                        .pointer("/request/id")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let context = params
+                                        .get("context")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let url = params
+                                        .pointer("/request/url")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let action = {
+                                        let map = routes.lock().unwrap();
+                                        map.get(&context).and_then(|rules| {
+                                            rules
+                                                .iter()
+                                                .rev()
+                                                .find(|rule| url_matches(&rule.pattern, &url))
+                                                .map(|rule| rule.action.clone())
+                                        })
+                                    };
+                                    let outcome = match action {
+                                        Some(RouteAction::Abort) => client.command(
+                                            "network.failRequest",
+                                            serde_json::json!({
+                                                "request": request_id,
+                                                "errorText": "Failed"
+                                            }),
+                                        ),
+                                        Some(RouteAction::Fulfill {
+                                            status,
+                                            headers,
+                                            body_base64,
+                                        }) => {
+                                            let header_list: Vec<Value> = headers
+                                                .iter()
+                                                .map(|(name, value)| {
+                                                    serde_json::json!(
+                                                        { "name": name, "value": value }
+                                                    )
+                                                })
+                                                .collect();
+                                            let mut response = serde_json::json!({
+                                                "request": request_id,
+                                                "statusCode": status,
+                                            });
+                                            if !header_list.is_empty() {
+                                                response["headers"] = Value::Array(header_list);
+                                            }
+                                            if let Some(body) = body_base64 {
+                                                response["body"] = serde_json::json!(
+                                                    { "type": "base64", "value": body }
+                                                );
+                                            }
+                                            client.command("network.provideResponse", response)
+                                        }
+                                        None => client.command(
+                                            "network.continueRequest",
+                                            serde_json::json!({ "request": request_id }),
+                                        ),
+                                    };
+                                    if let Err(error) = outcome {
+                                        log::warn!(
+                                            "bidi route handling failed for {url}: {}",
+                                            error.message
+                                        );
+                                        let _ = client.command(
+                                            "network.continueRequest",
+                                            serde_json::json!({ "request": request_id }),
+                                        );
+                                    }
+                                }
+                                "network.beforeRequestSent" => {}
                                 _ => {}
                             }
                         }
@@ -603,6 +749,18 @@ impl AutomationBackend for BidiSession {
     }
 
     fn hover(&self, context: &str, shared_id: &str) -> Result<(), KeresError> {
+        if parse_element_handle(shared_id).0.is_some() {
+            // Frame-scoped hover: viewport coordinates cannot address
+            // cross-frame elements; scroll it into view instead.
+            return self
+                .evaluate_on_selector(
+                    context,
+                    shared_id,
+                    js::scroll_into_view_expression(),
+                    serde_json::json!([]),
+                )
+                .map(|_| ());
+        }
         let (x, y, _, _) = self.element_rect(context, shared_id)?;
         self.client.command(
             "input.performActions",
@@ -1074,6 +1232,195 @@ impl AutomationBackend for BidiSession {
         Ok(frames)
     }
 
+    fn resolve_frame_element(
+        &self,
+        context: &str,
+        frame_locator: &crate::automation::model::Locator,
+        inner_locator: &crate::automation::model::Locator,
+    ) -> Result<String, KeresError> {
+        // 1. Locate the iframe element and read its src/name attributes in
+        //    the top document.
+        let frame_css = self.resolve_element_selector(context, frame_locator)?;
+        let css_json = serde_json::to_string(&frame_css).unwrap_or_default();
+        let info = self.evaluate_value(
+            context,
+            &format!(
+                "(function(css) {{ const f = document.querySelector(css); \
+                 if (!f) return null; return {{ src: f.getAttribute('src') || '', \
+                 name: f.getAttribute('name') || f.id || '' }}; }})({css_json})"
+            ),
+        )?;
+        let src = info.get("src").and_then(|v| v.as_str()).unwrap_or_default();
+        let name = info
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        // 2. Map the element to a child browsing context via getTree. With a
+        //    single child the mapping is unambiguous; otherwise match on the
+        //    src basename, then on name.
+        let result = self.client.command(
+            "browsingContext.getTree",
+            serde_json::json!({ "root": context, "maxDepth": 1 }),
+        )?;
+        let mut candidates: Vec<FrameInfo> = Vec::new();
+        collect_bidi_contexts(
+            result
+                .pointer("/contexts/0/children")
+                .cloned()
+                .unwrap_or_default(),
+            Some(context.to_string()),
+            &mut candidates,
+        );
+        if candidates.is_empty() {
+            return Err(KeresError::frame_not_found(
+                "the frame element has no child browsing context",
+            ));
+        }
+        let picked = if candidates.len() == 1 {
+            Some(&candidates[0])
+        } else {
+            let src_match = !src.is_empty()
+                && !src.starts_with("about:")
+                && !src.starts_with("data:")
+                && !src.starts_with("javascript:");
+            candidates
+                .iter()
+                .find(|frame| src_match && url_basename(&frame.url) == url_basename(src))
+                .or_else(|| {
+                    candidates
+                        .iter()
+                        .find(|frame| !name.is_empty() && frame.name.as_deref() == Some(name))
+                })
+        };
+        let frame = picked.ok_or_else(|| {
+            KeresError::frame_not_found("could not map the iframe element to a browsing context")
+        })?;
+        // 3. Resolve the inner locator inside the child context.
+        let expression = js::resolve_selector_expression(inner_locator);
+        let value = self.evaluate_value(&frame.frame_id, &expression)?;
+        let inner_css = value
+            .as_str()
+            .ok_or_else(|| KeresError::element_not_found("no element inside the frame matched"))?
+            .to_string();
+        Ok(encode_frame_handle(&frame.frame_id, &inner_css))
+    }
+
+    fn set_input_files(
+        &self,
+        context: &str,
+        handle: &str,
+        files: &[String],
+    ) -> Result<(), KeresError> {
+        let (frame, selector) = parse_element_handle(handle);
+        let target_context = frame.unwrap_or(context);
+        let selector_json = serde_json::to_string(selector).unwrap_or_default();
+        let expression =
+            format!("(function(css) {{ return document.querySelector(css); }})({selector_json})");
+        let result = self.client.command(
+            "script.evaluate",
+            serde_json::json!({
+                "expression": expression,
+                "target": { "context": target_context },
+                "resultOwnership": "root",
+                "serializationOptions": { "maxDomDepth": 0 }
+            }),
+        )?;
+        let shared_id = result
+            .pointer("/result/sharedId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                KeresError::element_not_found("the file input did not resolve to an element")
+            })?
+            .to_string();
+        self.client.command(
+            "input.setFiles",
+            serde_json::json!({
+                "context": target_context,
+                "element": { "sharedId": shared_id },
+                "files": files
+            }),
+        )?;
+        Ok(())
+    }
+
+    fn add_route(
+        &self,
+        context: &str,
+        pattern: &UrlPattern,
+        action: &RouteAction,
+    ) -> Result<(), KeresError> {
+        {
+            let mut routes = self.routes.lock().expect("routes lock poisoned");
+            routes
+                .entry(context.to_string())
+                .or_default()
+                .push(RouteRule {
+                    pattern: pattern.clone(),
+                    action: action.clone(),
+                });
+        }
+        // One catch-all intercept per context; rule matching happens locally
+        // so semantics stay identical across engines. Execution stays gated
+        // by the capability matrix until validated live.
+        let already = self
+            .intercepts
+            .lock()
+            .expect("intercepts lock poisoned")
+            .contains_key(context);
+        if !already {
+            let result = self.client.command(
+                "network.addIntercept",
+                serde_json::json!({
+                    "phases": ["beforeRequest"],
+                    "urlPatterns": [{ "type": "pattern", "pathname": "/*" }]
+                }),
+            )?;
+            let intercept = result
+                .get("intercept")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            self.intercepts
+                .lock()
+                .expect("intercepts lock poisoned")
+                .insert(context.to_string(), HashSet::from([intercept]));
+        }
+        Ok(())
+    }
+
+    fn clear_routes(&self, context: &str, pattern: Option<&UrlPattern>) -> Result<(), KeresError> {
+        let empty_now = {
+            let mut routes = self.routes.lock().expect("routes lock poisoned");
+            match routes.get_mut(context) {
+                Some(list) => {
+                    match pattern {
+                        Some(pattern) => list.retain(|rule| rule.pattern != *pattern),
+                        None => list.clear(),
+                    }
+                    list.is_empty()
+                }
+                None => true,
+            }
+        };
+        if empty_now {
+            if let Some(intercepts) = self
+                .intercepts
+                .lock()
+                .expect("intercepts lock poisoned")
+                .remove(context)
+            {
+                let ids: Vec<String> = intercepts.into_iter().filter(|id| !id.is_empty()).collect();
+                if !ids.is_empty() {
+                    let _ = self.client.command(
+                        "network.removeIntercept",
+                        serde_json::json!({ "intercepts": ids }),
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn dialog_accept(&self, context: &str) -> Result<(), KeresError> {
         self.client.command(
             "browsingContext.handleUserPrompt",
@@ -1284,6 +1631,18 @@ fn collect_bidi_contexts(value: Value, parent: Option<String>, out: &mut Vec<Fra
     }
 }
 
+/// The last path segment of a URL without query/fragment â€” the heuristic key
+/// that maps an `<iframe src>` to a child browsing context's URL.
+fn url_basename(url: &str) -> String {
+    let without_fragment = url.split('#').next().unwrap_or("");
+    let without_query = without_fragment.split('?').next().unwrap_or("");
+    without_query
+        .rsplit('/')
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
 fn bidi_cookie_to_model(value: &Value) -> Option<CookieModel> {
     let name = value.get("name")?.as_str()?.to_string();
     let value_str = value.get("value")?.as_str()?.to_string();
@@ -1366,6 +1725,50 @@ mod tests {
         assert_eq!(bidi_key_value("Tab").unwrap(), "\u{E004}");
         assert_eq!(bidi_key_value("a").unwrap(), "a");
         assert!(bidi_key_value("NonsenseKey").is_err());
+    }
+
+    fn timeout_error() -> KeresError {
+        KeresError::engine_bidi_response_timeout()
+    }
+
+    #[test]
+    fn session_new_retries_response_timeouts_then_succeeds() {
+        let mut calls = 0;
+        let result = new_with_retry(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(timeout_error())
+            } else {
+                Ok(serde_json::json!({ "sessionId": "s1" }))
+            }
+        });
+        assert_eq!(calls, 3);
+        assert_eq!(result.unwrap()["sessionId"], "s1");
+    }
+
+    #[test]
+    fn session_new_gives_up_after_the_bounded_attempts() {
+        let mut calls = 0;
+        let result = new_with_retry(|| {
+            calls += 1;
+            Err(timeout_error())
+        });
+        assert_eq!(calls, SESSION_NEW_ATTEMPTS);
+        assert_eq!(result.unwrap_err().code, "ENGINE_BIDI_RESPONSE_TIMEOUT");
+    }
+
+    #[test]
+    fn session_new_fails_immediately_on_non_timeout_errors() {
+        // The Firefox session cap must NOT be hammered with retries.
+        let mut calls = 0;
+        let result = new_with_retry(|| {
+            calls += 1;
+            Err(KeresError::engine_bidi_session_failed(
+                "Maximum number of active sessions",
+            ))
+        });
+        assert_eq!(calls, 1);
+        assert_eq!(result.unwrap_err().code, "ENGINE_BIDI_SESSION_FAILED");
     }
 
     #[test]

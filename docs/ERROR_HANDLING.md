@@ -84,7 +84,7 @@
 > proxy credentials.
 
 > **Stage 11 status (2026-08):** the `Mcp` error category is implemented in
-> `src-tauri/src/errors/mod.rs`. Codes: `MCP_INVALID_ARGUMENT` (reserved — argument
+> `src-tauri/src/errors/mod.rs`. Codes: `MCP_INVALID_ARGUMENT` (reserved - argument
 > problems surface as JSON-RPC invalid-params today), `MCP_PERMISSION_DENIED`
 > (preset does not allow the tool), `MCP_TOOL_NOT_FOUND` (reserved),
 > `MCP_TRANSPORT_ERROR` (listener/framing/discovery), and `APPROVAL_REQUIRED`
@@ -97,6 +97,27 @@
 > contains tokens (`token`/`authorization` are redacted from all logs), tool argument
 > payloads, or page content.
 
+> **Stage 12 status (2026-08):** the `Gateway` error category is implemented in
+> `src-tauri/src/errors/mod.rs` for the Automation Gateway (Playwright
+> compatibility). Codes: `GATEWAY_PERMISSION_DENIED` (operation above the
+> connection's authorized tier, or a session the connection did not open /
+> desktop-user sessions), `GATEWAY_INVALID_REQUEST` (unknown method, malformed
+> frame or params, oversize frames), `GATEWAY_SERVER_BUSY` (concurrency cap),
+> and `GATEWAY_TRANSPORT_ERROR` (listener/framing). All are recoverable. The
+> full structured Keres error DTO travels inside each failed response frame as
+> `{code, message, category, recoverable}`; the `@keres/playwright` package maps
+> stable codes onto Playwright-familiar error classes (`TimeoutError`,
+> `UnsupportedCapabilityError`, …) while preserving `code`. Auth tokens never
+> appear in error context.
+
+> **Stage 13 status (2026-08):** the `Lab` error category is implemented for the
+> Compatibility & Detection Lab (`src-tauri/src/lab/`, test-only module per
+> ADR-013). Codes: `LAB_BASELINE_NOT_FOUND` (no baseline recorded for a suite/
+> engine — first runs record instead of diffing), `LAB_BASELINE_CORRUPTED`
+> (unreadable baseline or unsupported baseline schema version), and
+> `LAB_ENGINE_UNAVAILABLE` (a live measurement was explicitly required but no
+> runtime is resolvable). All are recoverable and developer-facing; lab
+> findings themselves are check results with statuses/severities, not errors.
 
 ---
 

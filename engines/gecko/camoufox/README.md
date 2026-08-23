@@ -1,10 +1,12 @@
 # Camoufox Runtime — Integration Contract
 
-- **Status:** Integrated (Stage 7A). `Engine::Camoufox` is a real, registered engine
-  variant behind `src-tauri/src/engines/gecko/camoufox/` (provider, manager, launcher,
-  masking config, acquisition, capabilities). Live validation gate still pending.
+- **Status:** Integrated (Stage 7A); live validation gate executed (Stage 13
+  lab, 2026-08 — see §6). `Engine::Camoufox` is a real, registered engine
+  variant behind `src-tauri/src/engines/gecko/camoufox/` (provider, manager,
+  launcher, masking config, acquisition, capabilities).
 - **Related:** `decisions/ADR-006-engine-fork-strategy.md`,
-  `decisions/ADR-007-engine-variant-and-hardening-policy.md`
+  `decisions/ADR-007-engine-variant-and-hardening-policy.md`,
+  `stages/stage13.md`, `decisions/ADR-013-compatibility-lab.md`
 
 This file captures the exact contract a Camoufox-based Gecko runtime must honor, updated
 with the facts verified during Stage 7A integration.
@@ -97,17 +99,33 @@ evaluate navigator / screen / UA against the manifest
 compare against stock Gecko baseline
 ```
 
-**Status:** pending. A real Camoufox runtime is not present in this environment, so the
-gate is implemented as the `KERES_TEST_CAMOUFOX=1` live test (skipped, never
-fake-success, until a runtime is resolvable) plus a genuine BiDi status probe against the
-launched variant. The variant is registered and testable now; production-readiness is
-confirmed once the gate passes against a real build.
+**Status:** executed (2026-08, Stage 13 Compatibility Lab). The
+`KERES_TEST_LAB=1` live matrix launched managed Camoufox 152.0.4-beta.28
+headless through the production provider, established a stock WebDriver BiDi
+session (`session_for` → `BidiSession`, shared with stock Gecko), and verified
+the masking contract in-page:
+
+- `navigator.webdriver === false` over an active BiDi session
+- screen/locale/timezone/platform/hardware/media/WebGL values match the
+  declared `EnvironmentManifest` delivered via `CAMOU_CONFIG`
+- UA presents as `… rv:152.0) Gecko/20100101 Camoufox/152.0.4-beta.28`
+  (the variant re-brands its UA; the family check accepts either marker)
+- cross-profile cookie isolation holds against a second fresh runtime
+
+Result: **21 pass / 0 fail** on the Camoufox cell; release gate PASSED across
+all three engines. Known documented gaps surfaced as ExpectedDifference:
+CAMOU_CONFIG exposes no devicePixelRatio key (declared ratio not deliverable)
+and behavior disclosure remains unrepresentable (`navigator.webdriver` always
+false). Reports: `%TEMP%\keres-lab-report.{json,md}` from each run.
 
 ## 7. Live integration test
 
 `KERES_TEST_CAMOUFOX=1` — launch, apply a generated manifest, evaluate that
-navigator/screen/UA match the manifest, then clean up. Skipped when Camoufox is
-not installed (never fake-success).
+navigator/screen/UA match the manifest, then clean up. Skipped when Camoufox
+is not installed (never fake-success). The Stage 13 lab runs a superset of
+this contract on every `KERES_TEST_LAB=1` execution (API + identity +
+isolation + automation suites per engine); the narrower provider gates remain
+for quick single-engine checks.
 
 ## 8. Coherence
 
