@@ -33,6 +33,8 @@ pub struct Runtime {
     process: Mutex<Option<ManagedProcess>>,
     endpoint: Mutex<Option<RuntimeEndpoint>>,
     started_at: Mutex<Option<Instant>>,
+    /// Wall-clock duration of the most recent successful start (Stage 15).
+    startup_duration_ms: Mutex<Option<u64>>,
     health: Mutex<RuntimeHealth>,
     pub created_at: Instant,
 }
@@ -79,6 +81,7 @@ impl Runtime {
             process: Mutex::new(None),
             endpoint: Mutex::new(None),
             started_at: Mutex::new(None),
+            startup_duration_ms: Mutex::new(None),
             health: Mutex::new(health),
             created_at: Instant::now(),
         }
@@ -137,12 +140,29 @@ impl Runtime {
             .expect("runtime started_at lock poisoned")
     }
 
-    pub fn mark_started(&self) {
+    /// Marks the runtime started and records how long the start took. The
+    /// duration is measured by the caller around `provider.spawn` so it covers
+    /// resolution, preparation, spawn, and readiness.
+    pub fn mark_started(&self, startup_duration_ms: u64) {
+        {
+            let mut slot = self
+                .started_at
+                .lock()
+                .expect("runtime started_at lock poisoned");
+            *slot = Some(Instant::now());
+        }
         let mut slot = self
-            .started_at
+            .startup_duration_ms
             .lock()
-            .expect("runtime started_at lock poisoned");
-        *slot = Some(Instant::now());
+            .expect("runtime startup_duration lock poisoned");
+        *slot = Some(startup_duration_ms);
+    }
+
+    pub fn startup_duration_ms(&self) -> Option<u64> {
+        *self
+            .startup_duration_ms
+            .lock()
+            .expect("runtime startup_duration lock poisoned")
     }
 
     pub fn update_health(
@@ -188,6 +208,7 @@ impl Runtime {
             started_at_ms: self
                 .started_at()
                 .map(|started| started.elapsed().as_millis() as u64),
+            startup_duration_ms: self.startup_duration_ms(),
             created_at_ms: crate::runtime::model::now_millis()
                 .saturating_sub(self.created_at.elapsed().as_millis() as u64),
             capabilities: self.capabilities.clone(),

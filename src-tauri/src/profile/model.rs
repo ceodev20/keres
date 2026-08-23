@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use crate::errors::KeresError;
 use crate::runtime::state::RuntimeState;
 
-pub const PROFILE_SCHEMA_VERSION: u32 = 2;
+pub const PROFILE_SCHEMA_VERSION: u32 = 3;
 
 /// A profile's preferred engine family. `Automatic` resolves to the first
 /// provider available at launch time. The profile layer treats this purely as
@@ -162,6 +162,10 @@ pub struct ProfileMetadata {
     pub network: ProfileNetwork,
     pub startup_url: Option<String>,
     pub headless: bool,
+    /// Opt-in automatic relaunch after the runtime crashes (Stage 15).
+    /// Default off. Never restores sessions; capped by an in-memory budget.
+    #[serde(default)]
+    pub auto_restart: bool,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -187,6 +191,7 @@ impl ProfileMetadata {
             network,
             startup_url,
             headless,
+            auto_restart: false,
             created_at_ms,
             updated_at_ms: created_at_ms,
         }
@@ -233,6 +238,7 @@ pub struct ProfileDescriptor {
     pub network: ProfileNetwork,
     pub startup_url: Option<String>,
     pub headless: bool,
+    pub auto_restart: bool,
     pub status: ProfileState,
     pub runtime_id: Option<String>,
     pub error: Option<String>,
@@ -252,6 +258,7 @@ pub struct CreateProfileRequest {
     pub network: Option<ProfileNetwork>,
     pub startup_url: Option<String>,
     pub headless: Option<bool>,
+    pub auto_restart: Option<bool>,
 }
 
 /// Partial update applied to a profile. `None` fields are left unchanged;
@@ -267,19 +274,19 @@ pub struct UpdateProfileRequest {
     #[serde(default)]
     pub clear_startup_url: Option<bool>,
     pub headless: Option<bool>,
+    pub auto_restart: Option<bool>,
 }
 
 /// Validates the metadata schema version. Unknown versions are rejected instead
 /// of being silently rewritten, so profile data is never lost.
 ///
 /// Schema v1 (Stage 3, `mode` only) migrates to v2: `proxy` and `dns_mode` are
-/// defaulted during deserialization, and the version is bumped. A v1 proxy
-/// profile keeps `mode: "proxy"` with `proxy: None`, which the network
-/// validation refuses at launch (`NETWORK_CONFIGURATION_INVALID`) instead of
-/// silently connecting direct.
+/// defaulted during deserialization. Schema v2 migrates to v3 (Stage 15):
+/// `auto_restart` is defaulted to `false` — an explicit opt-in is never
+/// invented for existing profiles.
 pub fn migrate(metadata: ProfileMetadata) -> Result<ProfileMetadata, KeresError> {
     match metadata.schema_version {
-        1 => {
+        1 | 2 => {
             let mut metadata = metadata;
             metadata.schema_version = PROFILE_SCHEMA_VERSION;
             Ok(metadata)
@@ -360,7 +367,7 @@ mod tests {
     #[test]
     fn metadata_serializes_expected_field_names() {
         let json = serde_json::to_value(sample()).unwrap();
-        assert_eq!(json["schemaVersion"], 2);
+        assert_eq!(json["schemaVersion"], 3);
         assert_eq!(json["id"], "profile_1");
         assert_eq!(json["name"], "Marketing");
         assert_eq!(json["engine"], "automatic");
@@ -369,6 +376,7 @@ mod tests {
         assert_eq!(json["network"]["proxy"], serde_json::Value::Null);
         assert_eq!(json["network"]["dnsMode"], "automatic");
         assert_eq!(json["headless"], false);
+        assert_eq!(json["autoRestart"], false);
         assert_eq!(json["startupUrl"], serde_json::Value::Null);
     }
 
@@ -386,6 +394,35 @@ mod tests {
         assert_eq!(migrated.network.mode, NetworkMode::Direct);
         assert_eq!(migrated.network.proxy, None);
         assert_eq!(migrated.network.dns_mode, DnsMode::Automatic);
+        assert!(!migrated.auto_restart);
+    }
+
+    #[test]
+    fn migrate_upgrades_v2_metadata_preserving_auto_restart() {
+        let mut v2 = sample();
+        v2.schema_version = 2;
+        v2.auto_restart = true;
+        let migrated = migrate(v2).unwrap();
+        assert_eq!(migrated.schema_version, PROFILE_SCHEMA_VERSION);
+        assert!(migrated.auto_restart);
+    }
+
+    #[test]
+    fn v3_auto_restart_defaults_false_when_absent() {
+        let json = serde_json::json!({
+            "schemaVersion": 3,
+            "id": "profile_1",
+            "name": "NoToggle",
+            "engine": "automatic",
+            "environment": "standard",
+            "network": { "mode": "direct" },
+            "startupUrl": null,
+            "headless": false,
+            "createdAtMs": 1000,
+            "updatedAtMs": 1000
+        });
+        let metadata: ProfileMetadata = serde_json::from_value(json).unwrap();
+        assert!(!metadata.auto_restart);
     }
 
     #[test]

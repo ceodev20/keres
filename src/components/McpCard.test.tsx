@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { McpCard } from "./McpCard";
+import { useMcpStore } from "../stores/mcpStore";
 
 const mock = vi.hoisted(() => ({
   getMcpStatus: vi.fn(),
@@ -24,6 +25,8 @@ const runningStatus = {
 describe("McpCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // The real store keeps revealed tokens across tests in this file.
+    useMcpStore.setState({ revealedToken: null, status: null, error: null });
     mock.getMcpStatus.mockResolvedValue(runningStatus);
     mock.configureMcp.mockImplementation(async (updates) => ({
       ...runningStatus,
@@ -31,11 +34,69 @@ describe("McpCard", () => {
     }));
   });
 
+  function stubClipboard() {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    return writeText;
+  }
+
   it("renders the running status and endpoint", async () => {
     render(<McpCard />);
     await waitFor(() => expect(screen.getByTestId("mcp-status")).toHaveTextContent("Running"));
     expect(screen.getByText("http://127.0.0.1:9378/mcp")).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /browse & interact/i })).toBeChecked();
+  });
+
+  it("shows the AI setup assistant when enabled and defaults to the agent path", async () => {
+    render(<McpCard />);
+    await waitFor(() => expect(screen.getByTestId("mcp-setup-assistant")).toBeInTheDocument());
+    expect(screen.getByTestId("mcp-agent-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-prompt-preview")).toHaveTextContent("http://127.0.0.1:9378/mcp");
+    expect(screen.getByTestId("mcp-prompt-preview")).toHaveTextContent("Browse & interact");
+  });
+
+  it("copies the setup prompt with the live token filled in", async () => {
+    const writeText = stubClipboard();
+    render(<McpCard />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Copy setup prompt" })).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy setup prompt" }));
+
+    await waitFor(() => expect(mock.revealMcpToken).toHaveBeenCalled());
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const prompt = writeText.mock.calls[0][0] as string;
+    expect(prompt).toContain("Connect to my Keres browser automation server");
+    expect(prompt).toContain("http://127.0.0.1:9378/mcp");
+    // The token fetched during the copy action lands in the clipboard text.
+    expect(prompt).toContain(`Access token: ${"a".repeat(32)}`);
+    expect(prompt).toContain('"Browse & interact"');
+  });
+
+  it("switches to the manual pane with a copyable client config", async () => {
+    const writeText = stubClipboard();
+    render(<McpCard />);
+    await waitFor(() => expect(screen.getByTestId("mcp-tab-manual")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId("mcp-tab-manual"));
+    expect(screen.getByTestId("mcp-manual-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("mcp-http-snippet")).toHaveTextContent("http://127.0.0.1:9378/mcp");
+    expect(screen.getByTestId("mcp-http-snippet")).toHaveTextContent("PASTE-YOUR-TOKEN-HERE");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy config" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    expect(writeText.mock.calls[0][0]).toContain('"mcpServers"');
+  });
+
+  it("hides the assistant while AI access is disabled", async () => {
+    mock.getMcpStatus.mockResolvedValue({ ...runningStatus, enabled: false });
+    render(<McpCard />);
+    await waitFor(() => expect(screen.getByTestId("mcp-status")).toBeInTheDocument());
+    expect(screen.queryByTestId("mcp-setup-assistant")).not.toBeInTheDocument();
   });
 
   it("applies a permission preset through the service", async () => {

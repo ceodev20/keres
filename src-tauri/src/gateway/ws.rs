@@ -217,6 +217,7 @@ async fn handle_connection(
                     Ok(response)
                 } else {
                     log::warn!("gateway.auth_rejected");
+                    crate::runtime::metrics::global().record_gateway_auth_failure();
                     Err(Default::default())
                 }
             }
@@ -265,6 +266,7 @@ async fn handle_connection(
         };
         if !ok {
             log::warn!("gateway.auth_rejected_first_frame");
+            crate::runtime::metrics::global().record_gateway_auth_failure();
             shared.send_frame(
                 &connection_id,
                 ServerFrame::failure(

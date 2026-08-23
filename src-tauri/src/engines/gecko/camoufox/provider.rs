@@ -10,9 +10,11 @@
 //! - the environment manifest is delivered as the `CAMOU_CONFIG` masking
 //!   document at launch.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::engines::common::readiness::AdaptivePoll;
+use crate::engines::common::resolution_cache::ResolutionCache;
 use crate::engines::gecko::bidi;
 use crate::engines::gecko::camoufox::capabilities::camoufox_capabilities;
 use crate::engines::gecko::camoufox::launcher::{self, CamoufoxLaunchSpec};
@@ -22,12 +24,15 @@ use crate::engines::gecko::profile_adapter;
 use crate::errors::KeresError;
 use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
+use crate::runtime::pidfile::{self, PidRecord};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct CamoufoxProvider {
     manager: CamoufoxRuntimeManager,
     bridges: SocksBridgeMap,
+    /// Memoized executable discovery (Stage 15). Invalidated by engine_install.
+    resolution: std::sync::Arc<ResolutionCache>,
 }
 
 impl CamoufoxProvider {
@@ -35,11 +40,34 @@ impl CamoufoxProvider {
         Self {
             manager: CamoufoxRuntimeManager::new(runtime_dir),
             bridges: SocksBridgeMap::new(),
+            resolution: ResolutionCache::new(Engine::Camoufox),
         }
     }
 
     pub fn manager(&self) -> &CamoufoxRuntimeManager {
         &self.manager
+    }
+
+    fn resolved_executable(&self) -> Result<crate::engines::ResolvedExecutable, KeresError> {
+        self.resolution
+            .get_or_resolve(|| self.manager.resolve_executable())
+    }
+
+    /// Writes the PID record used by the startup orphan sweep (Stage 15).
+    fn write_pid_record(&self, config: &RuntimeConfig, pid: u32, exe: &Path) {
+        let record = PidRecord::new(
+            &config.runtime_id,
+            Engine::Camoufox,
+            config.profile_id.as_deref(),
+            pid,
+            exe,
+        );
+        if let Err(error) = pidfile::write(&self.manager.pid_file_dir(), &record) {
+            log::warn!(
+                "unable to write pid record for runtime {}: {error}",
+                config.runtime_id
+            );
+        }
     }
 }
 
@@ -53,8 +81,7 @@ impl RuntimeProvider for CamoufoxProvider {
     }
 
     fn version(&self) -> String {
-        self.manager
-            .resolve_executable()
+        self.resolved_executable()
             .map(|resolved| resolved.version)
             .unwrap_or_else(|_| "not-installed".to_string())
     }
@@ -64,7 +91,9 @@ impl RuntimeProvider for CamoufoxProvider {
     }
 
     fn spawn(&self, config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
-        let resolved = self.manager.resolve_executable()?;
+        let launch_started = Instant::now();
+        let resolved = self.resolved_executable()?;
+        let resolve_elapsed = launch_started.elapsed();
 
         // Profile-bound runtimes use the profile's browser-data directory as
         // the Firefox profile; profile-less runtimes use a throwaway scratch
@@ -94,14 +123,16 @@ impl RuntimeProvider for CamoufoxProvider {
         };
 
         let port = launcher::pick_free_port()?;
+        let prepare_elapsed = launch_started.elapsed() - resolve_elapsed;
         let spec = CamoufoxLaunchSpec {
-            executable: resolved.path,
+            executable: resolved.path.clone(),
             profile_dir: profile_dir.clone(),
             port,
             headless: config.headless,
             startup_url: config.startup_url.clone(),
             masking_config,
         };
+        let spawn_and_readiness_started = Instant::now();
         let mut command = launcher::build_launch_command(&spec);
         let mut process =
             ManagedProcess::spawn(format!("camoufox-{}", config.runtime_id), &mut command)?;
@@ -114,9 +145,12 @@ impl RuntimeProvider for CamoufoxProvider {
         };
 
         // A process that exits during startup is a launch failure, not a
-        // running browser. Readiness means the BiDi debug port answers.
+        // running browser. Readiness means the BiDi debug port answers, with
+        // adaptive pacing (Stage 15) that tolerates the variant's slower
+        // RemoteAgent cold start without adding flat delay to warm starts.
         let deadline =
             Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {
                 return Err(KeresError::engine_startup_failed(
@@ -129,6 +163,14 @@ impl RuntimeProvider for CamoufoxProvider {
                     config.runtime_id,
                     endpoint.address
                 );
+                crate::runtime::metrics::global().record_launch(
+                    Engine::Camoufox,
+                    &resolved.source.to_string(),
+                    resolve_elapsed.as_millis() as u64,
+                    prepare_elapsed.as_millis() as u64,
+                    spawn_and_readiness_started.elapsed().as_millis() as u64,
+                );
+                self.write_pid_record(config, process.pid, &resolved.path);
                 return Ok(SpawnedRuntime {
                     process,
                     endpoint: Some(endpoint),
@@ -137,7 +179,7 @@ impl RuntimeProvider for CamoufoxProvider {
             if Instant::now() >= deadline {
                 return Err(KeresError::engine_startup_timeout(&config.runtime_id));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            poll.sleep();
         }
     }
 
@@ -146,6 +188,7 @@ impl RuntimeProvider for CamoufoxProvider {
     /// their file handles.
     fn cleanup(&self, runtime_id: &str) {
         self.bridges.stop(runtime_id);
+        pidfile::remove(&self.manager.pid_file_dir(), runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;
@@ -176,6 +219,26 @@ mod tests {
 
     fn provider(temp: &tempfile::TempDir) -> CamoufoxProvider {
         CamoufoxProvider::new(temp.path().join("runtimes"))
+    }
+
+    /// The managed runtime root the LIVE gates resolve engines from. Mirrors
+    /// the Stage 13 lab / Stage 15 bench pattern: `<app_data>/runtimes` so the
+    /// managed install — Camoufox's only resolution path — is reachable;
+    /// overridable via `KERES_TEST_LAB_RUNTIME_DIR`. Hermetic tests keep
+    /// using throwaway tempdirs.
+    fn live_runtime_dir() -> std::path::PathBuf {
+        if let Ok(dir) = std::env::var(crate::lab::runner::ENV_LAB_RUNTIME_DIR) {
+            if !dir.trim().is_empty() {
+                return std::path::PathBuf::from(dir);
+            }
+        }
+        crate::mcp::stdio_proxy::mirrored_app_data_dir()
+            .map(|dir| dir.join("runtimes"))
+            .unwrap_or_else(|| std::env::temp_dir().join("keres-live-runtimes"))
+    }
+
+    fn live_provider() -> CamoufoxProvider {
+        CamoufoxProvider::new(live_runtime_dir())
     }
 
     fn config(runtime_id: &str) -> RuntimeConfig {
@@ -220,7 +283,10 @@ mod tests {
     fn spawn_without_runtime_is_variant_unavailable() {
         // Camoufox has no system-discovery fallback, so a fresh (empty)
         // runtime directory is hermetic: spawn fails with the variant error
-        // rather than silently downgrading to stock Gecko.
+        // rather than silently downgrading to stock Gecko. The env guard is
+        // required to hold off sibling tests that force KERES_CAMOUFOX_PATH
+        // to an invalid value in parallel.
+        let _guard = crate::engines::gecko::test_support::EnvGuard::remove("KERES_CAMOUFOX_PATH");
         let temp = tempfile::tempdir().unwrap();
         let provider = provider(&temp);
         let error = provider.spawn(&config("rt_1")).unwrap_err();
@@ -261,8 +327,7 @@ mod tests {
             );
             return;
         }
-        let temp = tempfile::tempdir().unwrap();
-        let provider = provider(&temp);
+        let provider = live_provider();
         if provider.version() == "not-installed" {
             eprintln!("skipping: no Camoufox runtime resolvable on this machine");
             return;
@@ -278,40 +343,49 @@ mod tests {
 
         let status = tauri::async_runtime::block_on(bidi::status::probe(&endpoint))
             .expect("BiDi status probe should succeed");
-        assert_eq!(status.browser_name, "firefox");
+        // Stage 13 catalog fact: the variant re-brands its user agent
+        // (`… Camoufox/<ver>`), so the probe reports "camoufox". The lab's
+        // identity family check accepts Firefox|Camoufox for the same reason.
+        assert!(
+            matches!(status.browser_name.as_str(), "firefox" | "camoufox"),
+            "unexpected browser name from the variant: {}",
+            status.browser_name
+        );
         assert!(!status.browser_version.is_empty());
         assert!(!status.contexts.is_empty());
 
         // Masking gate: the variant must present a clean webdriver signal even
         // though the connection is a WebDriver BiDi session (stock Firefox
         // would force navigator.webdriver=true here).
-        let context_id = status
-            .contexts
-            .first()
-            .map(|context| context.id.as_str())
-            .unwrap_or_default();
-        let responses = tauri::async_runtime::block_on(bidi::client::run_commands(
-            &endpoint.address,
-            vec![
-                serde_json::json!({ "id": 1, "method": "session.new", "params": { "capabilities": {} } }),
-                serde_json::json!({
-                    "id": 2,
-                    "method": "script.evaluate",
-                    "params": {
-                        "expression": "JSON.stringify({ webdriver: navigator.webdriver, ua: navigator.userAgent, width: screen.width, height: screen.height })",
-                        "target": { "context": context_id },
-                        "awaitPromise": true,
-                        "resultOwnership": "none"
-                    }
-                }),
-            ],
-        ))
-        .expect("BiDi script.evaluate should succeed");
-        assert_eq!(responses[1]["type"], "success");
+        //
+        // The check runs over the REAL session path (`session_for`, the same
+        // machinery every consumer uses). The earlier raw `run_commands`
+        // version targeted a context captured by the status probe's own
+        // session and raced headless startup window churn ("no such frame").
+        let session = crate::engines::protocol::session_for(Engine::Camoufox, &endpoint)
+            .expect("BiDi session should connect");
+        let native_id = {
+            let pages = session.list_pages().expect("page listing should succeed");
+            match pages.first() {
+                Some(page) => page.native_id.clone(),
+                None => {
+                    session
+                        .create_page()
+                        .expect("page creation should succeed")
+                        .native_id
+                }
+            }
+        };
+        let payload_json = session
+            .evaluate(
+                &native_id,
+                "JSON.stringify({ webdriver: navigator.webdriver, ua: navigator.userAgent, width: screen.width, height: screen.height })",
+            )
+            .expect("masking evaluate should succeed");
         let payload: serde_json::Value = serde_json::from_str(
-            responses[1]["result"]["value"]
+            payload_json
                 .as_str()
-                .expect("evaluate result should be a JSON string"),
+                .expect("evaluate should return a JSON string"),
         )
         .expect("evaluate payload should parse");
         assert_eq!(
@@ -324,8 +398,9 @@ mod tests {
             payload["ua"]
                 .as_str()
                 .unwrap_or_default()
-                .contains("Firefox"),
-            "UA should still identify as Firefox, got {}",
+                .contains("Camoufox/"),
+            "UA should carry the variant marker (Stage 13: Camoufox re-brands \
+             the Firefox UA token), got {}",
             payload["ua"]
         );
         assert!(payload["width"].as_f64().unwrap_or_default() > 0.0);
@@ -348,8 +423,7 @@ mod tests {
             eprintln!("skipping: set KERES_TEST_CAMOUFOX=1 to run the live automation contract");
             return;
         }
-        let temp = tempfile::tempdir().unwrap();
-        let provider = provider(&temp);
+        let provider = live_provider();
         if provider.version() == "not-installed" {
             eprintln!("skipping: no Camoufox runtime resolvable on this machine");
             return;

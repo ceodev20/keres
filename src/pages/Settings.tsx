@@ -1,29 +1,45 @@
 import { useState } from "react";
+import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal } from "lucide-react";
 
+import { GatewayCard } from "../components/GatewayCard";
+import { McpCard } from "../components/McpCard";
+import { ThemeSwitcher } from "../components/ThemeSwitcher";
+import {
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  Field,
+  Input,
+  SectionHeader,
+  Select,
+} from "../components/ui";
 import { toKeresError } from "../lib/errors";
 import { updateConfig } from "../services/ipc";
 import { logError, logInfo } from "../services/logger";
 import { useAppStore } from "../stores/appStore";
-import { LoadingState } from "../components/LoadingState";
-import { McpCard } from "../components/McpCard";
-import { GatewayCard } from "../components/GatewayCard";
-import type { LogLevel, Theme } from "../types";
+import type { LogLevel } from "../types";
 
-const THEMES: Theme[] = ["system", "light", "dark"];
 const LOG_LEVELS: LogLevel[] = ["error", "warn", "info", "debug", "trace"];
 
 export function Settings() {
   const config = useAppStore((state) => state.config);
   const load = useAppStore((state) => state.load);
 
-  const [theme, setTheme] = useState<Theme>(config?.application.theme ?? "system");
   const [language, setLanguage] = useState<string>(config?.application.language ?? "en");
   const [logLevel, setLogLevel] = useState<LogLevel>(config?.logging.level ?? "info");
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ kind: "success" | "error"; message: string } | null>(null);
 
   if (config === null) {
-    return <LoadingState label="Loading settings..." />;
+    return (
+      <div className="space-y-5">
+        <SectionHeader title="Settings" />
+        <Card>
+          <CardBody className="py-10 text-center text-sm text-muted">Loading settings…</CardBody>
+        </Card>
+      </div>
+    );
   }
 
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
@@ -31,9 +47,9 @@ export function Settings() {
     setSaving(true);
     setStatus(null);
     try {
-      await updateConfig({ theme, language, logLevel });
+      await updateConfig({ language, logLevel });
       await load();
-      setStatus({ kind: "success", message: "Settings saved." });
+      setStatus({ kind: "success", message: "Saved." });
       logInfo("settings saved");
     } catch (cause) {
       const error = toKeresError(cause);
@@ -45,90 +61,121 @@ export function Settings() {
   }
 
   return (
-    <div className="space-y-5">
-      <header>
-        <h1 className="text-2xl font-semibold text-slate-900">Settings</h1>
-        <p className="text-sm text-slate-500">Application preferences are stored locally.</p>
-      </header>
+    <div className="space-y-6">
+      <SectionHeader
+        title="Settings"
+        description="Preferences are stored locally on this machine."
+      />
 
-      <form
-        onSubmit={handleSave}
-        className="space-y-5 rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
-      >
-        <div>
-          <label htmlFor="theme" className="mb-1 block text-sm font-medium text-slate-700">
-            Theme
-          </label>
-          <select
-            id="theme"
-            value={theme}
-            onChange={(event) => setTheme(event.target.value as Theme)}
-            className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          >
-            {THEMES.map((option) => (
-              <option key={option} value={option}>
-                {option[0].toUpperCase() + option.slice(1)}
-              </option>
-            ))}
-          </select>
-        </div>
+      <Card data-testid="appearance-section">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Palette size={14} className="text-brand-500" aria-hidden="true" />
+              Appearance
+            </span>
+          }
+          description="Light, dark, or follow your system automatically."
+        />
+        <CardBody className="flex items-center justify-between">
+          <p className="text-sm text-muted">Theme</p>
+          <ThemeSwitcher />
+        </CardBody>
+      </Card>
 
-        <div>
-          <label htmlFor="language" className="mb-1 block text-sm font-medium text-slate-700">
-            Language
-          </label>
-          <input
-            id="language"
-            type="text"
-            value={language}
-            onChange={(event) => setLanguage(event.target.value)}
-            className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            placeholder="en"
-          />
-          <p className="mt-1 text-xs text-slate-500">A short language code such as "en" or "fr".</p>
-        </div>
+      <Card data-testid="general-section">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <SlidersHorizontal size={14} className="text-brand-500" aria-hidden="true" />
+              General
+            </span>
+          }
+        />
+        <CardBody>
+          <form onSubmit={handleSave} className="space-y-4" id="general-settings">
+            <Field label="Language" htmlFor="language" hint='A short code such as "en" or "fr".'>
+              <Input
+                id="language"
+                value={language}
+                onChange={(event) => setLanguage(event.target.value)}
+                placeholder="en"
+                className="max-w-40"
+              />
+            </Field>
 
-        <div>
-          <label htmlFor="logLevel" className="mb-1 block text-sm font-medium text-slate-700">
-            Log level
-          </label>
-          <select
-            id="logLevel"
-            value={logLevel}
-            onChange={(event) => setLogLevel(event.target.value as LogLevel)}
-            className="rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          >
-            {LOG_LEVELS.map((option) => (
-              <option key={option} value={option}>
-                {option.toUpperCase()}
-              </option>
-            ))}
-          </select>
-        </div>
+            <Field label="Log level" htmlFor="logLevel">
+              <Select
+                id="logLevel"
+                value={logLevel}
+                onChange={(event) => setLogLevel(event.target.value as LogLevel)}
+                className="max-w-40"
+              >
+                {LOG_LEVELS.map((option) => (
+                  <option key={option} value={option}>
+                    {option.toUpperCase()}
+                  </option>
+                ))}
+              </Select>
+            </Field>
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {saving ? "Saving..." : "Save"}
-          </button>
-          {status ? (
-            <p
-              className={`text-sm ${
-                status.kind === "success" ? "text-emerald-600" : "text-red-600"
-              }`}
-              role={status.kind === "error" ? "alert" : "status"}
-            >
-              {status.message}
-            </p>
-          ) : null}
-        </div>
-      </form>
+            <div className="flex items-center gap-3">
+              <Button type="submit" disabled={saving}>
+                {saving ? "Saving..." : "Save"}
+              </Button>
+              {status ? (
+                <p
+                  className={`text-sm ${
+                    status.kind === "success"
+                      ? "text-success-strong dark:text-success"
+                      : "text-danger-strong dark:text-danger"
+                  }`}
+                  role={status.kind === "error" ? "alert" : "status"}
+                >
+                  {status.message}
+                </p>
+              ) : null}
+            </div>
+          </form>
+        </CardBody>
+      </Card>
 
-      <McpCard />
-      <GatewayCard />
+      <div data-testid="ai-access-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <Bot size={13} className="text-brand-500" aria-hidden="true" />
+          AI access
+        </h2>
+        <McpCard />
+      </div>
+
+      <div data-testid="developer-access-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <Lock size={13} className="text-brand-500" aria-hidden="true" />
+          Developer access
+        </h2>
+        <GatewayCard />
+      </div>
+
+      <Card data-testid="security-notes">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <ShieldCheck size={14} className="text-brand-500" aria-hidden="true" />
+              Security &amp; privacy
+            </span>
+          }
+        />
+        <CardBody>
+          <ul className="list-inside list-disc space-y-1.5 text-xs leading-relaxed text-muted">
+            <li>Profiles are isolated: cookies and site data never cross between them.</li>
+            <li>Proxy passwords live in your operating system keyring — never in files.</li>
+            <li>
+              AI access is limited by the access preset you choose above; AI defaults read-only.
+            </li>
+            <li>Keres is local-first: no telemetry, no cloud account required.</li>
+          </ul>
+        </CardBody>
+      </Card>
     </div>
   );
 }

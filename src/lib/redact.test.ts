@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { redact } from "./redact";
+import { redact, SENSITIVE_KEYS } from "./redact";
 
 describe("redact", () => {
   it("redacts key=value pairs", () => {
@@ -49,5 +49,33 @@ describe("redact", () => {
     expect(redact("proxy_username=alice, password=hunter2")).toBe(
       "proxy_username[REDACTED], password[REDACTED]",
     );
+  });
+
+  it("redacts the Camoufox identity payload key", () => {
+    expect(redact("CAMOU_CONFIG=identity-payload")).toBe("camou_config[REDACTED]");
+  });
+
+  // Stage 16 parity contract: the frontend redaction list and the Rust list
+  // in src-tauri/src/logging/mod.rs must stay identical. This test fails when
+  // one side is edited without the other.
+  it("sensitive keys match the Rust contract", () => {
+    expect(SENSITIVE_KEYS).toEqual([
+      "password",
+      "passwd",
+      "pwd",
+      "cookie",
+      "token",
+      "secret",
+      "authorization",
+      "api_key",
+      "apikey",
+      "access_key",
+      "credential",
+      "proxy_password",
+      "proxy_url",
+      "proxy-server",
+      "proxy_username",
+      "camou_config",
+    ]);
   });
 });

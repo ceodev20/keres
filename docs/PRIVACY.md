@@ -1,7 +1,7 @@
 # Keres Browser — Privacy
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented (Stage 16 review, August 2026)  
 **Date:** August 2026
 
 ---
@@ -79,6 +79,26 @@ Potential communication may include:
 - Optional cloud features
 
 Core browsing and profile management must not depend on these services.
+
+### 5a. External communication inventory (Stage 16 audit)
+
+Every host Keres itself can contact, why, and when. Browser *content* traffic
+(pages the user or an automation session visits) is ordinary browsing and
+follows the profile's own network configuration — it is not Keres calling out.
+
+| Host | Purpose | When | User-initiated? |
+| ---- | ------- | ---- | --------------- |
+| `googlechromelabs.github.io` + CfT artifact CDN | Chromium version manifest + zip download | `engine_install(chromium)` only | Yes (install action) |
+| `product-details.mozilla.org` | Latest Firefox version feed | `engine_install(gecko)` only | Yes |
+| `ftp.mozilla.org` | Firefox release MSI download | `engine_install(gecko)` only | Yes |
+| `api.github.com` + release asset CDN | Camoufox latest-release feed (incl. sha256 digests) + zip download | `engine_install(camoufox)` only | Yes |
+| Fixed probe URL in `network_test` | Connectivity test through the resolved proxy | Explicit "Test connection" click | Yes |
+| Lab research harness targets | Compatibility research observations (digest-only, never bodies) | Only when the user runs `KERES_TEST_RESEARCH=1` gates | Yes (explicit env gate) |
+
+What does **not** exist: telemetry, analytics, crash reporting, update
+pings, account services, or any background polling of remote hosts. Engine
+launches never download; installs are the only acquisition path and each is
+an explicit user action against exactly one host above.
 
 ---
 

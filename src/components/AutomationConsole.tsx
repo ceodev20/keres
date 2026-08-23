@@ -122,14 +122,14 @@ export function AutomationConsole({
   return (
     <div
       data-testid="automation-console"
-      className="mt-3 rounded-md border border-indigo-100 bg-indigo-50/40 px-3 py-2"
+      className="mt-3 rounded-xl border border-line bg-surface2/60 px-3 py-2"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-medium text-slate-700">Automation</p>
+        <p className="text-sm font-medium text-text">Automation</p>
         <button
           type="button"
           onClick={handleToggle}
-          className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2"
         >
           {expanded ? "Hide" : "Open"}
         </button>
@@ -138,14 +138,14 @@ export function AutomationConsole({
       {expanded ? (
         <div className="mt-2 space-y-2">
           {error ? (
-            <div className="flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2">
-              <p className="text-xs text-red-700" role="alert">
+            <div className="flex items-center justify-between rounded-md border border-danger/40 bg-danger/10 px-3 py-2">
+              <p className="text-xs text-danger-strong dark:text-danger" role="alert">
                 {error}
               </p>
               <button
                 type="button"
                 onClick={clearError}
-                className="text-xs font-medium text-red-700 underline"
+                className="text-xs font-medium text-danger-strong dark:text-danger underline"
               >
                 Dismiss
               </button>
@@ -162,13 +162,13 @@ export function AutomationConsole({
               }}
               placeholder="https://example.com"
               aria-label="URL"
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1 text-sm text-slate-700"
+              className="w-full rounded-md border border-line px-2.5 py-1 text-sm text-text"
             />
             <button
               type="button"
               disabled={busy !== null}
               onClick={handleNavigate}
-              className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md bg-brand-gradient shadow-glow-sm px-3 py-1 text-xs font-medium text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Go
             </button>
@@ -176,7 +176,7 @@ export function AutomationConsole({
               type="button"
               disabled={busy !== null}
               onClick={() => void reload(session.sessionId, page.pageId)}
-              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Reload
             </button>
@@ -187,7 +187,7 @@ export function AutomationConsole({
               type="button"
               disabled={busy !== null || !canSnapshot}
               onClick={handleSnapshot}
-              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Snapshot
             </button>
@@ -195,11 +195,11 @@ export function AutomationConsole({
               type="button"
               disabled={busy !== null || !canScreenshot}
               onClick={handleScreenshot}
-              className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Screenshot
             </button>
-            <p className="text-xs text-slate-500">{resultSummary(pageResult)}</p>
+            <p className="text-xs text-muted">{resultSummary(pageResult)}</p>
           </div>
 
           {pageSnapshot ? (
@@ -219,19 +219,19 @@ export function AutomationConsole({
               placeholder="document.title"
               aria-label="Evaluate script"
               rows={2}
-              className="w-full rounded-md border border-slate-300 px-2.5 py-1 font-mono text-xs text-slate-700"
+              className="w-full rounded-md border border-line px-2.5 py-1 font-mono text-xs text-text"
             />
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={busy !== null || !script.trim()}
                 onClick={handleEvaluate}
-                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Evaluate
               </button>
               {evaluation ? (
-                <pre className="max-h-40 overflow-auto flex-1 rounded bg-white px-2 py-1 text-xs text-slate-600">
+                <pre className="max-h-40 overflow-auto flex-1 rounded bg-surface px-2 py-1 text-xs text-muted">
                   {evaluation}
                 </pre>
               ) : null}
@@ -254,28 +254,26 @@ function SnapshotTree({
 }) {
   const elements = flattenElements(snapshot.elements);
   return (
-    <div className="rounded-md border border-slate-200 bg-white px-3 py-2">
-      <p className="mb-1 truncate text-xs text-slate-500" data-testid="snapshot-url">
+    <div className="rounded-md border border-line bg-surface px-3 py-2">
+      <p className="mb-1 truncate text-xs text-muted" data-testid="snapshot-url">
         {snapshot.url} {snapshot.truncated ? "(truncated)" : ""}
       </p>
       {elements.length === 0 ? (
-        <p className="text-xs text-slate-500">No interactive elements found.</p>
+        <p className="text-xs text-muted">No interactive elements found.</p>
       ) : (
         <ul className="max-h-48 space-y-1 overflow-auto" data-testid="snapshot-list">
           {elements.map((element) => (
             <li
               key={element.refId || `${element.tag}-${element.selector}`}
-              className="flex items-center justify-between gap-2 rounded border border-slate-100 bg-slate-50 px-2 py-1"
+              className="flex items-center justify-between gap-2 rounded border border-line bg-surface2 px-2 py-1"
             >
-              <span className="truncate font-mono text-xs text-slate-600">
-                {elementLabel(element)}
-              </span>
+              <span className="truncate font-mono text-xs text-muted">{elementLabel(element)}</span>
               <span className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   onClick={() => onClickRef(element.refId)}
                   disabled={!element.refId}
-                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded border border-line px-1.5 py-0.5 text-[10px] text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Click
                 </button>
@@ -283,7 +281,7 @@ function SnapshotTree({
                   type="button"
                   onClick={() => onFillRef(element.refId)}
                   disabled={!element.refId || !element.states.editable}
-                  className="rounded border border-slate-300 px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded border border-line px-1.5 py-0.5 text-[10px] text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Fill
                 </button>
@@ -298,7 +296,7 @@ function SnapshotTree({
 
 function ScreenshotPreview({ data }: { data: ScreenshotData }) {
   return (
-    <div className="rounded-md border border-slate-200 bg-white px-3 py-2">
+    <div className="rounded-md border border-line bg-surface px-3 py-2">
       <img
         data-testid="screenshot-preview"
         src={`data:${data.mime};base64,${data.base64}`}

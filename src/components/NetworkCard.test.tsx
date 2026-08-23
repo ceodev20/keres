@@ -13,6 +13,7 @@ const mock = vi.hoisted(() => {
     network: { mode: "direct", proxy: null, dnsMode: "automatic" },
     startupUrl: "https://example.com",
     headless: false,
+    autoRestart: false,
     status: "STOPPED",
     runtimeId: null,
     error: null,

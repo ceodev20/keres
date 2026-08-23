@@ -1,4 +1,5 @@
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::errors::KeresError;
 use crate::runtime::events::{EventBus, RuntimeEvent};
@@ -59,6 +60,12 @@ impl RuntimeManager {
     /// 9) to invalidate sessions bound to a runtime that stopped or crashed.
     pub fn events(&self) -> Arc<EventBus> {
         Arc::clone(&self.events)
+    }
+
+    /// The resource limits this manager enforces. The session layer reads the
+    /// session quota from here so every quota stays validated in one place.
+    pub fn limits(&self) -> ResourceLimits {
+        self.limits
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -150,6 +157,9 @@ impl RuntimeManager {
             resource_limits: runtime.limits,
         };
 
+        // The whole start is timed so the descriptor and the metrics registry
+        // carry a real startup duration instead of an assumption (Stage 15).
+        let started = Instant::now();
         let spawned = match provider.spawn(&config) {
             Ok(spawned) => spawned,
             Err(error) => {
@@ -163,12 +173,14 @@ impl RuntimeManager {
                 return Err(error);
             }
         };
+        let startup_duration_ms = started.elapsed().as_millis() as u64;
 
         runtime.attach_process(spawned.process);
         runtime.set_endpoint(spawned.endpoint.clone());
-        runtime.mark_started();
+        runtime.mark_started(startup_duration_ms);
         runtime.set_state(RuntimeState::Running)?;
         runtime.update_health(true, true, None);
+        crate::runtime::metrics::global().record_runtime_start(runtime.engine, startup_duration_ms);
         self.events.publish(RuntimeEvent::RuntimeStarted {
             runtime_id: runtime.id.clone(),
             process_id: runtime.snapshot().process_id.unwrap_or_default(),
@@ -242,6 +254,40 @@ impl RuntimeManager {
             runtime_id: runtime.id.clone(),
         });
         log::info!("runtime {} restarted", runtime.id);
+        Ok(snapshot)
+    }
+
+    /// Recovers a runtime that ended in a failure state (`Crashed`/`Failed`):
+    /// leftover resources are cleaned, the runtime transitions through
+    /// `Stopped`, and a fresh start is attempted. This never restores sessions
+    /// or mutates profile state — whoever needs a session creates a new one.
+    ///
+    /// A `Stopped` runtime is recovered by simply starting it again; any other
+    /// state is rejected with the structured transition error.
+    pub fn recover_runtime(&self, runtime_id: &str) -> Result<RuntimeDescriptor, KeresError> {
+        let runtime = self.runtime(runtime_id)?;
+        match runtime.state() {
+            RuntimeState::Stopped => {}
+            RuntimeState::Crashed | RuntimeState::Failed | RuntimeState::Created => {
+                if let Some(provider) = self.providers.get(runtime.engine) {
+                    provider.cleanup(&runtime.id);
+                }
+                runtime.detach_process();
+                runtime.set_endpoint(None);
+                runtime.set_state(RuntimeState::Stopped)?;
+            }
+            _ => {
+                return Err(KeresError::state_transition_invalid(
+                    runtime.state(),
+                    RuntimeState::Starting,
+                ));
+            }
+        }
+        let snapshot = self.start_runtime(runtime_id)?;
+        self.events.publish(RuntimeEvent::RuntimeRecovered {
+            runtime_id: runtime.id.clone(),
+        });
+        log::info!("runtime {} recovered", runtime.id);
         Ok(snapshot)
     }
 
@@ -333,6 +379,27 @@ impl RuntimeManager {
         self.registry
             .get(runtime_id)
             .ok_or_else(|| KeresError::runtime_not_found(runtime_id))
+    }
+
+    /// Test-only: forces a running runtime into `Crashed` exactly as the health
+    /// monitor would, so other layers can exercise crash reactions hermetically.
+    #[cfg(test)]
+    pub fn simulate_crash(&self, runtime_id: &str) -> Result<(), KeresError> {
+        let runtime = self.runtime(runtime_id)?;
+        if matches!(
+            runtime.state(),
+            RuntimeState::Running | RuntimeState::Starting
+        ) {
+            runtime.set_state(RuntimeState::Crashed)?;
+        }
+        runtime.update_health(
+            false,
+            false,
+            Some("process exited unexpectedly".to_string()),
+        );
+        runtime.detach_process();
+        runtime.set_endpoint(None);
+        Ok(())
     }
 }
 
@@ -489,5 +556,63 @@ mod tests {
             .get_runtime_capabilities(&created.runtime_id)
             .unwrap();
         assert_eq!(caps.protocol, "dummy");
+    }
+
+    #[test]
+    fn start_records_a_startup_duration() {
+        let manager = test_manager();
+        let created = manager
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        let started = manager.start_runtime(&created.runtime_id).unwrap();
+        assert!(started.startup_duration_ms.is_some());
+        assert_eq!(
+            started.health.state,
+            crate::runtime::state::RuntimeState::Running
+        );
+        manager.shutdown_all();
+    }
+
+    #[test]
+    fn recover_from_crashed_state_restarts_the_runtime() {
+        let manager = test_manager();
+        let created = manager
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        manager.start_runtime(&created.runtime_id).unwrap();
+
+        // Simulate a crash the way the health monitor produces it.
+        let runtime = manager.registry.get(&created.runtime_id).unwrap();
+        runtime.set_state_unchecked(crate::runtime::state::RuntimeState::Crashed);
+        runtime.detach_process();
+        runtime.set_endpoint(None);
+
+        let recovered = manager.recover_runtime(&created.runtime_id).unwrap();
+        assert_eq!(recovered.state, RuntimeState::Running);
+        assert_eq!(recovered.runtime_id, created.runtime_id);
+        manager.shutdown_all();
+    }
+
+    #[test]
+    fn recover_from_stopped_state_starts_the_runtime() {
+        let manager = test_manager();
+        let created = manager
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        let recovered = manager.recover_runtime(&created.runtime_id).unwrap();
+        assert_eq!(recovered.state, RuntimeState::Running);
+        manager.shutdown_all();
+    }
+
+    #[test]
+    fn recover_from_running_state_is_rejected() {
+        let manager = test_manager();
+        let created = manager
+            .create_runtime(Engine::Chromium, None, None, None, false, None, None)
+            .unwrap();
+        manager.start_runtime(&created.runtime_id).unwrap();
+        let error = manager.recover_runtime(&created.runtime_id).unwrap_err();
+        assert_eq!(error.code, "STATE_TRANSITION_INVALID");
+        manager.shutdown_all();
     }
 }

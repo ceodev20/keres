@@ -24,6 +24,11 @@ pub fn validate(limits: &ResourceLimits) -> Result<(), KeresError> {
             "health_check_interval_ms must be greater than zero",
         ));
     }
+    if limits.max_concurrent_sessions == 0 {
+        return Err(KeresError::configuration(
+            "max_concurrent_sessions must be greater than zero",
+        ));
+    }
     Ok(())
 }
 
@@ -51,5 +56,14 @@ mod tests {
         let mut limits = ResourceLimits::default();
         limits.shutdown_timeout_ms = 0;
         assert!(validate(&limits).is_err());
+    }
+
+    #[test]
+    #[allow(clippy::field_reassign_with_default)]
+    fn zero_session_quota_is_rejected() {
+        let mut limits = ResourceLimits::default();
+        limits.max_concurrent_sessions = 0;
+        let error = validate(&limits).unwrap_err();
+        assert_eq!(error.code, "INVALID_CONFIGURATION");
     }
 }

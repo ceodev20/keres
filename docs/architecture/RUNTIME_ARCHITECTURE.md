@@ -1,8 +1,8 @@
 ````markdown
 # Keres Browser — Runtime Architecture
 
-**Version:** 1.0  
-**Status:** Partially implemented (runtime management layer — Stage 2)  
+**Version:** 1.1  
+**Status:** Implemented through Stage 15 (reliability & performance)  
 **Date:** August 2026
 
 > **Implementation status:** Stage 2 implements the runtime management layer:
@@ -448,6 +448,75 @@ Runtime shutdown must:
 ## 21. Runtime Goal
 
 > **The Keres Runtime provides one reliable control plane for isolated browser profiles, regardless of browser engine, automation client, or AI-agent interface.**
+
+---
+
+## 22. Reliability & Performance (Stage 15)
+
+### 22.1 Measurement
+
+`runtime/metrics.rs` is the single in-process metrics registry: bounded,
+std-only, never persisted, aggregates only over IPC (`metrics_snapshot`).
+Measured today:
+
+| Metric | Producer | Consumer |
+| ------ | -------- | -------- |
+| Launch phases (resolve/prepare/spawn+readiness/total) | Engine providers | `metrics_snapshot`, Diagnostics |
+| Total startup duration per start | Runtime manager (around `provider.spawn`) | `RuntimeDescriptor.startupDurationMs`, metrics |
+| Automation operation latency | Automation manager guard | `metrics_snapshot`, Diagnostics |
+| Health-pass duration | Health monitor | `metrics_snapshot`, Diagnostics |
+
+`RuntimeDescriptor.started_at_ms` remains elapsed-since-start (uptime); the
+launch duration is a separate field — the historical misnomer is documented,
+not silently repurposed.
+
+### 22.2 Startup optimization
+
+- Executable resolution is memoized per provider instance
+  (`engines/common/resolution_cache.rs`). `managed`/`env` sources persist until
+  `engine_install` invalidates them; `system` sources expire after a short TTL.
+- Readiness polling is adaptive (25 ms doubling to a 200 ms cap) inside the
+  unchanged deadline.
+- Port reservation retries transient bind failures; post-release port theft
+  still fails loudly at spawn (documented, not hidden).
+
+### 22.3 Concurrency behavior
+
+- Health probes fan out across at most eight scoped threads per pass; pass
+  duration is a recorded metric so crash-detection latency stays observable.
+- Per-runtime fields keep individual mutexes; no global runtime lock.
+- Quotas live in typed `ResourceLimits` (`max_concurrent_runtimes`,
+  `max_concurrent_sessions`) and are enforced with structured errors.
+
+### 22.4 Crash recovery
+
+```text
+Crashed/Failed ──recover──▶ cleanup ──▶ Stopped ──▶ Starting ──▶ Running
+                                    (sessions stay Failed — never restored)
+```
+
+- `RuntimeManager::recover_runtime` + IPC `runtime_recover`; emits
+  `RUNTIME_RECOVERED`.
+- Opt-in per-profile `autoRestart` (schema v3, default off): automatic recovery
+  after crashes, capped at 3 attempts/hour/profile (in-memory budget);
+  exhaustion publishes `PROFILE_AUTO_RESTART_EXHAUSTED`.
+
+### 22.5 Orphan sweep
+
+Providers write `<runtime_dir>/<engine>/scratch/<id>.pid.json` after a
+successful spawn and remove it on cleanup. At app start the sweep reclaims a
+process only when the record lives in a Keres-managed scratch root **and** the
+live process image name matches the record. Dead pids → record removed;
+mismatched identity → never killed (warned). Foreign processes are never
+enumerated.
+
+### 22.6 Live gates
+
+Env-gated, test-only harnesses under `src-tauri/src/perf/` (Stage 13 lab
+convention): `KERES_TEST_PERF=1` launch benchmark matrix, `KERES_TEST_SOAK=1`
+duration-bounded stability soak with memory-growth bounds. Engines resolve from
+the managed runtime root so Camoufox is reachable. Reports land in
+`target/perf/`. Skips without engines; never fakes success.
 
 ```
 

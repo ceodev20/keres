@@ -43,6 +43,13 @@ fn terminate_tree(pid: u32) -> Result<(), KeresError> {
     Ok(())
 }
 
+/// Tree-terminates a pid that is not currently tracked as a child. Only used
+/// by the Stage 15 orphan sweep after ownership validation (managed PID record
+/// + matching image name); nothing else may call this.
+pub(crate) fn terminate_tree_pid(pid: u32) -> Result<(), KeresError> {
+    terminate_tree(pid)
+}
+
 /// A tracked external process owned by the Keres runtime.
 ///
 /// The Process Manager only ever controls processes it spawned itself; it never

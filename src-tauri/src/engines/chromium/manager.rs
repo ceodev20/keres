@@ -56,6 +56,12 @@ impl ChromiumRuntimeManager {
         self.chromium_root().join("scratch").join(runtime_id)
     }
 
+    /// Directory holding the PID records of spawned runtimes (Stage 15 orphan
+    /// sweep). Lives beside the per-runtime scratch directories.
+    pub fn pid_file_dir(&self) -> PathBuf {
+        self.chromium_root().join("scratch")
+    }
+
     /// Best-effort IPC-safe status for the frontend.
     pub fn status(&self) -> EngineStatus {
         match self.resolve_executable() {

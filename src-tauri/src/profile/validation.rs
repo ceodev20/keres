@@ -3,6 +3,11 @@ use crate::profile::model::ProfileNetwork;
 
 pub const MAX_NAME_LEN: usize = 64;
 
+/// Bound on startup URLs crossing IPC (Stage 16 hostile-input sweep). Real
+/// pages fit far below this; the cap keeps an oversized payload from being
+/// written into profile metadata or handed to a launch command line.
+pub const MAX_STARTUP_URL_LEN: usize = 2048;
+
 /// Validates a profile display name. Names are user-facing labels: duplicates
 /// are allowed, but they must be non-empty, short, and free of control chars.
 pub fn validate_name(name: &str) -> Result<(), KeresError> {
@@ -26,11 +31,17 @@ pub fn validate_name(name: &str) -> Result<(), KeresError> {
 }
 
 /// Validates a startup page. Only http/https URLs are accepted so a profile can
-/// never be pointed at an arbitrary local scheme or command handler.
+/// never be pointed at an arbitrary local scheme or command handler, and the
+/// URL is length-bounded so an oversized IPC payload cannot reach disk.
 pub fn validate_startup_url(url: &str) -> Result<(), KeresError> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err(KeresError::invalid_profile("startup_url must not be empty"));
+    }
+    if trimmed.len() > MAX_STARTUP_URL_LEN {
+        return Err(KeresError::invalid_profile(format!(
+            "startup_url must be at most {MAX_STARTUP_URL_LEN} characters"
+        )));
     }
     if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
         return Err(KeresError::invalid_profile(
@@ -94,6 +105,17 @@ mod tests {
         assert!(validate_startup_url("file:///etc/passwd").is_err());
         assert!(validate_startup_url("javascript:alert(1)").is_err());
         assert!(validate_startup_url("").is_err());
+    }
+
+    #[test]
+    fn oversized_startup_urls_are_rejected() {
+        let long = format!("https://example.com/{}", "a".repeat(MAX_STARTUP_URL_LEN));
+        assert!(validate_startup_url(&long).is_err());
+        let ok = format!(
+            "https://example.com/{}",
+            "a".repeat(MAX_STARTUP_URL_LEN - 30)
+        );
+        assert!(validate_startup_url(&ok).is_ok());
     }
 
     #[test]

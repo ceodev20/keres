@@ -18,7 +18,10 @@
 //! Download integrity is verified functionally: a truncated MSI fails the
 //! administrative install, a successful install must contain a Firefox
 //! executable that reports a version, and `msiexec` is treated as unreliable
-//! (exits are checked, never assumed).
+//! (exits are checked, never assumed). Mozilla publishes no digest for the
+//! release MSI, so Stage 16 records the SHA-256 Keres observed at download
+//! time into `manifest.json` (`verifiedAgainst: "self-recorded"`) — tamper
+//! evidence for later audits, not verification.
 //!
 //! Only Windows is supported for managed acquisition. On other platforms
 //! system discovery and `KERES_GECKO_PATH` remain the resolution path.
@@ -30,12 +33,10 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::engines::common::download::download_to;
-use crate::engines::common::process::wait_for_exit;
+use crate::engines::common::{download::download_to, integrity, process::wait_for_exit};
 use crate::engines::gecko::version::detect_version;
 use crate::engines::EngineInstallResult;
 use crate::errors::KeresError;
-use crate::runtime::model::now_millis;
 
 /// Mozilla product-details feed reporting the latest stable Firefox version.
 pub const FIREFOX_VERSIONS_URL: &str =
@@ -235,6 +236,9 @@ pub fn install_gecko(root: &Path) -> Result<EngineInstallResult, KeresError> {
     let msi_path = downloads_dir.join(format!("firefox-{version}.msi"));
     log::info!("downloading Firefox {version} from {msi_url}");
     let downloaded_bytes = download_to(&msi_url, &msi_path)?;
+    // Stage 16 integrity ledger: record what was downloaded (no upstream
+    // digest exists to verify against — self-recorded evidence only).
+    let artifact_sha256 = integrity::sha256_file(&msi_path)?;
 
     let final_dir = versions_dir.join(&version);
     if final_dir.exists() {
@@ -266,24 +270,15 @@ pub fn install_gecko(root: &Path) -> Result<EngineInstallResult, KeresError> {
         );
     }
 
-    let manifest_json = serde_json::json!({
-        "version": version,
-        "installed_at_ms": now_millis(),
-    });
-    fs::write(
+    integrity::write_engine_manifest(
         &manifest_path,
-        serde_json::to_string_pretty(&manifest_json).map_err(|error| {
-            KeresError::engine_runtime_verify_failed(format!(
-                "unable to serialize manifest: {error}"
-            ))
-        })?,
-    )
-    .map_err(|error| {
-        KeresError::engine_runtime_verify_failed(format!(
-            "unable to write {}: {error}",
-            manifest_path.display()
-        ))
-    })?;
+        &version,
+        Some(integrity::IntegrityRecord {
+            artifact_sha256,
+            source_host: integrity::host_of(&msi_url),
+            verified_against: integrity::VERIFIED_SELF_RECORDED,
+        }),
+    )?;
 
     let _ = fs::remove_file(&msi_path);
     log::info!("Firefox {version} installed at {}", final_dir.display());

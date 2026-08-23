@@ -5,8 +5,13 @@
 //! carries a `sha256` digest in the release API, so download integrity is
 //! verified against it (stronger than CRC-32 alone).
 //!
+//! Stage 16 made verification **fail-closed**: a release asset without a
+//! usable `sha256:` digest is refused — the install never proceeds on an
+//! unverified download (AGENTS.md §51). The verified digest and source host
+//! are recorded in `manifest.json` through the shared integrity ledger.
+//!
 //! ```text
-//! fetch latest release  →  match platform asset  →  download zip  →  verify sha256  →  extract  →  verify runtime  →  manifest
+//! fetch latest release  →  match platform asset  →  require digest  →  download zip  →  verify sha256  →  extract  →  verify runtime  →  manifest
 //! ```
 //!
 //! Nothing here runs at browser-launch time; launching only resolves already
@@ -16,14 +21,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
-use crate::engines::common::archive;
-use crate::engines::common::download::download_to;
+use crate::engines::common::{archive, download::download_to, integrity};
 use crate::engines::gecko::acquisition::locate_engine_executable;
 use crate::engines::EngineInstallResult;
 use crate::errors::KeresError;
-use crate::runtime::model::now_millis;
 
 /// The Camoufox executable name for the current platform. Camoufox ships its
 /// own binary (`camoufox.exe` on Windows, `camoufox` elsewhere) rather than
@@ -119,36 +121,35 @@ fn fetch_latest_release() -> Result<GitHubRelease, KeresError> {
 }
 
 /// Parses a `sha256:<hex>` digest string into the lowercase hex value.
+/// Anything that is not a well-formed 64-character SHA-256 hex string is
+/// treated as *no digest* (Stage 16 fail-closed policy).
 fn digest_hex(digest: &str) -> Option<String> {
-    digest
-        .strip_prefix("sha256:")
-        .map(|hex| hex.trim().to_ascii_lowercase())
+    let hex = digest.strip_prefix("sha256:").map(str::trim)?;
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(hex.to_ascii_lowercase())
 }
 
 /// Verifies a downloaded archive against the release's published digest.
-/// A missing digest skips the check (functional verification still applies).
-fn verify_sha256(path: &Path, digest: &str) -> Result<(), KeresError> {
-    let Some(expected) = digest_hex(digest) else {
-        log::warn!(
-            "release asset has no sha256 digest; skipping digest check for {}",
-            path.display()
-        );
-        return Ok(());
-    };
-    let bytes = fs::read(path).map_err(|error| {
+///
+/// Fail-closed (Stage 16): a missing or malformed digest is a hard error —
+/// an unverified download never reaches extraction.
+fn verify_sha256(path: &Path, digest: &str) -> Result<String, KeresError> {
+    let expected = digest_hex(digest).ok_or_else(|| {
         KeresError::engine_runtime_verify_failed(format!(
-            "unable to read downloaded archive {}: {error}",
+            "release asset published no usable sha256 digest; refusing unverified download {}",
             path.display()
         ))
     })?;
-    let actual = format!("{:x}", Sha256::digest(&bytes));
+    let actual = crate::engines::common::integrity::sha256_file(path)?;
     if actual != expected {
         return Err(KeresError::engine_runtime_verify_failed(format!(
             "sha256 mismatch for {}: expected {expected}, got {actual}",
             path.display()
         )));
     }
-    Ok(())
+    Ok(actual)
 }
 
 /// Finds every installed version directory that contains a Camoufox runtime
@@ -214,6 +215,15 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
                 release.tag_name
             ))
         })?;
+    // Fail-closed (Stage 16): refuse the install before downloading anything
+    // when the release publishes no digest to verify against.
+    let digest = asset.digest.as_deref().ok_or_else(|| {
+        KeresError::engine_runtime_download_failed(format!(
+            "Camoufox release {} publishes no sha256 digest for {platform}; \
+             refusing an unverified install",
+            release.tag_name
+        ))
+    })?;
 
     let zip_path = downloads_dir.join(format!("{version}.zip"));
     log::info!(
@@ -221,9 +231,7 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
         asset.browser_download_url
     );
     let downloaded_bytes = download_to(&asset.browser_download_url, &zip_path)?;
-    if let Some(digest) = &asset.digest {
-        verify_sha256(&zip_path, digest)?;
-    }
+    let verified_sha256 = verify_sha256(&zip_path, digest)?;
 
     let final_dir = versions_dir.join(&version);
     if final_dir.exists() {
@@ -250,24 +258,15 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
             ))
         })?;
 
-    let manifest_json = serde_json::json!({
-        "version": version,
-        "installed_at_ms": now_millis(),
-    });
-    fs::write(
+    integrity::write_engine_manifest(
         &manifest_path,
-        serde_json::to_string_pretty(&manifest_json).map_err(|error| {
-            KeresError::engine_runtime_verify_failed(format!(
-                "unable to serialize manifest: {error}"
-            ))
-        })?,
-    )
-    .map_err(|error| {
-        KeresError::engine_runtime_verify_failed(format!(
-            "unable to write {}: {error}",
-            manifest_path.display()
-        ))
-    })?;
+        &version,
+        Some(integrity::IntegrityRecord {
+            artifact_sha256: verified_sha256,
+            source_host: integrity::host_of(&asset.browser_download_url),
+            verified_against: integrity::VERIFIED_AGAINST_RELEASE,
+        }),
+    )?;
 
     let _ = fs::remove_file(&zip_path);
     log::info!("Camoufox {version} installed at {}", final_dir.display());
@@ -281,6 +280,7 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn platform_token_is_known() {
@@ -298,8 +298,20 @@ mod tests {
 
     #[test]
     fn digest_hex_parses_sha256_prefix() {
-        assert_eq!(digest_hex("sha256:AB12cd").as_deref(), Some("ab12cd"));
-        assert_eq!(digest_hex("sha1:abcd"), None);
+        assert_eq!(digest_hex("sha256:AB12cd").as_deref(), None);
+        let full = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(digest_hex(&full).as_deref(), Some("a".repeat(64).as_str()));
+    }
+
+    #[test]
+    fn digest_hex_rejects_malformed_shapes() {
+        // Only a well-formed 64-hex-char SHA-256 counts as a usable digest.
+        assert!(digest_hex("").is_none());
+        assert!(digest_hex("sha256:").is_none());
+        assert!(digest_hex("sha1:abcd").is_none());
+        assert!(digest_hex(&format!("sha256:{}", "g".repeat(64))).is_none());
+        assert!(digest_hex(&format!("sha256:{}", "a".repeat(63))).is_none());
+        assert!(digest_hex(&format!("sha256:{}", "a".repeat(65))).is_none());
     }
 
     #[test]
@@ -345,15 +357,33 @@ mod tests {
         let file = temp.path().join("a.zip");
         fs::write(&file, b"payload").unwrap();
         let actual = format!("{:x}", Sha256::digest(b"payload"));
-        verify_sha256(&file, &format!("sha256:{actual}")).unwrap();
+        let verified = verify_sha256(&file, &format!("sha256:{actual}")).unwrap();
+        assert_eq!(verified, actual);
     }
 
     #[test]
-    fn sha256_verification_skips_without_digest() {
+    fn sha256_verification_fails_closed_without_digest() {
+        // Stage 16: a release asset without a digest is a hard error, never a
+        // skipped check — an unverified download must not be installable.
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("a.zip");
         fs::write(&file, b"payload").unwrap();
-        verify_sha256(&file, "").unwrap();
+        let error = verify_sha256(&file, "").unwrap_err();
+        assert_eq!(error.code, "ENGINE_RUNTIME_VERIFY_FAILED");
+    }
+
+    #[test]
+    fn sha256_verification_fails_closed_on_malformed_digest() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("a.zip");
+        fs::write(&file, b"payload").unwrap();
+        for malformed in ["", "sha1:abcd", "md5:abcd", "sha256:"] {
+            let error = verify_sha256(&file, malformed).unwrap_err();
+            assert_eq!(
+                error.code, "ENGINE_RUNTIME_VERIFY_FAILED",
+                "digest {malformed:?} must be refused"
+            );
+        }
     }
 
     #[test]

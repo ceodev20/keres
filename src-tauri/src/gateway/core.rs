@@ -379,6 +379,9 @@ impl GatewayCore {
         if preset::allows_tier(self.preset(), tier) {
             Ok(())
         } else {
+            // Stage 16: authorization denials on authenticated connections
+            // are counted (no identifiers, no operation arguments).
+            crate::runtime::metrics::global().record_permission_denied();
             Err(KeresError::gateway_permission_denied(format!(
                 "operation requires {:?}-tier access which the current automation access preset does not grant",
                 tier

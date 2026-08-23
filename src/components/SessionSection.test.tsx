@@ -19,6 +19,7 @@ const mock = vi.hoisted(() => {
       address: "http://127.0.0.1:9333",
     },
     startedAtMs: 1,
+    startupDurationMs: null,
     createdAtMs: 0,
     capabilities: {
       automation: true,

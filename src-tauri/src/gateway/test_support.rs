@@ -105,6 +105,7 @@ impl GatewayFakeBackend {
             network: ProfileNetwork::default(),
             startup_url: None,
             headless: true,
+            auto_restart: false,
             status: ProfileState::Running,
             runtime_id: None,
             error: None,

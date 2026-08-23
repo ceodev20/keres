@@ -137,6 +137,29 @@ pub async fn runtime_restart(
         .map_err(KeresErrorDto::from)
 }
 
+/// Recovers a crashed or failed runtime: cleans leftovers and starts a fresh
+/// browser process. Never restores sessions (Stage 15 policy).
+#[tauri::command]
+pub async fn runtime_recover(
+    state: State<'_, AppState>,
+    runtime_id: String,
+) -> Result<RuntimeDescriptor, KeresErrorDto> {
+    if runtime_id.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "runtime_id must not be empty",
+        )));
+    }
+    let runtime = state.runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.recover_runtime(&runtime_id))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "runtime recover task panicked: {error}"
+            )))
+        })?
+        .map_err(KeresErrorDto::from)
+}
+
 #[tauri::command]
 pub fn runtime_get(
     state: State<AppState>,

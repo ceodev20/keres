@@ -329,6 +329,10 @@ async fn handle_connection(
             .map(|presented| tokens.verify(presented).unwrap_or(false))
             .unwrap_or(false);
         if !authorized {
+            // Stage 16: auth failures are observable (WARN + security
+            // counter). The presented material is never logged.
+            log::warn!("mcp.http.auth_rejected");
+            crate::runtime::metrics::global().record_mcp_auth_failure();
             let body = json_rpc_error_body(
                 error_codes::INVALID_REQUEST,
                 "invalid or missing bearer token",

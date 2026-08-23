@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import type {
   CreateRuntimeRequest,
+  MetricsSnapshot,
   ProtocolStatus,
   RuntimeCapabilities,
   RuntimeDescriptor,
@@ -27,6 +28,17 @@ export function stopRuntime(runtimeId: string): Promise<RuntimeDescriptor> {
 
 export function restartRuntime(runtimeId: string): Promise<RuntimeDescriptor> {
   return invoke("runtime_restart", { runtimeId });
+}
+
+/** Recovers a crashed/failed runtime: cleanup + fresh start (Stage 15).
+ * Sessions are never silently restored. */
+export function recoverRuntime(runtimeId: string): Promise<RuntimeDescriptor> {
+  return invoke("runtime_recover", { runtimeId });
+}
+
+/** In-memory reliability/performance aggregates (Stage 15). */
+export function getMetricsSnapshot(): Promise<MetricsSnapshot> {
+  return invoke("metrics_snapshot");
 }
 
 export function getRuntime(runtimeId: string): Promise<RuntimeDescriptor> {

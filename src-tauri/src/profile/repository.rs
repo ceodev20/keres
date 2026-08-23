@@ -331,6 +331,47 @@ mod tests {
         assert!(repo.load("../../evil").is_err());
     }
 
+    /// Stage 16 hostile-input sweep: every identifier-shaped IPC string must
+    /// survive the charset guard. Traversal, separators, unicode, control
+    /// characters, and overlong ids all end in a structured error — never a
+    /// filesystem path outside the profiles root.
+    #[test]
+    fn hostile_ids_are_all_rejected() {
+        let (repo, _temp) = test_repository();
+        let hostile: Vec<String> = [
+            "../evil",
+            "..\\..\\evil",
+            "a/../b",
+            "sub/dir",
+            "sub\\dir",
+            "C:\\Users\\victim",
+            "\\\\server\\share",
+            "/absolute/path",
+            "profile_1/../../other",
+            "%2e%2e%2f",
+            "profile\u{00e9}", // non-ascii
+            "профиль",         // non-ascii script
+            "profile_1\n",     // trailing newline
+            "profile_1\0",     // NUL byte
+            "\u{0007}bell",    // control char prefix
+            "",                // empty
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .chain(std::iter::once("a".repeat(65)))
+        .collect();
+        for id in &hostile {
+            assert!(
+                repo.profile_dir(id).is_err(),
+                "hostile id {id:?} must be rejected"
+            );
+            assert!(
+                repo.load(id).is_err(),
+                "hostile id {id:?} must not resolve to a profile"
+            );
+        }
+    }
+
     #[test]
     fn browser_data_missing_is_detected() {
         let (repo, _temp) = test_repository();

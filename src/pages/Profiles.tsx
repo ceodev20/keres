@@ -1,94 +1,61 @@
 import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  ArrowUpRight,
+  Globe2,
+  LayoutGrid,
+  MoreVertical,
+  Pencil,
+  Play,
+  ShieldAlert,
+  Square,
+  Trash2,
+} from "lucide-react";
 
 import { EnvironmentCard } from "../components/EnvironmentCard";
-import { LoadingState } from "../components/LoadingState";
 import { NetworkCard } from "../components/NetworkCard";
-import { initProfileEvents, useProfileStore } from "../stores/profileStore";
+import { ProfileWizard } from "../components/ProfileWizard";
+import { ENGINE_LABELS } from "../lib/engines";
 import { initNetworkEvents, useNetworkStore } from "../stores/networkStore";
+import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useEnvironmentStore } from "../stores/environmentStore";
-import type {
-  ProfileDescriptor,
-  ProfileEngine,
-  ProfileEnvironment,
-  ProfileNetwork,
-  ProfileState,
-  ProxyProtocol,
-  UpdateProfileRequest,
-} from "../types";
+import { Badge, Button, Card, ConfirmDialog, SectionHeader, StatusDot } from "../components/ui";
+import { EmptyState } from "../components/EmptyState";
+import { LoadingState } from "../components/LoadingState";
+import type { ProfileDescriptor, ProfileState } from "../types";
 
-const PROTOCOL_LABELS: Record<ProxyProtocol, string> = {
-  http: "HTTP",
-  https: "HTTPS",
-  socks5: "SOCKS5",
+const DOT_FOR_STATE: Record<ProfileState, "ok" | "busy" | "error" | "idle"> = {
+  RUNNING: "ok",
+  STARTING: "busy",
+  STOPPING: "busy",
+  CRASHED: "error",
+  ERROR: "error",
+  STOPPED: "idle",
 };
 
-function describeNetwork(network: ProfileNetwork): string {
-  if (network.mode === "direct" || !network.proxy) {
-    return "Direct";
-  }
-  return PROTOCOL_LABELS[network.proxy.protocol];
-}
-
-const STATE_STYLES: Record<ProfileState, string> = {
-  STOPPED: "bg-slate-100 text-slate-700",
-  STARTING: "bg-amber-100 text-amber-700",
-  RUNNING: "bg-emerald-100 text-emerald-700",
-  STOPPING: "bg-amber-100 text-amber-700",
-  CRASHED: "bg-red-100 text-red-700",
-  ERROR: "bg-red-100 text-red-700",
+const STATE_LABELS: Record<ProfileState, string> = {
+  STOPPED: "Ready",
+  STARTING: "Starting",
+  RUNNING: "Running",
+  STOPPING: "Stopping",
+  CRASHED: "Crashed",
+  ERROR: "Error",
 };
 
-const ENGINE_LABELS: Record<ProfileEngine, string> = {
-  automatic: "Automatic",
-  chromium: "Chromium",
-  gecko: "Gecko",
-  camoufox: "Camoufox",
-};
-
-const ENVIRONMENT_LABELS: Record<ProfileEnvironment, string> = {
-  standard: "Standard",
-  private: "Private",
-  automation: "Automation",
-  developer: "Developer",
-  custom: "Custom",
-};
-
-function StateBadge({ state }: { state: ProfileState }) {
-  return (
-    <span
-      className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATE_STYLES[state]}`}
-      data-testid="profile-state-badge"
-    >
-      {state}
-    </span>
-  );
-}
-
-function formatDate(ms: number | null): string {
-  if (ms === null || ms <= 0) return "-";
-  return new Date(ms).toLocaleString();
+function describeNetwork(profile: ProfileDescriptor): string {
+  if (profile.network.mode !== "proxy" || profile.network.proxy === null) return "Direct";
+  const protocol = profile.network.proxy.protocol.toUpperCase();
+  return `${protocol} proxy`;
 }
 
 export function Profiles() {
-  const {
-    profiles,
-    loading,
-    busyId,
-    error,
-    load,
-    create,
-    update,
-    remove,
-    launch,
-    stop,
-    clearError,
-  } = useProfileStore();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { profiles, loading, busyId, error, load, remove, launch, stop, clearError } =
+    useProfileStore();
 
-  const [name, setName] = useState("");
-  const [engine, setEngine] = useState<ProfileEngine>("automatic");
-  const [environment, setEnvironment] = useState<ProfileEnvironment>("standard");
-  const [startupUrl, setStartupUrl] = useState("");
-  const [headless, setHeadless] = useState(false);
+  const [wizardOpen, setWizardOpen] = useState(searchParams.get("new") === "1");
+  const [deleteTarget, setDeleteTarget] = useState<ProfileDescriptor | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
 
   useEffect(() => {
     initProfileEvents();
@@ -96,22 +63,20 @@ export function Profiles() {
     void load();
   }, [load]);
 
-  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const created = await create({
-      name,
-      engine,
-      environment,
-      startupUrl: startupUrl.trim() === "" ? undefined : startupUrl.trim(),
-      headless,
-    });
-    if (created) {
-      setName("");
-      setStartupUrl("");
-      setHeadless(false);
-      setEngine("automatic");
-      setEnvironment("standard");
+  function closeWizard() {
+    setWizardOpen(false);
+    if (searchParams.get("new") === "1") {
+      searchParams.delete("new");
+      setSearchParams(searchParams, { replace: true });
     }
+  }
+
+  function handleDeleteConfirm() {
+    if (deleteTarget === null) return;
+    useEnvironmentStore.getState().clear(deleteTarget.id);
+    useNetworkStore.getState().clear(deleteTarget.id);
+    void remove(deleteTarget.id);
+    setDeleteTarget(null);
   }
 
   if (loading && profiles.length === 0) {
@@ -120,391 +85,270 @@ export function Profiles() {
 
   return (
     <div className="space-y-5">
-      <header>
-        <h1 className="text-2xl font-semibold text-slate-900">Profiles</h1>
-        <p className="text-sm text-slate-500">
-          Isolated browser environments. Each profile keeps its own persistent browser data.
-        </p>
-      </header>
+      <SectionHeader
+        title="Profiles"
+        description="Each profile is a fully isolated browser with its own cookies, storage and identity."
+        actions={
+          <Button size="sm" onClick={() => setWizardOpen(true)} data-testid="open-wizard">
+            New Profile
+          </Button>
+        }
+      />
 
       {error ? (
-        <div className="flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-3">
-          <p className="text-sm text-red-700" role="alert">
-            {error}
-          </p>
+        <div
+          className="flex items-center justify-between rounded-xl border border-danger/40 bg-danger/10 px-4 py-3"
+          role="alert"
+        >
+          <p className="text-sm text-danger-strong dark:text-danger">{error}</p>
           <button
             type="button"
             onClick={clearError}
-            className="text-sm font-medium text-red-700 underline"
+            className="text-sm font-medium text-danger-strong underline dark:text-danger"
           >
             Dismiss
           </button>
         </div>
       ) : null}
 
-      <form
-        onSubmit={handleCreate}
-        className="space-y-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm"
-      >
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="name" className="mb-1 block text-sm font-medium text-slate-700">
-              Name
-            </label>
-            <input
-              id="name"
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              placeholder="e.g. Marketing"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="engine" className="mb-1 block text-sm font-medium text-slate-700">
-              Engine
-            </label>
-            <select
-              id="engine"
-              value={engine}
-              onChange={(event) => setEngine(event.target.value as ProfileEngine)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="automatic">Automatic</option>
-              <option value="chromium">Chromium</option>
-              <option value="gecko">Gecko</option>
-              <option value="camoufox">Camoufox</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="environment" className="mb-1 block text-sm font-medium text-slate-700">
-              Environment
-            </label>
-            <select
-              id="environment"
-              value={environment}
-              onChange={(event) => setEnvironment(event.target.value as ProfileEnvironment)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="standard">Standard</option>
-              <option value="private">Private</option>
-              <option value="automation">Automation</option>
-              <option value="developer">Developer</option>
-              <option value="custom">Custom</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="startupUrl" className="mb-1 block text-sm font-medium text-slate-700">
-              Start page (optional)
-            </label>
-            <input
-              id="startupUrl"
-              type="text"
-              value={startupUrl}
-              onChange={(event) => setStartupUrl(event.target.value)}
-              className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-              placeholder="https://example.com"
-            />
-          </div>
-        </div>
-
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            checked={headless}
-            onChange={(event) => setHeadless(event.target.checked)}
-            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-          />
-          Headless
-        </label>
-
-        <div>
-          <button
-            type="submit"
-            disabled={busyId !== null || name.trim() === ""}
-            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {busyId === "new" ? "Creating..." : "Create profile"}
-          </button>
-        </div>
-      </form>
-
-      <section>
-        <h2 className="mb-2 text-lg font-semibold text-slate-900">Profiles</h2>
-        {profiles.length === 0 ? (
-          <p className="text-sm text-slate-500">No profiles yet.</p>
-        ) : (
-          <ul className="space-y-3">
-            {profiles.map((profile) => (
-              <ProfileRow
-                key={profile.id}
+      {profiles.length === 0 ? (
+        <EmptyState
+          icon={<LayoutGrid size={20} aria-hidden="true" />}
+          title="No profiles yet"
+          description="Create your first isolated browser environment. Choose what it's for and Keres handles the rest."
+          action={
+            <Button size="sm" onClick={() => setWizardOpen(true)}>
+              Create your first profile
+            </Button>
+          }
+        />
+      ) : (
+        <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="profile-grid">
+          {profiles.map((profile) => (
+            <li key={profile.id}>
+              <ProfileCard
                 profile={profile}
-                busy={busyId === profile.id}
+                busy={busyId === profile.id || busyId === "new"}
+                menuOpen={menuFor === profile.id}
+                onToggleMenu={() =>
+                  setMenuFor((value) => (value === profile.id ? null : profile.id))
+                }
+                onCloseMenu={() => setMenuFor(null)}
                 onLaunch={() => void launch(profile.id)}
                 onStop={() => void stop(profile.id)}
-                onUpdate={(request) => void update(profile.id, request)}
-                onDelete={(force) => {
-                  useEnvironmentStore.getState().clear(profile.id);
-                  useNetworkStore.getState().clear(profile.id);
-                  void remove(profile.id, force);
-                }}
+                onDelete={() => setDeleteTarget(profile)}
               />
-            ))}
-          </ul>
-        )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <section className="pt-2">
+        <Card>
+          <div className="flex items-start gap-3 px-5 py-4">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface2 text-muted">
+              <ShieldAlert size={16} aria-hidden="true" />
+            </span>
+            <div>
+              <p className="text-sm font-medium text-text">Isolation you can trust</p>
+              <p className="mt-0.5 text-xs text-muted">
+                Profiles never share cookies, sessions or browser data. Deleting a profile removes
+                its stored data permanently.
+              </p>
+            </div>
+          </div>
+        </Card>
       </section>
+
+      <ProfileWizard open={wizardOpen} onClose={closeWizard} />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={handleDeleteConfirm}
+        title={`Delete ${deleteTarget?.name ?? "profile"}?`}
+        confirmLabel="Delete permanently"
+        message={
+          <>
+            This removes the profile and all of its browser data — cookies, storage and saved
+            identity. This cannot be undone.
+          </>
+        }
+      />
     </div>
   );
 }
 
-function ProfileRow({
+function ProfileCard({
   profile,
   busy,
+  menuOpen,
+  onToggleMenu,
+  onCloseMenu,
   onLaunch,
   onStop,
-  onUpdate,
   onDelete,
 }: {
   profile: ProfileDescriptor;
   busy: boolean;
+  menuOpen: boolean;
+  onToggleMenu: () => void;
+  onCloseMenu: () => void;
   onLaunch: () => void;
   onStop: () => void;
-  onUpdate: (request: UpdateProfileRequest) => void;
-  onDelete: (force?: boolean) => void;
+  onDelete: () => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-
+  const navigate = useNavigate();
   const running = profile.status === "RUNNING";
   const transition = profile.status === "STARTING" || profile.status === "STOPPING";
 
   return (
-    <li className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <p className="font-medium text-slate-900">{profile.name}</p>
-            <StateBadge state={profile.status} />
-          </div>
-          <p className="mt-0.5 truncate text-xs text-slate-500">
-            {ENGINE_LABELS[profile.engine]} · {ENVIRONMENT_LABELS[profile.environment]} · Network{" "}
-            {describeNetwork(profile.network)}
-          </p>
-          <p className="text-xs text-slate-500">
-            <span className="font-mono">{profile.id}</span>
-            {profile.runtimeId ? ` · runtime ${profile.runtimeId}` : ""}
-          </p>
-          <p className="text-xs text-slate-500">
-            Created {formatDate(profile.createdAtMs)} · Updated {formatDate(profile.updatedAtMs)}
-            {profile.headless ? " · headless" : ""}
-          </p>
-          {profile.error ? (
-            <p className="mt-1 text-xs font-medium text-red-600" data-testid="profile-error">
-              {profile.error}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {running ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onStop}
-              className="rounded-md bg-slate-100 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy ? "Stopping..." : "Stop"}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={busy || transition}
-              onClick={onLaunch}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy ? "Starting..." : "Launch"}
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={busy || running}
-            onClick={() => setEditing((value) => !value)}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Edit
-          </button>
-          {confirmingDelete ? (
-            <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onDelete(false)}
-                className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Confirm
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmingDelete(false)}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => setConfirmingDelete(true)}
-              className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-red-50 hover:text-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Delete
-            </button>
-          )}
-        </div>
-      </div>
-      {editing ? (
-        <ProfileEditForm
-          profile={profile}
-          busy={busy}
-          onSave={onUpdate}
-          onCancel={() => setEditing(false)}
-        />
-      ) : null}
-      <EnvironmentCard profileId={profile.id} />
-      <NetworkCard profile={profile} />
-    </li>
-  );
-}
-
-function ProfileEditForm({
-  profile,
-  busy,
-  onSave,
-  onCancel,
-}: {
-  profile: ProfileDescriptor;
-  busy: boolean;
-  onSave: (request: UpdateProfileRequest) => void;
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState(profile.name);
-  const [engine, setEngine] = useState<ProfileEngine>(profile.engine);
-  const [environment, setEnvironment] = useState<ProfileEnvironment>(profile.environment);
-  const [startupUrl, setStartupUrl] = useState(profile.startupUrl ?? "");
-  const [headless, setHeadless] = useState(profile.headless);
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmedUrl = startupUrl.trim();
-    onSave({
-      name,
-      engine,
-      environment,
-      ...(trimmedUrl === "" ? { clearStartupUrl: true } : { startupUrl: trimmedUrl }),
-      headless,
-    });
-    onCancel();
-  }
-
-  return (
-    <form
-      onSubmit={handleSubmit}
-      className="mt-4 space-y-3 border-t border-slate-200 pt-4"
-      data-testid="profile-edit-form"
+    <Card
+      className="h-full transition-all duration-150 hover:border-brand-500/40 hover:shadow-glow-sm"
+      data-testid="profile-card"
     >
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label htmlFor="edit-name" className="mb-1 block text-xs font-medium text-slate-700">
-            Name
-          </label>
-          <input
-            id="edit-name"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          />
-        </div>
-        <div>
-          <label htmlFor="edit-engine" className="mb-1 block text-xs font-medium text-slate-700">
-            Engine
-          </label>
-          <select
-            id="edit-engine"
-            value={engine}
-            onChange={(event) => setEngine(event.target.value as ProfileEngine)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          >
-            <option value="automatic">Automatic</option>
-            <option value="chromium">Chromium</option>
-            <option value="gecko">Gecko</option>
-            <option value="camoufox">Camoufox</option>
-          </select>
-        </div>
-        <div>
-          <label
-            htmlFor="edit-environment"
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
-            Environment
-          </label>
-          <select
-            id="edit-environment"
-            value={environment}
-            onChange={(event) => setEnvironment(event.target.value as ProfileEnvironment)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          >
-            <option value="standard">Standard</option>
-            <option value="private">Private</option>
-            <option value="automation">Automation</option>
-            <option value="developer">Developer</option>
-            <option value="custom">Custom</option>
-          </select>
-        </div>
-        <div>
-          <label
-            htmlFor="edit-startup-url"
-            className="mb-1 block text-xs font-medium text-slate-700"
-          >
-            Start page
-          </label>
-          <input
-            id="edit-startup-url"
-            type="text"
-            value={startupUrl}
-            onChange={(event) => setStartupUrl(event.target.value)}
-            className="w-full rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-          />
+      <div className="relative px-5 pt-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <StatusDot state={DOT_FOR_STATE[profile.status]} />
+              <Link
+                to={`/profiles/${profile.id}`}
+                className="truncate text-base font-semibold text-text hover:text-brand-600 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:text-brand-300"
+                data-testid="profile-name-link"
+              >
+                {profile.name}
+              </Link>
+              <ArrowUpRight
+                size={13}
+                aria-hidden="true"
+                className="shrink-0 text-faint opacity-0 transition-opacity group-hover:opacity-100"
+              />
+            </div>
+            <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+              <Badge tone="brand">{ENGINE_LABELS[profile.engine]}</Badge>
+              <span className="capitalize">{profile.environment}</span>
+              <span aria-hidden="true">·</span>
+              <span>{describeNetwork(profile)}</span>
+              {profile.headless ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>headless</span>
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              aria-label={`Actions for ${profile.name}`}
+              aria-expanded={menuOpen}
+              onClick={onToggleMenu}
+              className="rounded-lg p-1.5 text-faint transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-brand-500"
+            >
+              <MoreVertical size={16} aria-hidden="true" />
+            </button>
+            {menuOpen ? (
+              <>
+                <button
+                  type="button"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  className="fixed inset-0 z-10 cursor-default"
+                  onClick={onCloseMenu}
+                />
+                <ul
+                  className="absolute right-0 top-9 z-20 w-44 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-glow-md"
+                  role="menu"
+                >
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onCloseMenu();
+                        navigate(`/profiles/${profile.id}`);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text transition-colors hover:bg-surface2 focus-visible:bg-surface2 focus-visible:outline-none"
+                    >
+                      <Globe2 size={14} aria-hidden="true" /> Open details
+                    </button>
+                  </li>
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={running}
+                      onClick={() => {
+                        onCloseMenu();
+                        navigate(`/profiles/${profile.id}?edit=1`);
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-text transition-colors hover:bg-surface2 focus-visible:bg-surface2 focus-visible:outline-none disabled:opacity-40"
+                    >
+                      <Pencil size={14} aria-hidden="true" /> Edit
+                    </button>
+                  </li>
+                  <li role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={running}
+                      onClick={() => {
+                        onCloseMenu();
+                        onDelete();
+                      }}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-danger-strong transition-colors hover:bg-danger/10 focus-visible:bg-danger/10 focus-visible:outline-none disabled:opacity-40 dark:text-danger"
+                    >
+                      <Trash2 size={14} aria-hidden="true" /> Delete
+                    </button>
+                  </li>
+                </ul>
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
-      <label className="flex items-center gap-2 text-sm text-slate-700">
-        <input
-          type="checkbox"
-          checked={headless}
-          onChange={(event) => setHeadless(event.target.checked)}
-          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-        />
-        Headless
-      </label>
-      <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          disabled={busy || name.trim() === ""}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {busy ? "Saving..." : "Save"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
-          Cancel
-        </button>
+
+      <div className="px-5 pb-4 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <span
+            className="text-xs font-medium capitalize text-faint"
+            data-testid="profile-state-label"
+          >
+            {STATE_LABELS[profile.status]}
+          </span>
+          {running ? (
+            <Button variant="secondary" size="sm" disabled={busy} onClick={onStop}>
+              <Square size={12} aria-hidden="true" />
+              {busy ? "Stopping..." : "Stop"}
+            </Button>
+          ) : (
+            <Button size="sm" disabled={busy || transition} onClick={onLaunch}>
+              <Play size={12} aria-hidden="true" />
+              {busy ? "Starting..." : "Launch"}
+            </Button>
+          )}
+        </div>
+        {profile.error ? (
+          <p
+            className="mt-2 rounded-lg bg-danger/10 px-2.5 py-1.5 text-xs font-medium text-danger-strong dark:text-danger"
+            data-testid="profile-error"
+          >
+            {profile.error}
+          </p>
+        ) : null}
+
+        <details className="group mt-3 border-t border-line pt-3">
+          <summary className="cursor-pointer select-none text-xs font-medium text-brand-600 transition-colors hover:text-brand-700 dark:text-brand-300 dark:hover:text-brand-200">
+            Identity &amp; network details
+          </summary>
+          <div className="mt-2 space-y-3">
+            <EnvironmentCard profileId={profile.id} />
+            <NetworkCard profile={profile} />
+          </div>
+        </details>
       </div>
-    </form>
+    </Card>
   );
 }

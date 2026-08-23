@@ -58,6 +58,12 @@ impl CamoufoxRuntimeManager {
         self.camoufox_root().join("scratch").join(runtime_id)
     }
 
+    /// Directory holding the PID records of spawned runtimes (Stage 15 orphan
+    /// sweep). Lives beside the per-runtime scratch directories.
+    pub fn pid_file_dir(&self) -> PathBuf {
+        self.camoufox_root().join("scratch")
+    }
+
     /// Best-effort IPC-safe status for the frontend.
     pub fn status(&self) -> EngineStatus {
         match self.resolve_executable() {
@@ -181,7 +187,12 @@ mod tests {
     fn resolve_without_runtime_is_variant_unavailable() {
         // Camoufox has no system-discovery fallback, so a fresh (empty)
         // runtime directory is hermetic: resolution fails with the variant
-        // error rather than silently picking another engine.
+        // error rather than silently picking another engine. The guard is
+        // required even though this test never SETS the variable: sibling
+        // tests force the override to an invalid path, and without holding
+        // the env lock this test could observe their transient value under
+        // parallel scheduling (ENGINE_RUNTIME_UNAVAILABLE instead).
+        let _guard = crate::engines::gecko::test_support::EnvGuard::remove("KERES_CAMOUFOX_PATH");
         let (manager, _temp) = temp_manager();
         let error = manager.resolve_executable().unwrap_err();
         assert_eq!(error.code, "ENGINE_VARIANT_UNAVAILABLE");

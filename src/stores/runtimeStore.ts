@@ -1,9 +1,11 @@
 import { create } from "zustand";
 
+import { createCoalesced } from "../lib/coalesce";
 import { toKeresError } from "../lib/errors";
 import {
   createRuntime as createRuntimeService,
   listRuntimes,
+  recoverRuntime,
   restartRuntime,
   startRuntime,
   stopRuntime,
@@ -21,6 +23,7 @@ interface RuntimeStore {
   start: (runtimeId: string) => Promise<void>;
   stop: (runtimeId: string) => Promise<void>;
   restart: (runtimeId: string) => Promise<void>;
+  recover: (runtimeId: string) => Promise<void>;
   clearError: () => void;
 }
 
@@ -29,8 +32,13 @@ let eventsAttached = false;
 function attachEvents() {
   if (eventsAttached) return;
   eventsAttached = true;
-  void subscribeRuntimeEvents(() => {
+  // Event bursts are coalesced (Stage 15): one launch emits several backend
+  // events; the list is refetched once per trailing window instead of per event.
+  const coalescedLoad = createCoalesced(() => {
     void useRuntimeStore.getState().load();
+  });
+  void subscribeRuntimeEvents(() => {
+    coalescedLoad();
   });
 }
 
@@ -92,6 +100,18 @@ export const useRuntimeStore = create<RuntimeStore>((set, get) => ({
     set({ error: null, busyId: runtimeId });
     try {
       await restartRuntime(runtimeId);
+      await get().load();
+    } catch (cause) {
+      set({ error: toKeresError(cause).message });
+    } finally {
+      set({ busyId: null });
+    }
+  },
+
+  recover: async (runtimeId) => {
+    set({ error: null, busyId: runtimeId });
+    try {
+      await recoverRuntime(runtimeId);
       await get().load();
     } catch (cause) {
       set({ error: toKeresError(cause).message });

@@ -64,12 +64,14 @@ impl Default for RuntimeCapabilities {
     }
 }
 
-/// Resource limits governing runtime behavior. Stage 2 establishes typed
-/// defaults and validation; advanced configuration arrives with Stage 3.
+/// Resource limits governing runtime behavior. Stage 2 established the typed
+/// defaults; Stage 15 enforces the session quota (previously a bare constant)
+/// and validates all fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceLimits {
     pub max_concurrent_runtimes: usize,
+    pub max_concurrent_sessions: usize,
     pub startup_timeout_ms: u64,
     pub shutdown_timeout_ms: u64,
     pub health_check_interval_ms: u64,
@@ -79,6 +81,7 @@ impl Default for ResourceLimits {
     fn default() -> Self {
         Self {
             max_concurrent_runtimes: 8,
+            max_concurrent_sessions: 64,
             startup_timeout_ms: 30_000,
             shutdown_timeout_ms: 5_000,
             health_check_interval_ms: 2_000,
@@ -132,6 +135,10 @@ pub struct RuntimeDescriptor {
     pub process_id: Option<u32>,
     pub endpoint: Option<RuntimeEndpoint>,
     pub started_at_ms: Option<u64>,
+    /// Wall-clock duration of the most recent successful start (Stage 15).
+    /// Distinct from `started_at_ms`, which is elapsed-since-start (uptime) —
+    /// the historical misnomer is documented rather than silently repurposed.
+    pub startup_duration_ms: Option<u64>,
     pub created_at_ms: u64,
     pub capabilities: RuntimeCapabilities,
     pub health: RuntimeHealth,
@@ -188,6 +195,7 @@ mod tests {
     fn default_resource_limits_are_sane() {
         let limits = ResourceLimits::default();
         assert!(limits.max_concurrent_runtimes > 0);
+        assert!(limits.max_concurrent_sessions > 0);
         assert!(limits.startup_timeout_ms > 0);
         assert!(limits.shutdown_timeout_ms < limits.startup_timeout_ms);
         assert!(limits.health_check_interval_ms > 0);
@@ -204,6 +212,7 @@ mod tests {
             process_id: Some(1234),
             endpoint: None,
             started_at_ms: Some(5),
+            startup_duration_ms: Some(1234),
             created_at_ms: 1000,
             capabilities: RuntimeCapabilities::default(),
             health: RuntimeHealth {
@@ -221,6 +230,7 @@ mod tests {
         assert_eq!(json["state"], "RUNNING");
         assert_eq!(json["engine"], "chromium");
         assert_eq!(json["processId"], 1234);
+        assert_eq!(json["startupDurationMs"], 1234);
         assert_eq!(json["health"]["processAlive"], true);
     }
 }

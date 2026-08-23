@@ -1,7 +1,7 @@
 # Keres Browser — Security
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 2.0  
+**Status:** Implemented (Stage 16 review, August 2026)  
 **Date:** August 2026
 
 ---
@@ -168,6 +168,47 @@ Dependencies must be reviewed for:
 
 Keep dependencies to the minimum required.
 
+### 10.1 Local audit gates (Stage 16)
+
+Keres has no CI; auditing is a documented local practice:
+
+- **Frontend:** `npm run audit` (`--audit-level=high`). Run after dependency
+  changes and before releases; findings are dispositioned in the stage
+  journal.
+- **Rust:** `cargo-audit` against the committed `Cargo.lock`. External tool —
+  never a Cargo dependency. Cadence: per dependency change and monthly.
+- **Dependency review checklist** (AGENTS §26): is an existing dependency
+  already solving it? maintenance status? license compatible? binary size?
+  security implications? runtime overhead? A "no" anywhere needs a written
+  justification in the PR/ADR.
+- `Cargo.lock` is committed and pinned. MPL-2.0 obligations for the Camoufox
+  variant remain tracked by `decisions/ADR-006-engine-fork-strategy.md` §2.
+
+## 10a. Engine artifact integrity (Stage 16)
+
+Every managed engine install records into `<runtime_dir>/<engine>/manifest.json`:
+
+```json
+{
+  "integrity": {
+    "artifactSha256": "…",
+    "sourceHost": "objects.githubusercontent.com",
+    "verifiedAgainst": "release-digest | self-recorded"
+  }
+}
+```
+
+- **`release-digest` (Camoufox):** the GitHub release feed publishes a
+  `sha256:` digest; the download is verified against it and a missing or
+  malformed digest **refuses the install before download**
+  (`ENGINE_RUNTIME_VERIFY_FAILED`) — fail-closed by policy (ADR-016 D1).
+- **`self-recorded` (Chromium CfT, Firefox MSI):** upstream publishes no
+  digest, so Keres records what it downloaded. This is tamper *evidence*,
+  not verification — stated as such everywhere it appears (ADR-016 D2).
+
+Launch paths never read the ledger; installs are its only writers.
+Pre-Stage-16 manifests load unchanged (additive field).
+
 ---
 
 ## 11. Updates
@@ -199,3 +240,54 @@ must include appropriate security review and tests.
 ## 13. Security Goal
 
 > **Keres should provide powerful browser and AI automation without sacrificing profile isolation, local data ownership, or least-privilege security.**
+
+---
+
+## 14. Implemented Security Model (Stage 16 map)
+
+What follows is the *as-built* statement of this document, with the code and
+tests that prove each row. Statuses are honest: "evidence" rows record what
+happened rather than asserting a guarantee that does not exist.
+
+### 14.1 Trust boundaries & enforcement
+
+| Boundary | Enforcement | Proof |
+| -------- | ----------- | ----- |
+| Webview → Rust | Minimal capabilities (`core:default`, `log:default`); typed IPC; no shell/fs plugins | `security_baseline.rs::ipc_capabilities_stay_minimal`; Stage 1 capability decision |
+| Webview content | Strict CSP, Tauri nonce injection, `object-src 'none'` | `security_baseline.rs` CSP tests |
+| MCP client → Keres | Bearer token (keyring), constant-time compare, auth gates every method incl. initialize | `mcp/auth.rs` (+ tests), `http.rs` 401 suite |
+| Gateway client → Keres | Same token machinery, independent credential; header or first-frame auth; 30 s unauth idle | `gateway/auth.rs`, `ws.rs` real-socket suites |
+| Authenticated client → operations | User-chosen preset enforced at tools/list AND tools/call; gateway tier mirror | `mcp/preset.rs`, `server.rs` tier gate, `gateway/core.rs::ensure_tier` |
+| Client → sessions | Owner defaults: User/System full; Agent/Task/ApiClient observation-only; desktop-user sessions never adopted via API | `session/model.rs`, `browser_open` privilege guard tests |
+| Browser → OS/filesystem | Profile-ID charset guard (`[a-z0-9_]`, ≤64) before every path join; http(s)-only + ≤2048-char startup URLs; archive extraction traversal-proof | `profile/repository.rs` hostile-input sweep, `profile/validation.rs`, `archive.rs` traversal test |
+| Process control | PID records + image-name match before any kill; untracked processes never touched | Stage 15 orphan-sweep negative tests |
+
+### 14.2 Secrets ledger
+
+| Secret | Storage | Crosses IPC? | Logged? |
+| ------ | ------- | ------------ | ------- |
+| Proxy credentials | OS keyring (`com.keres.browser`), per-profile id | Never (only `credential_id`) | Never (redaction list + design) |
+| MCP token | Keyring `mcp::local` | Only via explicit user-triggered reveal | Never |
+| Gateway token | Keyring `gateway::local` | Same | Never |
+| Environment seed | `profiles/<id>/environment.json` on disk | No — descriptors exclude it | Not secret-class by design (documented) |
+| Camoufox identity payload | Child-scoped env at launch | No | Never logged; `camou_config` redacted defensively |
+
+### 14.3 Observability of enforcement (ADR-016 D4)
+
+Three cumulative counters in the metrics registry —
+`mcp_auth_failures`, `gateway_auth_failures`, `permission_denials` — wired at
+the five enforcement points above, surfaced via `metrics_snapshot.security`
+and the Diagnostics Security readout. Counts only; identifiers, addresses,
+and presented token material never reach a counter.
+
+### 14.4 Residual risks (stated honestly)
+
+- Same-user keyring access remains possible for any process running as the
+  user (documented since ADR-011 §5); loopback binding keeps other machines
+  out, not other same-user processes.
+- Chromium/Firefox artifact digests are self-recorded evidence only — upstream
+  publishes nothing to verify against.
+- A compromised upstream release account (GitHub/CfT/Mozilla feed) sits
+  outside Keres's trust boundary; see THREAT_MODEL §9.
+- Keres cannot protect data from an attacker with unrestricted admin/root
+  access to the machine (THREAT_MODEL §8).

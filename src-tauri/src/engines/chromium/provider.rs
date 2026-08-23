@@ -12,22 +12,28 @@
 //! shared [`SocksBridgeMap`] is also used by the Gecko engines so all three
 //! engines launch credentialed SOCKS5 the same way.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::engines::chromium::capabilities::chromium_capabilities;
 use crate::engines::chromium::cdp;
 use crate::engines::chromium::launcher::{self, LaunchSpec};
 use crate::engines::chromium::manager::ChromiumRuntimeManager;
+use crate::engines::common::readiness::AdaptivePoll;
+use crate::engines::common::resolution_cache::ResolutionCache;
 use crate::errors::KeresError;
 use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
+use crate::runtime::pidfile::{self, PidRecord};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct ChromiumProvider {
     manager: ChromiumRuntimeManager,
     bridges: SocksBridgeMap,
+    /// Memoized executable discovery (Stage 15): launches stop re-probing
+    /// binaries this process already resolved. Invalidated by engine_install.
+    resolution: std::sync::Arc<ResolutionCache>,
 }
 
 impl ChromiumProvider {
@@ -35,11 +41,17 @@ impl ChromiumProvider {
         Self {
             manager: ChromiumRuntimeManager::new(runtime_dir),
             bridges: SocksBridgeMap::new(),
+            resolution: ResolutionCache::new(Engine::Chromium),
         }
     }
 
     pub fn manager(&self) -> &ChromiumRuntimeManager {
         &self.manager
+    }
+
+    fn resolved_executable(&self) -> Result<crate::engines::ResolvedExecutable, KeresError> {
+        self.resolution
+            .get_or_resolve(|| self.manager.resolve_executable())
     }
 
     /// Rewrites a credentialed SOCKS5 proxy URL into a local credential-free
@@ -53,6 +65,23 @@ impl ChromiumProvider {
     ) -> Result<Option<String>, KeresError> {
         self.bridges.resolve(runtime_id, proxy_url)
     }
+
+    /// Writes the PID record used by the startup orphan sweep (Stage 15).
+    fn write_pid_record(&self, config: &RuntimeConfig, pid: u32, exe: &Path) {
+        let record = PidRecord::new(
+            &config.runtime_id,
+            Engine::Chromium,
+            config.profile_id.as_deref(),
+            pid,
+            exe,
+        );
+        if let Err(error) = pidfile::write(&self.manager.pid_file_dir(), &record) {
+            log::warn!(
+                "unable to write pid record for runtime {}: {error}",
+                config.runtime_id
+            );
+        }
+    }
 }
 
 impl RuntimeProvider for ChromiumProvider {
@@ -65,8 +94,7 @@ impl RuntimeProvider for ChromiumProvider {
     }
 
     fn version(&self) -> String {
-        self.manager
-            .resolve_executable()
+        self.resolved_executable()
             .map(|resolved| resolved.version)
             .unwrap_or_else(|_| "not-installed".to_string())
     }
@@ -76,7 +104,9 @@ impl RuntimeProvider for ChromiumProvider {
     }
 
     fn spawn(&self, config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
-        let resolved = self.manager.resolve_executable()?;
+        let launch_started = Instant::now();
+        let resolved = self.resolved_executable()?;
+        let resolve_elapsed = launch_started.elapsed();
 
         // Profile-bound runtimes use the profile's browser-data directory;
         // profile-less runtimes use a throwaway scratch directory.
@@ -93,8 +123,10 @@ impl RuntimeProvider for ChromiumProvider {
 
         let port = launcher::pick_free_port()?;
         let proxy = self.resolve_launch_proxy(&config.runtime_id, &config.proxy_url)?;
+        let prepare_elapsed = launch_started.elapsed() - resolve_elapsed;
+
         let spec = LaunchSpec {
-            executable: resolved.path,
+            executable: resolved.path.clone(),
             user_data_dir: user_data_dir.clone(),
             port,
             headless: config.headless,
@@ -102,6 +134,7 @@ impl RuntimeProvider for ChromiumProvider {
             startup_url: config.startup_url.clone(),
             environment: config.environment.clone(),
         };
+        let spawn_and_readiness_started = Instant::now();
         let mut command = launcher::build_launch_command(&spec);
         let mut process =
             ManagedProcess::spawn(format!("chromium-{}", config.runtime_id), &mut command)?;
@@ -115,8 +148,11 @@ impl RuntimeProvider for ChromiumProvider {
 
         // A process that exits during startup is a launch failure, not a
         // running browser. Readiness means the devtools endpoint answers.
+        // Polling is adaptive (Stage 15): fast early checks, historical cadence
+        // as a cap.
         let deadline =
             Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {
                 return Err(KeresError::engine_startup_failed(
@@ -129,6 +165,14 @@ impl RuntimeProvider for ChromiumProvider {
                     config.runtime_id,
                     endpoint.address
                 );
+                crate::runtime::metrics::global().record_launch(
+                    Engine::Chromium,
+                    &resolved.source.to_string(),
+                    resolve_elapsed.as_millis() as u64,
+                    prepare_elapsed.as_millis() as u64,
+                    spawn_and_readiness_started.elapsed().as_millis() as u64,
+                );
+                self.write_pid_record(config, process.pid, &resolved.path);
                 return Ok(SpawnedRuntime {
                     process,
                     endpoint: Some(endpoint),
@@ -137,7 +181,7 @@ impl RuntimeProvider for ChromiumProvider {
             if Instant::now() >= deadline {
                 return Err(KeresError::engine_startup_timeout(&config.runtime_id));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            poll.sleep();
         }
     }
 
@@ -149,6 +193,9 @@ impl RuntimeProvider for ChromiumProvider {
     /// before giving up.
     fn cleanup(&self, runtime_id: &str) {
         self.bridges.stop(runtime_id);
+        // The PID record must go before the process can be considered cleanly
+        // stopped (Stage 15 orphan sweep input).
+        pidfile::remove(&self.manager.pid_file_dir(), runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;

@@ -14,6 +14,11 @@
 //! extraction with `ENGINE_RUNTIME_VERIFY_FAILED`, and a successful install
 //! must contain the Chromium executable.
 //!
+//! Stage 16 added the shared integrity ledger: the SHA-256 Keres observed at
+//! download time is recorded into `manifest.json` (`verifiedAgainst:
+//! "self-recorded"`). Upstream publishes no digest to check against, so this
+//! is tamper *evidence* for later audits, not verification — stated honestly.
+//!
 //! Nothing here runs at browser-launch time. Launching only resolves already
 //! installed runtimes; it never blocks on a download.
 
@@ -22,11 +27,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::engines::common::archive;
-use crate::engines::common::download::download_to;
+use crate::engines::common::{archive, download::download_to, integrity};
 use crate::engines::EngineInstallResult;
 use crate::errors::KeresError;
-use crate::runtime::model::now_millis;
 
 /// Chrome for Testing "last known good" manifest. Only the `Stable` channel is
 /// used; a version-pinned release is not needed because acquisition is an
@@ -177,6 +180,9 @@ pub fn install_chromium(root: &Path) -> Result<EngineInstallResult, KeresError> 
         artifact.url
     );
     let downloaded_bytes = download_to(&artifact.url, &zip_path)?;
+    // Stage 16 integrity ledger: record what was downloaded (no upstream
+    // digest exists to verify against — self-recorded evidence only).
+    let artifact_sha256 = integrity::sha256_file(&zip_path)?;
 
     let final_dir = versions_dir.join(&version);
     if final_dir.exists() {
@@ -203,24 +209,15 @@ pub fn install_chromium(root: &Path) -> Result<EngineInstallResult, KeresError> 
         )));
     }
 
-    let manifest_json = serde_json::json!({
-        "version": version,
-        "installed_at_ms": now_millis(),
-    });
-    fs::write(
+    integrity::write_engine_manifest(
         &manifest_path,
-        serde_json::to_string_pretty(&manifest_json).map_err(|error| {
-            KeresError::engine_runtime_verify_failed(format!(
-                "unable to serialize manifest: {error}"
-            ))
-        })?,
-    )
-    .map_err(|error| {
-        KeresError::engine_runtime_verify_failed(format!(
-            "unable to write {}: {error}",
-            manifest_path.display()
-        ))
-    })?;
+        &version,
+        Some(integrity::IntegrityRecord {
+            artifact_sha256,
+            source_host: integrity::host_of(&artifact.url),
+            verified_against: integrity::VERIFIED_SELF_RECORDED,
+        }),
+    )?;
 
     let _ = fs::remove_file(&zip_path);
     log::info!("Chromium {version} installed at {}", final_dir.display());

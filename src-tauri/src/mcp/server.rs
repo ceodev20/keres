@@ -367,6 +367,9 @@ impl ServerCore {
 
         let preset = self.preset();
         if !preset::allows_tier(preset, definition.tier) {
+            // Stage 16: authorization denials on authenticated connections
+            // are counted (no identifiers, no tool arguments).
+            crate::runtime::metrics::global().record_permission_denied();
             let error = KeresError::mcp_permission_denied(definition.name);
             return respond_error(
                 request.id.as_ref(),

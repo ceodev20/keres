@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useEnvironmentStore } from "../stores/environmentStore";
+import { Badge, Button, type BadgeTone } from "./ui";
 import type { CanvasPolicy, EnvironmentAudit, EnvironmentDescriptor } from "../types";
 
 const CANVAS_LABELS: Record<CanvasPolicy, string> = {
@@ -18,57 +19,61 @@ function auditSummary(audit: EnvironmentAudit | undefined): string {
   }
   const parts: string[] = [];
   if (unsupported.length > 0) {
-    parts.push(`Requires a patched runtime: ${unsupported.map((check) => check.name).join(", ")}`);
+    parts.push(`Needs a hardened runtime: ${unsupported.map((check) => check.name).join(", ")}`);
   }
   if (warnings.length > 0) {
     parts.push(`Warnings: ${warnings.map((check) => check.name).join(", ")}`);
   }
   const behavior = audit.checks.find((check) => check.name === "behavior");
   if (behavior && behavior.detail) {
-    parts.push(`behavior: ${behavior.detail}`);
+    parts.push(behavior.detail);
   }
   return parts.join(" · ");
 }
 
-function EnvironmentSummary({ environment }: { environment: EnvironmentDescriptor }) {
+function auditTone(audit: EnvironmentAudit | undefined): BadgeTone {
+  if (!audit) return "neutral";
+  const statuses = audit.checks.map((check) => check.status);
+  if (statuses.includes("unsupported")) return "warning";
+  if (statuses.includes("warning")) return "warning";
+  return "success";
+}
+
+function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-3">
-      <div>
-        <dt className="text-slate-400">Browser identity</dt>
-        <dd>
-          {environment.browser.family} {environment.browser.version}
-        </dd>
-      </div>
-      <div>
-        <dt className="text-slate-400">System</dt>
-        <dd>
-          {environment.os.platform} · {environment.os.architecture}
-        </dd>
-      </div>
-      <div>
-        <dt className="text-slate-400">Screen</dt>
-        <dd>
-          {environment.display.width}×{environment.display.height} @
-          {environment.display.devicePixelRatio}
-        </dd>
-      </div>
-      <div>
-        <dt className="text-slate-400">Locale</dt>
-        <dd>{environment.locale.language}</dd>
-      </div>
-      <div>
-        <dt className="text-slate-400">Timezone</dt>
-        <dd>{environment.timezone}</dd>
-      </div>
-      <div>
-        <dt className="text-slate-400">Canvas</dt>
-        <dd>{CANVAS_LABELS[environment.canvas]}</dd>
-      </div>
+    <div className="min-w-0">
+      <dt className="text-[11px] uppercase tracking-wide text-faint">{label}</dt>
+      <dd className="mt-0.5 truncate text-xs font-medium text-text">{value}</dd>
+    </div>
+  );
+}
+
+export function EnvironmentSummary({ environment }: { environment: EnvironmentDescriptor }) {
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
+      <Fact
+        label="Browser identity"
+        value={`${environment.browser.family} ${environment.browser.version}`}
+      />
+      <Fact label="System" value={`${environment.os.platform} · ${environment.os.architecture}`} />
+      <Fact
+        label="Screen"
+        value={`${environment.display.width}×${environment.display.height} @${environment.display.devicePixelRatio}`}
+      />
+      <Fact label="Locale" value={environment.locale.language} />
+      <Fact label="Timezone" value={environment.timezone} />
+      <Fact label="Canvas" value={CANVAS_LABELS[environment.canvas]} />
     </dl>
   );
 }
 
-export function EnvironmentCard({ profileId }: { profileId: string }) {
+export function EnvironmentCard({
+  profileId,
+  embedded = false,
+}: {
+  profileId: string;
+  embedded?: boolean;
+}) {
   const {
     environments,
     audits,
@@ -100,28 +105,21 @@ export function EnvironmentCard({ profileId }: { profileId: string }) {
 
   return (
     <section
-      className="mt-4 border-t border-slate-200 pt-4"
+      className={embedded ? "" : "mt-3 border-t border-line pt-3"}
       data-testid="environment-card"
       aria-label="Browser environment"
     >
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-slate-700">Browser environment</h3>
-        {environment ? (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => setConfirming((value) => !value)}
-            className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-            data-testid="environment-regenerate"
-          >
-            {busy ? "Regenerating..." : "Regenerate"}
-          </button>
-        ) : null}
-      </div>
+      {!embedded ? (
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">
+            Browser environment
+          </h3>
+        </div>
+      ) : null}
 
       {missing ? (
-        <p className="mt-2 text-xs text-slate-500" data-testid="environment-missing">
-          No environment yet — launching this profile creates one.
+        <p className="mt-2 text-xs text-muted" data-testid="environment-missing">
+          No identity yet — launching this profile creates one automatically.
         </p>
       ) : null}
 
@@ -130,56 +128,71 @@ export function EnvironmentCard({ profileId }: { profileId: string }) {
           <div className="mt-2">
             <EnvironmentSummary environment={environment} />
           </div>
-          <p
-            className={`mt-2 text-xs ${
-              audit && audit.checks.some((check) => check.status === "unsupported")
-                ? "text-amber-700"
-                : "text-slate-500"
-            }`}
-            data-testid="environment-audit"
-          >
-            {auditSummary(audit)}
-          </p>
+          <div className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-surface2 px-3 py-2.5">
+            <div className="min-w-0">
+              <Badge tone={auditTone(audit)}>
+                {audit
+                  ? `Identity ${audit.checks.some((check) => check.status === "unsupported") ? "notes" : "consistent"}`
+                  : "Identity audit"}
+              </Badge>
+              <p
+                className="mt-1 text-xs leading-relaxed text-muted"
+                data-testid="environment-audit"
+              >
+                {auditSummary(audit)}
+              </p>
+            </div>
+            {!confirming ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => setConfirming(true)}
+                data-testid="environment-regenerate"
+                className="shrink-0"
+              >
+                New identity
+              </Button>
+            ) : null}
+          </div>
         </>
       ) : null}
 
       {confirming && environment ? (
         <div
-          className="mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2"
+          className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2.5"
           data-testid="environment-regenerate-confirm"
         >
-          <p className="text-xs text-amber-800">
-            Regenerating replaces this profile's browser identity with a new one.
+          <p className="min-w-0 flex-1 text-xs text-warning-strong dark:text-warning">
+            A new random identity replaces this one permanently.
           </p>
-          <div className="mt-2 flex items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleRegenerate()}
-              className="rounded-md bg-amber-600 px-3 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {busy ? "Regenerating..." : "Regenerate identity"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirming(false)}
-              className="rounded-md border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-          </div>
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleRegenerate()}
+          >
+            {busy ? "Generating..." : "Generate new"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+            Keep
+          </Button>
         </div>
       ) : null}
 
       {error ? (
-        <div className="mt-2 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2">
-          <p className="text-xs text-red-700" role="alert" data-testid="environment-error">
+        <div className="mt-2 flex items-center justify-between rounded-xl border border-danger/40 bg-danger/10 px-3 py-2">
+          <p
+            className="text-xs text-danger-strong dark:text-danger"
+            role="alert"
+            data-testid="environment-error"
+          >
             {error}
           </p>
           <button
             type="button"
             onClick={clearError}
-            className="text-xs font-medium text-red-700 underline"
+            className="text-xs font-medium underline text-danger-strong dark:text-danger"
           >
             Dismiss
           </button>

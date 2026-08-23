@@ -11,9 +11,13 @@ mod logging;
 mod mcp;
 mod mcp_app;
 mod network;
+#[cfg(test)]
+mod perf;
 mod platform;
 mod profile;
 mod runtime;
+#[cfg(test)]
+mod security_baseline;
 mod session;
 mod state;
 mod storage;
@@ -164,6 +168,23 @@ pub fn run() {
             let storage = StoragePaths::resolve(app.path())?;
             storage.ensure_dirs()?;
 
+            // Reclaim browser processes orphaned by a previous hard crash
+            // before anything can spawn new ones (Stage 15). Only processes
+            // proven Keres-owned are touched.
+            let sweep_report = runtime::orphan::sweep_managed_dirs(
+                &storage.runtime_dir,
+                &runtime::orphan::SystemInspector,
+            );
+            if sweep_report.scanned > 0 {
+                log::warn!(
+                    "startup orphan sweep: scanned {}, reclaimed {:?}, stale {:?}, mismatched {:?}",
+                    sweep_report.scanned,
+                    sweep_report.terminated,
+                    sweep_report.already_dead,
+                    sweep_report.mismatched
+                );
+            }
+
             let config_manager = ConfigManager::new(storage.config_file.clone());
             let config = config_manager.load()?;
 
@@ -193,6 +214,8 @@ pub fn run() {
                 Arc::clone(&environments),
                 Arc::clone(&network),
             );
+            // Opt-in crash recovery reacts to runtime crashes (Stage 15).
+            profiles.arm_crash_auto_restart();
 
             // Native MCP (Stage 11) + Automation Gateway (Stage 12): both are
             // interfaces onto the SAME browser-control seam (ManagerToolBackend),
@@ -266,6 +289,7 @@ pub fn run() {
             commands::runtime::runtime_start,
             commands::runtime::runtime_stop,
             commands::runtime::runtime_restart,
+            commands::runtime::runtime_recover,
             commands::runtime::runtime_get,
             commands::runtime::runtime_list,
             commands::runtime::runtime_health,
@@ -273,6 +297,7 @@ pub fn run() {
             commands::runtime::runtime_endpoint,
             commands::runtime::runtime_cdp_status,
             commands::runtime::runtime_bidi_status,
+            commands::metrics::metrics_snapshot,
             commands::profile::profile_create,
             commands::profile::profile_get,
             commands::profile::profile_list,

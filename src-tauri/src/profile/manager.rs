@@ -1,4 +1,5 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use crate::engines::core::selection::EngineSelector;
 use crate::errors::KeresError;
@@ -34,7 +35,18 @@ pub struct ProfileManager {
     selector: Arc<dyn EngineSelector>,
     environments: Arc<EnvironmentManager>,
     network: Arc<NetworkManager>,
+    /// Sliding-window budget of auto-restart attempts per profile (Stage 15).
+    /// In-memory on purpose: a restart of the app resets the budget, which is
+    /// the conservative direction.
+    auto_restart_budget: Mutex<HashMap<String, Vec<u64>>>,
+    auto_restart_armed: Mutex<bool>,
 }
+
+/// How often a profile may be auto-restarted before Keres gives up and waits
+/// for explicit user action. Conservative defaults; not user-configurable
+/// (AGENTS.md §40) to prevent crash-loop thrash.
+const AUTO_RESTART_WINDOW_MS: u64 = 60 * 60 * 1000;
+const AUTO_RESTART_MAX_ATTEMPTS: usize = 3;
 
 impl ProfileManager {
     pub fn new(
@@ -52,7 +64,31 @@ impl ProfileManager {
             selector,
             environments,
             network,
+            auto_restart_budget: Mutex::new(HashMap::new()),
+            auto_restart_armed: Mutex::new(false),
         }
+    }
+
+    /// Subscribes to runtime events so opt-in auto-restart can react to a
+    /// crashed runtime. Must be called once after construction, exactly like
+    /// the session manager's `arm_runtime_monitor`.
+    pub fn arm_crash_auto_restart(self: &Arc<Self>) {
+        let mut armed = self
+            .auto_restart_armed
+            .lock()
+            .expect("auto restart armed lock poisoned");
+        if *armed {
+            return;
+        }
+        *armed = true;
+        drop(armed);
+
+        let listener = Arc::clone(self);
+        self.runtime.events().subscribe(Box::new(move |event| {
+            if let crate::runtime::events::RuntimeEvent::RuntimeCrashed { runtime_id } = event {
+                listener.consider_auto_restart(runtime_id);
+            }
+        }));
     }
 
     pub fn create(&self, request: &CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
@@ -66,7 +102,7 @@ impl ProfileManager {
         self.repository.ensure_root()?;
         let id = id::next_profile_id();
         let now = now_millis();
-        let metadata = ProfileMetadata::new(
+        let mut metadata = ProfileMetadata::new(
             id.clone(),
             request.name.trim().to_string(),
             request.engine.unwrap_or_default(),
@@ -76,6 +112,7 @@ impl ProfileManager {
             request.headless.unwrap_or(false),
             now,
         );
+        metadata.auto_restart = request.auto_restart.unwrap_or(false);
         self.repository.create(&metadata)?;
         if let Err(error) = self
             .environments
@@ -149,6 +186,9 @@ impl ProfileManager {
         }
         if let Some(headless) = request.headless {
             metadata.headless = headless;
+        }
+        if let Some(auto_restart) = request.auto_restart {
+            metadata.auto_restart = auto_restart;
         }
         metadata.updated_at_ms = now_millis();
         self.repository.save(&metadata)?;
@@ -258,6 +298,80 @@ impl ProfileManager {
         self.selector.resolve(engine)
     }
 
+    // --- Stage 15: opt-in crash recovery ------------------------------------
+
+    /// Reacts to a runtime crash. Restarts the profile's browser only when the
+    /// profile explicitly opted in, and only within a conservative hourly
+    /// budget. Runs on its own thread so the health monitor never blocks.
+    pub(crate) fn consider_auto_restart(self: &Arc<Self>, runtime_id: &str) {
+        let profile_id = match self.runtime.get_runtime(runtime_id) {
+            Ok(descriptor) => match descriptor.profile_id {
+                Some(profile_id) => profile_id,
+                None => return, // profile-less runtimes have no policy owner
+            },
+            Err(_) => return,
+        };
+        let metadata = match self.repository.load(&profile_id) {
+            Ok(metadata) => metadata,
+            Err(_) => return,
+        };
+        if !metadata.auto_restart {
+            return;
+        }
+        if !self.consume_auto_restart_budget(&profile_id) {
+            log::warn!(
+                "profile {profile_id} exceeded its auto-restart budget; waiting for explicit action"
+            );
+            self.events.publish(ProfileEvent::AutoRestartExhausted {
+                profile_id: profile_id.clone(),
+                runtime_id: runtime_id.to_string(),
+            });
+            return;
+        }
+        let manager = Arc::clone(self);
+        let runtime_id = runtime_id.to_string();
+        std::thread::spawn(move || match manager.runtime.recover_runtime(&runtime_id) {
+            Ok(descriptor) => {
+                log::info!(
+                    "profile {} auto-restarted after a crash (runtime {})",
+                    profile_id,
+                    descriptor.runtime_id
+                );
+                manager.publish_runtime_lifecycle(&profile_id, &descriptor);
+            }
+            Err(error) => {
+                log::error!("auto-restart of runtime {runtime_id} failed: {error}");
+            }
+        });
+    }
+
+    /// Records an attempt and returns whether the profile still has budget
+    /// within the sliding one-hour window.
+    fn consume_auto_restart_budget(&self, profile_id: &str) -> bool {
+        let now = now_millis();
+        let mut budget = self
+            .auto_restart_budget
+            .lock()
+            .expect("auto restart budget lock poisoned");
+        let attempts = budget.entry(profile_id.to_string()).or_default();
+        attempts.retain(|ms| now.saturating_sub(*ms) < AUTO_RESTART_WINDOW_MS);
+        if attempts.len() >= AUTO_RESTART_MAX_ATTEMPTS {
+            return false;
+        }
+        attempts.push(now);
+        true
+    }
+
+    #[cfg(test)]
+    pub fn auto_restart_attempts(&self, profile_id: &str) -> usize {
+        self.auto_restart_budget
+            .lock()
+            .expect("auto restart budget lock poisoned")
+            .get(profile_id)
+            .map(Vec::len)
+            .unwrap_or(0)
+    }
+
     /// Public resolution of an engine preference to the concrete engine the
     /// selector would choose at launch. Used by the network layer to exercise
     /// the same engine path during a network test.
@@ -298,6 +412,7 @@ impl ProfileManager {
             network: metadata.network.clone(),
             startup_url: metadata.startup_url.clone(),
             headless: metadata.headless,
+            auto_restart: metadata.auto_restart,
             status,
             runtime_id,
             error: None,
@@ -323,6 +438,7 @@ impl ProfileManager {
             network: ProfileNetwork::default(),
             startup_url: None,
             headless: false,
+            auto_restart: false,
             status: ProfileState::Error,
             runtime_id: None,
             error: Some(error_code.to_string()),
@@ -463,6 +579,7 @@ mod tests {
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             headless: Some(true),
             startup_url: Some("https://example.com".to_string()),
+            auto_restart: None,
         };
         let descriptor = manager.create(&request).unwrap();
         assert_eq!(descriptor.engine, ProfileEngine::Chromium);
@@ -810,6 +927,85 @@ mod tests {
         let created = manager.create(&create_request("Idle")).unwrap();
         let stopped = manager.stop(&created.id).unwrap();
         assert_eq!(stopped.status, ProfileState::Stopped);
+    }
+
+    #[test]
+    fn auto_restart_budget_allows_three_then_stops() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Budget")).unwrap();
+        assert!(manager.consume_auto_restart_budget(&created.id));
+        assert!(manager.consume_auto_restart_budget(&created.id));
+        assert!(manager.consume_auto_restart_budget(&created.id));
+        assert!(!manager.consume_auto_restart_budget(&created.id));
+        assert_eq!(manager.auto_restart_attempts(&created.id), 3);
+    }
+
+    #[test]
+    fn auto_restart_is_ignored_without_opt_in() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("NoAuto")).unwrap();
+        manager.launch(&created.id).unwrap();
+
+        // Simulate exactly what the health monitor produces on a crash.
+        let runtime = manager
+            .runtime
+            .find_active_runtime_for_profile(&created.id)
+            .unwrap();
+        manager.runtime.simulate_crash(&runtime.runtime_id).unwrap();
+
+        manager.consider_auto_restart(&runtime.runtime_id);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(
+            manager.auto_restart_attempts(&created.id),
+            0,
+            "opt-out profiles must never be auto-restarted"
+        );
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn opted_in_profile_recovers_after_a_crash() {
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager
+            .create(&CreateProfileRequest {
+                name: "AutoRestart".to_string(),
+                auto_restart: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        manager.launch(&created.id).unwrap();
+        let runtime_id = manager
+            .runtime
+            .find_active_runtime_for_profile(&created.id)
+            .map(|descriptor| descriptor.runtime_id)
+            .unwrap();
+
+        manager.runtime.simulate_crash(&runtime_id).unwrap();
+        manager.consider_auto_restart(&runtime_id);
+
+        // The recovery runs on its own thread; the attempt is recorded
+        // synchronously but the relaunch lands asynchronously, so wait for
+        // the visible outcome rather than the bookkeeping.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let running = manager
+                .get(&created.id)
+                .map(|descriptor| descriptor.status == ProfileState::Running)
+                .unwrap_or(false);
+            if running {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "profile never returned to Running after auto-restart"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            manager.auto_restart_attempts(&created.id) > 0,
+            "the attempt should have been recorded"
+        );
+        manager.runtime.shutdown_all();
     }
 
     #[test]

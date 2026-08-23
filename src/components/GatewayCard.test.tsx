@@ -63,6 +63,42 @@ describe("GatewayCard", () => {
     );
   });
 
+  it("offers JavaScript and Python examples for the live endpoint", async () => {
+    render(<GatewayCard />);
+    await waitFor(() => expect(screen.getByText("Advanced")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Advanced"));
+
+    const code = await waitFor(() => screen.getByTestId("gateway-example-code"));
+    // JavaScript is the default and targets the running gateway URL.
+    expect(code).toHaveTextContent('@keres/playwright"');
+    expect(code).toHaveTextContent('endpoint: "ws://127.0.0.1:9379/gateway"');
+    expect(code).toHaveTextContent("YOUR_TOKEN");
+
+    fireEvent.click(screen.getByTestId("gateway-example-python"));
+    expect(code).toHaveTextContent("from keres_playwright import keres");
+    expect(code).toHaveTextContent('"endpoint": "ws://127.0.0.1:9379/gateway"');
+    expect(code).toHaveTextContent("browser.close()");
+
+    // Switching back restores the JavaScript example.
+    fireEvent.click(screen.getByTestId("gateway-example-javascript"));
+    expect(code).toHaveTextContent("await keres.connect(");
+  });
+
+  it("copies the displayed example to the clipboard", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    render(<GatewayCard />);
+    await waitFor(() => expect(screen.getByText("Advanced")).toBeInTheDocument());
+    fireEvent.click(screen.getByText("Advanced"));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Copy example" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0][0]).toContain("@keres/playwright");
+  });
+
   it("discloses the developer-access toggle with an honest warning", async () => {
     render(<GatewayCard />);
     await waitFor(() => expect(screen.getByText("Advanced")).toBeInTheDocument());

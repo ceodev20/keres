@@ -1,3 +1,7 @@
+// Keep in exact sync with SENSITIVE_KEYS in src-tauri/src/logging/mod.rs.
+// Both sides assert the full list in their tests (`sensitive keys match the
+// Rust contract` below; `sensitive_keys_match_frontend_contract` in Rust) so
+// an edit to one side without the other fails a gate.
 const SENSITIVE_KEYS = [
   "password",
   "passwd",
@@ -14,7 +18,12 @@ const SENSITIVE_KEYS = [
   "proxy_url",
   "proxy-server",
   "proxy_username",
-];
+  // Camoufox identity payload delivered via env var (defensive: identity
+  // data is sensitive-adjacent and must never reach logs).
+  "camou_config",
+] as const;
+
+export { SENSITIVE_KEYS };
 
 const REDACTED = "[REDACTED]";
 

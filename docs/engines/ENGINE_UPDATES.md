@@ -1,8 +1,8 @@
 ````markdown
 # Keres Browser — Engine Updates
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Partially Implemented (acquisition + integrity live since Stages 4/5/7A; Stage 16 added the integrity ledger and fail-closed verification — see §2a)  
 **Date:** August 2026
 
 ---
@@ -27,6 +27,22 @@ Keres
 ````
 
 Each engine is updated independently.
+
+---
+
+## 2a. Acquisition integrity ledger (Stage 16)
+
+Every managed install writes an `integrity` record into the engine's
+`manifest.json` (`docs/SECURITY.md` §10a):
+
+- **Camoufox** — verified against the GitHub release feed digest;
+  fail-closed (no usable digest ⇒ refused before download).
+- **Chromium / Gecko** — upstream publishes no digests; Keres records the
+  computed SHA-256 as `self-recorded` evidence. This is provenance, not
+  verification, and must not be described otherwise.
+
+Rollback/activation machinery from this document remains planning-stage; it
+rides Stage 17 (Updates & Distribution).
 
 ---
 

@@ -187,10 +187,46 @@ export interface RuntimeDescriptor {
   processId: number | null;
   endpoint: RuntimeEndpoint | null;
   startedAtMs: number | null;
+  /** Wall-clock duration of the most recent successful start (Stage 15). */
+  startupDurationMs: number | null;
   createdAtMs: number;
   capabilities: RuntimeCapabilities;
   health: RuntimeHealth;
   profileId: string | null;
+}
+
+/** Aggregated metrics snapshot (Stage 15). Aggregates only, never sensitive. */
+export interface MetricsAggregate {
+  key: string;
+  count: number;
+  minMs: number;
+  maxMs: number;
+  lastMs: number;
+}
+
+export interface SerializedLaunch {
+  engine: string;
+  source: string;
+  resolveMs: number;
+  prepareMs: number;
+  spawnAndReadinessMs: number;
+  totalMs: number;
+}
+
+export interface SecurityCounters {
+  mcpAuthFailures: number;
+  gatewayAuthFailures: number;
+  permissionDenials: number;
+}
+
+export interface MetricsSnapshot {
+  launches: MetricsAggregate[];
+  launchDetail: SerializedLaunch[];
+  starts: MetricsAggregate[];
+  operations: MetricsAggregate[];
+  healthPass: MetricsAggregate | null;
+  security: SecurityCounters;
+  collectedAtMs: number;
 }
 
 export interface CreateRuntimeRequest {
@@ -209,7 +245,8 @@ export interface RuntimeEventPayload {
     | "RUNTIME_STOPPED"
     | "RUNTIME_CRASHED"
     | "RUNTIME_FAILED"
-    | "RUNTIME_RESTARTED";
+    | "RUNTIME_RESTARTED"
+    | "RUNTIME_RECOVERED";
   runtimeId: string;
   [key: string]: unknown;
 }
@@ -502,6 +539,8 @@ export interface ProfileDescriptor {
   network: ProfileNetwork;
   startupUrl: string | null;
   headless: boolean;
+  /** Opt-in relaunch after a runtime crash (Stage 15). Default false. */
+  autoRestart: boolean;
   status: ProfileState;
   runtimeId: string | null;
   error: string | null;
@@ -517,6 +556,7 @@ export interface CreateProfileRequest {
   network?: ProfileNetwork;
   startupUrl?: string;
   headless?: boolean;
+  autoRestart?: boolean;
 }
 
 export interface UpdateProfileRequest {
@@ -527,6 +567,7 @@ export interface UpdateProfileRequest {
   startupUrl?: string;
   clearStartupUrl?: boolean;
   headless?: boolean;
+  autoRestart?: boolean;
 }
 
 export interface ProfileEventPayload {
@@ -537,7 +578,8 @@ export interface ProfileEventPayload {
     | "PROFILE_LAUNCHED"
     | "PROFILE_STOPPED"
     | "PROFILE_LOCKED"
-    | "PROFILE_UNLOCKED";
+    | "PROFILE_UNLOCKED"
+    | "PROFILE_AUTO_RESTART_EXHAUSTED";
   profileId: string;
   [key: string]: unknown;
 }

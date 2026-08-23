@@ -1,5 +1,9 @@
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
+// Keep in exact sync with SENSITIVE_KEYS in src/lib/redact.ts. Both sides
+// assert the full list in their tests (`sensitive_keys_match_frontend_
+// contract` here; `sensitive keys match the Rust contract` there) so an edit
+// to one side without the other fails a gate.
 const SENSITIVE_KEYS: &[&str] = &[
     "password",
     "passwd",
@@ -16,6 +20,9 @@ const SENSITIVE_KEYS: &[&str] = &[
     "proxy_url",
     "proxy-server",
     "proxy_username",
+    // Camoufox identity payload delivered via env var (defensive: identity
+    // data is sensitive-adjacent and must never reach logs).
+    "camou_config",
 ];
 
 const REDACTED: &str = "[REDACTED]";
@@ -174,5 +181,44 @@ mod tests {
     fn non_ascii_text_is_preserved() {
         let input = "café = 42, token = abc";
         assert_eq!(redact(input), "café = 42, token[REDACTED]");
+    }
+
+    #[test]
+    fn redacts_camoufox_identity_payload() {
+        assert_eq!(
+            redact("CAMOU_CONFIG=identity-payload"),
+            "camou_config[REDACTED]"
+        );
+        // The scanner stops at value delimiters, so brace payloads are only
+        // partially covered — the primary defense is that launch material is
+        // never logged at all (asserted in the launcher tests).
+        let output = redact("CAMOU_CONFIG={\"screen\":1}");
+        assert!(output.starts_with("camou_config[REDACTED]"));
+    }
+
+    /// Stage 16 parity contract: the Rust redaction list and the frontend
+    /// list in `src/lib/redact.ts` must stay identical. This test fails when
+    /// one side is edited without the other.
+    #[test]
+    fn sensitive_keys_match_frontend_contract() {
+        let expected: &[&str] = &[
+            "password",
+            "passwd",
+            "pwd",
+            "cookie",
+            "token",
+            "secret",
+            "authorization",
+            "api_key",
+            "apikey",
+            "access_key",
+            "credential",
+            "proxy_password",
+            "proxy_url",
+            "proxy-server",
+            "proxy_username",
+            "camou_config",
+        ];
+        assert_eq!(SENSITIVE_KEYS, expected);
     }
 }

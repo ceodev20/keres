@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { createCoalesced } from "../lib/coalesce";
 import { toKeresError } from "../lib/errors";
 import {
   closePage as closePageService,
@@ -32,11 +33,23 @@ let eventsAttached = false;
 function attachEvents() {
   if (eventsAttached) return;
   eventsAttached = true;
-  void subscribeSessionEvents((payload) => {
+  // Coalesced (Stage 15): session events arrive in bursts during page churn.
+  const coalescedLoad = createCoalesced(() => {
+    void useSessionStore.getState().load();
+  });
+  const pendingPages = new Set<string>();
+  const coalescedPageLoad = createCoalesced(() => {
     const store = useSessionStore.getState();
-    void store.load();
+    for (const sessionId of pendingPages) {
+      void store.loadPages(sessionId);
+    }
+    pendingPages.clear();
+  });
+  void subscribeSessionEvents((payload) => {
+    coalescedLoad();
     if (payload.sessionId) {
-      void store.loadPages(payload.sessionId);
+      pendingPages.add(payload.sessionId);
+      coalescedPageLoad();
     }
   });
 }

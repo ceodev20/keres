@@ -32,8 +32,9 @@ use crate::session::model::{
     SessionState,
 };
 
-pub const MAX_CONCURRENT_SESSIONS: usize = 64;
-
+/// The default session quota lives in `ResourceLimits::default()`
+/// (`max_concurrent_sessions`, Stage 15); the session manager reads the limit
+/// from its runtime manager so it stays validated with every other quota.
 /// Hard ceiling for the protocol handshake inside `create_session`. Every
 /// layer below has its own timeouts, but this guarantees a stuck handshake
 /// can never wedge a caller (gateway/MCP/IPC) without an answer.
@@ -216,9 +217,12 @@ impl SessionManager {
             .values()
             .filter(|entry| is_active(&entry.model.lock().unwrap().state))
             .count();
-        if active_count >= MAX_CONCURRENT_SESSIONS {
+        // Stage 15: the session quota moved from a bare constant into the typed
+        // `ResourceLimits`, so it is validated and owned with every other quota.
+        let max_sessions = self.runtime.limits().max_concurrent_sessions;
+        if active_count >= max_sessions {
             drop(browser);
-            return Err(KeresError::session_limit_reached(MAX_CONCURRENT_SESSIONS));
+            return Err(KeresError::session_limit_reached(max_sessions));
         }
         // Drop any stale failed/closed entries for this runtime so the map
         // stays clean across runtime restarts (a restarted runtime keeps its

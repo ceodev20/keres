@@ -1,8 +1,8 @@
 ````markdown id="7h2p4n"
 # Keres Browser — Threat Model
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Reviewed against implementation (Stage 16, August 2026)  
 **Date:** August 2026
 
 ---
@@ -181,6 +181,28 @@ Mitigations:
 - Reproducibly build where practical.
 - Test engine updates.
 - Monitor security advisories.
+
+### 9.1 Engine artifact integrity (Stage 16)
+
+Managed engine installs record an integrity ledger entry per artifact
+(`docs/SECURITY.md` §10a): Camoufox is cryptographically verified against the
+GitHub release feed's `sha256:` digest (fail-closed — a digest-less release
+refuses to install), while Chromium for Testing and Firefox MSIs record the
+digest Keres observed (`self-recorded`) because upstream publishes none.
+
+Trust anchors, stated honestly:
+
+- Camoufox: the GitHub release **API response** over HTTPS. A compromised
+  `daijro/camoufox` account that also updates the digest field defeats this
+  check; the ledger still records provenance and the change is visible on
+  re-install diffs.
+- Chromium: Google CfT manifest host + artifact CDN over HTTPS; CRC-32
+  extraction integrity only.
+- Firefox: product-details version feed + mozilla FTP over HTTPS;
+  msiexec-exit-code integrity only.
+
+Local audit gates (npm audit script, cargo-audit cadence) are documented in
+SECURITY.md §10.1.
 
 ---
 

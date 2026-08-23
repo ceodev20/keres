@@ -64,5 +64,10 @@ pub async fn engine_install(
                 "engine install task panicked: {error}"
             )))
         })?
+        // A fresh install invalidates every memoized executable resolution for
+        // this engine (Stage 15): the next launch must see the new version.
+        .inspect(|_| {
+            crate::engines::common::resolution_cache::ResolutionCache::invalidate_engine(engine);
+        })
         .map_err(Into::into)
 }

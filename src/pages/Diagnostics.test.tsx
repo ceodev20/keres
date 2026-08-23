@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { Runtimes } from "./Runtimes";
+import { Diagnostics } from "./Diagnostics";
 import type {
   EngineDescriptor,
   ProfileDescriptor,
@@ -19,6 +20,7 @@ const mock = vi.hoisted(() => {
     processId: null,
     endpoint: null,
     startedAtMs: null,
+    startupDurationMs: null,
     createdAtMs: 0,
     capabilities: {
       automation: true,
@@ -87,6 +89,7 @@ const mock = vi.hoisted(() => {
     network: { mode: "direct", proxy: null, dnsMode: "automatic" },
     startupUrl: null,
     headless: false,
+    autoRestart: false,
     status: "STOPPED",
     runtimeId: null,
     error: null,
@@ -143,6 +146,7 @@ const mock = vi.hoisted(() => {
     bidi,
     descriptor,
     listProfiles: vi.fn(),
+    getConfig: vi.fn(),
     state: {
       runtimes: [] as RuntimeDescriptor[],
       loading: false,
@@ -153,6 +157,7 @@ const mock = vi.hoisted(() => {
       start: vi.fn(),
       stop: vi.fn(),
       restart: vi.fn(),
+      recover: vi.fn(),
       clearError: vi.fn(),
     },
     engineState: {
@@ -199,9 +204,22 @@ vi.mock("../services/profile", () => ({
   listProfiles: mock.listProfiles,
 }));
 
+vi.mock("../services/ipc", () => ({
+  getConfig: mock.getConfig,
+}));
+
 vi.mock("../services/runtime", () => ({
   getRuntimeCdpStatus: vi.fn(),
   getRuntimeBidiStatus: vi.fn(),
+  getMetricsSnapshot: vi.fn().mockResolvedValue({
+    launches: [],
+    launchDetail: [],
+    starts: [],
+    operations: [],
+    healthPass: null,
+    security: { mcpAuthFailures: 0, gatewayAuthFailures: 0, permissionDenials: 0 },
+    collectedAtMs: 0,
+  }),
 }));
 
 vi.mock("../services/session", () => ({
@@ -215,51 +233,56 @@ vi.mock("../services/session", () => ({
   subscribeSessionEvents: vi.fn(),
 }));
 
-describe("Runtimes", () => {
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <Diagnostics />
+    </MemoryRouter>,
+  );
+}
+
+describe("Diagnostics", () => {
   beforeEach(() => {
     mock.state.runtimes = [];
     mock.state.loading = false;
     mock.state.busyId = null;
     mock.state.error = null;
-    mock.state.load.mockReset();
-    mock.state.create.mockReset();
-    mock.state.start.mockReset();
-    mock.state.stop.mockReset();
-    mock.state.restart.mockReset();
-    mock.state.clearError.mockReset();
+    [
+      mock.state.load,
+      mock.state.create,
+      mock.state.start,
+      mock.state.stop,
+      mock.state.restart,
+      mock.state.recover,
+      mock.state.clearError,
+      mock.engineState.loadAll,
+      mock.engineState.install,
+      mock.engineState.clearError,
+      mock.sessionState.load,
+      mock.listProfiles,
+      mock.getConfig,
+    ].forEach((fn) => fn.mockReset());
     mock.engineState.descriptors = {};
     mock.engineState.installing = null;
     mock.engineState.error = null;
-    mock.engineState.loadAll.mockReset();
-    mock.engineState.install.mockReset();
-    mock.engineState.clearError.mockReset();
     mock.sessionState.sessions = [];
-    mock.sessionState.pages = {};
-    mock.sessionState.loading = false;
-    mock.sessionState.busy = null;
-    mock.sessionState.error = null;
-    mock.sessionState.load.mockReset();
-    mock.sessionState.loadPages.mockReset();
-    mock.sessionState.create.mockReset();
-    mock.sessionState.close.mockReset();
-    mock.sessionState.createPage.mockReset();
-    mock.sessionState.closePage.mockReset();
-    mock.sessionState.clearError.mockReset();
-    mock.listProfiles.mockReset();
     mock.listProfiles.mockResolvedValue([]);
+    mock.getConfig.mockResolvedValue({
+      developerAccess: { showEndpoints: false },
+    });
   });
 
-  it("renders the create form and empty state", () => {
-    render(<Runtimes />);
+  it("renders the launcher and empty instance state", () => {
+    renderPage();
     expect(screen.getByLabelText("Engine")).toHaveValue("chromium");
-    expect(screen.getByText("No runtimes yet.")).toBeInTheDocument();
+    expect(screen.getByText(/No runtimes yet/)).toBeInTheDocument();
   });
 
   it("creates a runtime from the form", async () => {
     mock.state.create.mockResolvedValue(mock.runtime);
     mock.listProfiles.mockResolvedValue([mock.profile]);
 
-    render(<Runtimes />);
+    renderPage();
     await screen.findByRole("option", { name: /Marketing/ });
     fireEvent.change(screen.getByLabelText("Profile (optional)"), {
       target: { value: mock.profile.id },
@@ -282,16 +305,16 @@ describe("Runtimes", () => {
   it("lists runtimes with their state", () => {
     mock.state.runtimes = [mock.runtime];
 
-    render(<Runtimes />);
-    expect(within(screen.getByRole("listitem")).getByText(/Chromium runtime/)).toBeInTheDocument();
+    renderPage();
+    expect(screen.getAllByText(/Chromium runtime/).length).toBeGreaterThan(0);
     expect(screen.getByTestId("state-badge")).toHaveTextContent("STOPPED");
     expect(screen.getByText(/runtime_1/)).toBeInTheDocument();
   });
 
-  it("starts and stops a runtime", () => {
+  it("starts a stopped runtime", () => {
     mock.state.runtimes = [mock.runtime];
 
-    render(<Runtimes />);
+    renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(mock.state.start).toHaveBeenCalledWith("runtime_1");
   });
@@ -299,26 +322,26 @@ describe("Runtimes", () => {
   it("shows and dismisses the error banner", () => {
     mock.state.error = "RUNTIME_NOT_FOUND: unknown runtime";
 
-    render(<Runtimes />);
+    renderPage();
     expect(screen.getByRole("alert")).toHaveTextContent("RUNTIME_NOT_FOUND");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(mock.state.clearError).toHaveBeenCalled();
   });
 
-  it("renders a banner per engine", () => {
+  it("renders a banner per engine including Camoufox", () => {
     mock.engineState.descriptors = {
       chromium: mock.descriptor("chromium", "none", null),
       gecko: mock.descriptor("gecko", "managed", "153.0.4"),
       camoufox: mock.descriptor("camoufox", "none", null),
     };
 
-    render(<Runtimes />);
+    renderPage();
     const banners = screen.getAllByTestId("engine-banner");
     expect(banners).toHaveLength(3);
     expect(banners[0]).toHaveTextContent("Chromium runtime");
     expect(banners[0]).toHaveTextContent("not installed");
-    expect(banners[1]).toHaveTextContent("Gecko runtime");
-    expect(banners[1]).toHaveTextContent("managed 153.0.4");
+    expect(banners[1]).toHaveTextContent("Firefox runtime");
+    expect(banners[1]).toHaveTextContent("153.0.4");
     expect(banners[2]).toHaveTextContent("Camoufox runtime");
     expect(banners[2]).toHaveTextContent("not installed");
   });
@@ -328,14 +351,10 @@ describe("Runtimes", () => {
       chromium: mock.descriptor("chromium", "none", null),
     };
 
-    render(<Runtimes />);
-    const chromiumBanner = screen
-      .getAllByTestId("engine-banner")
-      .find((banner) => banner.textContent?.includes("Chromium"));
-    expect(chromiumBanner).toHaveTextContent("not installed");
-    const bannerDiv = chromiumBanner?.closest("div");
-    expect(bannerDiv).not.toBeNull();
-    fireEvent.click(within(bannerDiv as HTMLElement).getByRole("button", { name: "Install" }));
+    renderPage();
+    const bannerCard = screen.getByTestId("engine-banner-card-chromium");
+    expect(within(bannerCard).getByTestId("engine-banner")).toHaveTextContent("not installed");
+    fireEvent.click(within(bannerCard).getByRole("button", { name: "Install" }));
     expect(mock.engineState.install).toHaveBeenCalledWith("chromium");
   });
 
@@ -344,11 +363,8 @@ describe("Runtimes", () => {
       chromium: mock.descriptor("chromium", "managed", "123.0.4567.89"),
     };
 
-    render(<Runtimes />);
-    const chromiumBanner = screen
-      .getAllByTestId("engine-banner")
-      .find((banner) => banner.textContent?.includes("Chromium"));
-    expect(chromiumBanner).toHaveTextContent("managed 123.0.4567.89");
+    renderPage();
+    expect(screen.getByTestId("engine-banner-card-chromium")).toHaveTextContent("123.0.4567.89");
   });
 
   it("probes a running runtime's CDP version", async () => {
@@ -356,7 +372,7 @@ describe("Runtimes", () => {
     vi.mocked(getRuntimeCdpStatus).mockResolvedValue(mock.cdp);
     mock.state.runtimes = [mock.runningRuntime];
 
-    render(<Runtimes />);
+    renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Probe CDP" }));
 
     await waitFor(() =>
@@ -370,11 +386,80 @@ describe("Runtimes", () => {
     vi.mocked(getRuntimeBidiStatus).mockResolvedValue(mock.bidi);
     mock.state.runtimes = [mock.runningGeckoRuntime];
 
-    render(<Runtimes />);
+    renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Probe BIDI" }));
 
     await waitFor(() => expect(screen.getByTestId("endpoint-info")).toHaveTextContent(/153\.0\.4/));
     expect(screen.getByTestId("endpoint-info")).toHaveTextContent("2 contexts");
     expect(getRuntimeBidiStatus).toHaveBeenCalledWith("runtime_1");
+  });
+
+  it("discloses raw endpoints only behind the developer-access toggle", async () => {
+    mock.getConfig.mockResolvedValue({ developerAccess: { showEndpoints: true } });
+    mock.state.runtimes = [mock.runningGeckoRuntime];
+
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId("dev-access-hint")).toBeInTheDocument());
+    expect(screen.getByTestId("dev-access-hint")).toHaveTextContent("bypasses Keres permissions");
+  });
+
+  it("offers Recover for a crashed runtime and never a Start button", () => {
+    mock.state.runtimes = [{ ...mock.runtime, state: "CRASHED", processId: 4242 }];
+
+    renderPage();
+    const recoverButton = screen.getByTestId("recover-button");
+    expect(recoverButton).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Keres can attempt a fresh relaunch/)).toBeInTheDocument();
+
+    fireEvent.click(recoverButton);
+    expect(mock.state.recover).toHaveBeenCalledWith("runtime_1");
+  });
+
+  it("renders the performance section with measured aggregates", async () => {
+    const { getMetricsSnapshot } = await import("../services/runtime");
+    vi.mocked(getMetricsSnapshot).mockResolvedValue({
+      launches: [
+        { key: "chromium", count: 3, minMs: 900, maxMs: 1500, lastMs: 1200 },
+        { key: "camoufox", count: 1, minMs: 4200, maxMs: 4200, lastMs: 4200 },
+      ],
+      launchDetail: [],
+      starts: [],
+      operations: [{ key: "navigate", count: 5, minMs: 80, maxMs: 400, lastMs: 120 }],
+      healthPass: { key: "pass", count: 42, minMs: 1, maxMs: 9, lastMs: 2 },
+      security: { mcpAuthFailures: 0, gatewayAuthFailures: 0, permissionDenials: 0 },
+      collectedAtMs: 0,
+    });
+
+    renderPage();
+    const section = await screen.findByTestId("performance-section");
+    expect(section).toHaveTextContent(/chromium start/);
+    expect(section).toHaveTextContent("1.2s");
+    expect(section).toHaveTextContent(/camoufox start/);
+    expect(section).toHaveTextContent(/Health pass/);
+    await waitFor(() => expect(section).toHaveTextContent(/Automation latency/));
+  });
+
+  it("surfaces authorization counters and marks nonzero values for attention", async () => {
+    const { getMetricsSnapshot } = await import("../services/runtime");
+    vi.mocked(getMetricsSnapshot).mockResolvedValue({
+      launches: [],
+      launchDetail: [],
+      starts: [],
+      operations: [],
+      healthPass: null,
+      security: { mcpAuthFailures: 3, gatewayAuthFailures: 0, permissionDenials: 1 },
+      collectedAtMs: 0,
+    });
+
+    renderPage();
+    const section = await screen.findByTestId("security-counters");
+    expect(section).toHaveTextContent("AI access — rejected connections");
+    expect(section).toHaveTextContent("Developer access — rejected connections");
+    expect(section).toHaveTextContent("Permission denials");
+    await waitFor(() => expect(screen.getByTestId("security-mcp-auth")).toHaveTextContent("3"));
+    expect(screen.getByTestId("security-denials")).toHaveTextContent("1");
+    // Nonzero counts are visually flagged; the healthy zero is not.
+    expect(screen.getByTestId("security-gateway-auth")).toHaveTextContent("0");
   });
 });

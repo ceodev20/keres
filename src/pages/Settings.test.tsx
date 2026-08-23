@@ -73,14 +73,32 @@ describe("Settings", () => {
     mock.load.mockReset();
   });
 
-  it("renders current settings from configuration", () => {
+  it("renders the intent-organized sections", () => {
     render(<Settings />);
+
+    expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
+    expect(screen.getByTestId("general-section")).toBeInTheDocument();
+    expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
+    expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
     expect(screen.getByLabelText("Language")).toHaveValue("en");
-    expect(screen.getByLabelText("Theme")).toHaveValue("system");
     expect(screen.getByLabelText("Log level")).toHaveValue("info");
+    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
   });
 
-  it("saves changes and reports success", async () => {
+  it("applies theme choice instantly through the theme store", async () => {
+    const { useThemeStore } = await import("../stores/themeStore");
+
+    render(<Settings />);
+    fireEvent.click(screen.getByRole("radio", { name: "Dark theme" }));
+
+    await waitFor(() => {
+      expect(useThemeStore.getState().choice).toBe("dark");
+      expect(document.documentElement.classList.contains("dark")).toBe(true);
+    });
+    expect(mock.updateConfig).not.toHaveBeenCalled();
+  });
+
+  it("saves general changes and reports success", async () => {
     mock.updateConfig.mockResolvedValue(mock.config);
 
     render(<Settings />);
@@ -89,12 +107,11 @@ describe("Settings", () => {
 
     await waitFor(() =>
       expect(mock.updateConfig).toHaveBeenCalledWith({
-        theme: "system",
         language: "fr",
         logLevel: "info",
       }),
     );
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Settings saved."));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   });
 
   it("shows an error message when saving fails", async () => {

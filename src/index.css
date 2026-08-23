@@ -1,7 +1,71 @@
 @import "tailwindcss";
 
+/* Aurora — the Keres design language (Stage 14, ADR-014).
+ * Semantic surface tokens switch under `.dark`; brand and semantic ramps
+ * are static. Utilities are generated through `@theme inline` so classes
+ * like `bg-surface text-text border-line` follow the active theme. */
+
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  color-scheme: light dark;
+  --canvas: #f6f6fb;
+  --surface: #ffffff;
+  --surface2: #f1f0fa;
+  --line: #e4e3f0;
+  --text: #17162b;
+  --muted: #565472;
+  --faint: #8a88a6;
+  color-scheme: light;
+}
+
+.dark {
+  --canvas: #0a0913;
+  --surface: #131120;
+  --surface2: #1c1930;
+  --line: #292540;
+  --text: #eeedf7;
+  --muted: #a5a1c4;
+  --faint: #6e6a92;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+
+  --color-brand-50: #f4f2ff;
+  --color-brand-100: #ebe6ff;
+  --color-brand-200: #d9d0ff;
+  --color-brand-300: #bcabff;
+  --color-brand-400: #9c7dff;
+  --color-brand-500: #7c4dff;
+  --color-brand-600: #6d28ee;
+  --color-brand-700: #5c1fd1;
+  --color-brand-800: #4c1caa;
+  --color-brand-900: #401c86;
+  --color-brand-950: #270e5c;
+
+  --color-accent-400: #22d3ee;
+  --color-accent-500: #06b6d4;
+
+  --color-success: #10b981;
+  --color-success-strong: #059669;
+  --color-warning: #f59e0b;
+  --color-warning-strong: #d97706;
+  --color-danger: #f43f5e;
+  --color-danger-strong: #e11d48;
+  --color-info: #38bdf8;
+}
+
+@theme {
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --shadow-glow-sm: 0 0 18px -4px rgb(124 77 255 / 0.45);
+  --shadow-glow-md: 0 8px 40px -12px rgb(124 77 255 / 0.55);
 }
 
 html,
@@ -12,13 +76,39 @@ body,
 
 body {
   margin: 0;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
-  background-color: #f8fafc;
-  color: #0f172a;
+  font-family: var(--font-sans);
+  background-color: var(--canvas);
+  color: var(--text);
   -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Aurora gradient helpers */
+.bg-brand-gradient {
+  background-image: linear-gradient(135deg, #7c4dff 0%, #5b2fe0 55%, #4338ca 100%);
+}
+
+.text-brand-gradient {
+  background-image: linear-gradient(120deg, #9c7dff 0%, #7c4dff 50%, #22d3ee 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.dark .bg-app-canvas {
+  background-image:
+    radial-gradient(900px 480px at 85% -10%, rgb(124 77 255 / 0.16), transparent 60%),
+    radial-gradient(700px 420px at -10% 100%, rgb(34 211 238 / 0.08), transparent 60%);
+}
+
+.bg-app-canvas {
+  background-color: var(--canvas);
 }

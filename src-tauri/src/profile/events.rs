@@ -27,6 +27,13 @@ pub enum ProfileEvent {
     },
     #[serde(rename = "PROFILE_UNLOCKED")]
     Unlocked { profile_id: String },
+    /// A profile opted into auto-restart exhausted its crash-recovery budget
+    /// (Stage 15). The user must act explicitly now.
+    #[serde(rename = "PROFILE_AUTO_RESTART_EXHAUSTED")]
+    AutoRestartExhausted {
+        profile_id: String,
+        runtime_id: String,
+    },
 }
 
 pub type ProfileEventSubscriber = Box<dyn Fn(&ProfileEvent) + Send + Sync>;

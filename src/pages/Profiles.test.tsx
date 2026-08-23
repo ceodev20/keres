@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Profiles } from "./Profiles";
@@ -13,6 +14,7 @@ const mock = vi.hoisted(() => {
     network: { mode: "direct", proxy: null, dnsMode: "automatic" },
     startupUrl: "https://example.com",
     headless: false,
+    autoRestart: false,
     status: "STOPPED",
     runtimeId: null,
     error: null,
@@ -33,6 +35,15 @@ const mock = vi.hoisted(() => {
       remove: vi.fn(),
       launch: vi.fn(),
       stop: vi.fn(),
+      clearError: vi.fn(),
+    },
+    engineState: {
+      descriptors: {} as Record<string, { source: string }>,
+      loading: false,
+      installing: null,
+      error: null,
+      loadAll: vi.fn(),
+      install: vi.fn(),
       clearError: vi.fn(),
     },
     environmentState: {
@@ -66,10 +77,18 @@ const mock = vi.hoisted(() => {
   };
 });
 
-vi.mock("../stores/profileStore", () => ({
-  useProfileStore: () => mock.state,
-  initProfileEvents: vi.fn(),
-}));
+vi.mock("../stores/profileStore", () => {
+  const hook = (selector?: (s: typeof mock.state) => unknown) =>
+    selector ? selector(mock.state) : mock.state;
+  hook.getState = () => mock.state;
+  return { useProfileStore: hook, initProfileEvents: vi.fn() };
+});
+
+vi.mock("../stores/engineStore", () => {
+  const hook = (selector?: (s: typeof mock.engineState) => unknown) =>
+    selector ? selector(mock.engineState) : mock.engineState;
+  return { useEngineStore: hook };
+});
 
 vi.mock("../stores/networkStore", () => {
   const hook = () => mock.networkState;
@@ -84,93 +103,134 @@ vi.mock("../stores/environmentStore", () => {
   return { useEnvironmentStore: hook };
 });
 
+function renderPage() {
+  return render(
+    <MemoryRouter initialEntries={["/profiles"]}>
+      <Profiles />
+    </MemoryRouter>,
+  );
+}
+
 describe("Profiles", () => {
   beforeEach(() => {
     mock.state.profiles = [];
     mock.state.loading = false;
     mock.state.busyId = null;
     mock.state.error = null;
-    mock.state.load.mockReset();
-    mock.state.create.mockReset();
-    mock.state.update.mockReset();
-    mock.state.remove.mockReset();
-    mock.state.launch.mockReset();
-    mock.state.stop.mockReset();
-    mock.state.clearError.mockReset();
+    Object.values(mock.state).forEach((value) => {
+      if (typeof value === "function") value.mockReset();
+    });
+    mock.engineState.descriptors = {};
     mock.environmentState.environments = {};
     mock.environmentState.audits = {};
-    mock.environmentState.busyProfileId = null;
-    mock.environmentState.error = null;
-    mock.environmentState.loadForProfile.mockReset();
-    mock.environmentState.auditForProfile.mockReset();
-    mock.environmentState.regenerate.mockReset();
-    mock.environmentState.clear.mockReset();
-    mock.environmentState.clearError.mockReset();
-    mock.networkState.statuses = {};
-    mock.networkState.lastTest = {};
-    mock.networkState.testingProfileId = null;
-    mock.networkState.savingCredentialsFor = null;
-    mock.networkState.savingConfigFor = null;
-    mock.networkState.error = null;
-    mock.networkState.loadForProfile.mockReset();
-    mock.networkState.test.mockReset();
-    mock.networkState.saveNetwork.mockReset();
-    mock.networkState.saveCredentials.mockReset();
-    mock.networkState.removeCredentials.mockReset();
-    mock.networkState.clear.mockReset();
-    mock.networkState.clearError.mockReset();
+    [
+      mock.state.load,
+      mock.state.create,
+      mock.state.update,
+      mock.state.remove,
+      mock.state.launch,
+      mock.state.stop,
+      mock.state.clearError,
+      mock.environmentState.loadForProfile,
+      mock.environmentState.auditForProfile,
+      mock.environmentState.regenerate,
+      mock.environmentState.clear,
+      mock.networkState.loadForProfile,
+      mock.networkState.test,
+      mock.networkState.saveNetwork,
+      mock.networkState.saveCredentials,
+      mock.networkState.removeCredentials,
+      mock.networkState.clear,
+    ].forEach((fn) => fn.mockReset());
   });
 
-  it("renders the create form and empty state", () => {
-    render(<Profiles />);
-    expect(screen.getByLabelText("Name")).toBeInTheDocument();
-    expect(screen.getByLabelText("Engine")).toHaveValue("automatic");
-    expect(screen.getByLabelText("Environment")).toHaveValue("standard");
-    expect(screen.getByText("No profiles yet.")).toBeInTheDocument();
+  it("renders the empty state with a wizard entry point", () => {
+    renderPage();
+
+    expect(screen.getByText("No profiles yet")).toBeInTheDocument();
+    expect(screen.getByTestId("open-wizard")).toBeInTheDocument();
   });
 
-  it("creates a profile from the form", async () => {
+  it("walks the wizard happy path with defaults", async () => {
     mock.state.create.mockResolvedValue(mock.profile);
 
-    render(<Profiles />);
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Marketing" } });
-    fireEvent.change(screen.getByLabelText("Engine"), { target: { value: "chromium" } });
-    fireEvent.change(screen.getByLabelText("Environment"), { target: { value: "private" } });
-    fireEvent.change(screen.getByLabelText("Start page (optional)"), {
-      target: { value: "https://example.com" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create profile" }));
+    renderPage();
+    fireEvent.click(screen.getByTestId("open-wizard"));
+
+    const dialog = screen.getByTestId("modal");
+    expect(within(dialog).getByTestId("wizard-step-purpose")).toBeInTheDocument();
+
+    // Step 1 — purpose defaults are preselected; continue.
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    // Step 2 — browser choice presents all four options including Camoufox.
+    expect(within(dialog).getByText("Camoufox")).toBeInTheDocument();
+    expect(within(dialog).getByText("Hardened Firefox variant")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    // Step 3 — identity presets.
+    expect(within(dialog).getByTestId("identity-private")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    // Step 4 — connection.
+    expect(within(dialog).getByTestId("connection-direct")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    // Step 5 — review + advanced disclosure.
+    expect(within(dialog).getByTestId("wizard-step-review")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create profile" }));
 
     await waitFor(() =>
       expect(mock.state.create).toHaveBeenCalledWith({
-        name: "Marketing",
-        engine: "chromium",
-        environment: "private",
-        startupUrl: "https://example.com",
+        name: "Personal",
+        engine: "automatic",
+        environment: "standard",
+        network: { mode: "direct", proxy: null, dnsMode: "automatic" },
         headless: false,
       }),
     );
   });
 
-  it("does not allow an empty name to be submitted", () => {
-    render(<Profiles />);
-    expect(screen.getByRole("button", { name: "Create profile" })).toBeDisabled();
+  it("selecting a client project suggests Camoufox and Private", async () => {
+    renderPage();
+    fireEvent.click(screen.getByTestId("open-wizard"));
+
+    const dialog = screen.getByTestId("modal");
+    fireEvent.click(within(dialog).getByTestId("purpose-client"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    const camoufoxCard = within(dialog).getByTestId("browser-camoufox");
+    expect(camoufoxCard).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("lists profiles with their state", () => {
+  it("warns in review when the chosen browser is not installed", async () => {
+    mock.engineState.descriptors.camoufox = { source: "none" };
+
+    renderPage();
+    fireEvent.click(screen.getByTestId("open-wizard"));
+
+    const dialog = screen.getByTestId("modal");
+    fireEvent.click(within(dialog).getByTestId("purpose-client"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+
+    expect(within(dialog).getByTestId("wizard-engine-missing")).toHaveTextContent(
+      /Camoufox is not installed yet/i,
+    );
+  });
+
+  it("lists profiles on the grid with launch and stop actions", () => {
     mock.state.profiles = [mock.profile];
 
-    render(<Profiles />);
+    renderPage();
+
     expect(screen.getByText("Marketing")).toBeInTheDocument();
-    expect(screen.getByTestId("profile-state-badge")).toHaveTextContent("STOPPED");
-    expect(screen.getByText(/profile_1/)).toBeInTheDocument();
-    expect(screen.getByText(/Chromium · Private/)).toBeInTheDocument();
-  });
-
-  it("launches a profile", () => {
-    mock.state.profiles = [mock.profile];
-
-    render(<Profiles />);
+    expect(screen.getByTestId("profile-state-label")).toHaveTextContent("Ready");
     fireEvent.click(screen.getByRole("button", { name: "Launch" }));
     expect(mock.state.launch).toHaveBeenCalledWith("profile_1");
   });
@@ -178,52 +238,34 @@ describe("Profiles", () => {
   it("stops a running profile", () => {
     mock.state.profiles = [{ ...mock.profile, status: "RUNNING" }];
 
-    render(<Profiles />);
-    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: /Stop/ }));
     expect(mock.state.stop).toHaveBeenCalledWith("profile_1");
   });
 
-  it("edits a profile through the inline form", async () => {
-    mock.state.profiles = [mock.profile];
-    mock.state.update.mockResolvedValue(undefined);
-
-    render(<Profiles />);
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const form = screen.getByTestId("profile-edit-form");
-    fireEvent.change(withinForm(form, "edit-name"), { target: { value: "Ads" } });
-    fireEvent.click(within(form).getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(mock.state.update).toHaveBeenCalledWith("profile_1", {
-        name: "Ads",
-        engine: "chromium",
-        environment: "private",
-        startupUrl: "https://example.com",
-        headless: false,
-      }),
-    );
-  });
-
-  it("requires confirmation before deleting", () => {
+  it("requires confirmation before deleting through the overflow menu", () => {
     mock.state.profiles = [mock.profile];
 
-    render(<Profiles />);
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Marketing" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Delete/ }));
     expect(mock.state.remove).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(mock.state.remove).toHaveBeenCalledWith("profile_1", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    expect(mock.state.remove).toHaveBeenCalledWith("profile_1");
   });
 
   it("shows and dismisses the error banner", () => {
     mock.state.error = "PROFILE_NOT_FOUND: unknown profile";
+    mock.state.profiles = [mock.profile];
 
-    render(<Profiles />);
-    expect(screen.getByRole("alert")).toHaveTextContent("PROFILE_NOT_FOUND");
-    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    renderPage();
+    expect(screen.getAllByRole("alert")[0]).toHaveTextContent("PROFILE_NOT_FOUND");
+    fireEvent.click(screen.getAllByRole("button", { name: "Dismiss" })[0]);
     expect(mock.state.clearError).toHaveBeenCalled();
   });
 
-  it("renders the environment summary for a profile", () => {
+  it("renders the identity summary inside the card details", () => {
     mock.state.profiles = [mock.profile];
     mock.environmentState.environments.profile_1 = {
       profileId: "profile_1",
@@ -249,13 +291,13 @@ describe("Profiles", () => {
       updatedAtMs: 0,
     };
 
-    render(<Profiles />);
+    renderPage();
     expect(screen.getByTestId("environment-card")).toBeInTheDocument();
     expect(screen.getByText(/chromium 149\.0\.0\.0/i)).toBeInTheDocument();
     expect(screen.getByText(/1920×1080/)).toBeInTheDocument();
   });
 
-  it("regenerates only after explicit confirmation", async () => {
+  it("regenerates the identity only after explicit confirmation", async () => {
     mock.state.profiles = [mock.profile];
     mock.environmentState.environments.profile_1 = {
       profileId: "profile_1",
@@ -282,15 +324,11 @@ describe("Profiles", () => {
     };
     mock.environmentState.regenerate.mockResolvedValue(true);
 
-    render(<Profiles />);
+    renderPage();
     fireEvent.click(screen.getByTestId("environment-regenerate"));
     expect(mock.environmentState.regenerate).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Regenerate identity" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate new" }));
 
     await waitFor(() => expect(mock.environmentState.regenerate).toHaveBeenCalledWith("profile_1"));
   });
 });
-
-function withinForm(container: HTMLElement, id: string): HTMLElement {
-  return container.querySelector(`#${id}`) as HTMLElement;
-}

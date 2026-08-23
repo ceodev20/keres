@@ -13,21 +13,21 @@ import type {
 import { AutomationConsole } from "./AutomationConsole";
 
 const SESSION_STATE_STYLES: Record<SessionState, string> = {
-  CREATED: "bg-slate-100 text-slate-700",
-  STARTING: "bg-amber-100 text-amber-700",
-  READY: "bg-emerald-100 text-emerald-700",
-  ACTIVE: "bg-emerald-100 text-emerald-700",
-  IDLE: "bg-slate-100 text-slate-700",
-  CLOSING: "bg-amber-100 text-amber-700",
-  CLOSED: "bg-slate-100 text-slate-700",
-  FAILED: "bg-red-100 text-red-700",
-  INTERRUPTED: "bg-red-100 text-red-700",
-  RECOVERING: "bg-amber-100 text-amber-700",
+  CREATED: "bg-surface2 text-text",
+  STARTING: "bg-warning/10 text-warning-strong dark:text-warning",
+  READY: "bg-success/10 text-success-strong dark:text-success",
+  ACTIVE: "bg-success/10 text-success-strong dark:text-success",
+  IDLE: "bg-surface2 text-text",
+  CLOSING: "bg-warning/10 text-warning-strong dark:text-warning",
+  CLOSED: "bg-surface2 text-text",
+  FAILED: "bg-danger/10 text-danger-strong dark:text-danger",
+  INTERRUPTED: "bg-danger/10 text-danger-strong dark:text-danger",
+  RECOVERING: "bg-warning/10 text-warning-strong dark:text-warning",
 };
 
 const ENGINE_LABELS: Record<Engine, string> = {
   chromium: "Chromium",
-  gecko: "Gecko",
+  gecko: "Firefox",
   camoufox: "Camoufox",
 };
 
@@ -97,17 +97,17 @@ export function SessionSection({ runtimes }: { runtimes: RuntimeDescriptor[] }) 
 
   return (
     <section data-testid="session-section">
-      <h2 className="mb-2 text-lg font-semibold text-slate-900">Sessions</h2>
+      <h2 className="mb-2 text-lg font-semibold text-text">Sessions</h2>
 
       {error ? (
-        <div className="mb-3 flex items-center justify-between rounded-md border border-red-200 bg-red-50 px-4 py-3">
-          <p className="text-sm text-red-700" role="alert">
+        <div className="mb-3 flex items-center justify-between rounded-md border border-danger/40 bg-danger/10 px-4 py-3">
+          <p className="text-sm text-danger-strong dark:text-danger" role="alert">
             {error}
           </p>
           <button
             type="button"
             onClick={clearError}
-            className="text-sm font-medium text-red-700 underline"
+            className="text-sm font-medium text-danger-strong dark:text-danger underline"
           >
             Dismiss
           </button>
@@ -115,25 +115,25 @@ export function SessionSection({ runtimes }: { runtimes: RuntimeDescriptor[] }) 
       ) : null}
 
       {runningRuntimes.length > 0 ? (
-        <div className="mb-3 rounded-md border border-slate-200 bg-white px-4 py-3">
-          <p className="mb-2 text-sm font-medium text-slate-700">
+        <div className="mb-3 rounded-md border border-line bg-surface px-4 py-3">
+          <p className="mb-2 text-sm font-medium text-text">
             Create a session for a running runtime
           </p>
           <ul className="space-y-1">
             {runningRuntimes.map((runtime) => (
               <li key={runtime.runtimeId} className="flex items-center justify-between gap-3">
-                <p className="text-sm text-slate-700">
+                <p className="text-sm text-text">
                   <span className="font-medium">{ENGINE_LABELS[runtime.engine]}</span>{" "}
-                  <span className="font-mono text-xs text-slate-500">{runtime.runtimeId}</span>
+                  <span className="font-mono text-xs text-muted">{runtime.runtimeId}</span>
                 </p>
                 {hasSession(runtime.runtimeId) ? (
-                  <span className="text-xs text-slate-500">Session active</span>
+                  <span className="text-xs text-muted">Session active</span>
                 ) : (
                   <button
                     type="button"
                     disabled={busy !== null}
                     onClick={() => void create(runtime.runtimeId, { type: "user", id: null })}
-                    className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-md bg-brand-gradient shadow-glow-sm px-3 py-1.5 text-sm font-medium text-white transition-colors hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {busy === `create:${runtime.runtimeId}` ? "Creating..." : "Create session"}
                   </button>
@@ -145,9 +145,9 @@ export function SessionSection({ runtimes }: { runtimes: RuntimeDescriptor[] }) 
       ) : null}
 
       {loading && sessions.length === 0 ? (
-        <p className="text-sm text-slate-500">Loading sessions...</p>
+        <p className="text-sm text-muted">Loading sessions...</p>
       ) : sessions.length === 0 ? (
-        <p className="text-sm text-slate-500">No sessions yet.</p>
+        <p className="text-sm text-muted">No sessions yet.</p>
       ) : (
         <ul className="space-y-3">
           {sessions.map((session) => (
@@ -189,11 +189,11 @@ function SessionCard({
   onClosePage: (pageId: string) => void;
 }) {
   return (
-    <li className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">
+    <li className="rounded-lg border border-line bg-surface p-4 shadow-sm">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <p className="font-medium text-slate-900">{ENGINE_LABELS[session.engine]} session</p>
+            <p className="font-medium text-text">{ENGINE_LABELS[session.engine]} session</p>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${SESSION_STATE_STYLES[session.state]}`}
               data-testid="session-state-badge"
@@ -201,13 +201,13 @@ function SessionCard({
               {session.state}
             </span>
           </div>
-          <p className="mt-0.5 truncate text-xs text-slate-500">
+          <p className="mt-0.5 truncate text-xs text-muted">
             <span className="font-mono">{session.sessionId}</span>
             {" · "}
             {ownerLabel(session.owner)}
             {session.profileId ? ` · profile ${session.profileId}` : ""}
           </p>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-muted">
             {session.capabilities.protocol.toUpperCase()} · {webdriverNote(session.capabilities)} ·{" "}
             {session.pageCount} page{session.pageCount === 1 ? "" : "s"}
           </p>
@@ -217,7 +217,7 @@ function SessionCard({
             type="button"
             disabled={busy}
             onClick={onToggle}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {expanded ? "Hide pages" : "Pages"}
           </button>
@@ -225,7 +225,7 @@ function SessionCard({
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md border border-line px-3 py-1.5 text-sm font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {busy ? "Closing..." : "Close"}
           </button>
@@ -233,43 +233,43 @@ function SessionCard({
       </div>
 
       {expanded ? (
-        <div className="mt-3 border-t border-slate-100 pt-3">
+        <div className="mt-3 border-t border-line pt-3">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-700">Pages</p>
+            <p className="text-sm font-medium text-text">Pages</p>
             <button
               type="button"
               disabled={busy}
               onClick={onNewPage}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-md bg-brand-gradient shadow-glow-sm px-3 py-1.5 text-sm font-medium text-white transition-colors hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? "Working..." : "New page"}
             </button>
           </div>
           {pages.length === 0 ? (
-            <p className="text-sm text-slate-500">No pages in this session.</p>
+            <p className="text-sm text-muted">No pages in this session.</p>
           ) : (
             <ul className="space-y-1">
               {pages.map((page) => (
                 <li
                   key={page.pageId}
                   data-testid="page-row"
-                  className="rounded-md border border-slate-100 bg-slate-50 px-3 py-2"
+                  className="rounded-md border border-line bg-surface2 px-3 py-2"
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="truncate text-sm text-slate-700" data-testid="page-title">
+                      <p className="truncate text-sm text-text" data-testid="page-title">
                         {page.title || "(untitled)"}
                       </p>
-                      <p className="truncate text-xs text-slate-500">
+                      <p className="truncate text-xs text-muted">
                         <span className="font-mono">{page.pageId}</span> · {page.url} ·{" "}
-                        <span className="text-slate-400">{page.state}</span>
+                        <span className="text-faint">{page.state}</span>
                       </p>
                     </div>
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() => onClosePage(page.pageId)}
-                      className="shrink-0 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="shrink-0 rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Close
                     </button>

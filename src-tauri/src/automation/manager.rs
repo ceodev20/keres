@@ -40,6 +40,20 @@ pub struct AutomationManager {
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
+/// Records the end-to-end wall time of one automation operation when the
+/// pipeline returns, however it returns (Stage 15 latency metric).
+struct OperationLatencyGuard {
+    name: &'static str,
+    started: std::time::Instant,
+}
+
+impl Drop for OperationLatencyGuard {
+    fn drop(&mut self) {
+        crate::runtime::metrics::global()
+            .record_operation(self.name, self.started.elapsed().as_millis() as u64);
+    }
+}
+
 impl AutomationManager {
     pub fn new(sessions: Arc<SessionManager>, events: Arc<AutomationEventBus>) -> Arc<Self> {
         Arc::new(Self {
@@ -73,7 +87,13 @@ impl AutomationManager {
     pub fn execute(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {
         let action_id = crate::automation::model::allocate_action_id(request.action_id);
         let started = crate::runtime::model::now_millis();
+        let wall_started = std::time::Instant::now();
         let operation_name = operation_name(&request.operation);
+        // Record end-to-end latency when the pipeline finishes (Stage 15).
+        let _latency_guard = OperationLatencyGuard {
+            name: operation_name,
+            started: wall_started,
+        };
 
         // The session context also validates the session is ready.
         let context = self.sessions.automation_context(&request.session_id)?;

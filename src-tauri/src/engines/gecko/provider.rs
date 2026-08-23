@@ -9,9 +9,11 @@
 //! (see [`SocksBridgeMap`]) so the browser never receives credentials, then
 //! handed to the profile as plain preferences.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::engines::common::readiness::AdaptivePoll;
+use crate::engines::common::resolution_cache::ResolutionCache;
 use crate::engines::gecko::bidi;
 use crate::engines::gecko::capabilities::gecko_capabilities;
 use crate::engines::gecko::launcher::{self, LaunchSpec};
@@ -20,12 +22,15 @@ use crate::engines::gecko::profile_adapter;
 use crate::errors::KeresError;
 use crate::network::socks_bridge::SocksBridgeMap;
 use crate::runtime::model::{Engine, RuntimeCapabilities, RuntimeConfig, RuntimeEndpoint};
+use crate::runtime::pidfile::{self, PidRecord};
 use crate::runtime::process::ManagedProcess;
 use crate::runtime::provider::{RuntimeProvider, SpawnedRuntime};
 
 pub struct GeckoProvider {
     manager: GeckoRuntimeManager,
     bridges: SocksBridgeMap,
+    /// Memoized executable discovery (Stage 15). Invalidated by engine_install.
+    resolution: std::sync::Arc<ResolutionCache>,
 }
 
 impl GeckoProvider {
@@ -33,11 +38,34 @@ impl GeckoProvider {
         Self {
             manager: GeckoRuntimeManager::new(runtime_dir),
             bridges: SocksBridgeMap::new(),
+            resolution: ResolutionCache::new(Engine::Gecko),
         }
     }
 
     pub fn manager(&self) -> &GeckoRuntimeManager {
         &self.manager
+    }
+
+    fn resolved_executable(&self) -> Result<crate::engines::ResolvedExecutable, KeresError> {
+        self.resolution
+            .get_or_resolve(|| self.manager.resolve_executable())
+    }
+
+    /// Writes the PID record used by the startup orphan sweep (Stage 15).
+    fn write_pid_record(&self, config: &RuntimeConfig, pid: u32, exe: &Path) {
+        let record = PidRecord::new(
+            &config.runtime_id,
+            Engine::Gecko,
+            config.profile_id.as_deref(),
+            pid,
+            exe,
+        );
+        if let Err(error) = pidfile::write(&self.manager.pid_file_dir(), &record) {
+            log::warn!(
+                "unable to write pid record for runtime {}: {error}",
+                config.runtime_id
+            );
+        }
     }
 }
 
@@ -51,8 +79,7 @@ impl RuntimeProvider for GeckoProvider {
     }
 
     fn version(&self) -> String {
-        self.manager
-            .resolve_executable()
+        self.resolved_executable()
             .map(|resolved| resolved.version)
             .unwrap_or_else(|_| "not-installed".to_string())
     }
@@ -62,7 +89,9 @@ impl RuntimeProvider for GeckoProvider {
     }
 
     fn spawn(&self, config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
-        let resolved = self.manager.resolve_executable()?;
+        let launch_started = Instant::now();
+        let resolved = self.resolved_executable()?;
+        let resolve_elapsed = launch_started.elapsed();
 
         // Profile-bound runtimes use the profile's browser-data directory as
         // the Firefox profile; profile-less runtimes use a throwaway scratch
@@ -89,13 +118,15 @@ impl RuntimeProvider for GeckoProvider {
         )?;
 
         let port = launcher::pick_free_port()?;
+        let prepare_elapsed = launch_started.elapsed() - resolve_elapsed;
         let spec = LaunchSpec {
-            executable: resolved.path,
+            executable: resolved.path.clone(),
             profile_dir: profile_dir.clone(),
             port,
             headless: config.headless,
             startup_url: config.startup_url.clone(),
         };
+        let spawn_and_readiness_started = Instant::now();
         let mut command = launcher::build_launch_command(&spec);
         let mut process =
             ManagedProcess::spawn(format!("gecko-{}", config.runtime_id), &mut command)?;
@@ -108,9 +139,11 @@ impl RuntimeProvider for GeckoProvider {
         };
 
         // A process that exits during startup is a launch failure, not a
-        // running browser. Readiness means the BiDi debug port answers.
+        // running browser. Readiness means the BiDi debug port answers, with
+        // adaptive pacing (Stage 15).
         let deadline =
             Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {
                 return Err(KeresError::engine_startup_failed(
@@ -123,6 +156,14 @@ impl RuntimeProvider for GeckoProvider {
                     config.runtime_id,
                     endpoint.address
                 );
+                crate::runtime::metrics::global().record_launch(
+                    Engine::Gecko,
+                    &resolved.source.to_string(),
+                    resolve_elapsed.as_millis() as u64,
+                    prepare_elapsed.as_millis() as u64,
+                    spawn_and_readiness_started.elapsed().as_millis() as u64,
+                );
+                self.write_pid_record(config, process.pid, &resolved.path);
                 return Ok(SpawnedRuntime {
                     process,
                     endpoint: Some(endpoint),
@@ -131,7 +172,7 @@ impl RuntimeProvider for GeckoProvider {
             if Instant::now() >= deadline {
                 return Err(KeresError::engine_startup_timeout(&config.runtime_id));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            poll.sleep();
         }
     }
 
@@ -142,6 +183,7 @@ impl RuntimeProvider for GeckoProvider {
     /// before giving up.
     fn cleanup(&self, runtime_id: &str) {
         self.bridges.stop(runtime_id);
+        pidfile::remove(&self.manager.pid_file_dir(), runtime_id);
         let scratch = self.manager.scratch_dir(runtime_id);
         if !scratch.is_dir() {
             return;

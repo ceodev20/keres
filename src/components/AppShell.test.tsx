@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -23,48 +23,101 @@ const mock = vi.hoisted(() => ({
     error: null as string | null,
     load: vi.fn(),
   },
+  runtimeState: {
+    runtimes: [] as { state: string }[],
+    loading: false,
+    busyId: null,
+    error: null,
+    load: vi.fn(),
+    create: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+    restart: vi.fn(),
+    clearError: vi.fn(),
+  },
 }));
 
 vi.mock("../stores/appStore", () => ({
   useAppStore: (selector: (state: typeof mock.state) => unknown) => selector(mock.state),
 }));
 
+vi.mock("../stores/runtimeStore", () => ({
+  useRuntimeStore: (selector: (state: typeof mock.runtimeState) => unknown) =>
+    selector(mock.runtimeState),
+  initRuntimeEvents: vi.fn(),
+}));
+
+vi.mock("../stores/activityStore", () => ({
+  initActivityFeed: vi.fn(),
+}));
+
+vi.mock("../stores/profileStore", () => {
+  const state = { profiles: [], launch: vi.fn() };
+  const hook = (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state);
+  return { useProfileStore: hook };
+});
+
 describe("AppShell", () => {
   beforeEach(() => {
     mock.state.error = null;
-    mock.state.appInfo = {
-      name: "Keres",
-      version: "0.1.0",
-      platform: {
-        os: "windows",
-        arch: "x86_64",
-        family: "windows",
-        runtimeDir: "C:\\data\\runtimes",
-      },
-    };
+    mock.runtimeState.runtimes = [];
   });
 
-  it("renders navigation and version badge", () => {
-    render(
+  function renderShell() {
+    return render(
       <MemoryRouter>
         <AppShell />
       </MemoryRouter>,
     );
+  }
 
-    expect(screen.getByText("Dashboard")).toBeInTheDocument();
+  it("renders the choices-first navigation", () => {
+    renderShell();
+
+    expect(screen.getByText("Home")).toBeInTheDocument();
+    expect(screen.getByText("Profiles")).toBeInTheDocument();
+    expect(screen.getByText("Activity")).toBeInTheDocument();
+    expect(screen.getByText("Diagnostics")).toBeInTheDocument();
     expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(screen.getByText("Keres v0.1.0")).toBeInTheDocument();
+  });
+
+  it("renders the theme switcher with system selected by default", () => {
+    renderShell();
+
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    expect(group).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Light theme" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+    expect(screen.getByRole("radio", { name: "System theme" })).toBeVisible();
   });
 
   it("shows an error banner when the runtime reports an error", () => {
     mock.state.error = "storage failed";
 
-    render(
-      <MemoryRouter>
-        <AppShell />
-      </MemoryRouter>,
-    );
+    renderShell();
 
     expect(screen.getByRole("alert")).toHaveTextContent("storage failed");
+  });
+
+  it("shows a live-browser chip when a browser is running", () => {
+    mock.runtimeState.runtimes = [{ state: "RUNNING" }];
+
+    renderShell();
+
+    expect(screen.getByText("1 live")).toBeInTheDocument();
+  });
+
+  it("opens the command bar from the top bar", async () => {
+    renderShell();
+
+    fireEvent.click(screen.getByTestId("command-bar-trigger"));
+    await waitFor(() => expect(screen.getByTestId("command-input")).toHaveFocus());
+    expect(screen.getByTestId("command-bar")).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByTestId("command-input"), { key: "Escape" });
+    expect(screen.queryByTestId("command-bar")).not.toBeInTheDocument();
   });
 });

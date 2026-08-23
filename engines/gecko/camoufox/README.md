@@ -39,8 +39,13 @@ for profiles that never choose the variant.
   `camoufox-152.0.4-beta.28-win.x86_64.zip` (tokens: `win.x86_64`, `win.i686`,
   `lin.x86_64`, `lin.arm64`, `mac.x86_64`, `mac.arm64`).
 - Each asset carries a `sha256:` digest in the release API; `engine_install` for
-  `camoufox` downloads the latest release, verifies the digest, extracts, verifies the
-  runtime, and writes `<runtime_dir>/gecko/camoufox/manifest.json`. Launch never downloads.
+  `camoufox` downloads the latest release, verifies the digest, extracts, verifies
+  the runtime, and writes `<runtime_dir>/gecko/camoufox/manifest.json`. Launch never downloads.
+- **Fail-closed (Stage 16):** a release asset without a well-formed 64-hex
+  `sha256:` digest refuses to install _before download_ — an unverified
+  artifact is never extractable (`ENGINE_RUNTIME_VERIFY_FAILED`). The verified
+  digest and source host are recorded in the manifest via the shared integrity
+  ledger (`verifiedAgainst: "release-digest"`; see ADR-016 D1/D2).
 - Licensing obligations (MPL-2.0 file-level copyleft) are tracked per
   `ADR-006` §2.
 

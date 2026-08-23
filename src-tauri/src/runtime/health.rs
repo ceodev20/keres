@@ -1,10 +1,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::runtime::events::{EventBus, RuntimeEvent};
 use crate::runtime::registry::{Runtime, RuntimeRegistry};
 use crate::runtime::state::RuntimeState;
+
+/// Upper bound on probes fanned out in parallel per pass. One hung CDP endpoint
+/// can no longer stretch the whole pass to its full timeout per runtime: with N
+/// runtimes a pass costs roughly `ceil(N / MAX_PROBE_WORKERS)` probe timeouts
+/// instead of N of them (Stage 15).
+const MAX_PROBE_WORKERS: usize = 8;
 
 /// Probes whether a runtime's automation endpoint currently answers. The check
 /// is protocol-aware but engine-agnostic:
@@ -62,11 +68,35 @@ impl HealthMonitor {
         }
     }
 
-    /// Performs a single pass over all registered runtimes.
+    /// Performs a single pass over all registered runtimes. Endpoint probes
+    /// (the only potentially slow part) are fanned out across a bounded set of
+    /// scoped threads; state transitions stay on the calling thread. The pass
+    /// duration is recorded so the crash-detection-latency property remains
+    /// observable under load.
     pub fn check_once(&self) {
-        for runtime in self.registry.list() {
-            self.check_runtime(&runtime);
+        let pass_started = Instant::now();
+        let runtimes = self.registry.list();
+        if runtimes.is_empty() {
+            return;
         }
+        let workers = runtimes.len().min(MAX_PROBE_WORKERS);
+        if workers <= 1 {
+            for runtime in &runtimes {
+                self.check_runtime(runtime);
+            }
+        } else {
+            let chunk_size = runtimes.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                for chunk in runtimes.chunks(chunk_size) {
+                    scope.spawn(move || {
+                        for runtime in chunk {
+                            self.check_runtime(runtime);
+                        }
+                    });
+                }
+            });
+        }
+        crate::runtime::metrics::global().record_health_pass(pass_started);
     }
 
     fn check_runtime(&self, runtime: &Runtime) {
@@ -266,6 +296,46 @@ mod tests {
         health.check_once();
         let runtime = registry.get("rt_none").unwrap();
         assert_eq!(runtime.state(), RuntimeState::Running);
+        health.request_shutdown();
+    }
+
+    #[test]
+    fn fan_out_pass_covers_every_runtime() {
+        // More runtimes than probe workers: the chunked pass must still visit
+        // each of them (verified via the health timestamp on every runtime).
+        let registry = Arc::new(RuntimeRegistry::new());
+        for index in 0..(MAX_PROBE_WORKERS * 2) {
+            registry.register(running_runtime(&format!("rt_fan_{index}")));
+        }
+        let health = monitor(Arc::clone(&registry), Arc::new(EventBus::new()));
+        health.check_once();
+        for index in 0..(MAX_PROBE_WORKERS * 2) {
+            let runtime = registry.get(&format!("rt_fan_{index}")).unwrap();
+            assert!(
+                runtime.health().last_check_at_ms.is_some(),
+                "runtime {index} was skipped by the pass"
+            );
+        }
+        health.request_shutdown();
+    }
+
+    #[test]
+    fn pass_duration_is_recorded_as_a_metric() {
+        let registry = Arc::new(RuntimeRegistry::new());
+        registry.register(running_runtime("rt_metric"));
+        let before = crate::runtime::metrics::global()
+            .snapshot()
+            .health_pass
+            .as_ref()
+            .map(|aggregate| aggregate.count)
+            .unwrap_or(0);
+        let health = monitor(Arc::clone(&registry), Arc::new(EventBus::new()));
+        health.check_once();
+        let after = crate::runtime::metrics::global()
+            .snapshot()
+            .health_pass
+            .expect("a pass should have been recorded");
+        assert!(after.count > before);
         health.request_shutdown();
     }
 }

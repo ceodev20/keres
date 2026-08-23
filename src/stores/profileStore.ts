@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { createCoalesced } from "../lib/coalesce";
 import { toKeresError } from "../lib/errors";
 import {
   createProfile as createProfileService,
@@ -33,12 +34,19 @@ function attachEvents() {
   if (eventsAttached) return;
   eventsAttached = true;
   // Profile status is derived from the runtime registry, so both profile and
-  // runtime events can change what the Profiles page shows.
-  void subscribeProfileEvents(() => {
+  // runtime events can change what the Profiles page shows. Bursts are
+  // coalesced per channel (Stage 15).
+  const coalescedProfileLoad = createCoalesced(() => {
     void useProfileStore.getState().load();
   });
-  void subscribeRuntimeEvents(() => {
+  const coalescedRuntimeLoad = createCoalesced(() => {
     void useProfileStore.getState().load();
+  });
+  void subscribeProfileEvents(() => {
+    coalescedProfileLoad();
+  });
+  void subscribeRuntimeEvents(() => {
+    coalescedRuntimeLoad();
   });
 }
 

@@ -6,8 +6,11 @@
 
 pub mod archive;
 pub mod download;
+pub mod integrity;
 pub mod ports;
 pub mod process;
+pub mod readiness;
+pub mod resolution_cache;
 pub mod version_probe;
 
 #[cfg(test)]
