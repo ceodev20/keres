@@ -682,19 +682,19 @@ fn handle_wait(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, Too
     } else if let Some(glob) = args.url_glob {
         AutomationOperation::WaitForUrl {
             page_id,
-            pattern: UrlPattern::Glob(glob),
+            pattern: UrlPattern::Glob { value: glob },
             timeout_ms,
         }
     } else if let Some(fragment) = args.url_contains {
         AutomationOperation::WaitForUrl {
             page_id,
-            pattern: UrlPattern::Contains(fragment),
+            pattern: UrlPattern::Contains { value: fragment },
             timeout_ms,
         }
     } else if let Some(exact) = args.url_exact {
         AutomationOperation::WaitForUrl {
             page_id,
-            pattern: UrlPattern::Exact(exact),
+            pattern: UrlPattern::Exact { value: exact },
             timeout_ms,
         }
     } else if let Some(raw) = args.load_state {

@@ -14,6 +14,12 @@ edition = "2021"
 name = "keres_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+# `custom-protocol` embeds the built frontend (dist/) so a release binary
+# serves the real UI instead of the devUrl (localhost:1420). Plain
+# `cargo build --release` WITHOUT this feature is a dev-mode binary.
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

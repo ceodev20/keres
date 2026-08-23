@@ -1,4 +1,4 @@
-//! Session Manager (Stage 9).
+﻿//! Session Manager (Stage 9).
 //!
 //! Owns active sessions and pages. Engine-agnostic: it talks to the browser
 //! through the [`BrowserSession`] protocol adapters and never depends on CDP or
@@ -12,7 +12,7 @@
 //! - ownership + permission enforcement per operation,
 //! - session events on `session://event`,
 //! - crash/stop handling: a runtime that stops closes its sessions; a runtime
-//!   that crashes marks them Interrupted → Failed (no silent auto-restore).
+//!   that crashes marks them Interrupted â†’ Failed (no silent auto-restore).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +34,21 @@ use crate::session::model::{
 
 pub const MAX_CONCURRENT_SESSIONS: usize = 64;
 
+/// Hard ceiling for the protocol handshake inside `create_session`. Every
+/// layer below has its own timeouts, but this guarantees a stuck handshake
+/// can never wedge a caller (gateway/MCP/IPC) without an answer.
+const SESSION_CONNECT_CEILING: std::time::Duration = std::time::Duration::from_secs(90);
+
+#[cfg(test)]
+fn session_connect_ceiling() -> std::time::Duration {
+    std::time::Duration::from_millis(200)
+}
+
+#[cfg(not(test))]
+fn session_connect_ceiling() -> std::time::Duration {
+    SESSION_CONNECT_CEILING
+}
+
 /// The engine + permissions a ready session exposes to the Automation Manager
 /// (Stage 10). Kept separate from the protocol connection.
 pub struct AutomationContext {
@@ -45,7 +60,7 @@ pub struct AutomationContext {
 /// manager is testable without a real browser; production uses [`session_for`].
 /// The produced session is both a [`BrowserSession`] and an automation backend
 /// (Stage 10) so the same live connection serves both layers.
-pub type SessionFactory = Box<
+pub type SessionFactory = std::sync::Arc<
     dyn Fn(
             Engine,
             &crate::runtime::model::RuntimeEndpoint,
@@ -74,7 +89,13 @@ pub struct SessionManager {
 
 impl SessionManager {
     pub fn new(runtime: Arc<RuntimeManager>, events: Arc<SessionEventBus>) -> Arc<Self> {
-        Self::with_factory(runtime, events, Box::new(session_for))
+        Self::with_factory(runtime, events, std::sync::Arc::new(session_for))
+    }
+
+    /// The session event bus, for interface layers that fan events out
+    /// (Tauri emit, the Stage 12 gateway pump).
+    pub fn events(&self) -> Arc<SessionEventBus> {
+        Arc::clone(&self.events)
     }
 
     /// Constructor with an injectable protocol-session factory (tests).
@@ -126,7 +147,7 @@ impl SessionManager {
     /// Used by the MCP layer (Stage 11): an MCP connection owns its sessions as
     /// [`SessionOwner::ApiClient`], whose defaults are observation-only, but the
     /// user explicitly granted an access preset in Settings. The override is a
-    /// user-authorized policy, never a silent escalation (AGENTS.md §19/§51).
+    /// user-authorized policy, never a silent escalation (AGENTS.md Â§19/Â§51).
     pub fn create_session_with_permissions(
         &self,
         runtime_id: &str,
@@ -146,8 +167,33 @@ impl SessionManager {
             .get_runtime_endpoint(runtime_id)
             .map_err(|_| KeresError::runtime_unavailable(runtime_id))?;
 
-        // Connect the protocol session before touching the registry.
-        let browser = (self.factory)(runtime.engine, &endpoint).map_err(|error| {
+        // Connect the protocol session before touching the registry. The
+        // handshake runs on a worker thread with a hard ceiling so a wedged
+        // browser endpoint surfaces as a structured error, not a silent hang.
+        let engine = runtime.engine;
+        let connect_result = {
+            let factory = std::sync::Arc::clone(&self.factory);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let handle = std::thread::Builder::new()
+                .name("session-connect".to_string())
+                .spawn(move || {
+                    let _ = tx.send(factory(engine, &endpoint));
+                })
+                .map_err(|_| KeresError::session_start_failed("failed to spawn connect worker"))?;
+            drop(handle);
+            match rx.recv_timeout(session_connect_ceiling()) {
+                Ok(result) => result,
+                Err(_) => {
+                    log::error!(
+                        "session for runtime {runtime_id} exceeded the {SESSION_CONNECT_CEILING:?} connect ceiling"
+                    );
+                    Err(KeresError::session_start_failed(
+                        "the automation handshake exceeded its time ceiling",
+                    ))
+                }
+            }
+        };
+        let browser = connect_result.map_err(|error| {
             log::error!(
                 "session for runtime {runtime_id} failed to connect: {}",
                 error.message
@@ -664,6 +710,8 @@ fn permission_label(permission: SessionPermission) -> &'static str {
         SessionPermission::AutomationStorage => "access storage",
         SessionPermission::AutomationDownloads => "access downloads",
         SessionPermission::AutomationNetworkObserve => "observe network activity",
+        SessionPermission::AutomationFileUpload => "upload files into pages",
+        SessionPermission::AutomationNetworkIntercept => "intercept network requests",
     }
 }
 
@@ -982,9 +1030,9 @@ mod tests {
     }
 
     fn fake_factory() -> SessionFactory {
-        Box::new(
-            |_engine, _endpoint| Ok(Box::new(FakeSession::new()) as Box<dyn AutomationSession>),
-        )
+        std::sync::Arc::new(|_engine, _endpoint| {
+            Ok(Box::new(FakeSession::new()) as Box<dyn AutomationSession>)
+        })
     }
 
     fn started_runtime(runtime: &Arc<RuntimeManager>) -> String {
@@ -1018,6 +1066,31 @@ mod tests {
             .create_session(&created.runtime_id, SessionOwner::User { id: None })
             .unwrap_err();
         assert_eq!(error.code, "RUNTIME_UNAVAILABLE");
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn a_wedged_handshake_fails_fast_instead_of_hanging_forever() {
+        let runtime = test_runtime_manager();
+        let events = Arc::new(SessionEventBus::new());
+        let manager = SessionManager::with_factory(
+            std::sync::Arc::clone(&runtime),
+            Arc::clone(&events),
+            std::sync::Arc::new(|_engine, _endpoint| {
+                // Simulates a browser endpoint that never answers the
+                // handshake; the ceiling must convert this into an error.
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                Ok(Box::new(FakeSession::new()) as Box<dyn AutomationSession>)
+            }),
+        );
+        let runtime_id = started_runtime(&runtime);
+        let started = std::time::Instant::now();
+        let error = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap_err();
+        assert_eq!(error.code, "SESSION_START_FAILED");
+        assert!(error.message.contains("ceiling"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
         runtime.shutdown_all();
     }
 

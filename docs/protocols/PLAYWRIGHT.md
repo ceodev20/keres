@@ -1,9 +1,24 @@
 ````markdown
 # Keres Browser — Playwright
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented  
 **Date:** August 2026
+
+---
+
+> **Stage 12 status (2026-08):** Playwright compatibility is implemented as the
+> **Automation Gateway** (`src-tauri/src/gateway/`) plus the dependency-free
+> client package **`@keres/playwright`** (`compatibility/playwright/`). The
+> gateway is a loopback WebSocket surface over the Stage 10 Automation API,
+> authorized by the same user-chosen access preset as MCP and gated by a
+> keyring-scoped bearer token (upgrade header or first-frame auth). Raw CDP/BiDi
+> endpoints ship only as a default-off Developer-access disclosure with an
+> explicit bypass warning — they are an escape hatch, never the compatibility
+> layer. Stable contract: `api/PLAYWRIGHT_API.md`; decision record:
+> `decisions/ADR-012-playwright-compatibility.md`. Chromium, Gecko, and Camoufox
+> are covered by the single engine-neutral adapter; unsupported cells fail with
+> typed errors naming the engine. No undetectability claims are made anywhere.
 
 ---
 

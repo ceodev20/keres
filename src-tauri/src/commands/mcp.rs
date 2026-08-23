@@ -64,7 +64,8 @@ pub async fn mcp_configure(
 
     // Start/stop off the UI thread: binding and keyring warm-up can block.
     let mcp = Arc::clone(&state.mcp);
-    tauri::async_runtime::spawn_blocking(move || mcp.apply_settings(&settings))
+    let apply_settings = settings.clone();
+    tauri::async_runtime::spawn_blocking(move || mcp.apply_settings(&apply_settings))
         .await
         .map_err(|error| {
             KeresErrorDto::from(KeresError::internal(format!(
@@ -72,6 +73,10 @@ pub async fn mcp_configure(
             )))
         })?
         .map_err(KeresErrorDto::from)?;
+
+    // One user choice governs both local automation interfaces (Stage 12):
+    // keep the gateway's authorization in sync with the preset.
+    state.gateway.core.set_preset(settings.default_preset);
 
     let config = state.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.mcp.status(&config))

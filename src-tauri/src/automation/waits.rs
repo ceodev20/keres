@@ -27,9 +27,9 @@ pub fn validate_navigation_url(url: &str) -> Result<(), KeresError> {
 /// Matches a current URL against a wait-for-url pattern.
 pub fn url_matches(pattern: &UrlPattern, url: &str) -> bool {
     match pattern {
-        UrlPattern::Exact(expected) => url == expected,
-        UrlPattern::Contains(needle) => url.contains(needle.as_str()),
-        UrlPattern::Glob(glob) => glob_match(glob, url),
+        UrlPattern::Exact { value } => url == value,
+        UrlPattern::Contains { value } => url.contains(value.as_str()),
+        UrlPattern::Glob { value } => glob_match(value, url),
     }
 }
 
@@ -141,23 +141,33 @@ mod tests {
     #[test]
     fn url_pattern_matching_works() {
         assert!(url_matches(
-            &UrlPattern::Exact("https://x".into()),
+            &UrlPattern::Exact {
+                value: "https://x".to_string()
+            },
             "https://x"
         ));
         assert!(!url_matches(
-            &UrlPattern::Exact("https://x".into()),
+            &UrlPattern::Exact {
+                value: "https://x".to_string()
+            },
             "https://y"
         ));
         assert!(url_matches(
-            &UrlPattern::Contains("pricing".into()),
+            &UrlPattern::Contains {
+                value: "pricing".to_string()
+            },
             "https://x/pricing/now"
         ));
         assert!(url_matches(
-            &UrlPattern::Glob("https://x/*/pricing".into()),
+            &UrlPattern::Glob {
+                value: "https://x/*/pricing".to_string()
+            },
             "https://x/a/b/pricing"
         ));
         assert!(!url_matches(
-            &UrlPattern::Glob("https://x/*/pricing".into()),
+            &UrlPattern::Glob {
+                value: "https://x/*/pricing".to_string()
+            },
             "https://x/a/b/other"
         ));
     }

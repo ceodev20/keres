@@ -14,10 +14,37 @@ pub enum ErrorCategory {
     Session,
     Automation,
     Mcp,
+    Gateway,
+    Lab,
     Ipc,
     Platform,
     Security,
     Internal,
+}
+
+impl std::fmt::Display for ErrorCategory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            ErrorCategory::Configuration => "CONFIGURATION",
+            ErrorCategory::Storage => "STORAGE",
+            ErrorCategory::Runtime => "RUNTIME",
+            ErrorCategory::Process => "PROCESS",
+            ErrorCategory::Profile => "PROFILE",
+            ErrorCategory::Engine => "ENGINE",
+            ErrorCategory::Fingerprint => "FINGERPRINT",
+            ErrorCategory::Network => "NETWORK",
+            ErrorCategory::Session => "SESSION",
+            ErrorCategory::Automation => "AUTOMATION",
+            ErrorCategory::Mcp => "MCP",
+            ErrorCategory::Gateway => "GATEWAY",
+            ErrorCategory::Lab => "LAB",
+            ErrorCategory::Ipc => "IPC",
+            ErrorCategory::Platform => "PLATFORM",
+            ErrorCategory::Security => "SECURITY",
+            ErrorCategory::Internal => "INTERNAL",
+        };
+        write!(f, "{name}")
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +166,34 @@ impl KeresError {
             ErrorCategory::Mcp,
             format!("{} requires explicit user approval", action.into()),
         )
+    }
+
+    /// Gateway (Stage 12): a connection attempted an operation above its
+    /// authorized tier or on a session it may not touch. The Automation
+    /// Manager's own permission pipeline stays authoritative underneath; this
+    /// is the surface-level defense-in-depth check.
+    pub fn gateway_permission_denied(reason: impl std::fmt::Display) -> Self {
+        Self::new(
+            "GATEWAY_PERMISSION_DENIED",
+            ErrorCategory::Gateway,
+            format!("gateway permission denied: {reason}"),
+        )
+    }
+
+    pub fn gateway_invalid_request(message: impl Into<String>) -> Self {
+        Self::new("GATEWAY_INVALID_REQUEST", ErrorCategory::Gateway, message)
+    }
+
+    pub fn gateway_server_busy(limit: usize) -> Self {
+        Self::new(
+            "GATEWAY_SERVER_BUSY",
+            ErrorCategory::Gateway,
+            format!("too many concurrent operations; the limit is {limit}"),
+        )
+    }
+
+    pub fn gateway_transport(message: impl Into<String>) -> Self {
+        Self::new("GATEWAY_TRANSPORT_ERROR", ErrorCategory::Gateway, message)
     }
 
     pub fn to_dto(&self) -> KeresErrorDto {

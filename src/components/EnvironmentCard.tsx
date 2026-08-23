@@ -34,7 +34,7 @@ function EnvironmentSummary({ environment }: { environment: EnvironmentDescripto
   return (
     <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-3">
       <div>
-        <dt className="text-slate-400">Browser</dt>
+        <dt className="text-slate-400">Browser identity</dt>
         <dd>
           {environment.browser.family} {environment.browser.version}
         </dd>

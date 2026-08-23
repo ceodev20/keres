@@ -20,8 +20,19 @@ use crate::runtime::id::next_action_id;
     rename_all_fields = "camelCase"
 )]
 pub enum ElementTarget {
-    Locator { locator: Locator },
-    Ref { ref_id: String },
+    Locator {
+        locator: Locator,
+    },
+    Ref {
+        ref_id: String,
+    },
+    /// An element inside an `<iframe>`: `frame` selects the iframe element
+    /// itself, `locator` selects the target element within that frame's
+    /// document (cross-origin safe). Snapshot refs do not exist for frames.
+    Frame {
+        frame: Locator,
+        locator: Locator,
+    },
 }
 
 /// Engine-neutral element locator. Resolution semantics are Keres-owned and
@@ -178,7 +189,7 @@ pub struct ElementStates {
 }
 
 /// A normalized, machine-readable view of a page optimized for automation and
-/// AI consumption — never a raw DOM dump.
+/// AI consumption â€” never a raw DOM dump.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageSnapshot {
@@ -236,7 +247,7 @@ pub struct ScreenshotData {
 }
 
 /// Keres cookie representation. Values are sensitive and must never be logged.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CookieModel {
     pub name: String,
@@ -256,7 +267,7 @@ pub enum StorageType {
     Session,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageEntry {
     pub key: String,
@@ -315,7 +326,7 @@ pub struct FrameInfo {
 }
 
 /// Network observation summary. Keres observes request/response metadata only;
-/// bodies are never captured by default (privacy, AGENTS.md §22).
+/// bodies are never captured by default (privacy, AGENTS.md Â§22).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkRequestSummary {
@@ -354,9 +365,17 @@ pub enum LoadState {
     rename_all_fields = "camelCase"
 )]
 pub enum UrlPattern {
-    Exact(String),
-    Glob(String),
-    Contains(String),
+    /// Internally-tagged newtype variants cannot carry plain strings through
+    /// serde, so patterns are struct variants (`{"type":"exact","value":â€¦}`).
+    Exact {
+        value: String,
+    },
+    Glob {
+        value: String,
+    },
+    Contains {
+        value: String,
+    },
 }
 
 /// The complete, typed set of automation operations. A single structured
@@ -604,9 +623,86 @@ pub enum AutomationOperation {
     ListNetworkRequests {
         page_id: String,
     },
+    /// Sets the files of an `<input type="file">`. Paths must be absolute and
+    /// are read by the BROWSER process, never by Keres. Advanced tier.
+    SetInputFiles {
+        page_id: String,
+        target: ElementTarget,
+        files: Vec<String>,
+    },
+    /// Exports the Playwright `storageState` shape for the page's origin:
+    /// cookies plus local/session storage. Advanced tier.
+    ExportStorageState {
+        page_id: String,
+    },
+    /// Imports a [`StorageStateModel`]: cookies apply browser-wide; origin
+    /// storage entries apply only to the targeted page when its origin
+    /// matches (never navigates as a side effect). Advanced tier.
+    ImportStorageState {
+        page_id: String,
+        state: StorageStateModel,
+    },
+    /// Registers a declarative network route. Requests matching `pattern`
+    /// are aborted or fulfilled per [`RouteAction`]; non-matching requests
+    /// continue untouched. Advanced tier.
+    AddRoute {
+        page_id: String,
+        pattern: UrlPattern,
+        action: RouteAction,
+    },
+    /// Removes routes. Without a pattern, every route on the page is removed.
+    ClearRoutes {
+        page_id: String,
+        pattern: Option<UrlPattern>,
+    },
     Batch {
         actions: Vec<BatchAction>,
     },
+}
+
+/// What Keres does with a network request matched by a route. Declarative by
+/// design: rules are registered up front, never decided per request from a
+/// client callback (one governed contract, no pause/resume round trips).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RouteAction {
+    /// Block the request (network-level failure).
+    Abort,
+    /// Answer the request without it reaching the network. Bodies are base64
+    /// and capped at the gateway frame budget.
+    Fulfill {
+        status: u16,
+        #[serde(default)]
+        headers: std::collections::BTreeMap<String, String>,
+        #[serde(default)]
+        body_base64: Option<String>,
+    },
+}
+
+/// One origin's web storage in a [`StorageStateModel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageOriginState {
+    pub origin: String,
+    #[serde(default)]
+    pub local_storage: Vec<StorageEntry>,
+    #[serde(default)]
+    pub session_storage: Vec<StorageEntry>,
+}
+
+/// The Playwright-compatible `storageState` document: cookies plus per-origin
+/// storage. Cookie values are sensitive and must never be logged (Â§22).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStateModel {
+    #[serde(default)]
+    pub cookies: Vec<CookieModel>,
+    #[serde(default)]
+    pub origins: Vec<StorageOriginState>,
 }
 
 /// A batch action executed by [`AutomationOperation::Batch`]. Preserves
@@ -747,5 +843,105 @@ mod tests {
     #[test]
     fn wait_until_defaults_to_load() {
         assert_eq!(NavigationWaitUntil::default(), NavigationWaitUntil::Load);
+    }
+
+    #[test]
+    fn frame_target_serializes_with_frame_and_inner_locators() {
+        let target = ElementTarget::Frame {
+            frame: Locator::Css {
+                selector: "#payment".to_string(),
+            },
+            locator: Locator::Css {
+                selector: "input#cc".to_string(),
+            },
+        };
+        let json = serde_json::to_value(&target).unwrap();
+        assert_eq!(json["type"], "frame");
+        assert_eq!(json["frame"]["selector"], "#payment");
+        assert_eq!(json["locator"]["selector"], "input#cc");
+        let roundtrip: ElementTarget = serde_json::from_value(json).unwrap();
+        assert!(matches!(roundtrip, ElementTarget::Frame { .. }));
+    }
+
+    #[test]
+    fn route_actions_round_trip_through_json() {
+        for action in [
+            RouteAction::Abort,
+            RouteAction::Fulfill {
+                status: 200,
+                headers: [("content-type".to_string(), "application/json".to_string())]
+                    .into_iter()
+                    .collect(),
+                body_base64: Some("e30=".to_string()),
+            },
+        ] {
+            let json = serde_json::to_value(&action).unwrap();
+            let roundtrip: RouteAction = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(roundtrip, action);
+            if let RouteAction::Fulfill { .. } = roundtrip {
+                assert_eq!(json["kind"], "fulfill");
+            }
+        }
+    }
+
+    #[test]
+    fn set_input_files_and_storage_state_serialize() {
+        let op = AutomationOperation::SetInputFiles {
+            page_id: "page_1".to_string(),
+            target: ElementTarget::Locator {
+                locator: Locator::Css {
+                    selector: "input[type=file]".to_string(),
+                },
+            },
+            files: vec!["C:\\tmp\\a.png".to_string()],
+        };
+        let json = serde_json::to_value(&op).unwrap();
+        assert_eq!(json["type"], "setInputFiles");
+        assert_eq!(json["files"][0], "C:\\tmp\\a.png");
+
+        let state = StorageStateModel {
+            cookies: Vec::new(),
+            origins: vec![StorageOriginState {
+                origin: "https://example.com".to_string(),
+                local_storage: vec![StorageEntry {
+                    key: "k".to_string(),
+                    value: "v".to_string(),
+                }],
+                session_storage: Vec::new(),
+            }],
+        };
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["origins"][0]["origin"], "https://example.com");
+        let state_op = AutomationOperation::ImportStorageState {
+            page_id: "page_1".to_string(),
+            state,
+        };
+        let json = serde_json::to_value(&state_op).unwrap();
+        assert_eq!(json["type"], "importStorageState");
+        assert_eq!(json["state"]["origins"][0]["localStorage"][0]["key"], "k");
+    }
+
+    #[test]
+    fn url_pattern_round_trips_through_json() {
+        // Internally-tagged newtype variants cannot carry plain strings
+        // through serde; the struct-variant shape must survive a round trip.
+        for pattern in [
+            UrlPattern::Exact {
+                value: "https://example.com/".to_string(),
+            },
+            UrlPattern::Glob {
+                value: "https://x/*/pricing".to_string(),
+            },
+            UrlPattern::Contains {
+                value: "pricing".to_string(),
+            },
+        ] {
+            let json = serde_json::to_value(&pattern).unwrap();
+            let roundtrip: UrlPattern = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(roundtrip, pattern);
+        }
+        let glob = serde_json::json!({ "type": "glob", "value": "https://x/*" });
+        let parsed: UrlPattern = serde_json::from_value(glob).unwrap();
+        assert!(matches!(parsed, UrlPattern::Glob { .. }));
     }
 }

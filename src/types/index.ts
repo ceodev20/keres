@@ -10,6 +10,8 @@
   | "SESSION"
   | "AUTOMATION"
   | "MCP"
+  | "GATEWAY"
+  | "LAB"
   | "IPC"
   | "PLATFORM"
   | "SECURITY"
@@ -77,6 +79,31 @@ export interface McpUpdates {
   preset?: McpAccessPreset;
 }
 
+/** Automation Gateway settings (Stage 12). Authorization shares the MCP
+ * access preset: one user choice governs both local automation interfaces. */
+export interface GatewaySettings {
+  enabled: boolean;
+  port: number;
+}
+
+export interface DeveloperAccessSettings {
+  /** Disclosure toggle for raw CDP/BiDi connection details. Default off. */
+  showEndpoints: boolean;
+}
+
+export interface GatewayStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number | null;
+  url: string | null;
+  connections: number;
+}
+
+export interface GatewayUpdates {
+  enabled?: boolean;
+  port?: number;
+}
+
 export interface AppConfig {
   schemaVersion: number;
   application: ApplicationSettings;
@@ -85,6 +112,8 @@ export interface AppConfig {
   logging: LoggingSettings;
   update: UpdateSettings;
   mcp: McpSettings;
+  gateway: GatewaySettings;
+  developerAccess: DeveloperAccessSettings;
 }
 
 export interface ConfigUpdates {

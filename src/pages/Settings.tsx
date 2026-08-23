@@ -6,6 +6,7 @@ import { logError, logInfo } from "../services/logger";
 import { useAppStore } from "../stores/appStore";
 import { LoadingState } from "../components/LoadingState";
 import { McpCard } from "../components/McpCard";
+import { GatewayCard } from "../components/GatewayCard";
 import type { LogLevel, Theme } from "../types";
 
 const THEMES: Theme[] = ["system", "light", "dark"];
@@ -127,6 +128,7 @@ export function Settings() {
       </form>
 
       <McpCard />
+      <GatewayCard />
     </div>
   );
 }

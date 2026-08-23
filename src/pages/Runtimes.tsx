@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { LoadingState } from "../components/LoadingState";
 import { SessionSection } from "../components/SessionSection";
+import { getConfig } from "../services/ipc";
 import { listProfiles } from "../services/profile";
 import { getRuntimeBidiStatus, getRuntimeCdpStatus } from "../services/runtime";
 import { useEngineStore } from "../stores/engineStore";
@@ -67,6 +68,7 @@ export function Runtimes() {
   const [headless, setHeadless] = useState(true);
   const [startupUrl, setStartupUrl] = useState("");
   const [profiles, setProfiles] = useState<ProfileDescriptor[]>([]);
+  const [showEndpoints, setShowEndpoints] = useState(false);
 
   useEffect(() => {
     initRuntimeEvents();
@@ -77,6 +79,9 @@ export function Runtimes() {
       .catch(() => {
         setProfiles([]);
       });
+    void getConfig()
+      .then((config) => setShowEndpoints(config.developerAccess.showEndpoints))
+      .catch(() => setShowEndpoints(false));
   }, [load, loadAll]);
 
   const selectedProfile = profiles.find((profile) => profile.id === profileId) ?? null;
@@ -247,6 +252,7 @@ export function Runtimes() {
                 key={runtime.runtimeId}
                 runtime={runtime}
                 busy={busyId === runtime.runtimeId}
+                showEndpoints={showEndpoints}
                 onStart={() => void start(runtime.runtimeId)}
                 onStop={() => void stop(runtime.runtimeId)}
                 onRestart={() => void restart(runtime.runtimeId)}
@@ -310,12 +316,14 @@ function EngineBanner({
 function RuntimeRow({
   runtime,
   busy,
+  showEndpoints,
   onStart,
   onStop,
   onRestart,
 }: {
   runtime: RuntimeDescriptor;
   busy: boolean;
+  showEndpoints: boolean;
   onStart: () => void;
   onStop: () => void;
   onRestart: () => void;
@@ -346,6 +354,9 @@ function RuntimeRow({
           </p>
           {running ? (
             <EndpointProbe runtimeId={runtime.runtimeId} endpoint={runtime.endpoint} />
+          ) : null}
+          {running && showEndpoints && runtime.endpoint ? (
+            <DevAccessHint endpoint={runtime.endpoint} />
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -431,6 +442,46 @@ function EndpointProbe({
       >
         {probing ? "Probing..." : `Probe ${protocol}`}
       </button>
+    </div>
+  );
+}
+
+/**
+ * Raw protocol connection details, disclosed only when the user enabled the
+ * developer-access toggle (Settings → Developer automation → Advanced).
+ * Honest framing per stage12.md Phase F: this is a disclosure of what already
+ * exists at loopback level, not a security gate.
+ */
+function DevAccessHint({ endpoint }: { endpoint: RuntimeEndpoint }) {
+  const [copied, setCopied] = useState(false);
+  const url =
+    endpoint.protocol === "bidi"
+      ? `ws://${endpoint.address}/session`
+      : `http://${endpoint.address}`;
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div
+      className="mt-1 flex items-center gap-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800"
+      data-testid="dev-access-hint"
+    >
+      <span className="font-medium">{endpoint.protocol === "bidi" ? "BiDi" : "CDP"}</span>
+      <code className="truncate">{url}</code>
+      <button type="button" onClick={() => void copy()} className="underline hover:text-amber-900">
+        {copied ? "Copied!" : "Copy"}
+      </button>
+      <span title="Raw connections bypass Keres sessions and permissions.">
+        ⚠ bypasses Keres permissions
+      </span>
     </div>
   );
 }

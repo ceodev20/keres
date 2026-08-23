@@ -49,7 +49,7 @@ All logic lives inside the desktop process ([`ServerCore`], [`ManagerToolBackend
   oversized bodies are rejected.
 - **Stdio proxy** (`keres --mcp-stdio`, `mcp/stdio_proxy.rs`): a faithful
   newline-delimited JSON-RPC ⇄ HTTP forwarder so Claude Desktop-style configs work while
-  every tool executes in-app. It branches *before* Tauri initializes, so the logging
+  every tool executes in-app. It branches _before_ Tauri initializes, so the logging
   plugin can never pollute stdout. Discovery: `<data_dir>/mcp/endpoint.json` written by
   the app (no secrets); token read directly from the OS keyring.
 

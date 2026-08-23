@@ -1,4 +1,4 @@
-//! CDP session adapter (Stages 9â€“10).
+//! CDP session adapter (Stages 9Ã¢â‚¬â€œ10).
 //!
 //! Wraps a persistent Chromium DevTools Protocol connection at the **browser**
 //! level (the `/devtools/browser/<id>` WebSocket). Page lifecycle operations
@@ -17,11 +17,15 @@ use tokio::sync::broadcast;
 
 use crate::automation::model::{
     CookieModel, DialogInfo, DialogKind, FrameInfo, NavigationResult, NavigationStatus,
-    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, ScreenshotData, ScreenshotFormat,
-    ScreenshotMode, ScreenshotOptions, SnapshotElement, SnapshotLimits, StorageEntry, StorageType,
+    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, RouteAction, ScreenshotData,
+    ScreenshotFormat, ScreenshotMode, ScreenshotOptions, SnapshotElement, SnapshotLimits,
+    StorageEntry, StorageType, UrlPattern,
 };
+use crate::automation::waits::url_matches;
 use crate::engines::chromium::cdp::status::probe_http;
-use crate::engines::protocol::automation::AutomationBackend;
+use crate::engines::protocol::automation::{
+    encode_frame_handle, parse_element_handle, AutomationBackend,
+};
 use crate::engines::protocol::client::ProtocolClient;
 use crate::engines::protocol::js;
 use crate::engines::protocol::session::NativePage;
@@ -32,6 +36,14 @@ use crate::runtime::model::{Engine, RuntimeEndpoint};
 struct TargetState {
     session_id: String,
     domains_enabled: bool,
+    fetch_enabled: bool,
+}
+
+/// One declarative network rule registered for a target.
+#[derive(Clone)]
+struct RouteRule {
+    pattern: UrlPattern,
+    action: RouteAction,
 }
 
 pub struct CdpSession {
@@ -40,6 +52,10 @@ pub struct CdpSession {
     session_to_target: Arc<Mutex<HashMap<String, String>>>,
     dialogs: Arc<Mutex<HashMap<String, DialogInfo>>>,
     network: Arc<Mutex<HashMap<String, Vec<NetworkRequestSummary>>>>,
+    routes: Arc<Mutex<HashMap<String, Vec<RouteRule>>>>,
+    /// Cached isolated worlds per (target, frame id) for frame-scoped
+    /// element actions; created lazily, dropped with the session.
+    frame_worlds: Arc<Mutex<HashMap<(String, String), Value>>>,
     watcher_started: AtomicBool,
 }
 
@@ -58,6 +74,8 @@ impl CdpSession {
             session_to_target: Arc::new(Mutex::new(HashMap::new())),
             dialogs: Arc::new(Mutex::new(HashMap::new())),
             network: Arc::new(Mutex::new(HashMap::new())),
+            routes: Arc::new(Mutex::new(HashMap::new())),
+            frame_worlds: Arc::new(Mutex::new(HashMap::new())),
             watcher_started: AtomicBool::new(false),
         };
         session.start_watcher();
@@ -103,6 +121,7 @@ impl CdpSession {
             TargetState {
                 session_id: session_id.clone(),
                 domains_enabled: true,
+                fetch_enabled: false,
             },
         );
         Ok(session_id)
@@ -170,16 +189,70 @@ impl CdpSession {
             .ok_or_else(|| KeresError::element_not_found("the locator did not match an element"))
     }
 
+    /// Returns (or lazily creates) the isolated-world execution context for a
+    /// frame. Worlds isolate frame evaluation from the page's main world.
+    fn world_context(&self, target_id: &str, frame_id: &str) -> Result<Value, KeresError> {
+        if let Some(context_id) = self
+            .frame_worlds
+            .lock()
+            .expect("frame worlds lock poisoned")
+            .get(&(target_id.to_string(), frame_id.to_string()))
+        {
+            return Ok(context_id.clone());
+        }
+        let result = self.command_on(
+            target_id,
+            "Page.createIsolatedWorld",
+            serde_json::json!({ "frameId": frame_id, "worldName": "keres-frame" }),
+        )?;
+        let context_id = result
+            .get("executionContextId")
+            .cloned()
+            .ok_or_else(|| KeresError::frame_not_found(frame_id))?;
+        self.frame_worlds
+            .lock()
+            .expect("frame worlds lock poisoned")
+            .insert(
+                (target_id.to_string(), frame_id.to_string()),
+                context_id.clone(),
+            );
+        Ok(context_id)
+    }
+
+    /// Evaluates inside a frame's isolated world with by-value results.
+    fn evaluate_value_in_world(
+        &self,
+        target_id: &str,
+        frame_id: &str,
+        expression: &str,
+    ) -> Result<Value, KeresError> {
+        let context_id = self.world_context(target_id, frame_id)?;
+        let result = self.command_on(
+            target_id,
+            "Runtime.evaluate",
+            serde_json::json!({
+                "expression": expression,
+                "returnByValue": true,
+                "awaitPromise": true,
+                "contextId": context_id
+            }),
+        )?;
+        self.remote_object_value(&result)
+    }
+
     /// Runs a selector-based JS function on the page, returning the by-value
     /// result. `args` is an array of CDP-style `{ "value": ... }` call
     /// arguments appended after the selector (values are unwrapped).
     fn evaluate_on_selector(
         &self,
         target_id: &str,
-        selector: &str,
+        handle: &str,
         function_declaration: &str,
         args: Value,
     ) -> Result<Value, KeresError> {
+        // Handles may be frame-scoped (encoded by `resolve_frame_element`);
+        // such actions evaluate inside the frame's isolated world.
+        let (frame, selector) = parse_element_handle(handle);
         let selector_json = serde_json::to_string(selector).unwrap_or_default();
         let mut parts = vec![selector_json];
         if let Some(items) = args.as_array() {
@@ -188,10 +261,11 @@ impl CdpSession {
                 parts.push(serde_json::to_string(&inner).unwrap_or_default());
             }
         }
-        self.evaluate_value(
-            target_id,
-            &format!("({function_declaration})({})", parts.join(", ")),
-        )
+        let expression = format!("({function_declaration})({})", parts.join(", "));
+        match frame {
+            Some(frame_id) => self.evaluate_value_in_world(target_id, frame_id, &expression),
+            None => self.evaluate_value(target_id, &expression),
+        }
     }
 
     /// Returns the element's bounding-rect center.
@@ -212,6 +286,19 @@ impl CdpSession {
             value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0),
             value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0),
         ))
+    }
+
+    /// DOM click inside a frame's world. Viewport-coordinate dispatch cannot
+    /// address cross-frame elements directly, so frame-scoped clicks use the
+    /// same JS path the Gecko adapter relies on.
+    fn frame_click(&self, target_id: &str, handle: &str, double: bool) -> Result<(), KeresError> {
+        let expression = if double {
+            js::double_click_expression()
+        } else {
+            js::click_expression()
+        };
+        self.evaluate_on_selector(target_id, handle, expression, serde_json::json!([]))?;
+        Ok(())
     }
 
     fn dispatch_mouse(
@@ -340,6 +427,8 @@ impl CdpSession {
         let session_to_target = Arc::clone(&self.session_to_target);
         let dialogs = Arc::clone(&self.dialogs);
         let network = Arc::clone(&self.network);
+        let client = Arc::clone(&self.client);
+        let routes = Arc::clone(&self.routes);
         std::thread::Builder::new()
             .name("cdp-automation-watcher".to_string())
             .spawn(move || {
@@ -474,6 +563,90 @@ impl CdpSession {
                                         list.iter_mut().find(|s| s.request_id == request_id)
                                     }) {
                                         summary.failed = true;
+                                    }
+                                }
+                                "Fetch.requestPaused" => {
+                                    // Declarative routes: newest matching rule
+                                    // wins; unmatched requests continue.
+                                    let request_id = params
+                                        .get("requestId")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let url = params
+                                        .pointer("/request/url")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default()
+                                        .to_string();
+                                    let action = {
+                                        let map = routes.lock().unwrap();
+                                        map.get(&target).and_then(|rules| {
+                                            rules
+                                                .iter()
+                                                .rev()
+                                                .find(|rule| url_matches(&rule.pattern, &url))
+                                                .map(|rule| rule.action.clone())
+                                        })
+                                    };
+                                    let respond = |method: &str,
+                                                   body: Value|
+                                     -> Result<(), KeresError> {
+                                        client
+                                            .command_with_session(method, body, &session_id)
+                                            .map(|_| ())
+                                            .map_err(|error| {
+                                                KeresError::automation_capability_unsupported(
+                                                    Engine::Chromium,
+                                                    "network interception",
+                                                    Some(&format!("{method} failed: {error}")),
+                                                )
+                                            })
+                                    };
+                                    let outcome = match action {
+                                        Some(RouteAction::Abort) => respond(
+                                            "Fetch.failRequest",
+                                            serde_json::json!({
+                                                "requestId": request_id,
+                                                "errorReason": "Failed"
+                                            }),
+                                        ),
+                                        Some(RouteAction::Fulfill {
+                                            status,
+                                            headers,
+                                            body_base64,
+                                        }) => {
+                                            let header_list: Vec<Value> = headers
+                                                .iter()
+                                                .map(|(name, value)| {
+                                                    serde_json::json!({ "name": name, "value": value })
+                                                })
+                                                .collect();
+                                            let mut fulfill = serde_json::json!({
+                                                "requestId": request_id,
+                                                "responseCode": status,
+                                            });
+                                            if !header_list.is_empty() {
+                                                fulfill["headers"] = Value::Array(header_list);
+                                            }
+                                            if let Some(body) = body_base64 {
+                                                fulfill["body"] = Value::String(body);
+                                            }
+                                            respond("Fetch.fulfillRequest", fulfill)
+                                        }
+                                        None => respond(
+                                            "Fetch.continueRequest",
+                                            serde_json::json!({ "requestId": request_id }),
+                                        ),
+                                    };
+                                    if let Err(error) = outcome {
+                                        log::warn!(
+                                            "cdp route handling failed for {url}: {}",
+                                            error.message
+                                        );
+                                        let _ = respond(
+                                            "Fetch.continueRequest",
+                                            serde_json::json!({ "requestId": request_id }),
+                                        );
                                     }
                                 }
                                 _ => {}
@@ -668,6 +841,9 @@ impl AutomationBackend for CdpSession {
     }
 
     fn click(&self, target_id: &str, handle: &str, click_count: u32) -> Result<(), KeresError> {
+        if parse_element_handle(handle).0.is_some() {
+            return self.frame_click(target_id, handle, false);
+        }
         let (x, y, _, _) = self.element_rect(target_id, handle)?;
         let count = click_count.max(1);
         self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
@@ -676,6 +852,9 @@ impl AutomationBackend for CdpSession {
     }
 
     fn double_click(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        if parse_element_handle(handle).0.is_some() {
+            return self.frame_click(target_id, handle, true);
+        }
         let (x, y, _, _) = self.element_rect(target_id, handle)?;
         for count in [1, 2] {
             self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
@@ -764,6 +943,17 @@ impl AutomationBackend for CdpSession {
     }
 
     fn hover(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
+        if parse_element_handle(handle).0.is_some() {
+            // Synthetic hover inside frames: scroll into view, then dispatch
+            // the mouse-over events the element would receive.
+            self.evaluate_on_selector(
+                target_id,
+                handle,
+                js::scroll_into_view_expression(),
+                serde_json::json!([]),
+            )?;
+            return Ok(());
+        }
         let (x, y, _, _) = self.element_rect(target_id, handle)?;
         self.dispatch_mouse(target_id, "mouseMoved", x, y, "none", 0)?;
         Ok(())
@@ -1212,6 +1402,164 @@ impl AutomationBackend for CdpSession {
     ) -> Result<Vec<NetworkRequestSummary>, KeresError> {
         let network = self.network.lock().expect("network cache poisoned");
         Ok(network.get(target_id).cloned().unwrap_or_default())
+    }
+
+    fn resolve_frame_element(
+        &self,
+        target_id: &str,
+        frame_locator: &crate::automation::model::Locator,
+        inner_locator: &crate::automation::model::Locator,
+    ) -> Result<String, KeresError> {
+        // 1. Locate the iframe element in the main document.
+        let frame_css = self.resolve_element_selector(target_id, frame_locator)?;
+        // 2. Ask the DOM domain which frame owns it (iframe owner nodes carry
+        //    the content frame id).
+        let root = self.command_on(
+            target_id,
+            "DOM.getDocument",
+            serde_json::json!({ "depth": 0 }),
+        )?;
+        let root_id = root
+            .pointer("/root/nodeId")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let node = self.command_on(
+            target_id,
+            "DOM.querySelector",
+            serde_json::json!({ "nodeId": root_id, "selector": frame_css }),
+        )?;
+        let node_id = node.get("nodeId").and_then(|v| v.as_u64()).unwrap_or(0);
+        if node_id == 0 {
+            return Err(KeresError::element_not_found(
+                "the iframe element did not match",
+            ));
+        }
+        let described = self.command_on(
+            target_id,
+            "DOM.describeNode",
+            serde_json::json!({ "nodeId": node_id, "depth": 0 }),
+        )?;
+        let frame_id = described
+            .pointer("/node/frameId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| KeresError::frame_not_found("the matched element is not a frame"))?
+            .to_string();
+        // 3. Resolve the inner locator inside that frame's isolated world.
+        let expression = js::resolve_selector_expression(inner_locator);
+        let value = self.evaluate_value_in_world(target_id, &frame_id, &expression)?;
+        let inner_css = value
+            .as_str()
+            .ok_or_else(|| KeresError::element_not_found("no element inside the frame matched"))?
+            .to_string();
+        Ok(encode_frame_handle(&frame_id, &inner_css))
+    }
+
+    fn set_input_files(
+        &self,
+        target_id: &str,
+        handle: &str,
+        files: &[String],
+    ) -> Result<(), KeresError> {
+        let (frame, selector) = parse_element_handle(handle);
+        if frame.is_some() {
+            return Err(KeresError::invalid_argument(
+                "file upload inside frames is not supported yet",
+            ));
+        }
+        let root = self.command_on(
+            target_id,
+            "DOM.getDocument",
+            serde_json::json!({ "depth": 0 }),
+        )?;
+        let root_id = root
+            .pointer("/root/nodeId")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let node = self.command_on(
+            target_id,
+            "DOM.querySelector",
+            serde_json::json!({ "nodeId": root_id, "selector": selector }),
+        )?;
+        let node_id = node.get("nodeId").and_then(|v| v.as_u64()).unwrap_or(0);
+        if node_id == 0 {
+            return Err(KeresError::element_not_found(
+                "the file input did not match an element",
+            ));
+        }
+        self.command_on(
+            target_id,
+            "DOM.setFileInputFiles",
+            serde_json::json!({ "files": files, "nodeId": node_id }),
+        )?;
+        Ok(())
+    }
+
+    fn add_route(
+        &self,
+        target_id: &str,
+        pattern: &UrlPattern,
+        action: &RouteAction,
+    ) -> Result<(), KeresError> {
+        {
+            let mut routes = self.routes.lock().expect("routes lock poisoned");
+            routes
+                .entry(target_id.to_string())
+                .or_default()
+                .push(RouteRule {
+                    pattern: pattern.clone(),
+                    action: action.clone(),
+                });
+        }
+        let mut targets = self.targets.lock().expect("cdp target map poisoned");
+        if let Some(state) = targets.get_mut(target_id) {
+            if !state.fetch_enabled {
+                self.client
+                    .command_with_session(
+                        "Fetch.enable",
+                        serde_json::json!({
+                            "patterns": [{ "urlPattern": "*", "requestStage": "Request" }]
+                        }),
+                        &state.session_id,
+                    )
+                    .map_err(|error| self.automation_error("Fetch.enable", error))?;
+                state.fetch_enabled = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear_routes(
+        &self,
+        target_id: &str,
+        pattern: Option<&UrlPattern>,
+    ) -> Result<(), KeresError> {
+        let empty_now = {
+            let mut routes = self.routes.lock().expect("routes lock poisoned");
+            match routes.get_mut(target_id) {
+                Some(list) => {
+                    match pattern {
+                        Some(pattern) => list.retain(|rule| rule.pattern != *pattern),
+                        None => list.clear(),
+                    }
+                    list.is_empty()
+                }
+                None => true,
+            }
+        };
+        if empty_now {
+            let mut targets = self.targets.lock().expect("cdp target map poisoned");
+            if let Some(state) = targets.get_mut(target_id) {
+                if state.fetch_enabled {
+                    let _ = self.client.command_with_session(
+                        "Fetch.disable",
+                        serde_json::json!({}),
+                        &state.session_id,
+                    );
+                    state.fetch_enabled = false;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

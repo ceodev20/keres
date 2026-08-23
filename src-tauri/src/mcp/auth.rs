@@ -87,18 +87,35 @@ pub fn bearer_token(header_value: &str) -> Option<&str> {
     }
 }
 
-/// Owns the local MCP token: generation, keyring persistence, caching, and
+/// Owns a local bearer token: generation, keyring persistence, caching, and
 /// verification. The cache is authoritative at runtime so verification does
 /// not hit the OS keyring on every request; rotation updates both.
+///
+/// The credential id is parameterized so each local automation surface owns
+/// its own secret (MCP uses `mcp::local`, the Stage 12 gateway uses
+/// `gateway::local`): rotating one never silently breaks the other.
 pub struct TokenService {
     store: std::sync::Arc<dyn CredentialStore>,
+    credential_id: &'static str,
+    label: &'static str,
     cached: RwLock<Option<String>>,
 }
 
 impl TokenService {
     pub fn new(store: std::sync::Arc<dyn CredentialStore>) -> Self {
+        Self::with_credential(store, MCP_TOKEN_CREDENTIAL_ID, "mcp-local")
+    }
+
+    /// A token service under an explicit keyring credential id.
+    pub fn with_credential(
+        store: std::sync::Arc<dyn CredentialStore>,
+        credential_id: &'static str,
+        label: &'static str,
+    ) -> Self {
         Self {
             store,
+            credential_id,
+            label,
             cached: RwLock::new(None),
         }
     }
@@ -106,7 +123,7 @@ impl TokenService {
     fn load_from_store(&self) -> Result<Option<String>, KeresError> {
         Ok(self
             .store
-            .get(MCP_TOKEN_CREDENTIAL_ID)?
+            .get(self.credential_id)?
             .map(|(_, password)| password))
     }
 
@@ -127,10 +144,12 @@ impl TokenService {
         let token = generate_token();
         // The username half of the keyring credential is a stable label; the
         // secret lives in the password half.
-        self.store
-            .set(MCP_TOKEN_CREDENTIAL_ID, "mcp-local", &token)?;
+        self.store.set(self.credential_id, self.label, &token)?;
         *self.cached.write().expect("token cache poisoned") = Some(token.clone());
-        log::info!("mcp local access token rotated");
+        log::info!(
+            "local access token rotated (credential={})",
+            self.credential_id
+        );
         Ok(token)
     }
 

@@ -842,6 +842,11 @@ Build reliable application and runtime distribution.
 
 Deliverables
 
+- Client SDK publishing (added Stage 12A, deferred from 2026-08 scope decision):
+  publish `@keres/playwright` to the npm registry (org account + provenance-enabled CI workflow)
+  and `keres-playwright` to PyPI (Trusted Publishing/OIDC workflow). Version policy tied to the
+  `KERES_GATEWAY_V1` protocol contract. Until this lands, consumers install from the repository
+  or vendored copies.
 - Installers
 - Code signing
 - Application updates

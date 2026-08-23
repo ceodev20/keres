@@ -3,6 +3,7 @@ pub mod automation;
 pub mod config;
 pub mod engine;
 pub mod environment;
+pub mod gateway;
 pub mod mcp;
 pub mod network;
 pub mod paths;

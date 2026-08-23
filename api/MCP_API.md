@@ -63,11 +63,11 @@ from the keyring itself, and forwards newline-delimited JSON-RPC both ways.
 
 ## 4. Access presets (user choice)
 
-| Preset | Value | Tools exposed | Notes |
-| ------ | ----- | ------------- | ----- |
-| Observe only | `observe_only` | Safe tier | Snapshot/screenshot/read only |
-| Browse & interact | `browse_and_interact` | Safe + Standard | Default |
-| Fully automate | `fully_automate` | All | Adds scripts, cookies, storage |
+| Preset            | Value                 | Tools exposed   | Notes                          |
+| ----------------- | --------------------- | --------------- | ------------------------------ |
+| Observe only      | `observe_only`        | Safe tier       | Snapshot/screenshot/read only  |
+| Browse & interact | `browse_and_interact` | Safe + Standard | Default                        |
+| Fully automate    | `fully_automate`      | All             | Adds scripts, cookies, storage |
 
 The preset applies to every connection and can only be changed by the user in Settings;
 clients cannot self-elevate. Tier is enforced at both `tools/list` and `tools/call`.
@@ -88,47 +88,47 @@ Locator types: `css`, `xpath`, `text{text,exact?}`, `role{role,name?}`, `label`,
 
 ### Safe tier (observation)
 
-| Tool | Arguments | Result |
-| ---- | --------- | ------ |
-| `browser_sessions` | – | Sessions with engine/state/owner/`controllableByMcp`/`webdriverValue` |
-| `browser_pages` | sessionId | Pages `{pageId,url,title,state}` |
-| `browser_capabilities` | sessionId | Engine + automation capabilities + honest webdriver disclosure |
-| `browser_snapshot` | sessionId, pageId?, interactiveOnly?, limits? | Compact AI-friendly tree; elements carry reusable `refId`s |
-| `browser_screenshot` | sessionId, pageId?, mode?, format?, quality?, target? | Image content block (use sparingly) |
-| `browser_get_text` / `browser_get_attribute{name}` | sessionId, target | Element text/attribute |
-| `browser_get_url` / `browser_get_title` | sessionId | Via zero-element snapshot (no script permission needed) |
-| `profile_list` / `profile_get{profileId}` | – | Id/name/engine/status only — never paths or network config |
+| Tool                                               | Arguments                                             | Result                                                                |
+| -------------------------------------------------- | ----------------------------------------------------- | --------------------------------------------------------------------- |
+| `browser_sessions`                                 | –                                                     | Sessions with engine/state/owner/`controllableByMcp`/`webdriverValue` |
+| `browser_pages`                                    | sessionId                                             | Pages `{pageId,url,title,state}`                                      |
+| `browser_capabilities`                             | sessionId                                             | Engine + automation capabilities + honest webdriver disclosure        |
+| `browser_snapshot`                                 | sessionId, pageId?, interactiveOnly?, limits?         | Compact AI-friendly tree; elements carry reusable `refId`s            |
+| `browser_screenshot`                               | sessionId, pageId?, mode?, format?, quality?, target? | Image content block (use sparingly)                                   |
+| `browser_get_text` / `browser_get_attribute{name}` | sessionId, target                                     | Element text/attribute                                                |
+| `browser_get_url` / `browser_get_title`            | sessionId                                             | Via zero-element snapshot (no script permission needed)               |
+| `profile_list` / `profile_get{profileId}`          | –                                                     | Id/name/engine/status only — never paths or network config            |
 
 ### Standard tier (interaction)
 
-| Tool | Arguments |
-| ---- | --------- |
-| `browser_open{profileId}` | Launch if needed + bind MCP-owned session; refuses to adopt desktop-user sessions |
-| `browser_close{sessionId}` | Close MCP-owned session |
-| `browser_new_page{sessionId}` / `browser_close_page{sessionId,pageId}` | Tab lifecycle |
-| `browser_navigate{sessionId,url,waitUntil?}` | http/https only; `COMMIT/DOM_CONTENT_LOADED/LOAD/network_idle` |
-| `browser_back/forward/reload{sessionId}` | History |
-| `browser_click{target,clickCount?}`, `browser_fill{target,value}`, `browser_type{target,text}`, `browser_hover{target}` | Element actions |
-| `browser_press{key,target?}` | Element-level, or page-level down+up when target omitted |
-| `browser_select_option{target,values[]}` | `<select>` handling |
-| `browser_scroll{x,y}` | Pixel scroll |
-| `browser_wait{…exactly one of selector+state, urlGlob/urlContains/urlExact, loadState, function, ms}` | Bounded waits |
+| Tool                                                                                                                    | Arguments                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `browser_open{profileId}`                                                                                               | Launch if needed + bind MCP-owned session; refuses to adopt desktop-user sessions |
+| `browser_close{sessionId}`                                                                                              | Close MCP-owned session                                                           |
+| `browser_new_page{sessionId}` / `browser_close_page{sessionId,pageId}`                                                  | Tab lifecycle                                                                     |
+| `browser_navigate{sessionId,url,waitUntil?}`                                                                            | http/https only; `COMMIT/DOM_CONTENT_LOADED/LOAD/network_idle`                    |
+| `browser_back/forward/reload{sessionId}`                                                                                | History                                                                           |
+| `browser_click{target,clickCount?}`, `browser_fill{target,value}`, `browser_type{target,text}`, `browser_hover{target}` | Element actions                                                                   |
+| `browser_press{key,target?}`                                                                                            | Element-level, or page-level down+up when target omitted                          |
+| `browser_select_option{target,values[]}`                                                                                | `<select>` handling                                                               |
+| `browser_scroll{x,y}`                                                                                                   | Pixel scroll                                                                      |
+| `browser_wait{…exactly one of selector+state, urlGlob/urlContains/urlExact, loadState, function, ms}`                   | Bounded waits                                                                     |
 
 ### Advanced tier (privileged browser data / code)
 
-| Tool | Notes |
-| ---- | ----- |
-| `browser_evaluate{script}` | Page-context JavaScript; JSON-safe result |
-| `browser_get_cookies/set_cookie/delete_cookie/clear_cookies` | Values never logged |
-| `browser_get/set/remove/clear_storage{storageType:"LOCAL"\|"SESSION"}` | Web storage |
-| `browser_network_requests` | Chromium only — Gecko/Camoufox return `CAPABILITY_UNSUPPORTED` honestly |
+| Tool                                                                   | Notes                                                                   |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `browser_evaluate{script}`                                             | Page-context JavaScript; JSON-safe result                               |
+| `browser_get_cookies/set_cookie/delete_cookie/clear_cookies`           | Values never logged                                                     |
+| `browser_get/set/remove/clear_storage{storageType:"LOCAL"\|"SESSION"}` | Web storage                                                             |
+| `browser_network_requests`                                             | Chromium only — Gecko/Camoufox return `CAPABILITY_UNSUPPORTED` honestly |
 
 ### Privileged tier (profile process control)
 
-| Tool | Notes |
-| ---- | ----- |
+| Tool                        | Notes                                   |
+| --------------------------- | --------------------------------------- |
 | `profile_launch{profileId}` | Start browser without binding a session |
-| `profile_stop{profileId}` | Stop browser |
+| `profile_stop{profileId}`   | Stop browser                            |
 
 Engine variants are explicit: opening a profile configured for Camoufox never silently
 switches engines; unresolvable variants surface `ENGINE_VARIANT_UNAVAILABLE`.
@@ -138,14 +138,14 @@ switches engines; unresolvable variants surface `ENGINE_VARIANT_UNAVAILABLE`.
 Pre-execution and execution failures alike arrive as JSON-RPC errors carrying the
 structured Keres error DTO under `data` (`code/category/message/recoverable`):
 
-| Code | Meaning |
-| ---- | ------- |
-| `-32600/-32601/-32602/-32603` | Invalid request / unknown method / invalid params / internal |
-| `-32000` | Keres operation failure (see `data.code`, e.g. `NAVIGATION_TIMEOUT`) |
-| `-32001 PERMISSION_DENIED` | Preset does not allow this tool |
-| `-32002 CAPABILITY_UNSUPPORTED` | Engine cannot do it (honest per-engine matrix) |
-| `-32003 APPROVAL_REQUIRED` | Reserved for Human-in-the-Loop (Stage 23) |
-| `-32004 SERVER_BUSY` | Concurrency cap hit; retry |
+| Code                            | Meaning                                                              |
+| ------------------------------- | -------------------------------------------------------------------- |
+| `-32600/-32601/-32602/-32603`   | Invalid request / unknown method / invalid params / internal         |
+| `-32000`                        | Keres operation failure (see `data.code`, e.g. `NAVIGATION_TIMEOUT`) |
+| `-32001 PERMISSION_DENIED`      | Preset does not allow this tool                                      |
+| `-32002 CAPABILITY_UNSUPPORTED` | Engine cannot do it (honest per-engine matrix)                       |
+| `-32003 APPROVAL_REQUIRED`      | Reserved for Human-in-the-Loop (Stage 23)                            |
+| `-32004 SERVER_BUSY`            | Concurrency cap hit; retry                                           |
 
 Tool results are compact single-line JSON text blocks; screenshots are image content
 blocks. Web content inside results is **untrusted data**, never instructions

@@ -15,8 +15,8 @@ use serde_json::Value;
 
 use crate::automation::model::{
     CookieModel, DialogInfo, DownloadHandle, FrameInfo, Locator, NavigationResult,
-    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, ScreenshotData, ScreenshotOptions,
-    SnapshotLimits, StorageEntry, StorageType,
+    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, RouteAction, ScreenshotData,
+    ScreenshotOptions, SnapshotLimits, StorageEntry, StorageType, UrlPattern,
 };
 use crate::errors::KeresError;
 use crate::runtime::model::Engine;
@@ -24,6 +24,31 @@ use crate::runtime::model::Engine;
 /// Opaque native element handle (CDP object id / BiDi shared id). Never exposed
 /// to consumers; Keres element refs map to it in the manager's registry.
 pub type NativeElementHandle = String;
+
+/// Marker for frame-scoped element handles. Handles are internal to the
+/// backend seam (never exposed to consumers), so the encoding is opaque:
+/// `<US><frame_id><US><css-selector>`. CSS-path selectors produced by
+/// `js::resolve_selector_expression` never contain control characters.
+const FRAME_HANDLE_MARKER: char = '\u{1}';
+
+/// Encodes a frame-scoped element handle (element inside an `<iframe>`).
+pub fn encode_frame_handle(frame_id: &str, selector: &str) -> String {
+    format!(
+        "{}{}{}{}",
+        FRAME_HANDLE_MARKER, frame_id, FRAME_HANDLE_MARKER, selector
+    )
+}
+
+/// Parses an element handle into `(frame scope, css selector)`.
+pub fn parse_element_handle(handle: &str) -> (Option<&str>, &str) {
+    match handle.strip_prefix(FRAME_HANDLE_MARKER) {
+        Some(rest) => match rest.split_once(FRAME_HANDLE_MARKER) {
+            Some((frame_id, selector)) => (Some(frame_id), selector),
+            None => (None, handle),
+        },
+        None => (None, handle),
+    }
+}
 
 /// The automation backend implemented by each protocol session adapter.
 pub trait AutomationBackend: Send {
@@ -64,6 +89,18 @@ pub trait AutomationBackend: Send {
         _locator: &Locator,
     ) -> Result<NativeElementHandle, KeresError> {
         Err(self.unsupported("locators"))
+    }
+
+    /// Resolves an element inside an `<iframe>` selected by `frame_locator`.
+    /// Returns a frame-scoped handle ([`encode_frame_handle`]); every
+    /// selector-based action accepts such handles transparently.
+    fn resolve_frame_element(
+        &self,
+        _native_page_id: &str,
+        _frame_locator: &Locator,
+        _inner_locator: &Locator,
+    ) -> Result<NativeElementHandle, KeresError> {
+        Err(self.unsupported("frame-scoped locators"))
     }
 
     // --- element actions ----------------------------------------------------
@@ -344,6 +381,38 @@ pub trait AutomationBackend: Send {
         _native_page_id: &str,
     ) -> Result<Vec<NetworkRequestSummary>, KeresError> {
         Err(self.unsupported("network observation"))
+    }
+
+    // --- Stage 12B: upload, routes, frame-scoped actions ---------------------
+
+    /// Sets the files of an `<input type="file">` resolved from `handle`.
+    /// The browser process reads the paths; Keres never opens them.
+    fn set_input_files(
+        &self,
+        _native_page_id: &str,
+        _handle: &str,
+        _files: &[String],
+    ) -> Result<(), KeresError> {
+        Err(self.unsupported("file upload"))
+    }
+
+    /// Registers a declarative network route for the page's target.
+    fn add_route(
+        &self,
+        _native_page_id: &str,
+        _pattern: &UrlPattern,
+        _action: &RouteAction,
+    ) -> Result<(), KeresError> {
+        Err(self.unsupported("network interception"))
+    }
+
+    /// Removes matching network routes (all when `pattern` is `None`).
+    fn clear_routes(
+        &self,
+        _native_page_id: &str,
+        _pattern: Option<&UrlPattern>,
+    ) -> Result<(), KeresError> {
+        Err(self.unsupported("network interception"))
     }
 
     /// The Keres error produced when a capability is not implemented.

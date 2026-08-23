@@ -4,10 +4,14 @@ use crate::errors::KeresError;
 
 pub mod manager;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 2;
+pub const CONFIG_SCHEMA_VERSION: u32 = 3;
 
 /// Default TCP port for the local MCP server. Bound to `127.0.0.1` only.
 pub const MCP_DEFAULT_PORT: u16 = 9378;
+
+/// Default TCP port for the Automation Gateway (Stage 12). Bound to
+/// `127.0.0.1` only.
+pub const GATEWAY_DEFAULT_PORT: u16 = 9379;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +80,16 @@ pub struct AppConfig {
     /// deserialize; `migrate` bumps them to the current schema version.
     #[serde(default)]
     pub mcp: McpSettings,
+    /// Automation Gateway settings (Stage 12): loopback WebSocket surface for
+    /// Playwright-compatible clients. Same trust domain as MCP; the user's
+    /// access preset governs both.
+    #[serde(default)]
+    pub gateway: GatewaySettings,
+    /// Developer-access disclosure (Stage 12). Default off: raw CDP/BiDi
+    /// connection details are only surfaced in the UI when the user opts in,
+    /// with an explicit warning that they bypass Keres session permissions.
+    #[serde(default)]
+    pub developer_access: DeveloperAccessSettings,
 }
 
 /// Access preset applied to every MCP connection. The choice belongs to the
@@ -116,6 +130,46 @@ impl Default for McpSettings {
             default_preset: McpAccessPreset::default(),
         }
     }
+}
+
+/// Loopback Automation Gateway settings (Stage 12). The access preset is
+/// shared with MCP on purpose: one user choice governs both local automation
+/// interfaces («choose, don't configure»).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewaySettings {
+    pub enabled: bool,
+    pub port: u16,
+}
+
+impl Default for GatewaySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            port: GATEWAY_DEFAULT_PORT,
+        }
+    }
+}
+
+impl GatewaySettings {
+    pub fn validate(&self) -> Result<(), KeresError> {
+        if self.port < 1024 {
+            return Err(KeresError::configuration(format!(
+                "gateway port {} must be 1024 or higher",
+                self.port
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Whether the UI discloses raw CDP/BiDi connection details for running
+/// runtimes. This is a disclosure control, not a firewall: engines always
+/// launch with loopback-bound debug ports because Keres itself drives them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeveloperAccessSettings {
+    pub show_endpoints: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -184,6 +238,8 @@ impl Default for AppConfig {
                 check_on_startup: true,
             },
             mcp: McpSettings::default(),
+            gateway: GatewaySettings::default(),
+            developer_access: DeveloperAccessSettings::default(),
         }
     }
 }
@@ -204,13 +260,19 @@ impl McpSettings {
 
 pub fn migrate(config: AppConfig) -> Result<AppConfig, KeresError> {
     match config.schema_version {
-        CONFIG_SCHEMA_VERSION => Ok(config),
-        // v1 -> v2: the MCP settings section did not exist. It was defaulted
-        // during deserialization (`#[serde(default)]`); bump the version.
-        1 if CONFIG_SCHEMA_VERSION == 2 => {
+        CONFIG_SCHEMA_VERSION => {
+            config.mcp.validate()?;
+            config.gateway.validate()?;
+            Ok(config)
+        }
+        // v1/v2 -> v3: the gateway and developer-access sections did not
+        // exist. They were defaulted during deserialization
+        // (`#[serde(default)]`); validate the carried-over sections and bump.
+        1 | 2 => {
             let mut migrated = config;
             migrated.schema_version = CONFIG_SCHEMA_VERSION;
             migrated.mcp.validate()?;
+            migrated.gateway.validate()?;
             Ok(migrated)
         }
         version if version < CONFIG_SCHEMA_VERSION => Err(KeresError::configuration(format!(
@@ -272,6 +334,40 @@ mod tests {
             migrated.mcp.default_preset,
             McpAccessPreset::BrowseAndInteract
         );
+    }
+
+    #[test]
+    fn v2_config_gains_gateway_and_developer_access_defaults() {
+        let json = serde_json::json!({
+            "schemaVersion": 2,
+            "application": { "windowTitle": "Keres", "theme": "system", "language": "en" },
+            "runtime": { "runtimeDir": "runtimes" },
+            "storage": {},
+            "logging": { "level": "info", "maxFileSizeBytes": 5242880, "maxFiles": 10 },
+            "update": { "enabled": true, "channel": "stable", "checkOnStartup": true },
+            "mcp": { "enabled": false, "port": 9378, "defaultPreset": "observe_only" }
+        });
+        let config: AppConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(config.schema_version, 2);
+        let migrated = migrate(config).unwrap();
+        assert_eq!(migrated.schema_version, CONFIG_SCHEMA_VERSION);
+        // MCP settings carried over untouched.
+        assert!(!migrated.mcp.enabled);
+        assert_eq!(migrated.mcp.default_preset, McpAccessPreset::ObserveOnly);
+        // Gateway defaults on; developer-access disclosure defaults off.
+        assert!(migrated.gateway.enabled);
+        assert_eq!(migrated.gateway.port, GATEWAY_DEFAULT_PORT);
+        assert!(!migrated.developer_access.show_endpoints);
+    }
+
+    #[test]
+    fn gateway_settings_reject_low_ports() {
+        let settings = GatewaySettings {
+            port: 80,
+            ..GatewaySettings::default()
+        };
+        assert!(settings.validate().is_err());
+        assert!(GatewaySettings::default().validate().is_ok());
     }
 
     #[test]

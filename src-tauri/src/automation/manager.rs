@@ -22,7 +22,8 @@ use crate::automation::events::{action_event, AutomationEvent, AutomationEventBu
 use crate::automation::model::{
     timeouts, ActionResult, ActionStatus, AutomationOperation, AutomationRequest, BatchResult,
     DialogInfo, ElementTarget, LoadState, Locator, NavigationResult, PageSnapshot, ScreenshotData,
-    SnapshotElement, StorageEntry, UrlPattern, WaitForSelectorState,
+    SnapshotElement, StorageEntry, StorageOriginState, StorageStateModel, StorageType, UrlPattern,
+    WaitForSelectorState,
 };
 use crate::automation::refs::ElementRefRegistry;
 use crate::automation::waits::{
@@ -47,6 +48,12 @@ impl AutomationManager {
             refs: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// The automation event bus, for interface layers that fan events out
+    /// (Tauri emit, the Stage 12 gateway pump).
+    pub fn events(&self) -> Arc<AutomationEventBus> {
+        Arc::clone(&self.events)
     }
 
     // --- public API ---------------------------------------------------------
@@ -616,6 +623,84 @@ impl AutomationManager {
                 let requests = backend.list_network_requests(page)?;
                 Ok(Some(serde_json::to_value(requests).unwrap_or_default()))
             }
+            AutomationOperation::SetInputFiles { target, files, .. } => {
+                validate_upload_files(files)?;
+                let handle = self.resolve_target(
+                    backend,
+                    session_id,
+                    operation.page_id().unwrap(),
+                    target,
+                    page,
+                )?;
+                backend.set_input_files(page, &handle, files)?;
+                Ok(None)
+            }
+            AutomationOperation::AddRoute {
+                pattern, action, ..
+            } => {
+                backend.add_route(page, pattern, action)?;
+                Ok(None)
+            }
+            AutomationOperation::ClearRoutes { pattern, .. } => {
+                backend.clear_routes(page, pattern.as_ref())?;
+                Ok(None)
+            }
+            AutomationOperation::ExportStorageState { .. } => {
+                let cookies = backend.get_cookies(page)?;
+                let origin = page_origin(backend, page);
+                let local: Vec<StorageEntry> = backend.get_storage(page, StorageType::Local)?;
+                let session: Vec<StorageEntry> = backend.get_storage(page, StorageType::Session)?;
+                let origins = if origin.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![StorageOriginState {
+                        origin,
+                        local_storage: local,
+                        session_storage: session,
+                    }]
+                };
+                let state = StorageStateModel { cookies, origins };
+                Ok(Some(serde_json::to_value(state).unwrap_or_default()))
+            }
+            AutomationOperation::ImportStorageState { state, .. } => {
+                for cookie in &state.cookies {
+                    backend.set_cookie(page, cookie)?;
+                }
+                let page_origin = page_origin(backend, page);
+                let mut origins_applied = 0usize;
+                let mut origins_skipped = Vec::new();
+                for entry in &state.origins {
+                    // Storage applies only when the targeted page already sits
+                    // on the entry's origin; Keres never navigates as an
+                    // import side effect.
+                    if !page_origin.is_empty() && entry.origin == page_origin {
+                        for item in &entry.local_storage {
+                            backend.set_storage(
+                                page,
+                                StorageType::Local,
+                                &item.key,
+                                &item.value,
+                            )?;
+                        }
+                        for item in &entry.session_storage {
+                            backend.set_storage(
+                                page,
+                                StorageType::Session,
+                                &item.key,
+                                &item.value,
+                            )?;
+                        }
+                        origins_applied += 1;
+                    } else {
+                        origins_skipped.push(entry.origin.clone());
+                    }
+                }
+                Ok(Some(serde_json::json!({
+                    "cookiesSet": state.cookies.len(),
+                    "originsApplied": origins_applied,
+                    "originsSkipped": origins_skipped,
+                })))
+            }
             AutomationOperation::Batch { .. } => Err(KeresError::batch_failed(
                 0,
                 "a batch cannot contain a nested batch",
@@ -856,6 +941,9 @@ impl AutomationManager {
     ) -> Result<String, KeresError> {
         match target {
             ElementTarget::Locator { locator } => backend.resolve_element(native_page, locator),
+            ElementTarget::Frame { frame, locator } => {
+                backend.resolve_frame_element(native_page, frame, locator)
+            }
             ElementTarget::Ref { ref_id } => {
                 let refs = self.refs_for(session_id);
                 let locator = refs.resolve(ref_id, page_id)?;
@@ -932,6 +1020,47 @@ fn interrupt_closure(cancel: &Arc<AtomicBool>) -> impl Fn() -> Result<(), KeresE
     }
 }
 
+/// Upload validation: absolute paths only (the browser reads them), bounded
+/// count, no interior control characters. Keres never opens the files.
+fn validate_upload_files(files: &[String]) -> Result<(), KeresError> {
+    if files.is_empty() {
+        return Err(KeresError::invalid_argument(
+            "file upload requires at least one path",
+        ));
+    }
+    if files.len() > 20 {
+        return Err(KeresError::invalid_argument(
+            "file upload accepts at most 20 files per action",
+        ));
+    }
+    for file in files {
+        if file.is_empty() || !std::path::Path::new(file).is_absolute() {
+            return Err(KeresError::invalid_argument(
+                "file upload paths must be absolute",
+            ));
+        }
+        if file.chars().any(|c| c.is_control()) {
+            return Err(KeresError::invalid_argument(
+                "file upload paths must not contain control characters",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Reads `location.origin` for the page (empty when evaluation is unavailable,
+/// e.g. about:blank in some engines).
+fn page_origin(
+    backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+    page: &str,
+) -> String {
+    backend
+        .evaluate(page, "location.origin")
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
 fn operation_name(operation: &AutomationOperation) -> &'static str {
     match operation {
         AutomationOperation::Navigate { .. } => "navigate",
@@ -990,6 +1119,11 @@ fn operation_name(operation: &AutomationOperation) -> &'static str {
         AutomationOperation::DialogInput { .. } => "dialog_input",
         AutomationOperation::ListDownloads => "list_downloads",
         AutomationOperation::ListNetworkRequests { .. } => "list_network_requests",
+        AutomationOperation::SetInputFiles { .. } => "set_input_files",
+        AutomationOperation::ExportStorageState { .. } => "export_storage_state",
+        AutomationOperation::ImportStorageState { .. } => "import_storage_state",
+        AutomationOperation::AddRoute { .. } => "add_route",
+        AutomationOperation::ClearRoutes { .. } => "clear_routes",
         AutomationOperation::Batch { .. } => "batch",
     }
 }
@@ -1051,7 +1185,12 @@ impl AutomationOperation {
             | AutomationOperation::DialogAccept { page_id }
             | AutomationOperation::DialogDismiss { page_id }
             | AutomationOperation::DialogInput { page_id, .. }
-            | AutomationOperation::ListNetworkRequests { page_id } => Some(page_id),
+            | AutomationOperation::ListNetworkRequests { page_id }
+            | AutomationOperation::SetInputFiles { page_id, .. }
+            | AutomationOperation::ExportStorageState { page_id }
+            | AutomationOperation::ImportStorageState { page_id, .. }
+            | AutomationOperation::AddRoute { page_id, .. }
+            | AutomationOperation::ClearRoutes { page_id, .. } => Some(page_id),
             AutomationOperation::ListDownloads | AutomationOperation::Batch { .. } => None,
         }
     }
@@ -1118,6 +1257,16 @@ impl AutomationOperation {
             AutomationOperation::ListNetworkRequests { .. } => {
                 SessionPermission::AutomationNetworkObserve
             }
+            AutomationOperation::SetInputFiles { .. } => SessionPermission::AutomationFileUpload,
+            AutomationOperation::AddRoute { .. } | AutomationOperation::ClearRoutes { .. } => {
+                SessionPermission::AutomationNetworkIntercept
+            }
+            // Storage state reads/writes cookies and web storage; the cookie
+            // permission is the dominant sensitivity and gates both.
+            AutomationOperation::ExportStorageState { .. }
+            | AutomationOperation::ImportStorageState { .. } => {
+                SessionPermission::AutomationCookies
+            }
             AutomationOperation::Batch { .. } => SessionPermission::AutomationNavigate,
         }
     }
@@ -1181,6 +1330,12 @@ impl AutomationOperation {
             | AutomationOperation::DialogInput { .. } => caps::AUT_CAP_DIALOGS,
             AutomationOperation::ListDownloads => caps::AUT_CAP_DOWNLOADS,
             AutomationOperation::ListNetworkRequests { .. } => caps::AUT_CAP_NETWORK_OBSERVE,
+            AutomationOperation::SetInputFiles { .. } => caps::AUT_CAP_FILE_UPLOAD,
+            AutomationOperation::AddRoute { .. } | AutomationOperation::ClearRoutes { .. } => {
+                caps::AUT_CAP_NETWORK_INTERCEPT
+            }
+            AutomationOperation::ExportStorageState { .. } => caps::AUT_CAP_COOKIES,
+            AutomationOperation::ImportStorageState { .. } => caps::AUT_CAP_STORAGE,
             AutomationOperation::Batch { .. } => AUT_CAP_BATCH,
         }
     }
@@ -1197,6 +1352,8 @@ fn permission_label(permission: SessionPermission) -> &'static str {
         SessionPermission::AutomationStorage => "access storage",
         SessionPermission::AutomationDownloads => "access downloads",
         SessionPermission::AutomationNetworkObserve => "observe network activity",
+        SessionPermission::AutomationFileUpload => "upload files into pages",
+        SessionPermission::AutomationNetworkIntercept => "intercept network requests",
         _ => "perform this operation",
     }
 }
@@ -1458,7 +1615,7 @@ mod tests {
         let sessions = SessionManager::with_factory(
             Arc::clone(&runtime),
             Arc::new(crate::session::events::SessionEventBus::new()),
-            Box::new(|_engine, _endpoint| {
+            std::sync::Arc::new(|_engine, _endpoint| {
                 Ok(Box::new(FakeBackend::new())
                     as Box<dyn crate::engines::protocol::AutomationSession>)
             }),
@@ -1676,7 +1833,9 @@ mod tests {
         let action = h
             .execute(AutomationOperation::WaitForUrl {
                 page_id: h.page_id.clone(),
-                pattern: UrlPattern::Contains("never-appears".to_string()),
+                pattern: UrlPattern::Contains {
+                    value: "never-appears".to_string(),
+                },
                 timeout_ms: Some(50),
             })
             .unwrap();

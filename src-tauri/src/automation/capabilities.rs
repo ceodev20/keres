@@ -28,6 +28,7 @@ pub const AUT_CAP_DIALOGS: &str = "automation.dialogs";
 pub const AUT_CAP_DOWNLOADS: &str = "automation.downloads";
 pub const AUT_CAP_NETWORK_OBSERVE: &str = "automation.network_observe";
 pub const AUT_CAP_NETWORK_INTERCEPT: &str = "automation.network_intercept";
+pub const AUT_CAP_FILE_UPLOAD: &str = "automation.file_upload";
 pub const AUT_CAP_BATCH: &str = "automation.batch";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,9 +92,10 @@ impl AutomationCapabilities {
                 claim!(AUT_CAP_NETWORK_OBSERVE, AutomationSupport::Supported, None);
                 claim!(
                     AUT_CAP_NETWORK_INTERCEPT,
-                    AutomationSupport::Unsupported,
-                    Some("request interception is capability-gated and deferred to a later stage")
+                    AutomationSupport::Supported,
+                    Some("declarative routes (abort/fulfill) via the CDP Fetch domain; per-request callbacks are not part of the contract")
                 );
+                claim!(AUT_CAP_FILE_UPLOAD, AutomationSupport::Supported, None);
                 claim!(AUT_CAP_BATCH, AutomationSupport::Supported, None);
             }
             Engine::Gecko | Engine::Camoufox => {
@@ -123,7 +125,12 @@ impl AutomationCapabilities {
                 claim!(
                     AUT_CAP_NETWORK_INTERCEPT,
                     AutomationSupport::Unsupported,
-                    Some("BiDi network interception is not exercised by this stage's contract")
+                    Some("BiDi network interception is implemented behind this gate and stays disabled until validated live against Gecko and Camoufox")
+                );
+                claim!(
+                    AUT_CAP_FILE_UPLOAD,
+                    AutomationSupport::Unsupported,
+                    Some("BiDi input.setFiles is implemented behind this gate and stays disabled until validated live")
                 );
                 claim!(AUT_CAP_BATCH, AutomationSupport::Supported, None);
             }
@@ -158,7 +165,9 @@ mod tests {
         assert!(caps.supports(AUT_CAP_NAVIGATION));
         assert!(caps.supports(AUT_CAP_EVALUATION));
         assert!(caps.supports(AUT_CAP_NETWORK_OBSERVE));
-        assert!(!caps.supports(AUT_CAP_NETWORK_INTERCEPT));
+        // Stage 12B: declarative interception and file upload ship for Chromium.
+        assert!(caps.supports(AUT_CAP_NETWORK_INTERCEPT));
+        assert!(caps.supports(AUT_CAP_FILE_UPLOAD));
         assert_eq!(caps.protocol, "cdp");
     }
 

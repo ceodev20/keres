@@ -5,13 +5,15 @@ import { Settings } from "./Settings";
 
 const mock = vi.hoisted(() => {
   const config = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     application: { windowTitle: "Keres", theme: "system", language: "en" },
     runtime: { runtimeDir: "runtimes" },
     storage: { dataDir: null, cacheDir: null, logDir: null },
     logging: { level: "info", maxFileSizeBytes: 5242880, maxFiles: 10 },
     update: { enabled: true, channel: "stable", checkOnStartup: true },
     mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
+    gateway: { enabled: true, port: 9379 },
+    developerAccess: { showEndpoints: false },
   } as const;
   return {
     config,
@@ -36,6 +38,20 @@ vi.mock("../services/mcp", () => ({
   configureMcp: vi.fn(),
   rotateMcpToken: vi.fn().mockResolvedValue(undefined),
   revealMcpToken: vi.fn().mockResolvedValue("t".repeat(32)),
+}));
+
+vi.mock("../services/gateway", () => ({
+  getGatewayStatus: vi.fn().mockResolvedValue({
+    enabled: true,
+    running: true,
+    port: 9379,
+    url: "ws://127.0.0.1:9379/gateway",
+    connections: 0,
+  }),
+  configureGateway: vi.fn(),
+  rotateGatewayToken: vi.fn().mockResolvedValue(undefined),
+  revealGatewayToken: vi.fn().mockResolvedValue("g".repeat(32)),
+  configureDevAccess: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../services/logger", () => ({

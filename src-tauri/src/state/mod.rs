@@ -6,6 +6,7 @@ use crate::config::manager::ConfigManager;
 use crate::config::AppConfig;
 use crate::engines::EngineRegistry;
 use crate::fingerprint::manager::EnvironmentManager;
+use crate::gateway_app::GatewayState;
 use crate::mcp_app::McpState;
 use crate::network::manager::NetworkManager;
 use crate::profile::manager::ProfileManager;
@@ -25,5 +26,6 @@ pub struct AppState {
     pub network: Arc<NetworkManager>,
     pub engines: Arc<EngineRegistry>,
     pub mcp: Arc<McpState>,
+    pub gateway: Arc<GatewayState>,
     pub started_at: Instant,
 }

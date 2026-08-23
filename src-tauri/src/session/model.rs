@@ -69,6 +69,8 @@ pub enum SessionPermission {
     AutomationStorage,
     AutomationDownloads,
     AutomationNetworkObserve,
+    AutomationFileUpload,
+    AutomationNetworkIntercept,
 }
 
 /// The permission set attached to a session, derived from its owner.
@@ -89,6 +91,8 @@ pub struct SessionPermissions {
     pub automation_storage: bool,
     pub automation_downloads: bool,
     pub automation_network_observe: bool,
+    pub automation_file_upload: bool,
+    pub automation_network_intercept: bool,
 }
 
 impl SessionPermissions {
@@ -108,6 +112,8 @@ impl SessionPermissions {
             automation_storage: true,
             automation_downloads: true,
             automation_network_observe: true,
+            automation_file_upload: true,
+            automation_network_intercept: true,
         }
     }
 
@@ -139,6 +145,11 @@ impl SessionPermissions {
                 automation_storage: false,
                 automation_downloads: false,
                 automation_network_observe: true,
+                // File upload and network interception are privileged
+                // automation: they can move local data or alter page behavior,
+                // so programmatic owners never receive them by default.
+                automation_file_upload: false,
+                automation_network_intercept: false,
             },
         }
     }
@@ -159,6 +170,8 @@ impl SessionPermissions {
             SessionPermission::AutomationStorage => self.automation_storage,
             SessionPermission::AutomationDownloads => self.automation_downloads,
             SessionPermission::AutomationNetworkObserve => self.automation_network_observe,
+            SessionPermission::AutomationFileUpload => self.automation_file_upload,
+            SessionPermission::AutomationNetworkIntercept => self.automation_network_intercept,
         }
     }
 }

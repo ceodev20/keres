@@ -1,1396 +1,420 @@
-Stage 12 — Playwright Compatibility
-
-Keres Browser
-
----
-
-1. Purpose
-
-Stage 12 adds Playwright compatibility to Keres without making Playwright the foundation of Keres.
-
-Keres already owns:
-
-- Runtime management
-- Profiles
-- Sessions
-- Engine abstraction
-- Automation API
-- MCP
-
-Stage 12 provides a compatibility layer so developers who already use Playwright can connect their existing automation workflows to Keres.
-
-The architectural rule is:
-
-«Playwright is a compatibility interface. Keres Automation API remains the source of truth.»
-
----
-
-2. Architectural Position
-
-                    Developer / Application
-                             │
-                         Playwright
-                             │
-                             ▼
-                  Keres Playwright Adapter
-                             │
-                             ▼
-                    Keres Automation API
-                             │
-                          Session
-                             │
-                          Runtime
-                             │
-                    ┌────────┴────────┐
-                    ▼                 ▼
-                Chromium            Gecko
-
-Playwright must not directly become the owner of Keres sessions, profiles, or runtimes.
-
----
-
-3. Product Goal
-
-A developer should be able to use familiar Playwright APIs while Keres handles:
-
-- Profile selection
-- Runtime lifecycle
-- Session isolation
-- Browser engine selection
-- Network configuration
-- Permissions
-- Diagnostics
-- Keres-specific capabilities
-
-The experience should feel familiar to an existing Playwright developer.
-
----
-
-4. What Stage 12 Owns
-
-Stage 12 owns:
-
-- Playwright compatibility adapter
-- Connection model
-- Browser mapping
-- Context mapping
-- Page mapping
-- Locator compatibility
-- Navigation mapping
-- Input mapping
-- Screenshot mapping
-- Evaluation mapping
-- Cookie/storage compatibility
-- Event compatibility
-- Error translation
-- Capability detection
-- Compatibility testing
-- Documentation
-
-Stage 12 does not own:
-
-- Browser engines
-- Runtime lifecycle
-- Profile storage
-- Core sessions
-- Agent reasoning
-- MCP
-- Task scheduling
-- AI providers
-
----
-
-5. Core Principle
-
-Keres should not become:
-
-Playwright
-    ↓
-Browser
-
-Instead:
-
-Playwright
-    ↓
-Keres Adapter
-    ↓
-Keres Automation API
-    ↓
-Browser
-
-This keeps Keres independent of Playwright.
-
----
-
-6. Why Compatibility Matters
-
-Playwright already has a large developer ecosystem.
-
-Many developers understand concepts such as:
-
-Browser
-BrowserContext
-Page
-Locator
-BrowserType
-
-Keres should reuse that familiarity instead of forcing developers to learn an entirely new automation API before they can integrate Keres.
-
----
-
-7. Keres-Native API Remains Primary
-
-The internal architecture remains:
-
-Keres Automation API
-
-The Playwright adapter translates:
-
-Playwright API
-        ↓
-Keres API
-
-not:
-
-Keres API
-        ↓
-Playwright internals
-
-This distinction is critical.
-
----
-
-8. Browser Connection Model
-
-A Playwright application should be able to connect to a Keres-managed runtime.
-
-Conceptually:
-
-Playwright
-    ↓
-connect
-    ↓
-Keres Runtime
-    ↓
-Existing Profile
-    ↓
-Session
-
-Keres should not require the developer to manually locate browser process IDs or debugging ports.
-
----
-
-9. Keres Connection
-
-A Keres connection should identify the intended target.
-
-Conceptually:
-
-keres.connect({
-    profile: "profile-id"
-})
-
-or an equivalent connection mechanism.
-
-The exact public API can be finalized during implementation.
-
-The important requirement is that profile selection remains explicit.
-
----
-
-10. Profile Isolation
-
-Playwright must never accidentally connect to the wrong Keres profile.
-
-The adapter should validate:
-
-Profile exists
-Profile is accessible
-Profile is running
-Profile belongs to caller
-Session is available
-
-before establishing the connection.
-
----
-
-11. Browser Mapping
-
-The Playwright abstraction:
-
-Browser
-
-maps to an appropriate Keres runtime/session abstraction.
-
-Conceptually:
-
-Playwright Browser
-        ↓
-Keres Runtime
-
-However, Keres should preserve its own lifecycle internally.
-
----
-
-12. Browser Context Mapping
-
-Playwright's:
-
-BrowserContext
-
-must be mapped carefully.
-
-Keres already has its own profile/session isolation model.
-
-Therefore Keres should not blindly create a new browser process for every Playwright context.
-
-Instead:
-
-Keres Profile
-      ↓
-Keres Session
-      ↓
-Playwright Context
-
-where technically appropriate.
-
----
-
-13. Profile vs Context
-
-These concepts must remain distinct.
-
-Keres Profile
-
-Persistent identity:
-
-Cookies
-Storage
-Network configuration
-Browser identity
-Profile configuration
-
-Playwright Context
-
-Automation-level browsing context.
-
-Therefore:
-
-Profile ≠ Context
-
-The adapter must never imply that they are identical.
-
----
-
-14. Page Mapping
-
-Playwright:
-
-Page
-
-maps naturally to a Keres page/session abstraction.
-
-Playwright Page
-       ↓
-Keres Page
-       ↓
-Engine Page
-
-The developer should not need to know whether the underlying engine uses Chromium or Gecko.
-
----
-
-15. Navigation
-
-Common Playwright navigation should map to Keres:
-
-page.goto()
-page.goBack()
-page.goForward()
-page.reload()
-
-becomes:
-
-Keres Automation API
-
-The adapter handles API translation.
-
----
-
-16. Locators
-
-Playwright locator concepts should be supported where practical.
-
-Examples:
-
-locator()
-getByRole()
-getByText()
-getByLabel()
-getByPlaceholder()
-
-The adapter should translate locator operations into Keres' engine-independent element model.
-
----
-
-17. Locator Architecture
-
-Playwright Locator
-        ↓
-Keres Locator Adapter
-        ↓
-Keres Element Model
-        ↓
-Engine Adapter
-
-Keres should avoid implementing locator logic separately for every engine.
-
----
-
-18. Element References
-
-Keres' internal element references can support Playwright locator operations.
-
-Conceptually:
-
-Locator
-   ↓
-Resolve
-   ↓
-Keres Element Reference
-   ↓
-Action
-
-References should be revalidated when the page changes.
-
----
-
-19. Auto-Waiting
-
-Playwright applications commonly rely on automatic waiting.
-
-Keres should provide equivalent behavior where practical.
-
-For example:
-
-locator.click()
-
-should be able to wait for appropriate conditions rather than immediately failing because an element is not ready.
-
-The waiting implementation belongs to the Keres Automation API.
-
-The Playwright adapter should not implement an entirely separate waiting engine.
-
----
-
-20. Actionability
-
-Before performing an action, Keres may need to evaluate conditions such as:
-
-Exists
-Visible
-Enabled
-Stable
-Interactable
-
-These checks should be implemented by the Automation API.
-
-Playwright compatibility should consume those capabilities.
-
----
-
-21. Input Compatibility
-
-Common operations should be supported:
-
-click()
-fill()
-type()
-press()
-check()
-uncheck()
-selectOption()
-hover()
-focus()
-
-Where a Playwright capability cannot be faithfully represented, Keres should return a clear compatibility error.
-
----
-
-22. Keyboard and Mouse
-
-Playwright keyboard/mouse APIs should map to Keres input primitives.
-
-Playwright
-   ↓
-Keyboard / Mouse Adapter
-   ↓
-Keres Input API
-   ↓
-Engine
-
-The engine-specific implementation remains hidden.
-
----
-
-23. Frames
-
-Keres should provide a frame abstraction that can support common Playwright frame workflows.
-
-Conceptually:
-
-Page
- └── Frame
-      └── Element
-
-Frame lifecycle must remain synchronized with the underlying browser.
-
----
-
-24. Multiple Pages
-
-Playwright applications frequently open multiple pages.
-
-Keres should support:
-
-page1
-page2
-page3
-
-within the same appropriate session.
-
-The session layer remains responsible for lifecycle and isolation.
-
----
-
-25. Popups
-
-Popup behavior should map to Keres page events.
-
-Conceptually:
-
-Action
-  ↓
-New Page
-  ↓
-Keres Page Event
-  ↓
-Playwright Page
-
----
-
-26. Downloads
-
-Playwright download workflows should map to Keres' download subsystem.
-
-Keres should enforce its existing security and filesystem permissions.
-
-The Playwright adapter must not bypass those controls.
-
----
-
-27. Screenshots
-
-Common Playwright screenshot calls should map to:
-
-Keres Screenshot API
-
-For example:
-
-page.screenshot()
-
-should not directly call engine-specific screenshot APIs.
-
----
-
-28. PDF Generation
-
-If supported by the selected engine, Playwright PDF functionality may be exposed.
-
-If unsupported:
-
-CAPABILITY_UNSUPPORTED
-
-should be returned.
-
-Keres should not silently emulate browser capabilities in ways that produce misleading behavior.
-
----
-
-29. JavaScript Evaluation
-
-Playwright:
-
-page.evaluate()
-
-maps to:
-
-Keres Evaluation API
-
-This is a privileged capability.
-
-It should respect Keres permissions.
-
-A developer should not gain unrestricted browser capabilities merely by connecting through Playwright.
-
----
-
-30. Cookies
-
-Playwright cookie APIs should map to the Keres storage abstraction.
-
-Examples:
-
-context.cookies()
-context.addCookies()
-context.clearCookies()
-
-Access must respect profile/session permissions.
-
----
-
-31. Storage
-
-Where supported:
-
-localStorage
-sessionStorage
-IndexedDB
-
-should be exposed through Keres storage abstractions.
-
-Sensitive storage must remain protected by the Keres security model.
-
----
-
-32. Network
-
-Playwright provides network interception features.
-
-Keres should support useful network capabilities through its own Network API.
-
-Conceptually:
-
-Playwright Network API
-        ↓
-Keres Network Adapter
-        ↓
-Keres Network Architecture
-
-Do not create a second network-control system exclusively for Playwright.
-
----
-
-33. Browser Events
-
-Common events should map into Keres events.
-
-Examples:
-
-page
-request
-response
-console
-dialog
-download
-websocket
-
-Only capabilities actually supported by Keres should be exposed.
-
----
-
-34. Event Translation
-
-Engine Event
-     ↓
-Keres Event
-     ↓
-Playwright Event
-
-This ensures the engine remains hidden.
-
----
-
-35. Dialogs
-
-Browser dialogs should be exposed through the Keres page/event model.
-
-Common operations:
-
-accept
-dismiss
-message
-defaultValue
-
-should be supported where technically possible.
-
----
-
-36. Tracing
-
-Playwright tracing is useful for debugging automation.
-
-Keres should evaluate whether to:
-
-1. Translate tracing into Keres diagnostics.
-2. Provide a compatibility subset.
-3. Expose native Keres execution traces.
-
-The preferred architecture is to eventually make Keres' own trace system the source of truth.
-
----
-
-37. Video
-
-Video recording should be treated similarly.
-
-If supported:
-
-Playwright Video
-        ↓
-Keres Recording Capability
-
-If not supported:
-
-CAPABILITY_UNSUPPORTED
-
-No fake compatibility.
-
----
-
-38. Authentication State
-
-Playwright applications often save authentication state.
-
-Keres should prefer its native profile portability mechanisms.
-
-Instead of:
-
-Playwright auth state
-
-being the primary persistence mechanism:
-
-Keres Profile
-
-should remain the persistent identity.
-
-Playwright compatibility can provide import/export helpers where useful.
-
----
-
-39. Profile Portability
-
-The Stage 12 adapter must not circumvent "PROFILE_PORTABILITY.md".
-
-A profile remains a Keres-owned artifact.
-
-Therefore:
-
-Desktop Keres Profile
-        ↓
-Backup
-        ↓
-Cloud Keres
-        ↓
-Playwright
-
-must remain compatible with the profile portability architecture.
-
----
-
-40. Engine Independence
-
-A developer should be able to write:
-
-page.goto(...)
-page.locator(...)
-page.click(...)
-
-without knowing whether the profile is running:
-
-Chromium
-
-or:
-
-Gecko
-
-The Keres engine abstraction handles that decision.
-
----
-
-41. Engine Capability Detection
-
-Not every Playwright capability will necessarily exist across all engines.
-
-Therefore the adapter must support capability discovery.
-
-Conceptually:
-
-Capability
-    ↓
-Supported?
-   / \
- Yes  No
- ↓     ↓
-Run   Error
-
----
-
-42. No Silent Fallback
-
-If Chromium supports an operation but Gecko does not:
-
-Gecko
-  ↓
-CAPABILITY_UNSUPPORTED
-
-Keres must not silently switch the profile to Chromium.
-
-The user's selected engine remains authoritative.
-
----
-
-43. Error Translation
-
-Example underlying error:
-
-Keres:
-CAPABILITY_UNSUPPORTED
-
-should become a meaningful Playwright-compatible exception.
-
-The developer should receive enough information to understand the problem.
-
----
-
-44. Error Categories
-
-The adapter should distinguish:
-
-ConnectionError
-TimeoutError
-NavigationError
-TargetClosedError
-PermissionError
-UnsupportedCapabilityError
-InvalidSelectorError
-SessionError
-ProfileError
-
-The exact mapping should be finalized during implementation.
-
----
-
-45. Timeouts
-
-Playwright timeout concepts should map to Keres timeout handling.
-
-Examples:
-
-navigation timeout
-action timeout
-expectation timeout
-
-Keres should maintain one underlying timeout system where practical.
-
----
-
-46. Cancellation
-
-If a Playwright operation is cancelled:
-
-Playwright
-   ↓
-Keres Task
-   ↓
-Automation API
-
-the cancellation should propagate safely.
-
-Browser operations should not continue indefinitely after the caller has abandoned them.
-
----
-
-47. Connection Lifecycle
-
-The lifecycle should be:
-
-Connect
-   ↓
-Authenticate
-   ↓
-Authorize
-   ↓
-Select Profile
-   ↓
-Attach Session
-   ↓
-Run Automation
-   ↓
-Disconnect
-
-Disconnecting Playwright must not necessarily destroy the Keres profile.
-
----
-
-48. Disconnect Semantics
-
-This distinction is important.
-
-Playwright disconnect
-
-means:
-
-«The Playwright client is no longer connected.»
-
-It does not automatically mean:
-
-Destroy Profile
-
-or:
-
-Delete Session
-
-Keres remains responsible for lifecycle decisions.
-
----
-
-49. Existing Sessions
-
-A developer may connect to a Keres session that is already running.
-
-This allows:
-
-Keres Desktop
-    ↓
-User launches profile
-    ↓
-Playwright connects
-    ↓
-Automation
-
-This should be explicitly permission-controlled.
-
----
-
-50. Developer Experience
-
-A developer should not need to understand:
-
-CDP
-BiDi
-Rust IPC
-Tauri
-Engine process IDs
-
-to use Keres with Playwright.
-
-The integration should communicate:
-
-Profile
-Session
-Browser
-Page
-Locator
-
-in familiar terms.
-
----
-
-51. Example Workflow
-
-Conceptually:
-
-Developer
-   ↓
-Connect to Keres
-   ↓
-Select profile
-   ↓
-Launch/attach session
-   ↓
-Create page
-   ↓
-Navigate
-   ↓
-Locate
-   ↓
-Interact
-   ↓
-Collect result
-   ↓
-Disconnect
-
----
-
-52. Example
-
-A conceptual developer workflow:
-
-const browser = await keres.connect({
-    profile: "sales-profile"
-});
-
-const page = await browser.newPage();
-
-await page.goto("https://example.com");
-
-await page.getByRole("button", {
-    name: "Sign in"
-}).click();
-
-The exact public API is intentionally left open until compatibility implementation begins.
-
-The architecture matters more than prematurely locking the syntax.
-
----
-
-53. Playwright MCP Relationship
-
-Keres now has native MCP.
-
-Therefore:
-
-AI Agent
-   ↓
-Native Keres MCP
-   ↓
-Keres Automation API
-
-is the preferred AI architecture.
-
-Playwright MCP should not become a required dependency for Keres AI automation.
-
-Playwright compatibility exists primarily for developers and existing automation ecosystems.
-
----
-
-54. Relationship Between Stage 11 and Stage 12
-
-Stage 11
-Native MCP
-     │
-     └── AI-facing interface
-
-Stage 12
-Playwright Compatibility
-     │
-     └── Developer-facing interface
-
-Both consume:
-
-Keres Automation API
-
-This is intentional.
-
----
-
-55. Shared Architecture
-
-                ┌───────────────┐
-                │ Agent Runtime │
-                └───────┬───────┘
-                        │
-                     Native MCP
-                        │
-                        ▼
-               ┌─────────────────┐
-               │ Automation API  │
-               └────────┬────────┘
-                        │
-                 ┌──────┴───────┐
-                 │              │
-              Session        Session
-                 │
-                ...
-                
-Developer
-   │
-Playwright
-   │
-Keres Adapter
-   │
-   └──────────────→ Automation API
-
-There should be exactly one core browser-control implementation.
-
----
-
-56. Testing Strategy
-
-Unit Tests
-
-Test:
-
-- API translation
-- Locator translation
-- Input translation
-- Navigation translation
-- Timeout translation
-- Error translation
-- Permission enforcement
-- Capability detection
-
-Integration Tests
-
-Test:
-
-- Connection
-- Profile selection
-- Session attachment
-- Navigation
-- Locators
-- Click
-- Fill
-- Keyboard
-- Screenshots
-- Downloads
-- Cookies
-- Storage
-- Frames
-- Popups
-- Events
-
----
-
-57. Cross-Engine Testing
-
-Every supported compatibility feature should be tested against:
-
-Chromium
-Gecko
-
-where the capability exists.
-
-The test suite should distinguish:
-
-Supported
-Unsupported
-Partially Supported
-
-rather than assuming identical engine behavior.
-
----
-
-58. Compatibility Matrix
-
-Keres should maintain a machine-readable compatibility matrix.
-
-Conceptually:
-
-| Feature       | Chromium | Gecko |
-|---------------|----------|-------|
-| Navigation    | Yes      | Yes   |
-| Locator       | Yes      | Yes   |
-| Screenshot    | Yes      | Yes   |
-| PDF           | ?        | ?     |
-| Network       | Yes      | ?     |
-| Video         | ?        | ?     |
-
-The actual matrix should be generated and maintained by tests wherever practical.
-
----
-
-59. Version Compatibility
-
-Keres must track compatibility between:
-
-Keres version
-Playwright version
-Chromium version
-Gecko version
-
-Unsupported combinations should fail clearly.
-
----
-
-60. Playwright Updates
-
-Playwright evolves independently of Keres.
-
-Therefore Keres should avoid tightly coupling its core architecture to Playwright internals.
-
-The adapter should isolate compatibility changes.
-
-Playwright update
-      ↓
-Adapter update
-      ↓
-Keres Core unchanged
-
-where possible.
-
----
-
-61. Security
-
-Playwright connections are privileged.
-
-A connected Playwright client may potentially:
-
-Read websites
-Interact with accounts
-Access profile state
-Download files
-Execute JavaScript
-
-Therefore the same Keres security model applies.
-
-Playwright compatibility must never become a permission bypass.
-
----
-
-62. Remote Playwright
-
-Remote automation may eventually look like:
-
-Playwright Client
-       ↓
-Authenticated Keres Server
-       ↓
-Profile
-       ↓
-Session
-       ↓
-Browser
-
-This is particularly useful for technical users hosting Keres on cloud infrastructure.
-
----
-
-63. Cloud Architecture Relationship
-
-The Stage 12 adapter must work with the architecture defined in:
-
-/agent/CORE_ARCHITECTURE.md
-/agent/CLI_ARCHITECTURE.md
-/agent/SERVER_ARCHITECTURE.md
-/agent/CLOUD_ARCHITECTURE.md
-
-The Playwright adapter should not require the desktop application.
-
----
-
-64. CLI Usage
-
-Technical users may eventually run:
-
-keres server
-
-and connect:
-
-Playwright
-    ↓
-Keres Server
-
-This allows Keres to function as browser infrastructure rather than only as a desktop application.
-
----
-
-65. Multi-User Support
-
-For server deployments:
-
-Organization
-   ↓
-User
-   ↓
-Playwright Client
-   ↓
-Keres Session
-   ↓
-User Profile
-
-A Playwright client must only access resources authorized for that user.
-
----
-
-66. Audit Integration
-
-Playwright actions should eventually produce the same audit events as native Keres automation.
-
-For example:
-
-Playwright
-   ↓
-Keres Automation API
-   ↓
-Audit Event
-
-The audit system should not need to know whether the action originated from:
-
-MCP
-Playwright
-Keres UI
-Agent Runtime
-
-It should record the normalized action.
-
----
-
-67. Observability
-
-Keres diagnostics should be able to identify:
-
-source = playwright
-
-alongside:
-
-source = mcp
-source = ui
-source = agent
-
-This helps developers troubleshoot automation.
-
----
-
-68. Logging
-
-Useful events include:
-
-playwright.connection.created
-playwright.connection.closed
-playwright.operation.started
-playwright.operation.completed
-playwright.operation.failed
-playwright.capability.unsupported
-playwright.permission.denied
-
-Sensitive data must not be logged.
-
----
-
-69. What We Should Avoid
-
-Do not:
-
-- Fork Playwright unnecessarily.
-- Make Playwright the internal automation engine.
-- Expose CDP as the primary API.
-- Expose BiDi as the primary API.
-- Create a second session system.
-- Create a second profile system.
-- Bypass Keres permissions.
-- Silently switch engines.
-- Promise 100% Playwright compatibility.
-- Pretend unsupported capabilities work.
-
----
-
-70. Compatibility Philosophy
-
-Keres should target:
-
-«High-value compatibility, not compatibility theater.»
-
-A smaller set of reliable Playwright features is better than claiming full compatibility while producing inconsistent behavior.
-
----
-
-71. Recommended Compatibility Tiers
-
-Tier 1 — Core
-
-connect
-browser
-context
-page
-goto
-locator
-click
-fill
-type
-press
-screenshot
-text
-attribute
-wait
-
-Tier 2 — Browser Features
-
-cookies
-storage
-downloads
-frames
-popups
-dialogs
-network
-events
-
-Tier 3 — Advanced
-
-tracing
-video
-PDF
-advanced routing
-specialized browser APIs
-
-Tier 1 should be the primary compatibility target.
-
+# Stage 12 — Playwright Compatibility
+
+**Status:** Planning → Implemented (2026-08)
+**Last Updated:** August 2026
+**Parent:** `stages/STAGES.md` roadmap (Stage 12 — Playwright Compatibility)
+**Companion docs:** `docs/protocols/PLAYWRIGHT.md`, `api/AUTOMATION_API.md`,
+`api/PLAYWRIGHT_API.md`, `docs/architecture/MCP_ARCHITECTURE.md`,
+`decisions/ADR-011-native-mcp.md`,
+`decisions/ADR-012-playwright-compatibility.md`, `docs/ERROR_HANDLING.md`,
+`docs/MEMORY.md`
+
+## Phase Progress
+
+| Phase | Content | Status |
+| ----- | ------- | ------ |
+| A | Gateway module foundation (`gateway/`: protocol, auth, core over the existing `ToolBackend`) | Done |
+| B | Loopback WebSocket transport (tokio-tungstenite server, token-gated) + event fan-out pump | Done |
+| C | Config schema v2→v3 (gateway settings, developer-access disclosure) + lifecycle/IPC wiring | Done |
+| D | `@keres/playwright` package (`compatibility/playwright/`): connect/Browser/Context/Page/Locator | Done |
+| E | Tier 1–2 operation mapping + error/timeouts/cancellation translation | Done |
+| F | Developer Access disclosure (Settings card + per-runtime endpoint rows) | Done |
+| G | Tests: hermetic Rust suites, TS package tests, full-stack contract test, live engine gates | Done (live gates ride engine env flags) |
+| H | Docs: ADR-012, `api/PLAYWRIGHT_API.md`, capability matrix, companion-doc updates | Done |
+
+### Implementation record (2026-08)
+
+- `src-tauri/src/gateway/`: `mod.rs` (constants: `KERES_GATEWAY_V1`, 2 MiB
+  caps, concurrency 4, `AUTH_TIMEOUT_SECS=30`, credential id
+  `gateway::local`), `protocol.rs` (auth/request/cancel + response/event
+  frames; `AutomationRequest` passes through verbatim), `auth.rs`
+  (`mcp::auth::TokenService` parameterized by credential id — MCP and gateway
+  rotate independently), `core.rs` (connection registry with explicit session
+  tracking, tier classification `operation_tier` over the full operation enum,
+  attach-guard mirroring MCP `browser_open`, pre-allocated action ids with
+  disconnect cancellation, atomic concurrency slots), `ws.rs` (loopback-only
+  tokio-tungstenite acceptor; header auth at upgrade OR first-frame auth with
+  `@auth` ack; one event fan-out pump per transport guarded by an `alive`
+  flag — bus subscribers cannot be removed).
+- `errors`: `ErrorCategory::Gateway` + `GATEWAY_PERMISSION_DENIED`,
+  `GATEWAY_INVALID_REQUEST`, `GATEWAY_SERVER_BUSY`, `GATEWAY_TRANSPORT_ERROR`;
+  `Display for ErrorCategory` added.
+- Config v2→v3: `GatewaySettings {enabled, port=9379}` +
+  `DeveloperAccessSettings {showEndpoints=false}`; migration accepts v1 and v2.
+- Wiring: shared `ManagerToolBackend` instance behind both `ServerCore` (MCP)
+  and `GatewayCore`; preset changes propagate to both;
+  `commands/gateway.rs` (`gateway_status/configure/rotate_token/reveal_token`,
+  `dev_access_configure`); exit ordering stops gateway beside MCP before
+  sessions/runtimes.
+- `UrlPattern` converted from newtype to struct variants
+  (`{"type":"glob","value":…}`) — internally-tagged newtype variants carrying
+  plain strings fail serde round-trips; latent bug surfaced by the wire path,
+  fixed with a regression test.
+- Package `@keres/playwright` (zero runtime deps; Node built-in WebSocket):
+  `connect({profile, endpoint?, token?})` with endpoint.json/env resolution,
+  first-frame auth, correlated requests, event emitter; Browser/Context/Page/
+  Locator mapping Tier 1–2 onto operations; structured-error → typed-error
+  translation preserving Keres codes; auto-waiting delegated to the Automation
+  API.
+- Frontend: `GatewayCard` in Settings (status, enable, port, token
+  reveal/copy/rotate, package snippet) including the Developer-access
+  disclosure toggle with honest bypass warning; Runtimes rows show copyable
+  CDP/BiDi URLs only when disclosure is enabled.
+- Validation gate at close: **679 Rust + 115 TS tests**, fmt/clippy(-D
+  warnings)/release-check/lint/typecheck/format/build all green. Live gates
+  (`KERES_TEST_PLAYWRIGHT_{CHROMIUM,GECKO,CAMOUFOX}=1`) drive package →
+  gateway → real engines; skipped without real runtimes, never fake-success.
+
+---
+
+## Objective
+
+Expose the Stage 10 Automation API to Playwright developers without making Playwright
+the foundation of Keres. The central rule is fixed in `stages/STAGES.md` Stage 12:
+
+> «Playwright is a compatibility interface. Keres Automation API remains the source of truth.»
+
+```text
+Playwright script → @keres/playwright → Automation Gateway (loopback WS) → Automation API → Session → Runtime → Engine
+```
+
+The gateway becomes the third consumer of the single browser-control surface:
+
+```text
+UI (IPC) · AI (MCP) · Developers (Automation Gateway)
+        └──────────────┬──────────────┘
+                       ▼
+            Keres Automation API
+```
+
+---
+
+## Confirmed Scope Decisions
+
+| Decision | Choice |
+| -------- | ------ |
+| Connection architecture | **Both tracks**: a governed adapter (Rust Automation Gateway + `@keres/playwright` TS package) as the real deliverable, **plus** documented raw CDP attach for Chromium profiles as an explicitly-labeled Developer-access escape hatch |
+| Developer access | A **disclosure control**, default off: Settings toggle reveals per-runtime raw CDP/BiDi connection details with an honest warning. It does not pretend to firewall the debug ports — loopback binding is the actual boundary; same-user residual risk documented like Stage 11's keyring note (AGENTS §48: no fake implementations) |
+| Exit scope | **Tiers 1–2**: connect/browser/context/page/goto/locator/click/fill/type/press/screenshot/text/attribute/wait **plus** cookies/storage/downloads-observe/frames/popups/dialogs/events. Tier 3 (tracing/video/PDF/advanced routing) deferred |
+| Transport | Hand-rolled WebSocket server on `tokio-tungstenite` (already a dependency client-side), bound to `127.0.0.1` only, bearer-token gated at the upgrade handshake |
+| Authorization | The existing user-chosen automation access preset (`observe_only` / `browse_and_interact` / `fully_automate`) governs gateway connections exactly as it governs MCP. One choice, two interfaces («choose, don't configure») |
+
 ---
 
-72. Exit Criteria
+## Verified Current State (grounding for the implementer)
+
+Confirmed in the repo at Stage 11 close; re-verified before editing.
+
+- `mcp/backend.rs::ToolBackend` — the seam between interfaces and managers.
+  The gateway reuses this trait and `ManagerToolBackend` **as-is**: sessions,
+  pages, profiles, launch/stop, `execute_automation(AutomationRequest)`,
+  capabilities, cancellation. No second backend.
+- `automation/model.rs::AutomationOperation` — fully typed serde-tagged enum;
+  `AutomationRequest { sessionId, actionId?, operation }` round-trips as JSON,
+  so the gateway passes operations through verbatim (same trick as the MCP
+  registry's `target_schema()`).
+- `mcp/preset.rs` — `ToolTier`, `allows_tier(preset, tier)`,
+  `session_permissions(preset)`. Reused unchanged by the gateway.
+- `session/manager.rs::create_session_with_permissions` — explicit permission
+  injection for user-granted presets (ADR-011). Gateway-created sessions are
+  `SessionOwner::ApiClient { id: <connection-id> }`.
+- Event buses (`automation/events.rs`, `session/events.rs`) support subscribe
+  only — no unsubscribe. Therefore the gateway owns **one global fan-out pump**
+  subscribed once at startup, dispatching into per-connection channels that are
+  removed on disconnect. Never subscribe per connection.
+- `tokio-tungstenite 0.24` is already a dependency (client side); its acceptor
+  covers the server role. Zero new crates.
+- External facts verified August 2026:
+  - `chromium.connectOverCDP` attaches to an existing Chromium over CDP — works
+    against Keres' existing `--remote-debugging-port`, but bypasses Keres
+    sessions/permissions/audit entirely (stage11.md §61 forbids treating that
+    as the compatibility layer).
+  - Playwright drives stock Firefox over WebDriver BiDi via hidden experimental
+    `moz-firefox` channels (~92 % of its own core suite passing, July 2026),
+    but those paths are **launch-based**; there is no public attach-to-running-
+    browser-over-BiDi API.
+  - Camoufox's official automation surface is **Juggler over stdio pipes**
+    (`--juggler-pipe`, fds 3/4): launch-only by design; whoever holds the pipe
+    owns the browser lifecycle. Incompatible with attaching to a Keres-managed
+    running runtime.
+
+Conclusion: the governed gateway is the *only* path that can cover Chromium,
+Gecko, and Camoufox uniformly under one security model.
+
+---
+
+## Phase A — Module Foundation (`src-tauri/src/gateway/`)
+
+- `mod.rs` — constants: pinned protocol version (`KERES_GATEWAY_V1`), max
+  message bytes (2 MB inbound cap; snapshots/screenshots flow outward),
+  concurrency cap (4 in-flight operations across all connections, mirroring
+  MCP's SERVER_BUSY posture), keyring credential id (`gateway::local`),
+  server name, default port (9379).
+- `auth.rs` — thin wrapper reusing `mcp::auth::{generate_token,
+  constant_time_eq, bearer_token}`; `TokenService` gains a parameterized
+  credential id + label constructor (additive; MCP keeps its current
+  constructor behavior). Gateway tokens live under their own keyring entry so
+  rotation of one surface never silently breaks the other.
+- `protocol.rs` — envelope types (serde, camelCase on the wire):
+  - Client frames: `{type:"request", id, method, params}` and
+    `{type:"cancel", actionId}`.
+  - Server frames: `{type:"response", id, ok:true, result}` /
+    `{type:"response", id, ok:false, error:{code, message, category, details}}`
+    carrying the structured `KeresErrorDto`; `{type:"event", channel, payload}`.
+  - Methods: `connect {profileId}`; `sessions.list`; `pages.list {sessionId}`;
+    `page.create` / `page.close {sessionId[, pageId]}`; `session.close
+    {sessionId}`; `profiles.list`; `profile.launch` / `profile.stop
+    {profileId}` (privileged); `automation.execute {request: AutomationRequest}`
+    ; `automation.capabilities {sessionId}`; `automation.cancel {actionId}`;
+    `connection.info`.
+- `core.rs` — `GatewayCore` over `Arc<dyn ToolBackend>`:
+  - Connection registry keyed by gateway-allocated connection ids; each
+    connection tracks the session ids it owns.
+  - `connect` mirrors the MCP `browser_open` semantics exactly: never adopt
+    desktop-user sessions (privilege guard), attach idempotently to
+    ApiClient-owned ones, launch when needed, bind preset permissions via
+    `create_session_with_permissions`, auto-create the first page.
+  - Tier enforcement: pure function `operation_tier(&AutomationOperation) ->
+    ToolTier` classifying observation ops Safe, navigation/input/waits/dialogs/
+    batch Standard, evaluate/cookies/storage Advanced. Enforced at call time
+    against the live preset (defense in depth — the Automation Manager's own
+    permission pipeline remains authoritative underneath).
+  - Cancellation map `(connection_id, request_id) -> action_id`;
+    disconnect cancels outstanding actions cooperatively (sessions persist).
+  - Concurrency guard returns structured `SERVER_BUSY` error.
+- `tier.rs` (or inside `core.rs`) — the operation→tier table with unit tests.
+
+## Phase B — WebSocket Transport (`ws.rs`) + Events
+
+- `serve(port, core, tokens, events...) -> GatewayTransport` mirroring
+  `mcp/http.rs` lifecycle: tokio `TcpListener` bound `127.0.0.1` only (peer
+  address re-checked after accept), tokio-tungstenite acceptor, HTTP upgrade
+  request must carry `Authorization: Bearer <token>` — wrong/missing → HTTP
+  401 before any frame flows.
+- Per connection: reader task feeds frames to `GatewayCore` handlers executed
+  off the reactor (blocking waits are by design), writer task drains an mpsc
+  outbound channel; message-size caps enforced on both directions; malformed
+  frames produce a response-frame error, never a panic.
+- Event fan-out pump: ONE subscriber on the automation and session event buses
+  (installed when the transport starts), forwarding serialized events into the
+  outbound channels of connections whose owned sessions match the event's
+  `sessionId`. Channels removed on disconnect; senders to dead channels are
+  dropped silently. No bus subscriptions leak.
+- Disconnect semantics: remove connection, cancel its in-flight actions,
+  keep sessions alive (Keres owns lifecycle; stage11.md §48 semantics).
+
+## Phase C — Config v3, Lifecycle, IPC
+
+- Config schema v2→v3 (additive, `#[serde(default)]`, migration chain accepts
+  v1 and v2):
+  - `gateway: GatewaySettings { enabled(default true), port(default 9379) }`
+  - `developerAccess: DeveloperAccessSettings { showEndpoints(default false) }`
+  - Port validation ≥1024; migration validates both sections.
+- `gateway_app.rs` mirroring `mcp_app.rs`: `GatewayState` owns the transport,
+  applies settings idempotently (preset passthrough, listener start/stop/port
+  migration), publishes `<data_dir>/gateway/endpoint.json`
+  (`{"port":…,"pid":…}`, no secrets) and clears it on stop. Env override
+  `KERES_GATEWAY_ENDPOINT` honored by clients.
+- Commands (`commands/gateway.rs`, spawn_blocking off the UI thread):
+  `gateway_status`, `gateway_configure`, `gateway_rotate_token`,
+  `gateway_reveal_token`, `dev_access_configure`. Status never includes the
+  token; reveal is an explicit user action.
+- Exit ordering: gateway stop runs beside MCP stop before session/runtime
+  shutdown in `RunEvent::ExitRequested`.
+
+## Phase D — `@keres/playwright` Package (`compatibility/playwright/`)
+
+New npm workspace member; zero runtime dependencies (hand-rolled WS client on
+Node's built-in `http`+`crypto` for the RFC 6455 handshake — no playwright-core
+internals, no bundling of Keres runtime code).
+
+```
+compatibility/playwright/
+├── package.json          (@keres/playwright, type: module)
+├── tsconfig.json
+├── src/
+│   ├── index.ts          (export { keres })
+│   ├── connect.ts        (endpoint/token resolution: params → env → endpoint.json)
+│   ├── wsclient.ts       (request/response correlation, event emitter, cancel)
+│   ├── errors.ts         (KeresError base; TimeoutError, UnsupportedCapabilityError,
+│   │                      PermissionDeniedError, TargetClosedError, ProfileError,
+│   │                      ConnectionError — Playwright-familiar names)
+│   ├── browser.ts        (Browser: contexts(), newPage(), close() = disconnect)
+│   ├── context.ts        (Context: pages(), newPage(), closePage(); Profile ≠ Context rule)
+│   ├── page.ts           (Page: goto/back/forward/reload/screenshot/title/url/$/$$ …)
+│   ├── locator.ts        (Locator: click/dblclick/fill/type/press/check/uncheck/
+│   │                      selectOption/hover/focus/textContent/getAttribute/
+│   │                      isVisible/isEnabled/isChecked/waitFor)
+│   ├── capabilities.ts   (typed capability matrix fetch)
+│   └── internal/         (operation builders mapping onto AutomationOperation JSON)
+└── test/                 (vitest suites against an in-process mock gateway)
+```
+
+- `keres.connect({ profile, endpoint?, token?, timeoutMs? })`: profile selection
+  is explicit and required. Endpoint resolution order: param → env
+  `KERES_GATEWAY_ENDPOINT` → `<data>/gateway/endpoint.json`. Token: param → env
+  `KERES_GATEWAY_TOKEN` (never read from disk files that could leak it into
+  backups).
+- Auto-waiting delegates to the Automation API's wait operations and deadlines;
+  the package builds **no second waiting engine** (stage11.md §19 rule).
+- `browser.close()` closes the connection, not the profile or session
+  (documented disconnect semantics). An explicit `disconnect({ stopProfile })
+  escape hatch may exist later; not in Tier 1–2.
+
+## Phase E — Mapping, Errors, Timeouts, Cancellation
+
+- Navigation: `goto(url, {waitUntil})` → `Navigate`; back/forward/reload
+  direct mappings; result carries url/status/duration.
+- Locators: `getByRole/getByText/getByLabel/getByPlaceholder/getByTestId/
+  locator(css|xpath)` build typed `Locator`s; actions resolve through
+  `ElementTarget::Locator`; snapshot refs stay usable via
+  `ElementTarget::Ref` for power users.
+- Screenshots: viewport/full-page/element modes map onto the three Keres
+  screenshot operations; base64 returned.
+- Cookies/storage/downloads/frames/dialogs/events (Tier 2): direct operation
+  mappings; events translated from the gateway event stream into Page/Context
+  emitter callbacks where supported.
+- Errors: every structured `KeresErrorDto` maps to a typed package error;
+  `CAPABILITY_UNSUPPORTED` becomes `UnsupportedCapabilityError` carrying
+  engine + feature; timeouts map to `TimeoutError` with the original code
+  preserved under `cause`.
+- Timeouts: caller-supplied deadlines flow into operation `timeout_ms` fields;
+  Keres' internal safety timeouts remain authoritative.
+- Cancellation: package-side abort maps to a gateway `cancel` frame; gateway
+  disconnect cancels outstanding actions.
+
+## Phase F — Developer Access Disclosure (honest, default-off)
+
+- Settings advanced drawer: "Developer access" card — disclosure toggle
+  (persisted in config v3), plain-language warning: raw protocol endpoints are
+  privileged, bypass Keres session permissions, and are reachable by local
+  processes while a browser runs; loopback-only binding is the boundary.
+- Runtimes page: when disclosure is enabled, each running runtime row shows
+  copyable connection details (CDP URL for Chromium engines, BiDi endpoint for
+  Gecko/Camoufox) sourced from existing `runtime_endpoint` data.
+- Docs state plainly: vanilla `chromium.connectOverCDP(<cdp-url>)` works
+  against Chromium profiles today; there is no equivalent native attach path
+  for Gecko/Camoufox (launch-based BiDi channels; Juggler pipes), which is why
+  the governed gateway exists.
+
+## Phase G — Tests
+
+- **Rust (+~55):** envelope serde round-trips incl. `AutomationOperation`
+  pass-through; tier classification table exhaustive over the enum; token
+  service isolation from the MCP credential; core handler suite against a
+  `FakeBackend` (connect attach-guard, idempotent reattach, tier enforcement
+  per operation, permission errors surfaced, cancel-on-disconnect reaching a
+  blocked backend, concurrency cap); full-stack WS integration over real
+  sockets (401 missing/wrong token, connect→execute→event→cancel round-trip,
+  malformed frames, oversize frames rejected, disconnect cleanup).
+- **TS (~25):** wsclient correlation/timeout/error mapping; locator→operation
+  builder shapes (JSON equality against golden values); page/context/browser
+  behavior against a mock gateway server; endpoint/token resolution order;
+  capability-error surfacing.
+- **Contract:** one full-stack test running the packaged client against the
+  real Rust server with the FakeBackend (Node test spawns nothing; the Rust
+  integration test speaks the exact wire protocol the package emits — golden
+  frames shared via fixtures).
+- **Live gates** (unchanged pattern): `KERES_TEST_PLAYWRIGHT_CHROMIUM=1`,
+  `KERES_TEST_PLAYWRIGHT_GECKO=1`, `KERES_TEST_PLAYWRIGHT_CAMOUFOX=1` run the
+  identical Tier-1 workflow (navigate → fill → click → evaluate → screenshot →
+  cookies) through package → gateway → real engine. Skipped, never fake-success.
+  The Camoufox gate doubles as the pending live-validation evidence carried
+  since Stage 7A.
+
+## Phase H — Docs
+
+- `decisions/ADR-012-playwright-compatibility.md` — gateway-not-Juggler
+  rationale; why raw CDP attach stays a documented escape hatch rather than the
+  compatibility layer; Profile ≠ Context rules; developer-access honesty
+  framing; one-preset-two-interfaces decision.
+- `api/PLAYWRIGHT_API.md` (new) — install/connect guide, method tables,
+  wire-protocol reference, error table, machine-readable capability matrix
+  (Chromium / Gecko / Camoufox columns × Tier 1–2 rows), version policy.
+- `docs/protocols/PLAYWRIGHT.md` → Implemented notes; `docs/ERROR_HANDLING.md`
+  (gateway category additions if any); `stages/stage12.md` status flips to
+  Implemented with a completion record; `docs/MEMORY.md`.
+
+---
+
+## Camoufox in Stage 12 (explicit)
+
+- **Zero separate adapter**: Camoufox rides the shared BiDi backend
+  (`engines/protocol/bidi_session.rs`) exactly as it does for MCP — every
+  Tier 1–2 operation works identically through the gateway (ADR-007: variants
+  never substitute protocols silently).
+- **Why not the official camoufox-python route**: Juggler is a stdio-pipe,
+  launch-only protocol; using it would make Playwright the process owner
+  (violating the runtime-first rule), bypass profile isolation/network
+  configuration, and force Keres to abandon managed runtimes. Recorded in
+  ADR-012.
+- **Honest capability rows** surface through `automation.capabilities` and the
+  generated matrix: network observation unsupported (Chromium-only → typed
+  error), PDF unsupported (Tier 3 anyway), `fingerprint.behavior` disclosure
+  not representable (`navigator.webdriver` always false). Capability errors
+  name the engine — never silent fallbacks, never stock downgrades
+  (`ENGINE_VARIANT_UNAVAILABLE` passes through the whole chain).
+- **No undetectability claims** anywhere in tool text, package README, or docs
+  (AGENTS §4): descriptions speak of consistent browser environments.
+- Live gate `KERES_TEST_PLAYWRIGHT_CAMOUFOX=1` exercises the full stack on the
+  real variant, completing the validation evidence pending since Stage 7A.
+
+---
+
+## Non-Goals
+
+Stage 12 must not implement:
+
+- Juggler support, or launching browsers *by* Playwright through Keres binaries.
+- `@playwright/test` runner integration (fixtures/assertions remain
+  Playwright-side); tracing/video/PDF (Tier 3).
+- Multiple sessions per runtime (still one active session per runtime;
+  concurrent gateway connections attach to shared sessions with independent
+  action-id spaces).
+- Remote/non-loopback exposure, multi-user ACLs, rate limiting beyond the
+  concurrency cap (server/cloud stages).
+- Any second permission system: the gateway consumes the same preset →
+  `SessionPermissions` machinery as MCP.
+- Any fake runtime/success: live behavior requires real engines via gates.
+
+---
+
+## Exit Criteria
 
 Stage 12 is complete when:
 
-- Playwright can connect to Keres.
-- Profile selection is explicit.
-- Authentication and authorization are enforced.
-- Existing Keres sessions can be attached where permitted.
-- New sessions can be created where supported.
-- Pages map correctly.
-- Navigation works.
-- Core locators work.
-- Core interactions work.
-- Keyboard and mouse operations work.
-- Screenshots work.
-- Basic frame support works.
-- Basic popup support works.
-- Cookies are supported where permitted.
-- Storage is supported where permitted.
-- Downloads respect Keres permissions.
-- JavaScript evaluation respects permissions.
-- Events are translated correctly.
-- Errors are translated correctly.
-- Timeouts work.
-- Cancellation works.
-- Chromium compatibility is tested.
-- Gecko compatibility is tested.
-- Unsupported capabilities are clearly reported.
-- Playwright does not bypass Keres security.
-- Playwright does not own Keres sessions or profiles.
-- Playwright does not become a dependency of the core Automation API.
-- The same compatibility architecture can work with Desktop, CLI, and Server deployments.
+- `@keres/playwright` connects to the loopback gateway with explicit profile
+  selection; auth is enforced at the handshake; wrong/missing tokens fail fast.
+- Sessions created through the gateway carry exactly the user-chosen preset
+  permissions; desktop-user sessions are never adopted; disconnect cancels
+  in-flight work and leaves sessions/profiles alive.
+- Tier 1 operations (connect/page/goto/locator/click/fill/type/press/screenshot/
+  text/attribute/wait) work on Chromium, Gecko, and Camoufox wherever the
+  engine supports them, through the single Automation API.
+- Tier 2 operations (cookies/storage/download-observation/frames/popups/
+  dialogs/events) work per the published capability matrix; unsupported cells
+  fail with typed `UnsupportedCapabilityError` naming the engine.
+- Errors, timeouts, and cancellation translate correctly in both directions;
+  no operation outlives its caller.
+- The capability matrix is generated by tests, not hand-written prose.
+- Hermetic suites green; live gates exercised on demand (Chromium + Gecko +
+  Camoufox) with zero fake successes.
+- Developer Access disclosure ships default-off with honest warnings; raw
+  endpoints are documented as an escape hatch, never as the compatibility
+  layer; no undetectability claims anywhere.
+- Validation gate grows from 643 Rust + 66 TS with fmt/clippy(-D warnings)/
+  lint/typecheck/format/build all green; ADR-012 and companion docs landed.
 
 ---
 
-73. Final Architecture After Stage 12
+## Risks
 
-                         KERES
-                           │
-          ┌────────────────┼────────────────┐
-          │                │                │
-       Agent            Developer         UI
-          │                │
-        MCP           Playwright
-          │                │
-          ▼                ▼
-       MCP Layer     Playwright Adapter
-          │                │
-          └────────┬───────┘
-                   ▼
-           Automation API
-                   │
-                Session
-                   │
-                Runtime
-                   │
-          ┌────────┴────────┐
-          ▼                 ▼
-      Chromium            Gecko
-
-The architectural rule remains:
-
-«Keres owns browser automation. MCP and Playwright are interfaces into that automation layer, not competing implementations of it.»
-
-This keeps the platform clean enough for the next stages—particularly Compatibility & Detection Lab, Desktop/Agent UX, and eventually the autonomous Agent Runtime—without forcing AI logic or third-party automation frameworks into the browser core.
+| Risk | Mitigation |
+| ---- | ---------- |
+| Hand-rolled WS server edge cases | tokio-tungstenite (battle-tested crate already in tree) handles framing; hand-rolled surface limited to routing/auth/caps; real-socket integration tests incl. oversized/malformed frames. |
+| Playwright API drift | Package implements only Tier 1–2 public API shapes; no playwright-core imports; version-support statement lives in `api/PLAYWRIGHT_API.md`; adapter isolates changes. |
+| Scope explosion of Tiers 1–2 | Matrix-driven development; partial support declared honestly instead of half-working features; Tier 3 hard-deferred. |
+| Token/secret hygiene | Separate keyring entry (`gateway::local`); token never in endpoint.json/logs/config; redaction list already covers `token`/`authorization`; reveal/rotate mirror MCP UX. |
+| Event-bus subscriber leaks | Single pump subscription owned by the transport lifetime; per-connection channels dropped on disconnect (buses have no unsubscribe — documented constraint). |
+| Camoufox BiDi quirks resurface | Shared backend already hardened through three live-fix rounds (Stage 10); the new live gate re-proves the whole stack end-to-end. |
+| Users assume full Playwright parity | «High-value compatibility, not compatibility theater» (stage11.md §70): matrix + typed unsupported errors keep the contract honest. |

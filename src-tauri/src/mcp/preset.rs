@@ -60,6 +60,8 @@ pub fn session_permissions(preset: McpAccessPreset) -> SessionPermissions {
         automation_storage: false,
         automation_downloads: false,
         automation_network_observe: true,
+        automation_file_upload: false,
+        automation_network_intercept: false,
     };
     match preset {
         McpAccessPreset::ObserveOnly => {}

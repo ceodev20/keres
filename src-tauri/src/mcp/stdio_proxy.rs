@@ -242,6 +242,13 @@ pub fn endpoint_file_path() -> Option<PathBuf> {
 }
 
 fn app_data_dir() -> Option<PathBuf> {
+    mirrored_app_data_dir()
+}
+
+/// The platform app-data directory without Tauri (mirrors Tauri's
+/// `app_data_dir` layout). Shared with test tooling that needs the same
+/// production locations outside a running app.
+pub(crate) fn mirrored_app_data_dir() -> Option<PathBuf> {
     if cfg!(target_os = "windows") {
         std::env::var_os("APPDATA").map(|base| PathBuf::from(base).join(APP_IDENTIFIER))
     } else if cfg!(target_os = "macos") {
