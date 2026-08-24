@@ -114,9 +114,12 @@ jobs:
             src-tauri/target/release/latest.json
           generate_release_notes: true
 
-      # Mirror the installers + signed feed to the PUBLIC releases repo so
-      # unauthenticated update checks and downloads work while the source
-      # stays private. RELEASE_PAT is a classic token with repo scope.
+      # Mirror installers + signed feed to the PUBLIC releases repo so
+      # unauthenticated update checks work while the source stays private.
+      # NOTE: the NSIS .exe is deliberately NOT mirrored (payment gate
+      # planned); it stays on this repo's collaborator-only release.
+      # Re-add "**/*.exe" below to publish it publicly again.
+      # RELEASE_PAT is a classic token with repo scope.
       - name: Mirror to public releases repo
         uses: softprops/action-gh-release@v2
         with:
@@ -124,7 +127,6 @@ jobs:
           token: ${{ secrets.RELEASE_PAT }}
           files: |
             src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*.exe
             src-tauri/target/release/bundle/**/*.sig
             src-tauri/target/release/SHA256SUMS.txt
             src-tauri/target/release/latest.json
