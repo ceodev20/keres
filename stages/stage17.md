@@ -12,7 +12,7 @@
 | Phase | Content | Status |
 | ----- | ------- | ------ |
 | A | Groundwork: ci.yml trigger fix (main→master + v\* tags), ADR-017, RELEASE.md runbook, signing keys generated + pubkey committed | Done |
-| B | Release pipeline: `release.yml` (tag push → Windows MSI+NSIS + checksums + signed updater artifacts + `latest.json`) | Done (workflow; validation pending a real tag push) |
+| B | Release pipeline: `release.yml` (tag push → Windows MSI+NSIS + checksums + signed updater artifacts + `latest.json`) | Done — **executed: Release v0.1.0 live with all assets** |
 | C | Application updater: self-owned `updates/` module (feed/verify/install/manager), config schema v4, IPC commands, Settings Updates card | Done |
 | D | Update proof: hermetic manager tests + real loopback HTTP end-to-end (signed feed + artifact, tamper refusal, size caps) | Done |
 | E | Engine updates: `engine_update_check` + `engine_rollback` (non-destructive quarantine), Diagnostics affordances | Done |
@@ -35,8 +35,17 @@
   the Actions secrets, writes `SHA256SUMS.txt` and a Tauri-format `latest.json`
   (artifact URL defaults to the GitHub download origin, overridable with the
   `RELEASE_BASE_URL` repo variable), and uploads everything to the GitHub
-  Release. Not yet validated by a real tag push (no secret configured, repo
-  private) — recorded honestly, not claimed green.
+  Release. **Executed successfully (2026-08-24):** tag `v0.1.0` produced
+  Release https://github.com/tunagy/keres/releases/tag/v0.1.0 —
+  `Keres_0.1.0_x64_en-US.msi`, `Keres_0.1.0_x64-setup.exe`, both `.sig`
+  minisign signatures, `SHA256SUMS.txt`, and `latest.json`. Two first-run
+  fixes were needed and are recorded: (1) `createUpdaterArtifacts: true`
+  requires a `plugins.updater` config block (pubkey + endpoints) even though
+  Keres's own updater never reads it — added as bundler metadata; (2) Tauri v2
+  signs the **raw** installers (`*.msi` + `*.msi.sig`) rather than zip-wrapped
+  artifacts, so `latest.json` points at the signed MSI directly. The published
+  MSI's SHA-256 was downloaded back and verified byte-for-byte against
+  `SHA256SUMS.txt`.
 - **Phase C:** `src-tauri/src/updates/` — `model` (Tauri-updater static-feed
   wire format, numeric-aware version compare, URL policy), `feed` (ureq
   fetcher with hard size caps), `verify` (minisign-verify against the
@@ -95,9 +104,9 @@ Honest deviations from the plan text:
 - **Both SDKs shipped** (`keres-playwright` on PyPI, `@keres/playwright` on
   npm) after the `@keres` org was created mid-stage; the first npm publish
   attempt failed only because the scope did not yet exist.
-- **`release.yml` is runnable but not yet executed** — the signing secrets
-  are configured; the first real run is a `v*` tag push (the tag is the
-  owner's call; running it would publish a GitHub Release).
+- **Release v0.1.0 is published** with signed updater artifacts; the
+  pipeline's first run needed two layout fixes (see Phase B record), both now
+  permanent in the workflow.
 - Install-time integrity ledger is unchanged (Stage 16); Phase E adds
   *checking* and *rollback*, not new download integrity — download integrity
   remains the acquisition trust anchor.
@@ -228,8 +237,9 @@ Stage 17 must not implement:
 Stage 17 is complete when:
 
 - Installers + signed updater artifacts are produced by CI on a `v*` tag
-  (`release.yml` present; signing secrets configured; first execution is a
-  tag push).
+  — **proven: Release v0.1.0 is live with MSI, NSIS, `.sig` files,
+  SHA256SUMS.txt, and latest.json; the downloaded artifact hash was
+  re-verified against the published sums.**
 - The app can check a user-configured feed, download an artifact, verify its
   minisign signature against the committed key, and refuse tampered or
   oversized artifacts **before staging** — all proven by tests including a
@@ -248,7 +258,7 @@ Stage 17 is complete when:
 
 | Risk | Mitigation |
 | ---- | ---------- |
-| `release.yml` first run misbehaves (never executed) | Signing secrets configured; first run reviewed against logs; RELEASE.md documents the flow |
+| `release.yml` first-run layout assumptions | Both fixed and proven by the successful v0.1.0 run; future tag pushes reuse the validated path |
 | Self-owned updater drifts from Tauri tooling | Wire format + keys are plugin-compatible; ADR-017 D3 documents the escape hatch |
 | Engine rollback with a single installed version | Refused loudly (`ENGINE_NO_PREVIOUS_VERSION`) |
 | 2 GB RAM machine during heavy builds | Established `-j 1` + no-incremental precedent; CI does release builds |
