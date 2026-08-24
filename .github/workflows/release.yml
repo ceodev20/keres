@@ -77,13 +77,14 @@ jobs:
           }
           $base = $base.TrimEnd('/')
 
-          $msiZip = Get-ChildItem "src-tauri/target/release/bundle/msi" -Filter *.msi.zip | Select-Object -First 1
-          if (-not $msiZip) { throw "no *.msi.zip updater artifact found" }
-          $sig = "$($msiZip.FullName).sig"
-          if (-not (Test-Path $sig)) { throw "missing signature for $($msiZip.Name)" }
+          # Tauri v2 signs the RAW installer (no zip wrapper): Keres_*.msi + .msi.sig
+          $sig = Get-ChildItem "src-tauri/target/release/bundle/msi" -Filter *.msi.sig | Select-Object -First 1
+          if (-not $sig) { throw "no *.msi.sig updater signature found" }
+          $installer = $sig.FullName.Substring(0, $sig.FullName.Length - 4)
+          if (-not (Test-Path $installer)) { throw "missing installer for $($sig.Name)" }
 
           $signature = (Get-Content $sig -Raw).Trim()
-          $url = "$base/$($msiZip.Name)"
+          $url = "$base/$(Split-Path $installer -Leaf)"
 
           $feed = [ordered]@{
             version = $ref.TrimStart('v')
