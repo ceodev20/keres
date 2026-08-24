@@ -16,6 +16,7 @@ import { useEngineStore } from "../stores/engineStore";
 import { useMcpStore } from "../stores/mcpStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useRuntimeStore } from "../stores/runtimeStore";
+import { useUpdateStore } from "../stores/updateStore";
 import {
   Badge,
   Button,
@@ -49,6 +50,11 @@ export function Home() {
   const loadEngines = useEngineStore((state) => state.loadAll);
   const mcpStatus = useMcpStore((state) => state.status);
   const loadMcp = useMcpStore((state) => state.load);
+  const updateStatus = useUpdateStore((state) => state.status);
+  const lastCheck = useUpdateStore((state) => state.lastCheck);
+  const loadUpdates = useUpdateStore((state) => state.load);
+  const installing = useUpdateStore((state) => state.installing);
+  const installUpdate = useUpdateStore((state) => state.install);
 
   useEffect(() => {
     initProfileEvents();
@@ -56,7 +62,8 @@ export function Home() {
     void loadRuntimes();
     void loadEngines();
     void loadMcp();
-  }, [loadProfiles, loadRuntimes, loadEngines, loadMcp]);
+    void loadUpdates();
+  }, [loadProfiles, loadRuntimes, loadEngines, loadMcp, loadUpdates]);
 
   if (appInfo === null) {
     return <LoadingState label="Preparing your workspace..." />;
@@ -73,6 +80,8 @@ export function Home() {
   const missingEngines: Engine[] = (["chromium", "gecko", "camoufox"] as Engine[]).filter(
     (engine) => engineDescriptors[engine]?.source === "none",
   );
+  const availableUpdate =
+    updateStatus?.enabled && lastCheck?.kind === "available" ? lastCheck.info : null;
 
   async function launchLastUsed() {
     if (lastUsed === null) return;
@@ -97,6 +106,33 @@ export function Home() {
           New Profile
         </Button>
       </div>
+
+      {availableUpdate ? (
+        <Card className="border-success/40 bg-success/5" data-testid="update-available">
+          <CardBody className="flex items-center gap-3 py-3">
+            <Download
+              size={16}
+              aria-hidden="true"
+              className="shrink-0 text-success-strong dark:text-success"
+            />
+            <p className="flex-1 text-sm text-text">
+              Keres {availableUpdate.availableVersion} is available
+              <span className="ml-2 text-xs text-muted">
+                you are on {availableUpdate.currentVersion}
+              </span>
+            </p>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={installing}
+              onClick={() => void installUpdate()}
+              data-testid="home-install-update"
+            >
+              {installing ? "Preparing…" : "Update now"}
+            </Button>
+          </CardBody>
+        </Card>
+      ) : null}
 
       {attentionProfiles.length > 0 ? (
         <Card className="border-danger/40 bg-danger/5" data-testid="needs-attention">

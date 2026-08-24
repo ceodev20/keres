@@ -55,8 +55,9 @@ export interface UpdateSettings {
   enabled: boolean;
   channel: string;
   checkOnStartup: boolean;
-  /** Static update-feed URL (Stage 17). Empty = updates disabled; HTTPS
-   * required, loopback HTTP allowed for tests/dev only. */
+  /** Custom update-feed URL. Empty = use the built-in default feed
+   * (disabling updates is the `enabled` toggle). HTTPS required; loopback
+   * HTTP allowed for tests/dev only. */
   feedUrl: string;
 }
 
@@ -125,6 +126,8 @@ export interface ConfigUpdates {
   language?: string;
   logLevel?: LogLevel;
   feedUrl?: string;
+  updatesEnabled?: boolean;
+  checkOnStartup?: boolean;
 }
 
 export interface PlatformInfo {
@@ -977,6 +980,7 @@ export interface UpdatesStatus {
   enabled: boolean;
   checkOnStartup: boolean;
   feedUrlConfigured: boolean;
+  usesDefaultFeed: boolean;
   lastCheck: CachedCheck | null;
 }
 

@@ -156,15 +156,15 @@ fn build_updates(
 }
 
 fn run_startup_update_check(state: &AppState) {
-    // Fire-and-forget startup check (Stage 17): log-only on result so a
-    // private-repo feed failure never nags the user at boot. The Settings
-    // card reads the cached outcome.
+    // Fire-and-forget startup check (Stage 17): log-only on result so a feed
+    // failure never nags the user at boot. Uses the built-in default feed
+    // unless a custom one is configured; respects the user's off switch.
     let update = state.config.read().unwrap().update.clone();
-    if !update.enabled || !update.check_on_startup || update.feed_url.trim().is_empty() {
+    if !update.enabled || !update.check_on_startup {
         return;
     }
     let manager = Arc::clone(&state.updates);
-    let feed_url = update.feed_url.trim().to_string();
+    let feed_url = updates::model::effective_feed_url(&update.feed_url);
     tauri::async_runtime::spawn_blocking(move || match manager.check(&feed_url) {
         Ok(outcome) => log::info!("startup update check: {outcome:?}"),
         Err(error) => log::info!("startup update check unavailable: {error}"),

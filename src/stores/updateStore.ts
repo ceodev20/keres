@@ -14,6 +14,7 @@ interface UpdateStore {
   error: string | null;
   lastCheck: UpdateCheckOutcome | null;
   load: () => Promise<void>;
+  setAutoEnabled: (on: boolean) => Promise<boolean>;
   saveFeedUrl: (url: string) => Promise<boolean>;
   checkNow: () => Promise<boolean>;
   install: () => Promise<boolean>;
@@ -39,17 +40,25 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
     }
   },
 
+  setAutoEnabled: async (on) => {
+    set({ saving: true, error: null });
+    try {
+      await updateConfig({ updatesEnabled: on });
+      await get().load();
+      set({ saving: false });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, saving: false });
+      return false;
+    }
+  },
+
   saveFeedUrl: async (url) => {
     set({ saving: true, error: null });
     try {
-      const config = await updateConfig({ feedUrl: url });
-      const feedUrl = config.update?.feedUrl ?? "";
-      set({
-        status: get().status
-          ? { ...get().status!, feedUrlConfigured: feedUrl.trim().length > 0 }
-          : null,
-        saving: false,
-      });
+      await updateConfig({ feedUrl: url });
+      await get().load();
+      set({ saving: false });
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, saving: false });

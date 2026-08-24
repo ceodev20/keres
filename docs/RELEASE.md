@@ -57,12 +57,15 @@ until distribution goes public (§4).
 
 - Feed format = Tauri-updater static JSON (ADR-017 D3):
   `{version, notes, platforms: {"windows-x86_64": {signature, url}}}`.
-- Keres ships with `feedUrl` empty → update checking disabled. Point it at
-  the raw Release asset URL of `latest.json` to enable (HTTPS required;
-  loopback HTTP allowed only for tests/dev).
-- While the repo is private, Release asset URLs require authentication —
-  share installers manually and configure a public HTTPS host for feeds
-  when public distribution begins.
+- Keres ships with automatic updates **on** and a **built-in default feed**:
+  `https://github.com/tunagy/keres/releases/latest/download/latest.json`,
+  which always points at the newest release's manifest once the repo is
+  public (while private, release assets require authentication, so checks
+  fail with a structured error — shown honestly in Settings).
+- Users can override the feed (Settings → Updates → Advanced) or switch
+  updates off entirely; both are honored by startup checks and manual checks.
+- Publishing a new version = sync versions → tag `vX.Y.Z` → CI attaches
+  `latest.json` to the Release; every installed app that checks sees it.
 
 ## 5. Code signing status
 

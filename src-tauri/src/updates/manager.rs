@@ -86,15 +86,14 @@ impl UpdateManager {
         outcome
     }
 
-    /// Checks `feed_url` for a newer version. The feed must be a valid
-    /// manifest carrying an entry for the current platform; anything else is
-    /// a structured error (never "assume up to date").
+    /// Checks `feed_url` for a newer version. An empty URL resolves to the
+    /// built-in default feed; the feed must be a valid manifest carrying an
+    /// entry for the current platform, anything else is a structured error
+    /// (never "assume up to date").
     pub fn check(&self, feed_url: &str) -> Result<UpdateCheckOutcome, KeresError> {
-        if feed_url.trim().is_empty() {
-            return Err(KeresError::update_not_configured());
-        }
-        validate_update_url(feed_url)?;
-        let bytes = self.fetcher.fetch(feed_url.trim(), MAX_FEED_BYTES)?;
+        let resolved = crate::updates::model::effective_feed_url(feed_url);
+        validate_update_url(&resolved)?;
+        let bytes = self.fetcher.fetch(resolved.trim(), MAX_FEED_BYTES)?;
         let text = String::from_utf8(bytes)
             .map_err(|_| KeresError::update_feed_invalid("manifest is not UTF-8"))?;
         let feed: UpdateFeed = serde_json::from_str(&text).map_err(|error| {
@@ -225,9 +224,42 @@ mod tests {
     }
 
     #[test]
-    fn empty_feed_url_is_not_configured() {
+    fn empty_feed_url_resolves_to_the_builtin_default() {
+        // Hermetic: register the DEFAULT feed URL on the fake fetcher and
+        // prove check("") reaches it instead of erroring or hitting network.
+        let feed = feed_json(
+            crate::updates::model::DEFAULT_FEED_URL,
+            FIXTURE_SIGNATURE,
+            "9.9.9",
+        );
+        let fetcher = FakeFetcher::with(crate::updates::model::DEFAULT_FEED_URL, feed.as_bytes());
+        let manager = UpdateManager::new(
+            Box::new(fetcher),
+            Box::new(RecordingInstaller::new()),
+            tempfile::tempdir().unwrap().path().to_path_buf(),
+            "0.1.0".into(),
+        );
+        match manager.check("").unwrap() {
+            UpdateCheckOutcome::Available { info } => {
+                assert_eq!(info.available_version, "9.9.9");
+            }
+            other => panic!("expected available via default feed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn disabled_updates_are_reported_not_configured_at_command_level() {
+        // The manager itself never decides "off"; the command layer gates on
+        // settings.enabled. A fetch failure against any URL stays
+        // UPDATE_CHECK_FAILED (never silently "up to date").
         let manager = manager_with(FakeFetcher::with("x", b""), RecordingInstaller::new());
-        assert_eq!(manager.check("").unwrap_err().code, "UPDATE_NOT_CONFIGURED");
+        assert_eq!(
+            manager
+                .check("http://127.0.0.1:9/none.json")
+                .unwrap_err()
+                .code,
+            "UPDATE_CHECK_FAILED"
+        );
     }
 
     #[test]

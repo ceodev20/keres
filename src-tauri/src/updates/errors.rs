@@ -8,13 +8,13 @@
 use crate::errors::{ErrorCategory, KeresError};
 
 impl KeresError {
-    /// Updates are enabled but no feed URL is configured. This is the normal
-    /// state for private distribution (ADR-017 D1), not a malfunction.
+    /// Automatic updates are turned off in Settings (or no feed is available).
+    /// This is a user choice, not a malfunction.
     pub fn update_not_configured() -> Self {
         Self::new(
             "UPDATE_NOT_CONFIGURED",
             ErrorCategory::Updates,
-            "no update feed is configured; point the update feed URL at a release manifest to enable update checking",
+            "automatic updates are turned off; enable them in Settings → Updates to check for new versions",
         )
     }
 

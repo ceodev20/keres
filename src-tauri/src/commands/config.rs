@@ -11,10 +11,14 @@ pub struct ConfigUpdates {
     pub theme: Option<Theme>,
     pub language: Option<String>,
     pub log_level: Option<LogLevel>,
-    /// Update feed URL (Stage 17). Empty string clears it (disables update
-    /// checking); non-empty must pass the same URL policy the update manager
-    /// enforces (HTTPS, or loopback HTTP for tests/dev).
+    /// Update feed URL (Stage 17). Empty string clears it — which now means
+    /// "use the built-in default feed", not "disabled" (disabling is the
+    /// `updatesEnabled` toggle).
     pub feed_url: Option<String>,
+    /// Master switch for update checking (Settings → Updates).
+    pub updates_enabled: Option<bool>,
+    /// Whether the startup background check runs (requires updatesEnabled).
+    pub check_on_startup: Option<bool>,
 }
 
 fn lock_poisoned() -> KeresError {
@@ -50,6 +54,12 @@ pub fn config_update(
             crate::updates::model::validate_update_url(&trimmed)?;
         }
         config.update.feed_url = trimmed;
+    }
+    if let Some(enabled) = updates.updates_enabled {
+        config.update.enabled = enabled;
+    }
+    if let Some(check) = updates.check_on_startup {
+        config.update.check_on_startup = check;
     }
 
     state

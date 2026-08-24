@@ -12,6 +12,25 @@ use sha2::{Digest, Sha256};
 
 use crate::errors::KeresError;
 
+/// The built-in update feed (Stage 17): the latest GitHub Release's
+/// `latest.json`. Users get working update checks with zero configuration;
+/// a custom feed URL in Settings overrides this, and turning automatic
+/// updates off in Settings disables all update traffic.
+pub const DEFAULT_FEED_URL: &str =
+    "https://github.com/tunagy/keres/releases/latest/download/latest.json";
+
+/// Resolves the effective feed URL for settings: an explicitly configured URL
+/// wins; an empty value means "use the built-in default" (not "disabled" —
+/// disabling is the `enabled` toggle's job).
+pub fn effective_feed_url(configured: &str) -> String {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        DEFAULT_FEED_URL.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Static update feed (Tauri-updater format). Field names are camelCase on
 /// the wire; unknown fields are ignored for forward compatibility.
 #[derive(Debug, Clone, Deserialize)]
@@ -213,6 +232,17 @@ mod tests {
         assert!(validate_update_url("ftp://example.com/f").is_err());
         assert!(validate_update_url("not-a-url").is_err());
         assert!(validate_update_url("").is_err());
+    }
+
+    #[test]
+    fn effective_feed_url_prefers_custom_and_falls_back_to_default() {
+        assert_eq!(effective_feed_url(""), DEFAULT_FEED_URL);
+        assert_eq!(effective_feed_url("   "), DEFAULT_FEED_URL);
+        assert_eq!(
+            effective_feed_url("https://example.com/feed.json"),
+            "https://example.com/feed.json"
+        );
+        assert!(DEFAULT_FEED_URL.starts_with("https://"));
     }
 
     #[test]

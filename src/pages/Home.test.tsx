@@ -73,6 +73,13 @@ const mock = vi.hoisted(() => {
       status: null as null | { enabled: boolean; running: boolean; connections: number },
       load: vi.fn(),
     },
+    updateState: {
+      status: { enabled: true } as never,
+      lastCheck: null as null | { kind: string },
+      load: vi.fn(),
+      installing: false,
+      install: vi.fn(),
+    },
   };
 });
 
@@ -101,18 +108,26 @@ vi.mock("../stores/mcpStore", () => ({
   useMcpStore: (selector: (state: typeof mock.mcpState) => unknown) => selector(mock.mcpState),
 }));
 
+vi.mock("../stores/updateStore", () => ({
+  useUpdateStore: (selector: (state: typeof mock.updateState) => unknown) =>
+    selector(mock.updateState),
+}));
+
 describe("Home", () => {
   beforeEach(() => {
     mock.profileState.profiles = [];
     mock.runtimeState.runtimes = [];
     mock.engineState.descriptors = {};
     mock.mcpState.status = null;
+    mock.updateState.status = { enabled: true } as never;
+    mock.updateState.lastCheck = null;
     [
       mock.profileState.load,
       mock.profileState.launch,
       mock.runtimeState.load,
       mock.engineState.loadAll,
       mock.mcpState.load,
+      mock.updateState.load,
     ].forEach((fn) => fn.mockReset());
   });
 
@@ -209,5 +224,44 @@ describe("Home", () => {
     fireEvent.click(screen.getByTestId("action-open-recent"));
 
     await waitFor(() => expect(mock.profileState.launch).toHaveBeenCalledWith("profile_1"));
+  });
+
+  it("surfaces an available update with a one-click install", async () => {
+    mock.updateState.lastCheck = {
+      kind: "available",
+      info: {
+        currentVersion: "0.1.0",
+        availableVersion: "0.2.0",
+        notes: null,
+        artifactUrl: "https://x/app.msi",
+        artifactSignature: "sig",
+        artifactSha256: null,
+      },
+    } as never;
+    mock.updateState.install.mockResolvedValue(true);
+
+    render(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>,
+    );
+
+    const banner = screen.getByTestId("update-available");
+    expect(banner).toHaveTextContent(/Keres 0.2.0 is available/);
+    fireEvent.click(screen.getByTestId("home-install-update"));
+    await waitFor(() => expect(mock.updateState.install).toHaveBeenCalled());
+  });
+
+  it("hides the update banner when updates are off", () => {
+    mock.updateState.status = { enabled: false } as never;
+    mock.updateState.lastCheck = { kind: "available" } as never;
+
+    render(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>,
+    );
+
+    expect(screen.queryByTestId("update-available")).not.toBeInTheDocument();
   });
 });

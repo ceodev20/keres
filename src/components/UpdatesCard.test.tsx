@@ -20,13 +20,14 @@ vi.mock("../services/ipc", () => ({
   updateConfig: mock.updateConfig,
 }));
 
-function status(overrides: Partial<Parameters<typeof mock.getUpdatesStatus>[0]> = {}) {
+function status(overrides: Record<string, unknown> = {}) {
   return {
     currentVersion: "0.1.0",
     channel: "stable",
     enabled: true,
     checkOnStartup: true,
     feedUrlConfigured: false,
+    usesDefaultFeed: true,
     lastCheck: null,
     ...overrides,
   };
@@ -37,54 +38,42 @@ describe("UpdatesCard", () => {
     vi.clearAllMocks();
   });
 
-  it("renders the disabled-by-default state with an honest note", async () => {
+  it("is straightforward by default: on, built-in feed, check enabled with no setup", async () => {
     mock.getUpdatesStatus.mockResolvedValue(status());
     render(<UpdatesCard />);
 
-    await waitFor(() => expect(screen.getByText("Update checking disabled")).toBeInTheDocument());
-    expect(screen.getByText(/Keres version 0.1.0/)).toBeInTheDocument();
-    // No feed configured → check is disabled.
-    expect(screen.getByTestId("updates-check-now")).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.getByRole("switch", { name: "Automatic updates" })).toBeChecked(),
+    );
+    // Zero-configuration: the check button works out of the box.
+    expect(screen.getByTestId("updates-check-now")).toBeEnabled();
+    expect(screen.getByText(/Built-in feed/)).toBeInTheDocument();
   });
 
-  it("enables checking once a feed URL is saved", async () => {
+  it("turning automatic updates off disables checking and says so honestly", async () => {
     mock.getUpdatesStatus
       .mockResolvedValueOnce(status())
-      .mockResolvedValueOnce(status({ feedUrlConfigured: true }));
-    mock.updateConfig.mockResolvedValue({
-      schemaVersion: 4,
-      update: {
-        enabled: true,
-        channel: "stable",
-        checkOnStartup: true,
-        feedUrl: "https://x/latest.json",
-      },
-    });
+      .mockResolvedValue(status({ enabled: false }));
+    mock.updateConfig.mockResolvedValue({ schemaVersion: 4, update: { enabled: false } });
 
     render(<UpdatesCard />);
-    await waitFor(() => expect(screen.getByTestId("updates-check-now")).toBeDisabled());
-
-    fireEvent.change(screen.getByLabelText("Update feed URL"), {
-      target: { value: "https://x/latest.json" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(mock.updateConfig).toHaveBeenCalledWith({ feedUrl: "https://x/latest.json" }),
-    );
     await waitFor(() => expect(screen.getByTestId("updates-check-now")).toBeEnabled());
-    expect(screen.getByText("Feed configured")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Automatic updates" }));
+    await waitFor(() => expect(mock.updateConfig).toHaveBeenCalledWith({ updatesEnabled: false }));
+    await waitFor(() => expect(screen.getByTestId("updates-check-now")).toBeDisabled());
+    expect(screen.getByText("Update checking off")).toBeInTheDocument();
   });
 
   it("shows an available update and installs it", async () => {
-    mock.getUpdatesStatus.mockResolvedValue(status({ feedUrlConfigured: true }));
+    mock.getUpdatesStatus.mockResolvedValue(status());
     mock.checkForUpdates.mockResolvedValue({
       kind: "available",
       info: {
         currentVersion: "0.1.0",
         availableVersion: "0.2.0",
         notes: "stuff",
-        artifactUrl: "https://x/app.zip",
+        artifactUrl: "https://x/app.msi",
         artifactSignature: "sig",
         artifactSha256: null,
       },
@@ -103,7 +92,7 @@ describe("UpdatesCard", () => {
   });
 
   it("surfaces check failures as alerts", async () => {
-    mock.getUpdatesStatus.mockResolvedValue(status({ feedUrlConfigured: true }));
+    mock.getUpdatesStatus.mockResolvedValue(status());
     mock.checkForUpdates.mockRejectedValue({
       code: "UPDATE_CHECK_FAILED",
       category: "UPDATES",
@@ -119,5 +108,16 @@ describe("UpdatesCard", () => {
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("the update feed could not be reached"),
     );
+  });
+
+  it("keeps the custom feed URL under Advanced and marks custom feeds", async () => {
+    mock.getUpdatesStatus.mockResolvedValue(
+      status({ feedUrlConfigured: true, usesDefaultFeed: false }),
+    );
+
+    render(<UpdatesCard />);
+    await waitFor(() => expect(screen.getByText(/Custom feed/)).toBeInTheDocument());
+    // Advanced by default: the field exists but is inside a collapsed drawer.
+    expect(screen.getByLabelText(/Feed URL/)).toBeInTheDocument();
   });
 });

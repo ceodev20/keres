@@ -94,19 +94,19 @@ follows the profile's own network configuration — it is not Keres calling out.
 | `api.github.com` + release asset CDN | Camoufox latest-release feed (incl. sha256 digests) + zip download | `engine_install(camoufox)` only | Yes |
 | Fixed probe URL in `network_test` | Connectivity test through the resolved proxy | Explicit "Test connection" click | Yes |
 | Lab research harness targets | Compatibility research observations (digest-only, never bodies) | Only when the user runs `KERES_TEST_RESEARCH=1` gates | Yes (explicit env gate) |
-| Update feed (user-configured) | Application update manifest + signed artifact (Stage 17) | Only when the user sets an update feed URL in Settings and clicks Check / enables startup checking | Yes (configuration) |
+| Update feed (built-in default or user-configured) | Application update manifest + signed artifact (Stage 17) | Automatic: startup check when updates are On (default) + explicit "Check for updates" clicks | Configuration (on by default; the Off toggle stops all traffic) |
 
-**Update traffic is opt-in by construction (Stage 17):** the update feed URL
-defaults to empty, so Keres never contacts an update host until the user
-configures one. Update checks transmit only the running version number and
-platform — never cookies, history, profile contents, or credentials. The
-GitHub release asset CDN is only reachable via a user-configured feed URL.
+**Update checks are straightforward but minimal (Stage 17):** with automatic
+updates on (the default), Keres contacts only the built-in feed host
+(`github.com` release assets) at startup and on explicit checks, transmitting
+only the running version number and platform — never cookies, history,
+profile contents, or credentials. Turning updates off in Settings → Updates
+stops every update request. A custom feed URL replaces the default host.
 
-What does **not** exist: telemetry, analytics, crash reporting, update
-pings (until a feed is configured), account services, or any background
-polling of remote hosts. Engine launches never download; installs are the
-only acquisition path and each is an explicit user action against exactly one
-host above.
+What does **not** exist: telemetry, analytics, crash reporting, account
+services, or any background polling beyond the opt-out-able update check
+above. Engine launches never download; installs are the only acquisition
+path and each is an explicit user action against exactly one host above.
 
 ---
 
