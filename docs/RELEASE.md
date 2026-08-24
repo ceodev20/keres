@@ -53,6 +53,11 @@ secrets are configured on `tunagy/keres`; the workflow will sign without
 further setup. The repo is private, so release assets are collaborator-only
 until distribution goes public (§4).
 
+**NSIS `.exe` is not mirrored publicly** (deliberate, payment gate planned):
+it exists only on this repo's collaborator-only release. To publish it
+publicly again, re-add `**/*.exe` to the "Mirror to public releases repo"
+step in `.github/workflows/release.yml`.
+
 ## 4. Update feed
 
 - Feed format = Tauri-updater static JSON (ADR-017 D3):
