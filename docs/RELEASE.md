@@ -50,13 +50,15 @@ Client SDKs version independently of the app: bump minor on additive
 
 The `KERES_UPDATER_PRIVATE_KEY` / `KERES_UPDATER_PRIVATE_KEY_PASSWORD`
 secrets are configured on `tunagy/keres`; the workflow will sign without
-further setup. The repo is private, so release assets are collaborator-only
-until distribution goes public (§4).
+further setup. The repo is private, so release assets are collaborator-only.
 
-**NSIS `.exe` is not mirrored publicly** (deliberate, payment gate planned):
-it exists only on this repo's collaborator-only release. To publish it
-publicly again, re-add `**/*.exe` to the "Mirror to public releases repo"
-step in `.github/workflows/release.yml`.
+**Public distribution is currently DISABLED (payment gate planned).** The
+`tunagy/keres-releases` mirror exists but holds no artifacts; the mirror step
+in `release.yml` is commented out, and installed apps' update checks fail
+honestly (feed unreachable) until distribution resumes. To re-enable:
+1. Uncomment the "Mirror to public releases repo" step in `release.yml`.
+2. Tag a release — CI repopulates the mirror; the built-in feed starts working again.
+3. Gate as needed before re-publishing (license activation etc.).
 
 ## 4. Update feed
 

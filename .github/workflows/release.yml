@@ -114,19 +114,22 @@ jobs:
             src-tauri/target/release/latest.json
           generate_release_notes: true
 
-      # Mirror installers + signed feed to the PUBLIC releases repo so
-      # unauthenticated update checks work while the source stays private.
-      # NOTE: the NSIS .exe is deliberately NOT mirrored (payment gate
-      # planned); it stays on this repo's collaborator-only release.
-      # Re-add "**/*.exe" below to publish it publicly again.
+      # PUBLIC DISTRIBUTION DISABLED (payment gate planned): nothing is
+      # mirrored while the app is gated. The assets exist only on this
+      # repo's collaborator-only release above.
+      #
+      # To re-enable public distribution, uncomment this step. It mirrors
+      # installers + the signed feed to tunagy/keres-releases (public), which
+      # DEFAULT_FEED_URL in src-tauri/src/updates/model.rs points at.
       # RELEASE_PAT is a classic token with repo scope.
-      - name: Mirror to public releases repo
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: tunagy/keres-releases
-          token: ${{ secrets.RELEASE_PAT }}
-          files: |
-            src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*.sig
-            src-tauri/target/release/SHA256SUMS.txt
-            src-tauri/target/release/latest.json
+      #
+      # - name: Mirror to public releases repo
+      #   uses: softprops/action-gh-release@v2
+      #   with:
+      #     repository: tunagy/keres-releases
+      #     token: ${{ secrets.RELEASE_PAT }}
+      #     files: |
+      #       src-tauri/target/release/bundle/**/*.msi
+      #       src-tauri/target/release/bundle/**/*.sig
+      #       src-tauri/target/release/SHA256SUMS.txt
+      #       src-tauri/target/release/latest.json
