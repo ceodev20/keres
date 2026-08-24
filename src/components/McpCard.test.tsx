@@ -81,11 +81,18 @@ describe("McpCard", () => {
     const writeText = stubClipboard();
     render(<McpCard />);
     await waitFor(() => expect(screen.getByTestId("mcp-tab-manual")).toBeInTheDocument());
+    // Token auto-reveals before any user action.
+    await waitFor(() =>
+      expect(screen.getByTestId("revealed-token")).toHaveTextContent(`a${"a".repeat(31)}`),
+    );
 
     fireEvent.click(screen.getByTestId("mcp-tab-manual"));
     expect(screen.getByTestId("mcp-manual-pane")).toBeInTheDocument();
+    // The snippet carries the live token, not a placeholder.
+    await waitFor(() =>
+      expect(screen.getByTestId("mcp-http-snippet")).toHaveTextContent(`Bearer ${"a".repeat(32)}`),
+    );
     expect(screen.getByTestId("mcp-http-snippet")).toHaveTextContent("http://127.0.0.1:9378/mcp");
-    expect(screen.getByTestId("mcp-http-snippet")).toHaveTextContent("PASTE-YOUR-TOKEN-HERE");
 
     fireEvent.click(screen.getByRole("button", { name: "Copy config" }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
@@ -115,20 +122,25 @@ describe("McpCard", () => {
     await waitFor(() => expect(mock.configureMcp).toHaveBeenCalledWith({ enabled: false }));
   });
 
-  it("reveals and rotates the token", async () => {
+  it("shows the access token by default with copy and rotate - no Advanced drawer", async () => {
     render(<McpCard />);
-    await waitFor(() => expect(screen.getByText("Advanced")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Advanced"));
-    await waitFor(() => expect(screen.getByText("Show token")).toBeInTheDocument());
-    fireEvent.click(screen.getByText("Show token"));
+    // Visible without any click: it belongs to this machine.
     await waitFor(() =>
       expect(screen.getByTestId("revealed-token")).toHaveTextContent("a".repeat(32)),
     );
+    expect(screen.queryByText("Advanced")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Show token" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("Rotate"));
+    stubClipboard();
+    fireEvent.click(screen.getByTestId("copy-token"));
+    await waitFor(() => expect(screen.getByText("Copied!")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "New token" }));
     await waitFor(() => expect(mock.rotateMcpToken).toHaveBeenCalled());
-    // The revealed (now-dead) token is hidden after rotation.
-    await waitFor(() => expect(screen.queryByTestId("revealed-token")).not.toBeInTheDocument());
+    // Rotation re-fetches and keeps a token on screen.
+    await waitFor(() =>
+      expect(screen.getByTestId("revealed-token")).toHaveTextContent("a".repeat(32)),
+    );
   });
 
   it("surfaces load errors with a dismissible banner", async () => {

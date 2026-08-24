@@ -27,10 +27,10 @@ export function Tabs({
             type="button"
             aria-selected={current?.id === item.id}
             onClick={() => setActive(item.id)}
-            className={`flex-1 rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
+            className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
               current?.id === item.id
                 ? "bg-surface text-text shadow-sm"
-                : "text-muted hover:text-text"
+                : "text-muted hover:bg-surface hover:text-text"
             }`}
           >
             {item.label}

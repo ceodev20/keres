@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Keres",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.keres.browser",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -40,7 +40,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQzNjU3RTQ0QTA2ODg5M0UKUldRK2lXaWdSSDVsUTJaeWI4L0t6aDdLa2lFZVFaUUhFOHZBK2szanVUNkQ2R3VFeGZNbEhybzQK",
-      "endpoints": ["https://github.com/tunagy/keres/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/tunagy/keres-releases/releases/latest/download/latest.json"]
     }
   }
 }

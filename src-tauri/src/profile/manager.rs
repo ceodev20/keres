@@ -151,6 +151,9 @@ impl ProfileManager {
                 Err(error) => descriptors.push(self.error_descriptor(&id, error.code)),
             }
         }
+        // Newest first: the profile a user just created should be the first
+        // card they see. Error entries (no metadata → epoch) sort last.
+        descriptors.sort_by_key(|d| std::cmp::Reverse(d.created_at_ms));
         descriptors
     }
 
@@ -626,13 +629,15 @@ mod tests {
     #[test]
     fn list_returns_sorted_profiles() {
         let (manager, _temp, _bus) = test_manager();
-        let a = manager.create(&create_request("Beta")).unwrap();
-        let b = manager.create(&create_request("Alpha")).unwrap();
+        let _old = manager.create(&create_request("Beta")).unwrap();
+        // Guarantee a distinct created_at_ms so ordering is deterministic.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let _new = manager.create(&create_request("Alpha")).unwrap();
         let profiles = manager.list();
         assert_eq!(profiles.len(), 2);
+        // Newest first: the just-created profile is the first card.
         let names: Vec<String> = profiles.iter().map(|p| p.name.clone()).collect();
-        assert_eq!(names, vec!["Beta", "Alpha"]);
-        let _ = (a, b);
+        assert_eq!(names, vec!["Alpha", "Beta"]);
     }
 
     #[test]

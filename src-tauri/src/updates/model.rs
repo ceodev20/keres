@@ -12,12 +12,14 @@ use sha2::{Digest, Sha256};
 
 use crate::errors::KeresError;
 
-/// The built-in update feed (Stage 17): the latest GitHub Release's
-/// `latest.json`. Users get working update checks with zero configuration;
-/// a custom feed URL in Settings overrides this, and turning automatic
-/// updates off in Settings disables all update traffic.
+/// The built-in update feed (Stage 17): the latest release's `latest.json`
+/// on the PUBLIC releases-mirror repository (`tunagy/keres-releases`). Source
+/// stays private while installers and the signed feed are served publicly,
+/// so update checks work with zero configuration. A custom feed URL in
+/// Settings overrides this; turning automatic updates off disables all
+/// update traffic.
 pub const DEFAULT_FEED_URL: &str =
-    "https://github.com/tunagy/keres/releases/latest/download/latest.json";
+    "https://github.com/tunagy/keres-releases/releases/latest/download/latest.json";
 
 /// Resolves the effective feed URL for settings: an explicitly configured URL
 /// wins; an empty value means "use the built-in default" (not "disabled" —

@@ -22,38 +22,18 @@ const PRESETS: Array<{ value: McpAccessPreset; label: string; hint: string }> = 
   },
 ];
 
-const STDIO_SNIPPET = `{
-  "mcpServers": {
-    "keres": {
-      "command": "keres",
-      "args": ["--mcp-stdio"]
-    }
-  }
-}`;
-
 function presetLabel(preset: McpAccessPreset | undefined): string {
   return PRESETS.find((item) => item.value === preset)?.label ?? "Browse & interact";
 }
 
 /** Settings card for the local MCP (AI access) server (Stage 11).
- * Stage 14 adds the guided "Connect your AI" assistant: one path hands a
- * ready-made prompt to the user's own AI agent; the other spells out manual
- * steps with copyable values. */
+ * Deliberately flat: no Advanced drawer. The access token lives on this
+ * machine and is shown by default so connecting an AI is copy-and-paste from
+ * top to bottom. */
 export function McpCard() {
-  const {
-    status,
-    revealedToken,
-    loading,
-    saving,
-    error,
-    load,
-    save,
-    reveal,
-    hideToken,
-    clearError,
-  } = useMcpStore();
+  const { status, revealedToken, loading, saving, error, load, save, reveal, clearError } =
+    useMcpStore();
 
-  const [portDraft, setPortDraft] = useState("");
   const [copied, setCopied] = useState<string | null>(null);
   const [setupTab, setSetupTab] = useState<"agent" | "manual">("agent");
 
@@ -61,18 +41,21 @@ export function McpCard() {
     void load();
   }, [load]);
 
+  // The token belongs to this machine and this user; showing it up front is
+  // the product decision (Stage 17 UX round) — hiding it behind a click was
+  // friction without a security boundary (the user can always see it anyway).
   useEffect(() => {
-    if (status && portDraft === "") {
-      setPortDraft(String(status.port ?? ""));
+    if (status?.enabled && revealedToken === null) {
+      void reveal();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+  }, [status?.enabled]);
 
   const serverUrl = status?.url ?? `http://127.0.0.1:${status?.port ?? 9378}/mcp`;
   const accessLevel = presetLabel(status?.defaultPreset);
 
   /** Built from the token known *now* — used for the live preview and for the
-   * clipboard content at copy time (the copy click may reveal the token). */
+   * clipboard content at copy time. */
   const buildPrompt = useCallback(
     (token: string | null) =>
       [
@@ -131,17 +114,6 @@ export function McpCard() {
     }
   }
 
-  /** Copying the prompt is an explicit user action, so fetching (and thereby
-   * revealing) the token into the clipboard content is authorized here. */
-  async function copySetupPrompt() {
-    let token = useMcpStore.getState().revealedToken;
-    if (token === null) {
-      await reveal();
-      token = useMcpStore.getState().revealedToken;
-    }
-    await copy(buildPrompt(token), "prompt");
-  }
-
   async function toggleEnabled(enabled: boolean) {
     await save({ enabled });
   }
@@ -150,16 +122,9 @@ export function McpCard() {
     await save({ preset });
   }
 
-  async function applyPort() {
-    const port = Number.parseInt(portDraft, 10);
-    if (!Number.isFinite(port)) return;
-    await save({ port });
-  }
-
   async function handleRotate() {
     await rotateMcpToken();
-    // The previous token is dead either way; stop showing it.
-    hideToken();
+    await reveal();
   }
 
   return (
@@ -206,7 +171,46 @@ export function McpCard() {
         ) : null}
       </div>
 
-      {/* Guided assistant — visible whenever AI access is on, before Advanced. */}
+      {/* Access token: shown by default — it belongs to this machine and is
+          required for any HTTP client. */}
+      {status?.enabled ? (
+        <div data-testid="mcp-token-section">
+          <p className="mb-1 text-xs font-medium text-muted">Access token</p>
+          {revealedToken ? (
+            <code
+              className="block break-all rounded bg-surface2 p-2 text-xs text-muted"
+              data-testid="revealed-token"
+            >
+              {revealedToken}
+            </code>
+          ) : (
+            <p className="text-xs text-faint">Loading…</p>
+          )}
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => revealedToken && void copy(revealedToken, "token")}
+              disabled={!revealedToken}
+              className="cursor-pointer rounded-md border border-line px-3 py-1.5 text-xs hover:bg-surface2 disabled:opacity-50"
+              data-testid="copy-token"
+            >
+              {copied === "token" ? "Copied!" : "Copy token"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRotate()}
+              className="cursor-pointer rounded-md border border-red-200 px-3 py-1.5 text-xs text-danger-strong dark:text-danger hover:bg-red-50"
+            >
+              New token
+            </button>
+            <span className="text-xs text-faint">
+              Treat it like a password — share only with tools you trust.
+            </span>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Guided assistant. */}
       {status?.enabled ? (
         <div
           className="rounded-xl border border-brand-500/30 bg-brand-500/5 p-4"
@@ -223,7 +227,7 @@ export function McpCard() {
           </h3>
 
           <div
-            className="mt-3 flex gap-1 rounded-lg border border-line bg-surface2 p-0.5"
+            className="mt-3 flex gap-1 rounded-lg border border-line bg-surface2 p-1"
             role="tablist"
           >
             <button
@@ -231,7 +235,11 @@ export function McpCard() {
               role="tab"
               aria-selected={setupTab === "agent"}
               onClick={() => setSetupTab("agent")}
-              className="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500"
+              className={`cursor-pointer flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                setupTab === "agent"
+                  ? "bg-surface text-text shadow-sm"
+                  : "text-muted hover:text-text"
+              }`}
               data-testid="mcp-tab-agent"
             >
               Let your AI do it (easiest)
@@ -241,7 +249,11 @@ export function McpCard() {
               role="tab"
               aria-selected={setupTab === "manual"}
               onClick={() => setSetupTab("manual")}
-              className="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500"
+              className={`cursor-pointer flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                setupTab === "manual"
+                  ? "bg-surface text-text shadow-sm"
+                  : "text-muted hover:text-text"
+              }`}
               data-testid="mcp-tab-manual"
             >
               Set it up myself
@@ -263,16 +275,12 @@ export function McpCard() {
               </pre>
               <button
                 type="button"
-                onClick={() => void copySetupPrompt()}
-                className="mt-2 rounded-lg bg-brand-gradient px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
+                onClick={() => void copy(setupPrompt, "prompt")}
+                className="mt-2 cursor-pointer rounded-lg bg-brand-gradient px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand-500"
                 data-testid="mcp-copy-prompt"
               >
                 {copied === "prompt" ? "Copied! Now paste it into your AI." : "Copy setup prompt"}
               </button>
-              <p className="mt-2 text-xs text-faint">
-                Your access token is included so your AI can connect immediately. Treat the copied
-                message like a password — share it only with tools you trust.
-              </p>
             </div>
           ) : (
             <div className="mt-3 space-y-3" data-testid="mcp-manual-pane">
@@ -281,7 +289,7 @@ export function McpCard() {
                   Give your client the server URL{" "}
                   <code className="rounded bg-surface2 px-1 py-0.5">{serverUrl}</code>
                 </li>
-                <li>Reveal and copy your access token below.</li>
+                <li>Copy the access token shown above.</li>
                 <li>Add this configuration to your MCP client (e.g. Claude Desktop, Cursor):</li>
               </ol>
               <pre
@@ -290,31 +298,13 @@ export function McpCard() {
               >
                 {httpSnippet}
               </pre>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void copy(httpSnippet, "http-snippet")}
-                  className="rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-brand-500"
-                >
-                  {copied === "http-snippet" ? "Copied!" : "Copy config"}
-                </button>
-                <span className="text-xs text-faint">Stdio clients don't need any of this:</span>
-                <button
-                  type="button"
-                  onClick={() => void copy(STDIO_SNIPPET, "snippet")}
-                  className="rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-brand-500"
-                >
-                  {copied === "snippet" ? "Copied!" : "Copy stdio JSON"}
-                </button>
-              </div>
-              <details className="text-xs">
-                <summary className="cursor-pointer select-none text-muted">
-                  Show stdio configuration
-                </summary>
-                <pre className="mt-2 overflow-x-auto rounded-lg bg-surface2 p-3 text-xs text-muted">
-                  {STDIO_SNIPPET}
-                </pre>
-              </details>
+              <button
+                type="button"
+                onClick={() => void copy(httpSnippet, "http-snippet")}
+                className="cursor-pointer rounded-lg border border-line px-3 py-1.5 text-xs hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-brand-500"
+              >
+                {copied === "http-snippet" ? "Copied!" : "Copy config"}
+              </button>
             </div>
           )}
         </div>
@@ -335,10 +325,10 @@ export function McpCard() {
               aria-checked={status?.defaultPreset === preset.value}
               disabled={saving}
               onClick={() => void changePreset(preset.value)}
-              className={`rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+              className={`cursor-pointer rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                 status?.defaultPreset === preset.value
                   ? "border-brand-500 bg-brand-500/10 ring-1 ring-brand-500"
-                  : "border-line hover:border-line"
+                  : "border-line hover:border-brand-500/40"
               }`}
             >
               <span className="block text-sm font-medium text-text">{preset.label}</span>
@@ -347,86 +337,6 @@ export function McpCard() {
           ))}
         </div>
       </div>
-
-      <details className="text-sm text-text">
-        <summary className="cursor-pointer select-none">Advanced</summary>
-        <div className="mt-3 space-y-3">
-          <div className="flex items-end gap-2">
-            <div>
-              <label htmlFor="mcp-port" className="mb-1 block text-xs font-medium text-muted">
-                Local port
-              </label>
-              <input
-                id="mcp-port"
-                type="number"
-                min={1024}
-                max={65535}
-                value={portDraft}
-                onChange={(event) => setPortDraft(event.target.value)}
-                className="w-32 rounded-md border border-line px-3 py-2 text-sm focus:border-brand-500 focus:outline-none"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => void applyPort()}
-              disabled={saving || !portDraft}
-              className="rounded-md border border-line px-3 py-2 text-sm hover:bg-surface2 disabled:opacity-50"
-            >
-              Apply
-            </button>
-          </div>
-
-          <div>
-            <p className="mb-1 text-xs font-medium text-muted">Access token</p>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void reveal()}
-                className="rounded-md border border-line px-3 py-1.5 text-xs hover:bg-surface2"
-              >
-                Show token
-              </button>
-              <button
-                type="button"
-                onClick={() => revealedToken && void copy(revealedToken, "token")}
-                disabled={!revealedToken}
-                className="rounded-md border border-line px-3 py-1.5 text-xs hover:bg-surface2 disabled:opacity-50"
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRotate()}
-                className="rounded-md border border-red-200 px-3 py-1.5 text-xs text-danger-strong dark:text-danger hover:bg-red-50"
-              >
-                Rotate
-              </button>
-            </div>
-            {revealedToken ? (
-              <code
-                className="mt-2 block break-all rounded bg-surface2 p-2 text-xs text-muted"
-                data-testid="revealed-token"
-              >
-                {revealedToken}
-              </code>
-            ) : (
-              <p className="mt-1 text-xs text-faint">
-                Required by HTTP clients; stdio clients fetch it automatically.
-              </p>
-            )}
-          </div>
-        </div>
-      </details>
-
-      {copied === "token" || copied === "prompt" || copied === "http-snippet" ? (
-        <p className="sr-only" role="status">
-          Copied.
-        </p>
-      ) : null}
-
-      {copied === "token" ? (
-        <p className="text-xs text-success-strong dark:text-success">Token copied.</p>
-      ) : null}
 
       {error ? (
         <div className="flex items-center justify-between gap-3 rounded-md bg-red-50 p-2 text-xs text-danger-strong dark:text-danger">

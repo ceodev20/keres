@@ -266,7 +266,11 @@ export function GatewayCard() {
                   aria-selected={exampleLanguage === value}
                   onClick={() => setExampleLanguage(value)}
                   data-testid={`gateway-example-${value}`}
-                  className="flex-1 rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500"
+                  className={`flex-1 cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                    exampleLanguage === value
+                      ? "bg-surface text-text shadow-sm"
+                      : "text-muted hover:text-text"
+                  }`}
                 >
                   {label}
                 </button>
