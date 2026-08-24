@@ -1,0 +1,38 @@
+name: Publish @keres/playwright
+
+# Publishes the TypeScript Playwright-compatible client to the npm registry
+# on a `client-npm-v*` tag. Auth = the NPM_TOKEN repository secret
+# (granular/automation token for the @keres org scope). npm provenance stays
+# OFF while the source repo is private (ADR-017 D5): provenance claims need a
+# public source repository, and unverifiable claims are dishonesty. When the
+# repo goes public, add `provenance: true` here.
+
+on:
+  push:
+    tags: ["client-npm-v*"]
+
+permissions:
+  contents: read
+  id-token: write # required when `provenance: true` is enabled later
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+      - name: Install workspace deps
+        run: npm ci
+      - name: Build + test the package
+        run: |
+          npm run build --workspace @keres/playwright
+          npx vitest run --project gateway
+      - name: Publish
+        working-directory: compatibility/playwright
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public

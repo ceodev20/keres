@@ -150,6 +150,35 @@ impl KeresError {
             ),
         )
     }
+
+    /// An engine update check failed (feed unreachable, unparsable, or the
+    /// engine has no update feed). Read-only; never implies an upgrade.
+    pub fn engine_update_check_failed(reason: impl std::fmt::Display) -> Self {
+        Self::new(
+            "ENGINE_UPDATE_CHECK_FAILED",
+            ErrorCategory::Engine,
+            format!("the engine update check failed: {reason}"),
+        )
+    }
+
+    /// Rolling an engine runtime back failed (the quarantine move could not be
+    /// performed).
+    pub fn engine_rollback_failed(reason: impl std::fmt::Display) -> Self {
+        Self::new(
+            "ENGINE_ROLLBACK_FAILED",
+            ErrorCategory::Engine,
+            format!("the engine runtime could not be rolled back: {reason}"),
+        )
+    }
+
+    /// The engine has no previous managed version to roll back to.
+    pub fn engine_no_previous_version(engine: impl std::fmt::Display) -> Self {
+        Self::new(
+            "ENGINE_NO_PREVIOUS_VERSION",
+            ErrorCategory::Engine,
+            format!("the {engine} runtime has no previous managed version to roll back to"),
+        )
+    }
 }
 
 #[cfg(test)]

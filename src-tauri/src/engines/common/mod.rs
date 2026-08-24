@@ -11,6 +11,7 @@ pub mod ports;
 pub mod process;
 pub mod readiness;
 pub mod resolution_cache;
+pub mod updates;
 pub mod version_probe;
 
 #[cfg(test)]

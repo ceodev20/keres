@@ -13,11 +13,13 @@ use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
 use crate::session::manager::SessionManager;
 use crate::storage::StoragePaths;
+use crate::updates::UpdateManager;
 
 pub struct AppState {
     pub storage: StoragePaths,
     pub config: RwLock<AppConfig>,
     pub config_manager: ConfigManager,
+    pub updates: Arc<UpdateManager>,
     pub runtime: Arc<RuntimeManager>,
     pub sessions: Arc<SessionManager>,
     pub automation: Arc<AutomationManager>,

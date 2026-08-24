@@ -134,6 +134,22 @@ impl ChromiumRuntimeManager {
         acquisition::install_chromium(&self.chromium_root())
     }
 
+    /// The latest stable Chrome for Testing version (Stage 17 update check).
+    pub fn latest_version(&self) -> Result<String, KeresError> {
+        acquisition::latest_stable_version()
+    }
+
+    /// Rolls the managed runtime back to the previous installed version by
+    /// quarantining the newest (non-destructive).
+    pub fn rollback(&self) -> Result<String, KeresError> {
+        let installed = acquisition::scan_installed_versions(&self.versions_dir());
+        crate::engines::common::updates::quarantine_newest_version(
+            &self.versions_dir(),
+            &installed,
+            Engine::Chromium,
+        )
+    }
+
     /// Searches well-known system locations for a Chromium-family browser.
     fn discover_system(&self) -> Option<ResolvedExecutable> {
         for candidate in system_chromium_candidates() {

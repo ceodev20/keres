@@ -120,6 +120,12 @@ fn fetch_latest_release() -> Result<GitHubRelease, KeresError> {
     })
 }
 
+/// The latest Camoufox release version from the GitHub feed (Stage 17 engine
+/// update check). Read-only.
+pub fn latest_release_version() -> Result<String, KeresError> {
+    Ok(version_from_tag(&fetch_latest_release()?.tag_name))
+}
+
 /// Parses a `sha256:<hex>` digest string into the lowercase hex value.
 /// Anything that is not a well-formed 64-character SHA-256 hex string is
 /// treated as *no digest* (Stage 16 fail-closed policy).

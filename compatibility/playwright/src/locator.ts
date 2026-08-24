@@ -1,4 +1,9 @@
-import type { ElementRef, FrameTargetSpec, LocatorSpec } from "./internal/operations.js";
+import type {
+  ElementRef,
+  FrameTargetSpec,
+  LocatorSpec,
+  TargetSource,
+} from "./internal/operations.js";
 import { ops } from "./internal/operations.js";
 import type { Page } from "./page.js";
 

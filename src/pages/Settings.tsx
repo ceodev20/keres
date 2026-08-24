@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 
 import { GatewayCard } from "../components/GatewayCard";
 import { McpCard } from "../components/McpCard";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
+import { UpdatesCard } from "../components/UpdatesCard";
 import {
   Button,
   Card,
@@ -154,6 +155,14 @@ export function Settings() {
           Developer access
         </h2>
         <GatewayCard />
+      </div>
+
+      <div data-testid="updates-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <Sparkles size={13} className="text-brand-500" aria-hidden="true" />
+          Updates
+        </h2>
+        <UpdatesCard />
       </div>
 
       <Card data-testid="security-notes">

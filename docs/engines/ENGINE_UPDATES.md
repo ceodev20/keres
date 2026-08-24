@@ -1,8 +1,8 @@
 ````markdown
 # Keres Browser — Engine Updates
 
-**Version:** 1.1  
-**Status:** Partially Implemented (acquisition + integrity live since Stages 4/5/7A; Stage 16 added the integrity ledger and fail-closed verification — see §2a)  
+**Version:** 1.2  
+**Status:** Implemented (acquisition + integrity ledger since Stages 4/5/7A/16; Stage 17 added update checking + rollback — see §2a and §3a)  
 **Date:** August 2026
 
 ---
@@ -41,8 +41,36 @@ Every managed install writes an `integrity` record into the engine's
   computed SHA-256 as `self-recorded` evidence. This is provenance, not
   verification, and must not be described otherwise.
 
-Rollback/activation machinery from this document remains planning-stage; it
-rides Stage 17 (Updates & Distribution).
+Rollback/activation machinery rides Stage 17 (Updates & Distribution);
+that stage adds read-only update checking and non-destructive rollback
+(`engines/common/updates.rs`, `engine_update_check` / `engine_rollback` IPC).
+Side-by-side version directories are retained on upgrade; rollback quarantines
+the newest `versions/<v>` into `versions/.disabled/<v>` so resolution falls
+back to the previous version, and nothing is deleted (re-`engine_install`
+restores the newest).
+
+### 3a. Update checking + rollback (Stage 17)
+
+```text
+Resolved managed runtime
+      ↓
+engine_update_check        (read-only; same upstream feed as acquisition)
+      ↓
+Newer upstream? ── No ──▶ up to date
+      ↓ Yes
+update available (current → latest)
+      ↓
+engine_rollback            (optional, non-destructive)
+      ↓
+Quarantine newest version dir → previous version becomes active
+```
+
+- Update checking applies to **managed** installations only; a system or
+  env-override runtime reports that honestly (`ENGINE_UPDATE_CHECK_FAILED`).
+- Rollback requires at least two installed versions
+  (`ENGINE_NO_PREVIOUS_VERSION` otherwise).
+- Integrity guarantees are unchanged: the Stage 16 ledger remains the
+  acquisition trust anchor; rollback never bypasses it.
 
 ---
 

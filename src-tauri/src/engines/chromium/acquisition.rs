@@ -113,6 +113,12 @@ fn fetch_cft_manifest() -> Result<CftLastKnownGood, KeresError> {
     })
 }
 
+/// The latest stable Chrome for Testing version from the upstream feed
+/// (Stage 17 engine update check). Read-only.
+pub fn latest_stable_version() -> Result<String, KeresError> {
+    Ok(fetch_cft_manifest()?.channels.stable.version)
+}
+
 /// Finds every installed version directory that contains a Chromium binary and
 /// returns the newest one.
 pub fn scan_installed_versions(versions_dir: &Path) -> Vec<(String, PathBuf)> {

@@ -31,6 +31,7 @@ import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
 import type {
   Engine,
   EngineSource,
+  EngineUpdateInfo,
   MetricsSnapshot,
   ProfileDescriptor,
   ProtocolStatus,
@@ -93,6 +94,12 @@ export function Diagnostics() {
     error: engineError,
     loadAll,
     install,
+    checkUpdate,
+    rollback,
+    clearUpdate,
+    updates,
+    checking,
+    rollingBack,
     clearError: clearEngineError,
   } = useEngineStore();
 
@@ -158,6 +165,12 @@ export function Diagnostics() {
             compatible={descriptors[item]?.compatibility.compatible ?? null}
             installing={installing === item}
             onInstall={() => void install(item)}
+            updateInfo={updates[item] ?? null}
+            checking={checking[item] ?? false}
+            rollingBack={rollingBack[item] ?? false}
+            onCheckUpdate={() => void checkUpdate(item)}
+            onRollback={() => void rollback(item)}
+            onDismissUpdate={() => clearUpdate(item)}
           />
         ))}
       </div>
@@ -289,6 +302,12 @@ function EngineBanner({
   compatible,
   installing,
   onInstall,
+  updateInfo,
+  checking,
+  rollingBack,
+  onCheckUpdate,
+  onRollback,
+  onDismissUpdate,
 }: {
   engine: Engine;
   source: EngineSource | null;
@@ -296,9 +315,16 @@ function EngineBanner({
   compatible: boolean | null;
   installing: boolean;
   onInstall: () => void;
+  updateInfo: EngineUpdateInfo | null;
+  checking: boolean;
+  rollingBack: boolean;
+  onCheckUpdate: () => void;
+  onRollback: () => void;
+  onDismissUpdate: () => void;
 }) {
   const notCompatible = compatible === false;
   const missing = source === "none";
+  const managed = source === "managed";
   return (
     <Card data-testid={`engine-banner-card-${engine}`}>
       <CardBody className="flex flex-wrap items-center gap-3 py-3.5">
@@ -320,12 +346,51 @@ function EngineBanner({
               </>
             )}
           </span>
+          {updateInfo ? (
+            updateInfo.updateAvailable ? (
+              <span className="flex items-center gap-2" data-testid="engine-update-banner">
+                <Badge tone="warning">update {updateInfo.latestVersion} available</Badge>
+                <button
+                  type="button"
+                  onClick={onDismissUpdate}
+                  className="text-xs text-faint underline hover:text-muted"
+                >
+                  Dismiss
+                </button>
+              </span>
+            ) : (
+              <span className="text-xs text-muted" data-testid="engine-up-to-date">
+                up to date
+              </span>
+            )
+          ) : null}
         </p>
         {missing ? (
           <Button size="sm" disabled={installing} onClick={onInstall}>
             <Download size={13} aria-hidden="true" />
             {installing ? "Installing..." : "Install"}
           </Button>
+        ) : managed ? (
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={checking}
+              onClick={onCheckUpdate}
+              data-testid="engine-check-update"
+            >
+              {checking ? "Checking..." : "Check for update"}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={rollingBack || checking}
+              onClick={onRollback}
+              data-testid="engine-rollback"
+            >
+              {rollingBack ? "Rolling back..." : "Rollback"}
+            </Button>
+          </>
         ) : null}
       </CardBody>
     </Card>

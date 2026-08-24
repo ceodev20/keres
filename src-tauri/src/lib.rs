@@ -21,6 +21,7 @@ mod security_baseline;
 mod session;
 mod state;
 mod storage;
+mod updates;
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -144,6 +145,32 @@ fn build_automation(
     AutomationManager::new(Arc::clone(sessions), events)
 }
 
+fn build_updates(
+    staging_dir: std::path::PathBuf,
+    current_version: String,
+) -> Arc<updates::UpdateManager> {
+    Arc::new(updates::UpdateManager::production(
+        staging_dir,
+        current_version,
+    ))
+}
+
+fn run_startup_update_check(state: &AppState) {
+    // Fire-and-forget startup check (Stage 17): log-only on result so a
+    // private-repo feed failure never nags the user at boot. The Settings
+    // card reads the cached outcome.
+    let update = state.config.read().unwrap().update.clone();
+    if !update.enabled || !update.check_on_startup || update.feed_url.trim().is_empty() {
+        return;
+    }
+    let manager = Arc::clone(&state.updates);
+    let feed_url = update.feed_url.trim().to_string();
+    tauri::async_runtime::spawn_blocking(move || match manager.check(&feed_url) {
+        Ok(outcome) => log::info!("startup update check: {outcome:?}"),
+        Err(error) => log::info!("startup update check unavailable: {error}"),
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // The stdio MCP proxy runs before Tauri initializes: it must own
@@ -251,6 +278,11 @@ pub fn run() {
             ));
             gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
 
+            let updates = build_updates(
+                storage.cache_dir.join("updates"),
+                app.package_info().version.to_string(),
+            );
+
             app.manage(AppState {
                 storage,
                 config: RwLock::new(config),
@@ -264,8 +296,12 @@ pub fn run() {
                 engines,
                 mcp,
                 gateway,
+                updates,
                 started_at: Instant::now(),
             });
+
+            // Opt-in startup update check (no-op unless a feed is configured).
+            run_startup_update_check(app.state::<AppState>().inner());
 
             log::info!(
                 "Keres {} starting on {} ({})",
@@ -284,6 +320,8 @@ pub fn run() {
             commands::engine::engine_install,
             commands::engine::engine_discover,
             commands::engine::engine_diagnostics,
+            commands::engine::engine_update_check,
+            commands::engine::engine_rollback,
             commands::paths::paths_list,
             commands::runtime::runtime_create,
             commands::runtime::runtime_start,
@@ -336,6 +374,9 @@ pub fn run() {
             commands::gateway::gateway_rotate_token,
             commands::gateway::gateway_reveal_token,
             commands::gateway::dev_access_configure,
+            commands::updates::update_status,
+            commands::updates::update_check_now,
+            commands::updates::update_install,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");

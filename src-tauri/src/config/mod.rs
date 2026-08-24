@@ -4,7 +4,7 @@ use crate::errors::KeresError;
 
 pub mod manager;
 
-pub const CONFIG_SCHEMA_VERSION: u32 = 3;
+pub const CONFIG_SCHEMA_VERSION: u32 = 4;
 
 /// Default TCP port for the local MCP server. Bound to `127.0.0.1` only.
 pub const MCP_DEFAULT_PORT: u16 = 9378;
@@ -208,6 +208,12 @@ pub struct UpdateSettings {
     pub enabled: bool,
     pub channel: String,
     pub check_on_startup: bool,
+    /// Static update-feed URL (Tauri-updater format, minisign-verified
+    /// artifacts; ADR-017 D1/D3). Empty (the default) means update checking
+    /// is disabled and Keres contacts no host. HTTPS required; loopback HTTP
+    /// accepted for tests/dev only.
+    #[serde(default)]
+    pub feed_url: String,
 }
 
 impl Default for AppConfig {
@@ -236,6 +242,9 @@ impl Default for AppConfig {
                 enabled: true,
                 channel: "stable".to_string(),
                 check_on_startup: true,
+                // Privacy-first default: no feed configured → no update
+                // traffic at all until the user opts in (ADR-017 D1).
+                feed_url: String::new(),
             },
             mcp: McpSettings::default(),
             gateway: GatewaySettings::default(),
@@ -265,10 +274,10 @@ pub fn migrate(config: AppConfig) -> Result<AppConfig, KeresError> {
             config.gateway.validate()?;
             Ok(config)
         }
-        // v1/v2 -> v3: the gateway and developer-access sections did not
-        // exist. They were defaulted during deserialization
-        // (`#[serde(default)]`); validate the carried-over sections and bump.
-        1 | 2 => {
+        // v1/v2/v3 → v4: the update feed URL field did not exist before v4;
+        // it was defaulted during deserialization (`#[serde(default)]`).
+        // Validate the carried-over sections and bump.
+        1..=3 => {
             let mut migrated = config;
             migrated.schema_version = CONFIG_SCHEMA_VERSION;
             migrated.mcp.validate()?;
@@ -391,6 +400,27 @@ mod tests {
             serde_json::to_value(McpAccessPreset::FullyAutomate).unwrap(),
             "fully_automate"
         );
+    }
+
+    #[test]
+    fn v3_config_gains_default_update_feed_url() {
+        let json = serde_json::json!({
+            "schemaVersion": 3,
+            "application": { "windowTitle": "Keres", "theme": "system", "language": "en" },
+            "runtime": { "runtimeDir": "runtimes" },
+            "storage": {},
+            "logging": { "level": "info", "maxFileSizeBytes": 5242880, "maxFiles": 10 },
+            "update": { "enabled": true, "channel": "stable", "checkOnStartup": true },
+            "mcp": { "enabled": true, "port": 9378, "defaultPreset": "browse_and_interact" },
+            "gateway": { "enabled": true, "port": 9379 }
+        });
+        let config: AppConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(config.schema_version, 3);
+        let migrated = migrate(config).unwrap();
+        assert_eq!(migrated.schema_version, CONFIG_SCHEMA_VERSION);
+        // No feed configured by migration: update checking stays off until
+        // the user points it somewhere (privacy-first default).
+        assert_eq!(migrated.update.feed_url, "");
     }
 
     #[test]

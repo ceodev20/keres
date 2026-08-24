@@ -71,3 +71,55 @@ pub async fn engine_install(
         })
         .map_err(Into::into)
 }
+
+/// Checks whether a newer managed runtime for `engine` exists upstream
+/// (Stage 17). Read-only; only meaningful for managed installations — a
+/// system/env-override runtime reports that honestly instead of guessing.
+#[tauri::command]
+pub async fn engine_update_check(
+    state: State<'_, AppState>,
+    engine: Engine,
+) -> Result<crate::engines::common::updates::EngineUpdateInfo, KeresErrorDto> {
+    let manager = state
+        .engines
+        .get(engine)
+        .ok_or_else(|| KeresError::engine_provider_not_found(engine))?
+        .manager
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::engines::common::updates::check_for_engine_update(engine, &*manager)
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "engine update check task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Rolls a managed engine runtime back to its previous installed version by
+/// quarantining the newest (Stage 17; non-destructive).
+#[tauri::command]
+pub async fn engine_rollback(
+    state: State<'_, AppState>,
+    engine: Engine,
+) -> Result<String, KeresErrorDto> {
+    let manager = state
+        .engines
+        .get(engine)
+        .ok_or_else(|| KeresError::engine_provider_not_found(engine))?
+        .manager
+        .clone();
+    tauri::async_runtime::spawn_blocking(move || manager.rollback())
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "engine rollback task panicked: {error}"
+            )))
+        })?
+        .inspect(|_active| {
+            crate::engines::common::resolution_cache::ResolutionCache::invalidate_engine(engine);
+        })
+        .map_err(Into::into)
+}

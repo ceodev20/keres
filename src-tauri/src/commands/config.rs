@@ -11,6 +11,10 @@ pub struct ConfigUpdates {
     pub theme: Option<Theme>,
     pub language: Option<String>,
     pub log_level: Option<LogLevel>,
+    /// Update feed URL (Stage 17). Empty string clears it (disables update
+    /// checking); non-empty must pass the same URL policy the update manager
+    /// enforces (HTTPS, or loopback HTTP for tests/dev).
+    pub feed_url: Option<String>,
 }
 
 fn lock_poisoned() -> KeresError {
@@ -39,6 +43,13 @@ pub fn config_update(
     }
     if let Some(level) = updates.log_level {
         config.logging.level = level;
+    }
+    if let Some(feed_url) = updates.feed_url {
+        let trimmed = feed_url.trim().to_string();
+        if !trimmed.is_empty() {
+            crate::updates::model::validate_update_url(&trimmed)?;
+        }
+        config.update.feed_url = trimmed;
     }
 
     state

@@ -1,17 +1,29 @@
 import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
-import { discoverEngines, installEngine } from "../services/engine";
-import type { Engine, EngineDescriptor, EngineInstallResult } from "../types";
+import {
+  checkEngineUpdate,
+  discoverEngines,
+  installEngine,
+  rollbackEngine,
+} from "../services/engine";
+import type { Engine, EngineDescriptor, EngineInstallResult, EngineUpdateInfo } from "../types";
 
 interface EngineStore {
   descriptors: Partial<Record<Engine, EngineDescriptor>>;
   loading: boolean;
   installing: Engine | null;
   error: string | null;
+  /** Last update-check result per engine (Stage 17). */
+  updates: Partial<Record<Engine, EngineUpdateInfo>>;
+  checking: Partial<Record<Engine, boolean>>;
+  rollingBack: Partial<Record<Engine, boolean>>;
   loadAll: () => Promise<void>;
   install: (engine: Engine) => Promise<EngineInstallResult | null>;
+  checkUpdate: (engine: Engine) => Promise<boolean>;
+  rollback: (engine: Engine) => Promise<boolean>;
   clearError: () => void;
+  clearUpdate: (engine: Engine) => void;
 }
 
 export const useEngineStore = create<EngineStore>((set, get) => ({
@@ -19,6 +31,9 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
   loading: false,
   installing: null,
   error: null,
+  updates: {},
+  checking: {},
+  rollingBack: {},
 
   loadAll: async () => {
     set({ loading: true, error: null });
@@ -47,5 +62,44 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
     }
   },
 
+  checkUpdate: async (engine) => {
+    set({ checking: { ...get().checking, [engine]: true }, error: null });
+    try {
+      const info = await checkEngineUpdate(engine);
+      set({
+        updates: { ...get().updates, [engine]: info },
+        checking: { ...get().checking, [engine]: false },
+      });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, checking: { ...get().checking, [engine]: false } });
+      return false;
+    }
+  },
+
+  rollback: async (engine) => {
+    set({ rollingBack: { ...get().rollingBack, [engine]: true }, error: null });
+    try {
+      await rollbackEngine(engine);
+      await get().loadAll();
+      // The active version changed; a previous check result is stale.
+      const updates = { ...get().updates };
+      delete updates[engine];
+      set({ updates, rollingBack: { ...get().rollingBack, [engine]: false } });
+      return true;
+    } catch (cause) {
+      set({
+        error: toKeresError(cause).message,
+        rollingBack: { ...get().rollingBack, [engine]: false },
+      });
+      return false;
+    }
+  },
+
   clearError: () => set({ error: null }),
+  clearUpdate: (engine) => {
+    const updates = { ...get().updates };
+    delete updates[engine];
+    set({ updates });
+  },
 }));

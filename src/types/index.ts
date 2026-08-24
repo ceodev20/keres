@@ -12,6 +12,7 @@
   | "MCP"
   | "GATEWAY"
   | "LAB"
+  | "UPDATES"
   | "IPC"
   | "PLATFORM"
   | "SECURITY"
@@ -54,6 +55,9 @@ export interface UpdateSettings {
   enabled: boolean;
   channel: string;
   checkOnStartup: boolean;
+  /** Static update-feed URL (Stage 17). Empty = updates disabled; HTTPS
+   * required, loopback HTTP allowed for tests/dev only. */
+  feedUrl: string;
 }
 
 export type McpAccessPreset = "observe_only" | "browse_and_interact" | "fully_automate";
@@ -120,6 +124,7 @@ export interface ConfigUpdates {
   theme?: Theme;
   language?: string;
   logLevel?: LogLevel;
+  feedUrl?: string;
 }
 
 export interface PlatformInfo {
@@ -946,3 +951,45 @@ export type AutomationEventPayload = {
   sessionId: string;
   [key: string]: unknown;
 };
+
+// ---- Updates (Stage 17) ----
+
+export interface UpdateInfo {
+  currentVersion: string;
+  availableVersion: string;
+  notes: string | null;
+  artifactUrl: string;
+  artifactSignature: string;
+  artifactSha256: string | null;
+}
+
+export type UpdateCheckOutcome =
+  { kind: "upToDate"; currentVersion: string } | { kind: "available"; info: UpdateInfo };
+
+export interface CachedCheck {
+  checkedAtMs: number;
+  outcome: UpdateCheckOutcome;
+}
+
+export interface UpdatesStatus {
+  currentVersion: string;
+  channel: string;
+  enabled: boolean;
+  checkOnStartup: boolean;
+  feedUrlConfigured: boolean;
+  lastCheck: CachedCheck | null;
+}
+
+export interface UpdateInstallResult {
+  launchedInstaller: boolean;
+  stagedPath: string;
+}
+
+// ---- Engine updates (Stage 17) ----
+
+export interface EngineUpdateInfo {
+  engine: Engine;
+  currentVersion: string;
+  latestVersion: string;
+  updateAvailable: boolean;
+}

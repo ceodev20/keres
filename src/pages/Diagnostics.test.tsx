@@ -167,6 +167,12 @@ const mock = vi.hoisted(() => {
       error: null as string | null,
       loadAll: vi.fn(),
       install: vi.fn(),
+      checkUpdate: vi.fn(),
+      rollback: vi.fn(),
+      clearUpdate: vi.fn(),
+      updates: {},
+      checking: {},
+      rollingBack: {},
       clearError: vi.fn(),
     },
     sessionState: {

@@ -6,6 +6,7 @@ import type {
   EngineDiagnostics,
   EngineInstallResult,
   EngineStatus,
+  EngineUpdateInfo,
 } from "../types";
 
 export function getEngineStatus(engine: Engine): Promise<EngineStatus> {
@@ -23,4 +24,14 @@ export function getEngineDiagnostics(engine: Engine): Promise<EngineDiagnostics>
 
 export function installEngine(engine: Engine): Promise<EngineInstallResult> {
   return invoke("engine_install", { engine });
+}
+
+/** Checks the managed runtime against the upstream feed (Stage 17). */
+export function checkEngineUpdate(engine: Engine): Promise<EngineUpdateInfo> {
+  return invoke("engine_update_check", { engine });
+}
+
+/** Rolls a managed runtime back to its previous installed version (Stage 17). */
+export function rollbackEngine(engine: Engine): Promise<string> {
+  return invoke("engine_rollback", { engine });
 }

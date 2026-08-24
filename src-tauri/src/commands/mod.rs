@@ -11,3 +11,4 @@ pub mod paths;
 pub mod profile;
 pub mod runtime;
 pub mod session;
+pub mod updates;

@@ -30,4 +30,21 @@ pub trait EngineManager: Send + Sync {
     /// Installs (or upgrades) the managed runtime for this engine. Blocking;
     /// callers run it off the UI thread.
     fn install(&self) -> Result<EngineInstallResult, KeresError>;
+
+    /// The latest upstream version from this engine's acquisition feed
+    /// (Stage 17 update check). Read-only; engines without a feed return a
+    /// structured error rather than guessing.
+    fn latest_version(&self) -> Result<String, KeresError> {
+        Err(KeresError::engine_update_check_failed(
+            "this engine has no update feed",
+        ))
+    }
+
+    /// Rolls the managed runtime back to the previously installed version by
+    /// quarantining the newest version directory (non-destructive).
+    fn rollback(&self) -> Result<String, KeresError> {
+        Err(KeresError::engine_rollback_failed(
+            "this engine does not support managed rollback",
+        ))
+    }
 }

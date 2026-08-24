@@ -36,6 +36,7 @@ ureq = { version = "2", features = ["socks-proxy"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zip = "2"
 sha2 = "0.10"
+minisign-verify = "0.2"
 tokio-tungstenite = "0.24"
 tokio = { version = "1", features = ["time", "macros", "sync", "net", "io-util", "rt"] }
 futures-util = "0.3"

@@ -127,6 +127,23 @@ impl CamoufoxRuntimeManager {
     pub fn install(&self) -> Result<EngineInstallResult, KeresError> {
         acquisition::install_camoufox(&self.camoufox_root())
     }
+
+    /// The latest Camoufox release version from the GitHub feed (Stage 17
+    /// update check).
+    pub fn latest_version(&self) -> Result<String, KeresError> {
+        acquisition::latest_release_version()
+    }
+
+    /// Rolls the managed runtime back to the previous installed version by
+    /// quarantining the newest (non-destructive).
+    pub fn rollback(&self) -> Result<String, KeresError> {
+        let installed = acquisition::scan_installed_versions(&self.versions_dir());
+        crate::engines::common::updates::quarantine_newest_version(
+            &self.versions_dir(),
+            &installed,
+            Engine::Camoufox,
+        )
+    }
 }
 
 #[cfg(test)]

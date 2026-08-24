@@ -119,6 +119,26 @@
 > runtime is resolvable). All are recoverable and developer-facing; lab
 > findings themselves are check results with statuses/severities, not errors.
 
+> **Stage 16 status (2026-08):** security hardening reuses existing engine
+> codes (`ENGINE_RUNTIME_VERIFY_FAILED` for fail-closed digests); no new
+> category. Metrics counters surface authorization refusals without any
+> identifier or token material.
+
+> **Stage 17 status (2026-08):** the `Updates` error category is implemented in
+> `src-tauri/src/updates/errors.rs` for application updates. Codes:
+> `UPDATE_NOT_CONFIGURED` (no feed URL — the normal state for private
+> distribution, not a malfunction), `UPDATE_CHECK_FAILED` (feed unreachable),
+> `UPDATE_FEED_INVALID` (unparsable manifest / missing platform entry / scheme
+> rejected), `UPDATE_DOWNLOAD_FAILED`, `UPDATE_SIGNATURE_INVALID` (minisign
+> verification failed — the artifact is discarded, never installed),
+> `UPDATE_ARTIFACT_TOO_LARGE` (hard size cap exceeded, treated as hostile),
+> `UPDATE_INSTALL_FAILED` (staging/launch), and `UPDATE_NOTHING_STAGED`. All are
+> recoverable. Feed URLs and artifact contents never appear in messages. The
+> engine category also gained `ENGINE_UPDATE_CHECK_FAILED` (read-only check
+> failed, or the runtime is not a managed installation), `ENGINE_ROLLBACK_FAILED`
+> (quarantine move failed), and `ENGINE_NO_PREVIOUS_VERSION` (nothing to roll
+> back to).
+
 ---
 
 ## 1. Principles

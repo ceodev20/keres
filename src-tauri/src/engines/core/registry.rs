@@ -134,6 +134,14 @@ impl EngineManager for crate::engines::chromium::manager::ChromiumRuntimeManager
     fn install(&self) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
         self.install()
     }
+
+    fn latest_version(&self) -> Result<String, crate::errors::KeresError> {
+        self.latest_version()
+    }
+
+    fn rollback(&self) -> Result<String, crate::errors::KeresError> {
+        self.rollback()
+    }
 }
 
 impl EngineManager for crate::engines::gecko::manager::GeckoRuntimeManager {
@@ -152,6 +160,14 @@ impl EngineManager for crate::engines::gecko::manager::GeckoRuntimeManager {
     fn install(&self) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
         self.install()
     }
+
+    fn latest_version(&self) -> Result<String, crate::errors::KeresError> {
+        self.latest_version()
+    }
+
+    fn rollback(&self) -> Result<String, crate::errors::KeresError> {
+        self.rollback()
+    }
 }
 
 impl EngineManager for crate::engines::gecko::camoufox::manager::CamoufoxRuntimeManager {
@@ -169,6 +185,14 @@ impl EngineManager for crate::engines::gecko::camoufox::manager::CamoufoxRuntime
 
     fn install(&self) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
         self.install()
+    }
+
+    fn latest_version(&self) -> Result<String, crate::errors::KeresError> {
+        self.latest_version()
+    }
+
+    fn rollback(&self) -> Result<String, crate::errors::KeresError> {
+        self.rollback()
     }
 }
 

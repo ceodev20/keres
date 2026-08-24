@@ -1,0 +1,111 @@
+name: Release
+
+# Produces Windows installers + minisign-signed updater artifacts for a
+# version tag (vX.Y.Z) and attaches everything to the matching GitHub
+# Release. Unsigned by Authenticode (ADR-017 D2): update integrity comes
+# from minisign, not code signing.
+#
+# Requires repository secrets:
+#   KERES_UPDATER_PRIVATE_KEY         (tauri signer secret key)
+#   KERES_UPDATER_PRIVATE_KEY_PASSWORD
+# Optionally a repository variable RELEASE_BASE_URL overriding the artifact
+# base URL embedded in latest.json (defaults to the GitHub download URL).
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build + release (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build release + updater artifacts
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.KERES_UPDATER_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.KERES_UPDATER_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --bundles msi nsis --features custom-protocol
+
+      - name: Collect bundle artifacts
+        shell: pwsh
+        run: |
+          $root = "src-tauri/target/release/bundle"
+          $files = @(Get-ChildItem -Path $root -Recurse -File -Include *.msi,*.exe,*.zip,*.sig | Select-Object -ExpandProperty FullName)
+          $files | Set-Content "src-tauri/target/release/artifact-list.txt"
+          Write-Host "Artifacts:"
+          $files | ForEach-Object { Write-Host "  $_" }
+
+      - name: Write SHA256SUMS
+        shell: pwsh
+        run: |
+          $list = Get-Content "src-tauri/target/release/artifact-list.txt"
+          $out = foreach ($path in $list) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLower()
+            $name = Split-Path $path -Leaf
+            "$hash  $name"
+          }
+          $out | Set-Content "src-tauri/target/release/SHA256SUMS.txt"
+
+      - name: Generate latest.json update feed
+        shell: pwsh
+        env:
+          RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
+        run: |
+          $ref = "${{ github.ref_name }}"
+          $base = $env:RELEASE_BASE_URL
+          if (-not $base) {
+            $base = "https://github.com/${{ github.repository }}/releases/download/$ref"
+          }
+          $base = $base.TrimEnd('/')
+
+          $msiZip = Get-ChildItem "src-tauri/target/release/bundle/msi" -Filter *.msi.zip | Select-Object -First 1
+          if (-not $msiZip) { throw "no *.msi.zip updater artifact found" }
+          $sig = "$($msiZip.FullName).sig"
+          if (-not (Test-Path $sig)) { throw "missing signature for $($msiZip.Name)" }
+
+          $signature = (Get-Content $sig -Raw).Trim()
+          $url = "$base/$($msiZip.Name)"
+
+          $feed = [ordered]@{
+            version = $ref.TrimStart('v')
+            notes   = "Keres $ref"
+            platforms = [ordered]@{
+              "windows-x86_64" = [ordered]@{
+                signature = $signature
+                url       = $url
+              }
+            }
+          }
+          $feed | ConvertTo-Json -Depth 5 | Set-Content "src-tauri/target/release/latest.json"
+          Write-Host "latest.json written (url=$url)"
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.zip
+            src-tauri/target/release/bundle/**/*.sig
+            src-tauri/target/release/SHA256SUMS.txt
+            src-tauri/target/release/latest.json
+          generate_release_notes: true

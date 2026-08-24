@@ -1,16 +1,16 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Settings } from "./Settings";
 
 const mock = vi.hoisted(() => {
   const config = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     application: { windowTitle: "Keres", theme: "system", language: "en" },
     runtime: { runtimeDir: "runtimes" },
     storage: { dataDir: null, cacheDir: null, logDir: null },
     logging: { level: "info", maxFileSizeBytes: 5242880, maxFiles: 10 },
-    update: { enabled: true, channel: "stable", checkOnStartup: true },
+    update: { enabled: true, channel: "stable", checkOnStartup: true, feedUrl: "" },
     mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
     gateway: { enabled: true, port: 9379 },
     developerAccess: { showEndpoints: false },
@@ -24,6 +24,19 @@ const mock = vi.hoisted(() => {
 
 vi.mock("../services/ipc", () => ({
   updateConfig: mock.updateConfig,
+}));
+
+vi.mock("../services/updates", () => ({
+  getUpdatesStatus: vi.fn().mockResolvedValue({
+    currentVersion: "0.1.0",
+    channel: "stable",
+    enabled: true,
+    checkOnStartup: true,
+    feedUrlConfigured: false,
+    lastCheck: null,
+  }),
+  checkForUpdates: vi.fn().mockResolvedValue({ kind: "upToDate", currentVersion: "0.1.0" }),
+  installUpdate: vi.fn().mockResolvedValue({ launchedInstaller: true, stagedPath: "staged" }),
 }));
 
 vi.mock("../services/mcp", () => ({
@@ -102,8 +115,9 @@ describe("Settings", () => {
     mock.updateConfig.mockResolvedValue(mock.config);
 
     render(<Settings />);
-    fireEvent.change(screen.getByLabelText("Language"), { target: { value: "fr" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const general = within(screen.getByTestId("general-section"));
+    fireEvent.change(general.getByLabelText("Language"), { target: { value: "fr" } });
+    fireEvent.click(general.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(mock.updateConfig).toHaveBeenCalledWith({
@@ -124,7 +138,8 @@ describe("Settings", () => {
     });
 
     render(<Settings />);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const general = within(screen.getByTestId("general-section"));
+    fireEvent.click(general.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("unable to write config"),

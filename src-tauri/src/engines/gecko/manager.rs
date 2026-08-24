@@ -135,6 +135,23 @@ impl GeckoRuntimeManager {
         acquisition::install_gecko(&self.gecko_root())
     }
 
+    /// The latest stable Firefox version from product-details (Stage 17
+    /// update check).
+    pub fn latest_version(&self) -> Result<String, KeresError> {
+        acquisition::latest_stable_version()
+    }
+
+    /// Rolls the managed runtime back to the previous installed version by
+    /// quarantining the newest (non-destructive).
+    pub fn rollback(&self) -> Result<String, KeresError> {
+        let installed = acquisition::scan_installed_versions(&self.versions_dir());
+        crate::engines::common::updates::quarantine_newest_version(
+            &self.versions_dir(),
+            &installed,
+            Engine::Gecko,
+        )
+    }
+
     /// Searches well-known system locations for a Firefox browser.
     fn discover_system(&self) -> Option<ResolvedExecutable> {
         for candidate in system_firefox_candidates() {

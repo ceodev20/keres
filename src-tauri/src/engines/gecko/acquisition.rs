@@ -99,6 +99,12 @@ fn fetch_latest_version() -> Result<String, KeresError> {
         })
 }
 
+/// The latest stable Firefox version from product-details (Stage 17 engine
+/// update check). Read-only.
+pub fn latest_stable_version() -> Result<String, KeresError> {
+    fetch_latest_version()
+}
+
 /// Runs `msiexec /a` to extract the MSI payload into `dest` without elevation.
 fn extract_msi(msi_path: &Path, dest: &Path) -> Result<(), KeresError> {
     fs::create_dir_all(dest).map_err(|error| {

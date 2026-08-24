@@ -1,0 +1,49 @@
+name: Publish keres-playwright
+
+# Publishes the Python Playwright-compatible client to PyPI on a
+# `client-py-v*` tag. Two auth paths (ADR-017 D5):
+#   - Today: token via the PYPI_API_TOKEN secret (`__token__` auth).
+#   - Target state (public repo): PyPI Trusted Publishing via GitHub OIDC.
+#     To flip: add `publisher_domain: pypi.org`, `publisher_project:
+#     keres-playwright`, `workflow: publish-python.yml` on the PyPI project,
+#     then replace the token step with:
+#       with: attestations: true  (on gh-action-pypi-publish)
+
+on:
+  push:
+    tags: ["client-py-v*"]
+
+permissions:
+  contents: read
+  id-token: write # for Trusted Publishing (OIDC) once enabled
+
+jobs:
+  publish:
+    name: Build + publish to PyPI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build tooling
+        working-directory: compatibility/python
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+      - name: Run the package tests
+        working-directory: compatibility/python
+        run: python -m pytest
+      - name: Build distributions
+        working-directory: compatibility/python
+        run: python -m build
+      - name: Validate distributions
+        working-directory: compatibility/python
+        run: python -m twine check dist/*
+      - name: Publish to PyPI
+        working-directory: compatibility/python
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: python -m twine upload dist/*

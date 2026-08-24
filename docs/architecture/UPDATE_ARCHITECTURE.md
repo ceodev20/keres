@@ -1,8 +1,8 @@
 ````markdown id="3h7v2k"
 # Keres Browser — Update Architecture
 
-**Version:** 1.0  
-**Status:** Planning  
+**Version:** 1.1  
+**Status:** Implemented (Stage 17, August 2026 — see §18 as-built map)  
 **Date:** August 2026
 
 ---
@@ -295,6 +295,64 @@ Keres must not upload:
 ## 17. Update Goal
 
 > **Keres should keep its runtime and browser engines current without making updates a maintenance burden or putting user profiles at risk.**
+
+---
+
+## 18. As-Built Map (Stage 17)
+
+Decisions and mechanics live in `decisions/ADR-017-updates-and-distribution.md`
+and `docs/RELEASE.md`; this section maps the plan sections above to what is
+implemented.
+
+### 18.1 Application updates (`updates/`)
+
+- Wire format is the Tauri-updater static JSON feed (§5) with minisign-signed
+  artifacts (same verifier family as the official plugin — `minisign-verify`;
+  keys produced by `tauri signer`). The implementation is a thin self-owned
+  module rather than `tauri-plugin-updater` (ADR-017 D3) so every
+  verification path is hermetically testable.
+- Feed URL is **user configuration** (`UpdateSettings.feedUrl`, default empty).
+  Empty ⇒ update checking disabled and Keres contacts **no** host — the
+  privacy-first default (§16). HTTPS required; loopback HTTP accepted for
+  tests/dev only.
+- Pipeline: check → download (size-capped) → **minisign verify before
+  anything is trusted** → SHA-256 evidence → stage to
+  `<cache>/updates/` → launch installer (MSI `/passive` / NSIS `/S`) → app
+  exits so the installer can replace files. Any verification failure discards
+  the artifact (§6).
+- IPC: `update_status` / `update_check_now` / `update_install`; Settings
+  "Updates" card. Startup auto-check is opt-in, log-only, and transmits only
+  the version number.
+- Installers are **not** Authenticode-signed (ADR-017 D2); SmartScreen
+  reality is documented in RELEASE.md §5. Update integrity does not depend on
+  it.
+
+### 18.2 Engine/runtime updates (`engines/common/updates.rs`)
+
+- `engine_update_check(engine)`: read-only comparison of the resolved managed
+  version against the same upstream feed acquisition uses (CfT JSON /
+  Mozilla product-details / Camoufox GitHub releases). System or env-override
+  runtimes report honestly that they have no managed update feed.
+- `engine_rollback(engine)`: non-destructive quarantine — the newest installed
+  `versions/<v>` directory moves to `versions/.disabled/<v>`, so resolution
+  falls back to the previous version (§10). Nothing is deleted; re-running
+  `engine_install` restores the newest.
+- Install-time integrity ledger (Stage 16) is unchanged and remains the
+  acquisition trust anchor.
+
+### 18.3 Distribution & publishing
+
+- `release.yml` (tag `v*`): Windows MSI + NSIS, minisign-signed updater
+  artifacts, `SHA256SUMS.txt`, and `latest.json`; uploaded to the GitHub
+  Release. Repo is private ⇒ release assets are collaborator-only and the
+  embedded artifact URL defaults to the GitHub download origin (overridable
+  via the `RELEASE_BASE_URL` repository variable) — see RELEASE.md §4.
+- Client SDKs: `@keres/playwright` (npm, now ships compiled `dist/` with
+  types) and `keres-playwright` (PyPI) publish on `client-*-v*` tags via
+  `publish-npm.yml` / `publish-python.yml`; version policy is pinned to the
+  `KERES_GATEWAY_V1` protocol contract (ADR-017 D5). npm provenance stays off
+  while the source repo is private; PyPI Trusted Publishing is documented as
+  the flip-when-public path.
 
 ```
 
