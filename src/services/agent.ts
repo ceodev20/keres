@@ -120,6 +120,16 @@ export function providerStatus(): Promise<AdapterStatus[]> {
   return invoke("ai_provider_status");
 }
 
+/** Tauri rejects IPC errors as serialized DTO objects; surface the message. */
+export function errorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err && typeof err === "object" && "message" in err) {
+    const message = (err as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim().length > 0) return message;
+  }
+  return String(err);
+}
+
 // --- Built-in local model sidecar (ADR-023) ------------------------------------
 
 export interface SidecarStatus {

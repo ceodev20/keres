@@ -3,6 +3,7 @@ import { Check, Cpu, Loader2 } from "lucide-react";
 
 import { Badge, Button, Card } from "./ui";
 import {
+  errorText,
   installSidecar,
   sidecarStatus,
   startSidecar,
@@ -28,7 +29,7 @@ export function BuiltInAiCard() {
   const refresh = useCallback(() => {
     void sidecarStatus()
       .then(setStatus)
-      .catch((err) => setError(String(err)));
+      .catch((err) => setError(errorText(err)));
   }, []);
 
   useEffect(() => {
@@ -41,7 +42,7 @@ export function BuiltInAiCard() {
     try {
       setStatus(await installSidecar(target));
     } catch (err) {
-      setError(String(err));
+      setError(errorText(err));
     } finally {
       setBusyTarget(null);
     }
@@ -59,7 +60,7 @@ export function BuiltInAiCard() {
         refresh();
       }
     } catch (err) {
-      setError(String(err));
+      setError(errorText(err));
     } finally {
       setBusyTarget(null);
     }
