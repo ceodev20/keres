@@ -32,7 +32,7 @@ log = "0.4.33"
 thiserror = "2.0.20"
 tempfile = "3.27.0"
 time = { version = "0.3", features = ["local-offset"] }
-ureq = { version = "2", features = ["socks-proxy"] }
+ureq = { version = "2", features = ["socks-proxy", "json"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zip = "2"
 sha2 = "0.10"
@@ -41,3 +41,8 @@ tokio-tungstenite = "0.24"
 tokio = { version = "1", features = ["time", "macros", "sync", "net", "io-util", "rt"] }
 futures-util = "0.3"
 
+csv = "1"
+calamine = { version = "0.28", features = ["chrono"] }
+rust_xlsxwriter = "0.99"
+arboard = "3"
+enigo = "0.6"

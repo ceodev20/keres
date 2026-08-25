@@ -2,8 +2,8 @@ AGENT_EXECUTION.md
 
 Project: Keres Browser
 Scope: Agent Execution Model
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 19 core loop; Stage 20 execution machinery — phases, bounded retries, timeout layers, completion validation, traces; pause/resume + approvals = Stage 22)
+Version: 1.1
 
 ---
 

@@ -2,8 +2,8 @@ AGENT_MEMORY.md
 
 Project: Keres Browser
 Scope: Agent Memory Architecture
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 21, ADR-021: agent-scoped long-term memory — MemoryItem schema v1, JSON repository with atomic writes and per-agent locking, admission gate with secret scan + rate limit + duplicate reinforcement, keyword+metadata retrieval, <retrieved_memory> context injection, retention presets with deterministic expiry, user deletion/inspection IPC+UI, provider history summarization with safe fallback. Deferred: task-scoped memory → Stage 23; profile/user/workspace/tenant scopes → multi-user stages; embeddings/vector index → behind the same service seam when justified; model-initiated forgetting → Stage 22 approvals; cross-agent promotion/demotion flows)
+Version: 1.1
 
 ---
 

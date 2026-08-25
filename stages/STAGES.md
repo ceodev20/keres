@@ -1,6 +1,6 @@
-Keres — STAGES
+ Keres — STAGES
 
-Version: 1.3
+Version: 1.4
 Date: August 2026
 Purpose: Keres development roadmap and architectural sequence
 
@@ -37,7 +37,7 @@ Keres should:
 
 Keres should expose decisions, not implementation details.
 
-Instead of asking:
+Instead of exposing:
 
 Canvas:
 WebGL:
@@ -77,13 +77,13 @@ Keres consists of four major layers.
 │ Agents · Memory · Tasks · Scheduler · Connectors    │
 ├─────────────────────────────────────────────────────┤
 │                   BROWSER PLATFORM                  │
-│ Profiles · Sessions · Automation · MCP · Engines     │
-│ Chromium · Gecko                                   │
+│ Profiles · Sessions · Automation · MCP · Engines    │
+│ Chromium · Gecko                                    │
 └─────────────────────────────────────────────────────┘
 
 Higher layers may consume lower-layer capabilities.
 
-Lower layers must not become dependent on higher layers unnecessarily.
+Lower layers must not become unnecessarily dependent on higher layers.
 
 ---
 
@@ -91,17 +91,17 @@ Lower layers must not become dependent on higher layers unnecessarily.
 
 Everything that controls Keres should ultimately use the same runtime contracts.
 
-                         Keres Runtime
-                              │
-              ┌───────────────┼────────────────┐
-              │               │                │
-           Desktop           CLI             Server
-              │               │                │
-              └───────────────┼────────────────┘
-                              │
-                             PWA
-                              │
-                        Remote Control
+                    Keres Runtime
+                         │
+          ┌──────────────┼──────────────┐
+          │              │              │
+       Desktop          CLI           Server
+          │              │              │
+          └──────────────┼──────────────┘
+                         │
+                        PWA
+                         │
+                   Remote Control
 
 The desktop application, CLI, PWA, agents, and server should not implement separate browser-control systems.
 
@@ -111,7 +111,7 @@ They consume Keres-owned APIs.
 
 5. Agent Boundary
 
-The agent system must remain above the browser runtime.
+The agent system remains above the browser runtime.
 
 Agent
   ↓
@@ -133,19 +133,21 @@ Chromium / Gecko
 
 An agent must not directly depend on:
 
-Chromium internals
-Gecko internals
-CDP
-BiDi
-Browser process internals
-Profile database
-Arbitrary filesystem access
+- Chromium internals
+- Gecko internals
+- CDP
+- BiDi
+- Browser process internals
+- Profile database
+- Arbitrary filesystem access
 
 The agent requests capabilities through Keres APIs.
 
 ---
 
 BROWSER PLATFORM
+
+The Browser Platform has already established the foundation required by the Agent Platform.
 
 ---
 
@@ -393,7 +395,7 @@ Principles
 - No uncontrolled randomization.
 - Engine variants must be explicit.
 - Changes must be measurable.
-- Forks require a clear product justification.
+- Forks require clear product justification.
 
 Exit Criteria
 
@@ -546,6 +548,7 @@ Deliverables
 - Screenshot mapping
 - Event mapping
 - Error translation
+- SDK compatibility contracts
 
 Exit Criteria
 
@@ -586,189 +589,49 @@ Engine, fingerprint, and automation changes can be regression-tested before rele
 
 Stage 14 — Keres Experience System
 
-Build the complete, polished Keres desktop experience.
+Build the complete polished Keres desktop experience.
 
-This stage covers both Browser UX and Agent UX.
+This stage covers:
 
-The goal is not merely to make the application functional.
+- Browser UX
+- Agent UX
+- Task UX
+- Scheduler UX
+- Notification UX
+- Design system
+- Progressive disclosure
+- Enterprise-grade interaction patterns
 
-The goal is to establish the Keres design language and interaction model.
-
-14.1 UX Philosophy
-
-Primary Principle
+UX Principle
 
 «Choices first. Configurations second.»
 
-Supporting Principles
+Simple Layer
 
-- Simple by default.
-- Powerful when requested.
-- Technical only when necessary.
-- Progressive disclosure.
-- Few decisions per screen.
-- Strong visual hierarchy.
-- Clear defaults.
-- Clear consequences.
-- Safe actions are easy.
-- Dangerous actions require deliberate confirmation.
-- Advanced controls never overwhelm the primary workflow.
-- Enterprise-grade without enterprise complexity.
-
-14.2 Browser UX
-
-Deliverables
-
-- Application shell
-- Navigation
-- Dashboard
-- Profile dashboard
-- Profile creation wizard
-- Profile editing
-- Engine selection
-- Network configuration
-- Browser identity choices
-- Session management
-- Browser launch interface
-- Runtime status
-- Activity indicators
-- Error recovery
-- Settings
-- Diagnostics
-- Updates
-
-14.3 Agent UX
-
-Deliverables
-
-- Agent dashboard
-- Agent creation
-- Agent templates
-- Agent purpose selection
-- Agent profile selection
-- Agent status
-- Agent activity
-- Agent permissions
-- Agent configuration
-- Agent pause/resume
-- Agent approval requests
-- Agent history
-- Agent results
-
-The user should not need to understand:
-
-MCP
-CDP
-BiDi
-Model Context
-Tool schemas
-Agent loops
-Workers
-Queues
-
-14.4 Task UX
-
-Deliverables
-
-- Task creation
-- Natural-language goals
-- Profile selection
-- Agent selection
-- Schedule selection
-- Permission selection
-- Output selection
-- Task status
-- Task history
-- Task results
-- Retry controls
-- Cancellation
-
-14.5 Scheduler UX
-
-Users should configure schedules like calendar events.
-
-Run:
-
-[ Every weekday ▼ ]
-
-At:
-
-[ 09:00 AM ]
-
-Timezone:
-
-[ Profile timezone ▼ ]
-
-No cron syntax should be required.
-
-14.6 Notification UX
-
-Deliverables
-
-- Unified activity feed
-- Task completion notifications
-- Agent alerts
-- Approval requests
-- Errors
-- Connector status
-- Push notification foundation
-- Notification preferences
-
-14.7 Design System
-
-Deliverables
-
-- Typography
-- Spacing system
-- Component system
-- Color system
-- Icons
-- Status indicators
-- Cards
-- Tables
-- Forms
-- Modals
-- Drawers
-- Empty states
-- Loading states
-- Error states
-- Confirmation states
-- Accessibility standards
-- Responsive behavior
-
-Quality Standard
-
-Keres should feel like a polished enterprise product rather than a developer console.
-
-14.8 Progressive Disclosure
-
-Keres should expose complexity progressively.
-
-Simple
-  ↓
-Advanced
-  ↓
-Developer
-
-Simple
+Ordinary users primarily see:
 
 Profiles
 Agents
 Tasks
 Schedules
 Activity
+Notifications
 
-Advanced
+Advanced Layer
+
+Power users can access:
 
 Engine
 Network
-Identity
+Browser Identity
 Permissions
 AI Provider
 Memory
 Execution Limits
 
-Developer
+Developer Layer
+
+Technical users can access:
 
 Runtime
 CDP
@@ -780,9 +643,35 @@ Server
 Logs
 Deployment
 
+Agent UX
+
+The user should be able to:
+
+- Create an agent
+- Select an agent purpose
+- Choose an AI provider
+- Select a browser profile
+- Set permissions
+- Start/pause/resume an agent
+- Review activity
+- Approve sensitive actions
+- Review history
+- View results
+
+The user should not need to understand:
+
+- MCP
+- CDP
+- BiDi
+- Tool schemas
+- Agent loops
+- Workers
+- Queues
+- Browser process internals
+
 Exit Criteria
 
-A non-technical user can use the primary Keres workflows without encountering unnecessary technical configuration.
+A non-technical user can use primary Keres workflows without encountering unnecessary technical configuration.
 
 ---
 
@@ -842,11 +731,6 @@ Build reliable application and runtime distribution.
 
 Deliverables
 
-- Client SDK publishing (added Stage 12A, deferred from 2026-08 scope decision):
-  publish `@keres/playwright` to the npm registry (org account + provenance-enabled CI workflow)
-  and `keres-playwright` to PyPI (Trusted Publishing/OIDC workflow). Version policy tied to the
-  `KERES_GATEWAY_V1` protocol contract. Until this lands, consumers install from the repository
-  or vendored copies.
 - Installers
 - Code signing
 - Application updates
@@ -888,98 +772,182 @@ Organizations can manage Keres across multiple machines.
 
 ---
 
-Stage 19 — Browser Platform Release Candidate
+BROWSER PLATFORM COMPLETE
 
-Establish a stable browser platform before full autonomous-agent deployment.
+At the completion of Stage 18, Keres has a stable Browser Platform.
 
-Requirements
+The next stages do not rebuild the browser platform.
 
-- Chromium
-- Gecko
-- Profiles
-- Network
-- Sessions
-- Automation API
-- Native MCP
-- Playwright compatibility
-- Fingerprint architecture
-- Compatibility testing
-- Desktop UX
-- Security baseline
-- Updates
-- Enterprise foundation
+They build autonomous capabilities on top of it.
 
-Exit Criteria
-
-Keres Browser is a stable production-ready browser automation platform.
+┌───────────────────────────────┐
+│       BROWSER PLATFORM        │
+│                               │
+│ Profiles                      │
+│ Runtime                       │
+│ Chromium / Gecko              │
+│ Fingerprints                  │
+│ Network                       │
+│ Sessions                      │
+│ Automation API                │
+│ MCP                           │
+│ Playwright                    │
+│ UX                            │
+│ Security                      │
+│ Enterprise                    │
+└───────────────┬───────────────┘
+                │
+                ▼
+       AGENT PLATFORM
 
 ---
 
 AGENT PLATFORM
 
-The following stages build autonomous intelligence on top of the stable browser platform.
+The architecture documents already define the contracts for the agent system.
 
-The agent platform must consume the Browser Platform rather than bypass it.
+The remaining stages implement and integrate those contracts.
+
+There is intentionally no separate "Agent Core" stage that recreates architecture already established elsewhere.
+
+The first agent stage connects the existing Browser Platform to the existing Agent Architecture.
 
 ---
 
-Stage 20 — Agent Core
+Stage 19 — Agent Platform Integration
 
-Build the fundamental agent model.
+Connect the agent architecture to the completed Keres Browser Platform.
 
-Documents
+Primary Goal
 
-/agent/AGENT_ARCHITECTURE.md
-/agent/CORE_ARCHITECTURE.md
-/agent/AI_PROVIDER_ARCHITECTURE.md
+Prove the complete agent-to-browser execution path.
+
+AI Provider
+     ↓
+Agent
+     ↓
+Agent Runtime
+     ↓
+Permission Engine
+     ↓
+Task Runtime
+     ↓
+Keres Automation API
+     ↓
+Session
+     ↓
+Profile
+     ↓
+Browser Runtime
+     ↓
+Chromium / Gecko
+
+Architecture Contracts
+
+Implement against:
+
+AGENT_ARCHITECTURE.md
+AGENT_RUNTIME.md
+AGENT_EXECUTION.md
+AI_PROVIDER_ARCHITECTURE.md
+AGENT_PERMISSIONS.md
+TASK_ARCHITECTURE.md
 
 Deliverables
 
-- Agent definition
-- Agent identity
-- Agent lifecycle
-- Goals
-- Instructions
-- AI provider abstraction
-- Model selection
-- Tool registry
-- Agent state
+- Agent entity integration
+- Agent-to-provider binding
+- Agent-to-profile binding
+- Agent tool registry
+- Keres automation tool adapter
+- Agent execution context
+- Browser capability exposure
+- Tool authorization boundary
+- Agent lifecycle integration
+- Agent state persistence
+- Agent activity events
+- Execution cancellation
+- Basic execution recovery
+- Agent ↔ browser session management
+
+First End-to-End Flow
+
+User
+ ↓
+Create Agent
+ ↓
+Select AI Provider
+ ↓
+Select Profile
+ ↓
+Give Goal
+ ↓
+Agent Runtime
+ ↓
+Permission Check
+ ↓
+Automation API
+ ↓
+Browser
+ ↓
+Observation
+ ↓
+Agent Decision
+ ↓
+Action
+ ↓
+Result
+
+Important Boundary
+
+The agent must never bypass:
+
+Permission Engine
+Automation API
+Session API
+Runtime API
 
 Exit Criteria
 
-Keres can create and represent an agent independently of any specific AI provider.
+A user can create an agent and successfully execute a bounded browser task through the existing Keres Browser Platform.
 
 ---
 
-Stage 21 — Agent Runtime & Execution
+Stage 20 — Agent Execution
 
-Build autonomous execution.
+Implement reliable autonomous execution.
 
 Documents
 
-/agent/AGENT_RUNTIME.md
-/agent/AGENT_EXECUTION.md
+AGENT_RUNTIME.md
+AGENT_EXECUTION.md
 
 Deliverables
 
 - Agent loop
-- Observation
-- Reasoning
+- Observation pipeline
+- Context construction
+- Reasoning cycle
 - Tool selection
-- Tool execution
+- Tool invocation
 - Result processing
-- Iteration
+- Iteration control
 - Completion detection
 - Failure recovery
-- Execution state
-- Cancellation
 - Timeout handling
+- Cancellation
+- Execution state machine
+- Maximum-step limits
+- Resource limits
+- Execution traces
 
 Architecture
 
 Goal
  ↓
 Observe
+ ↓
+Build Context
  ↓
 Reason
  ↓
@@ -989,23 +957,25 @@ Permission Check
  ↓
 Execute
  ↓
-Observe Result
+Process Result
+ ↓
+Observe Again
  ↓
 Repeat
 
 Exit Criteria
 
-An agent can execute a bounded task through authorized Keres tools.
+An agent can autonomously complete bounded tasks with predictable execution limits and recoverable failures.
 
 ---
 
-Stage 22 — Agent Memory
+Stage 21 — Agent Memory & Context
 
-Build controlled agent memory.
+Implement controlled memory.
 
 Document
 
-/agent/AGENT_MEMORY.md
+AGENT_MEMORY.md
 
 Deliverables
 
@@ -1015,35 +985,53 @@ Deliverables
 - Context management
 - Retrieval
 - Summarization
+- Context compression
 - Memory boundaries
 - Retention policies
 - Memory permissions
+- Memory deletion
+- Memory inspection
+- Memory usage limits
+
+Principle
+
+Memory must be:
+
+- Explicit
+- Bounded
+- Inspectable
+- Permission-aware
+- Deletable
 
 Exit Criteria
 
-Agents can maintain useful context without uncontrolled memory growth.
+Agents can maintain useful context without uncontrolled memory growth or hidden persistent state.
 
 ---
 
-Stage 23 — Agent Permissions & Human-in-the-Loop
+Stage 22 — Agent Permissions & Human-in-the-Loop
 
-Build user control over autonomous actions.
+Implement user control over autonomous actions.
 
 Documents
 
-/agent/AGENT_PERMISSIONS.md
-/agent/HUMAN_IN_THE_LOOP.md
-/agent/AGENT_AUDIT_ARCHITECTURE.md
+AGENT_PERMISSIONS.md
+HUMAN_IN_THE_LOOP.md
+AGENT_AUDIT_ARCHITECTURE.md
 
 Deliverables
 
 - Permission model
 - Tool permissions
+- Resource permissions
 - Action approval
 - Sensitive-action policies
 - User confirmation
-- Pause/resume
+- Pause
+- Resume
+- Stop
 - Escalation
+- Approval requests
 - Audit events
 - Execution history
 
@@ -1060,25 +1048,30 @@ Permission Engine
 
 Exit Criteria
 
-Users control what an agent can do and can intervene during execution.
+Users have meaningful control over autonomous execution and can intervene at any point.
 
 ---
 
-Stage 24 — Task Architecture
+Stage 23 — Task System
 
-Build the task abstraction.
+Implement the task abstraction.
 
 Document
 
-/agent/TASK_ARCHITECTURE.md
+TASK_ARCHITECTURE.md
 
 Deliverables
 
 - Task model
-- Task lifecycle
 - Task definition
+- Task lifecycle
 - Agent association
 - Profile association
+- Goal
+- Instructions
+- Schedule association
+- Permission policy
+- Output policy
 - Task state
 - Task queue
 - Retry policy
@@ -1089,21 +1082,27 @@ Deliverables
 
 Principle
 
-A task describes what should happen, not where it must execute.
+A task describes:
+
+«What should happen.»
+
+It does not describe:
+
+«Which machine must execute it.»
 
 Exit Criteria
 
-Tasks can be defined independently of their eventual execution environment.
+Tasks can be created independently from their eventual execution environment.
 
 ---
 
-Stage 25 — Scheduler
+Stage 24 — Scheduler
 
-Build autonomous task scheduling.
+Implement autonomous scheduling.
 
 Document
 
-/agent/SCHEDULER_ARCHITECTURE.md
+SCHEDULER_ARCHITECTURE.md
 
 Deliverables
 
@@ -1117,20 +1116,39 @@ Deliverables
 - Retry handling
 - Execution locking
 - Scheduler events
+- Schedule pause/resume
+- Schedule history
+
+UX Principle
+
+Users should configure:
+
+Run:
+[ Every weekday ▼ ]
+
+At:
+[ 09:00 AM ]
+
+Timezone:
+[ Profile timezone ▼ ]
+
+Not:
+
+0 9 * * 1-5
 
 Exit Criteria
 
-A user can schedule an autonomous task without understanding cron, workers, or queues.
+Users can schedule autonomous tasks without understanding cron, workers, or queues.
 
 ---
 
-Stage 26 — Output Architecture
+Stage 25 — Output Architecture
 
-Separate agent results from delivery mechanisms.
+Separate task results from delivery mechanisms.
 
 Document
 
-/agent/OUTPUT_ARCHITECTURE.md
+OUTPUT_ARCHITECTURE.md
 
 Deliverables
 
@@ -1142,6 +1160,7 @@ Deliverables
 - Output routing
 - Output policies
 - Delivery status
+- Result persistence
 
 Architecture
 
@@ -1155,18 +1174,18 @@ Output Router
 
 Exit Criteria
 
-Agents produce structured output without knowing where it will be delivered.
+Agents produce structured results without knowing where those results will be delivered.
 
 ---
 
-Stage 27 — Connector Architecture
+Stage 26 — Connector Architecture
 
-Build the connector system.
+Implement the connector framework.
 
 Documents
 
-/agent/CONNECTOR_ARCHITECTURE.md
-/agent/NOTIFICATION_ARCHITECTURE.md
+CONNECTOR_ARCHITECTURE.md
+NOTIFICATION_ARCHITECTURE.md
 
 Deliverables
 
@@ -1180,11 +1199,13 @@ Deliverables
 - Connector permissions
 - Connector health
 - Connector routing
+- Delivery status
+- Connector isolation
 
 Architecture
 
 Output Event
-     ↓
+      ↓
 Connector Router
  ├── PWA
  ├── Email
@@ -1194,17 +1215,17 @@ Connector Router
 
 Exit Criteria
 
-New connectors can be added without modifying the agent execution engine.
+New output channels can be added without modifying the agent execution engine.
 
 ---
 
-Stage 28 — Browser Connectors
+Stage 27 — Browser Connectors
 
-Build browser-based output destinations.
+Implement browser-based output destinations.
 
 Document
 
-/agent/BROWSER_CONNECTOR_ARCHITECTURE.md
+BROWSER_CONNECTOR_ARCHITECTURE.md
 
 Architecture
 
@@ -1228,7 +1249,7 @@ Keres can use approved browser-based services as output destinations while prese
 
 ---
 
-Stage 29 — Agent Platform Integration
+Stage 28 — Agent Platform Integration
 
 Integrate the complete autonomous-agent experience.
 
@@ -1260,26 +1281,40 @@ Connector
  ↓
 Notification
 
+Deliverables
+
+- Complete agent workflow
+- Agent dashboard integration
+- Task dashboard integration
+- Scheduler integration
+- Memory integration
+- Permission integration
+- Output integration
+- Connector integration
+- Activity timeline
+- Failure recovery
+- End-to-end testing
+
 Exit Criteria
 
-Keres can operate as a complete autonomous browser worker on desktop.
+Keres operates as a complete autonomous browser worker on desktop.
 
 ---
 
 DISTRIBUTED PLATFORM
 
-The following stages extend the same Keres runtime beyond the desktop application.
+The Distributed Platform extends the same Keres runtime beyond the desktop.
 
 ---
 
-Stage 30 — PWA & Remote Control
+Stage 29 — PWA & Remote Control
 
 Build remote monitoring and control.
 
 Documents
 
-/agent/PWA_ARCHITECTURE.md
-/agent/REMOTE_CONTROL_ARCHITECTURE.md
+PWA_ARCHITECTURE.md
+REMOTE_CONTROL_ARCHITECTURE.md
 
 Deliverables
 
@@ -1298,17 +1333,13 @@ Deliverables
 
 Exit Criteria
 
-Users can monitor and control Keres remotely through the PWA.
+Users can securely monitor and control Keres remotely.
 
 ---
 
-Stage 31 — Keres CLI
+Stage 30 — Keres CLI
 
 Build the headless command-line interface.
-
-Document
-
-/agent/CLI_ARCHITECTURE.md
 
 Deliverables
 
@@ -1335,13 +1366,9 @@ Technical users can operate Keres without the desktop UI.
 
 ---
 
-Stage 32 — Server Architecture
+Stage 31 — Server Architecture
 
 Build the headless Keres server.
-
-Document
-
-/agent/SERVER_ARCHITECTURE.md
 
 Deliverables
 
@@ -1362,13 +1389,13 @@ Keres can operate continuously as a headless server.
 
 ---
 
-Stage 33 — Authentication
+Stage 32 — Authentication
 
 Build authentication and secure client access.
 
 Document
 
-/agent/AUTHENTICATION_ARCHITECTURE.md
+AUTHENTICATION_ARCHITECTURE.md
 
 Deliverables
 
@@ -1381,6 +1408,7 @@ Deliverables
 - Authorization boundaries
 - Session expiration
 - Revocation
+- Secure device linking
 
 Exit Criteria
 
@@ -1388,13 +1416,13 @@ Remote Keres instances can securely authenticate users and clients.
 
 ---
 
-Stage 34 — Multi-User Architecture
+Stage 33 — Multi-User Architecture
 
 Build organizational and multi-user isolation.
 
 Document
 
-/agent/MULTI_USER_ARCHITECTURE.md
+MULTI_USER_ARCHITECTURE.md
 
 Deliverables
 
@@ -1408,6 +1436,7 @@ Deliverables
 - Agent ownership
 - Task ownership
 - Isolation
+- Audit boundaries
 
 Exit Criteria
 
@@ -1415,13 +1444,13 @@ Multiple users can safely share a Keres deployment.
 
 ---
 
-Stage 35 — Profile Portability
+Stage 34 — Profile Portability
 
 Build secure profile movement between environments.
 
 Document
 
-/agent/PROFILE_PORTABILITY.md
+PROFILE_PORTABILITY.md
 
 Target Workflow
 
@@ -1460,13 +1489,13 @@ Profiles can be safely migrated between supported Keres environments.
 
 ---
 
-Stage 36 — Cloud Architecture
+Stage 35 — Cloud Architecture
 
 Build cloud execution.
 
 Document
 
-/agent/CLOUD_ARCHITECTURE.md
+CLOUD_ARCHITECTURE.md
 
 Deliverables
 
@@ -1479,20 +1508,87 @@ Deliverables
 - Cloud backups
 - Scaling model
 - Resource quotas
+- Provider abstraction
+- Cloud credential linking
+- Provider capability discovery
+- Cloud deployment state
+
+Architectural Principle
+
+Keres does not become the user's infrastructure provider.
+
+Users own their relationship with supported infrastructure providers.
+
+Keres provides the deployment and execution orchestration layer.
+
+Target Experience
+
+User
+ ↓
+Select Cloud Provider
+ ↓
+Connect Provider Account
+ ↓
+Select Region
+ ↓
+Select Hardware
+ ↓
+Provider handles infrastructure billing
+ ↓
+Keres receives authorized deployment access
+ ↓
+Push to Cloud
+ ↓
+Keres deploys automatically
+ ↓
+Cloud Keres Runtime
+
+The user should not need to:
+
+- SSH
+- manually install dependencies
+- manually configure Docker
+- manually configure workers
+- manually configure browser runtimes
+- manually copy profile data
+- manually configure environment variables
+
+Payment Boundary
+
+Keres must not become responsible for infrastructure billing.
+
+Keres
+  │
+  ├── Deployment orchestration
+  ├── Runtime installation
+  ├── Configuration
+  ├── Health
+  └── Updates
+       
+Cloud Provider
+  │
+  ├── Infrastructure
+  ├── Server billing
+  ├── Provider account
+  └── Provider payment
+
+If infrastructure payment fails, the provider owns that billing state.
+
+Keres should detect the resulting infrastructure state and present a clear actionable message rather than attempting to process infrastructure payments itself.
 
 Exit Criteria
 
-Keres can execute agents remotely using the same runtime contracts as desktop and CLI.
+A supported cloud provider can be connected to Keres and a Keres runtime can be deployed without SSH or manual server setup.
 
 ---
 
-Stage 37 — Deployment Architecture
+Stage 36 — Deployment Architecture
 
 Build production deployment workflows.
 
 Document
 
-/agent/DEPLOYMENT_ARCHITECTURE.md
+DEPLOYMENT_ARCHITECTURE.md
 
 Supported Targets
 
@@ -1517,10 +1613,13 @@ Deliverables
 - Rollback
 - Backup
 - Recovery
+- Provider adapters
+- Deployment state machine
+- Deployment diagnostics
 
 Exit Criteria
 
-A technical user can deploy Keres without modifying application code.
+A supported deployment can be provisioned and maintained without modifying application code.
 
 ---
 
@@ -1528,7 +1627,7 @@ PRODUCTION PLATFORM
 
 ---
 
-Stage 38 — Monitoring & Audit
+Stage 37 — Monitoring & Audit
 
 Build comprehensive observability.
 
@@ -1544,8 +1643,10 @@ Deliverables
 - Performance metrics
 - Audit events
 - Health monitoring
+- Deployment events
+- Cloud runtime events
 
-User-facing History
+User-Facing History
 
 09:00  Task started
 09:01  Profile launched
@@ -1559,7 +1660,7 @@ Users can understand what Keres did without inspecting raw system logs.
 
 ---
 
-Stage 39 — Security Hardening
+Stage 38 — Security Hardening
 
 Perform a complete security review across desktop, agent, CLI, server, and cloud.
 
@@ -1575,6 +1676,8 @@ Deliverables
 - Authorization review
 - Connector security
 - Network restrictions
+- Cloud credential security
+- Provider integration security
 - Supply-chain security
 - Update security
 - Dependency auditing
@@ -1585,7 +1688,7 @@ The complete Keres platform has a documented and tested security model.
 
 ---
 
-Stage 40 — Performance & Scale
+Stage 39 — Performance & Scale
 
 Optimize Keres based on real measurements.
 
@@ -1602,6 +1705,7 @@ Deliverables
 - Network optimization
 - PWA performance
 - Cloud resource optimization
+- Provider deployment performance
 
 Exit Criteria
 
@@ -1609,7 +1713,7 @@ Keres operates reliably at intended desktop and server scale.
 
 ---
 
-Stage 41 — Production Hardening
+Stage 40 — Production Hardening
 
 Prepare the entire platform for external users.
 
@@ -1622,6 +1726,7 @@ Deliverables
 - Profile migration testing
 - Cross-platform testing
 - Cloud deployment testing
+- Provider integration testing
 - Security validation
 - Documentation
 - Support tooling
@@ -1635,7 +1740,7 @@ Keres can be operated and supported as a production platform.
 
 ---
 
-Stage 42 — Public Release
+Stage 41 — Public Release
 
 Release Keres as a production browser-agent platform.
 
@@ -1673,7 +1778,8 @@ Distributed Platform
 - Authentication
 - Multi-user
 - Profile portability
-- Cloud deployment
+- Cloud execution
+- Automated deployment
 
 Production
 
@@ -1686,11 +1792,11 @@ Production
 
 Exit Criteria
 
-Keres is ready for production users across desktop, self-hosted, and cloud execution environments.
+Keres is ready for production users across supported desktop, self-hosted, and cloud execution environments.
 
 ---
 
-7. Complete Development Flow
+6. Complete Development Flow
 
 ┌─────────────────────────────────────────────┐
 │             BROWSER PLATFORM                │
@@ -1709,58 +1815,57 @@ Keres is ready for production users across desktop, self-hosted, and cloud execu
 │ Stage 11 Native MCP                         │
 │ Stage 12 Playwright                         │
 │ Stage 13 Compatibility Lab                  │
-│ Stage 14 Keres Experience System             │
+│ Stage 14 Keres Experience System            │
 │ Stage 15 Reliability                         │
 │ Stage 16 Security                            │
 │ Stage 17 Updates                             │
 │ Stage 18 Enterprise                          │
-│ Stage 19 Browser Release Candidate           │
 └──────────────────────┬──────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────┐
 │              AGENT PLATFORM                │
 │                                             │
-│ Stage 20 Agent Core                          │
-│ Stage 21 Agent Runtime                       │
-│ Stage 22 Agent Memory                        │
-│ Stage 23 Permissions / HITL                  │
-│ Stage 24 Tasks                               │
-│ Stage 25 Scheduler                           │
-│ Stage 26 Output                              │
-│ Stage 27 Connectors                          │
-│ Stage 28 Browser Connectors                  │
-│ Stage 29 Agent Integration                   │
+│ Stage 19 Agent Integration                  │
+│ Stage 20 Agent Execution                    │
+│ Stage 21 Agent Memory                       │
+│ Stage 22 Permissions / HITL                 │
+│ Stage 23 Tasks                              │
+│ Stage 24 Scheduler                          │
+│ Stage 25 Output                             │
+│ Stage 26 Connectors                         │
+│ Stage 27 Browser Connectors                 │
+│ Stage 28 Agent Integration                  │
 └──────────────────────┬──────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────┐
 │            DISTRIBUTED PLATFORM            │
 │                                             │
-│ Stage 30 PWA / Remote Control                │
-│ Stage 31 CLI                                 │
-│ Stage 32 Server                              │
-│ Stage 33 Authentication                      │
-│ Stage 34 Multi-User                          │
-│ Stage 35 Profile Portability                 │
-│ Stage 36 Cloud                               │
-│ Stage 37 Deployment                          │
+│ Stage 29 PWA / Remote Control               │
+│ Stage 30 CLI                                │
+│ Stage 31 Server                             │
+│ Stage 32 Authentication                     │
+│ Stage 33 Multi-User                         │
+│ Stage 34 Profile Portability                │
+│ Stage 35 Cloud                              │
+│ Stage 36 Deployment                         │
 └──────────────────────┬──────────────────────┘
                        │
                        ▼
 ┌─────────────────────────────────────────────┐
 │             PRODUCTION PLATFORM            │
 │                                             │
-│ Stage 38 Monitoring / Audit                  │
-│ Stage 39 Security Hardening                  │
-│ Stage 40 Performance / Scale                 │
-│ Stage 41 Production Hardening                │
-│ Stage 42 Public Release                      │
+│ Stage 37 Monitoring / Audit                 │
+│ Stage 38 Security Hardening                 │
+│ Stage 39 Performance / Scale                │
+│ Stage 40 Production Hardening               │
+│ Stage 41 Public Release                     │
 └─────────────────────────────────────────────┘
 
 ---
 
-8. Core Runtime Rule
+7. Core Runtime Rule
 
 Everything eventually executes through the Keres Runtime.
 
@@ -1787,7 +1892,7 @@ There should not be separate browser implementations for desktop, CLI, server, a
 
 ---
 
-9. Task Portability
+8. Task Portability
 
 A task describes the work, not the machine.
 
@@ -1808,7 +1913,7 @@ Cloud
 
 ---
 
-10. Profile Portability
+9. Profile Portability
 
 Profiles should be portable where technically and securely possible.
 
@@ -1826,7 +1931,7 @@ Machine-specific state must remain separate from portable profile data.
 
 ---
 
-11. Output Separation
+10. Output Separation
 
 Agents should never contain hard-coded notification logic.
 
@@ -1847,13 +1952,47 @@ This allows new output channels to be introduced without changing the agent runt
 
 ---
 
+11. Cloud Ownership Boundary
+
+Keres should not become a cloud infrastructure marketplace or payment processor.
+
+The responsibility boundary is:
+
+┌───────────────────────────┐
+│          KERES            │
+│                           │
+│ Deployment                │
+│ Runtime installation      │
+│ Configuration             │
+│ Profile synchronization   │
+│ Agent deployment          │
+│ Health monitoring         │
+│ Updates                   │
+└─────────────┬─────────────┘
+              │
+              │ Provider API
+              ▼
+┌───────────────────────────┐
+│      CLOUD PROVIDER       │
+│                           │
+│ Account                   │
+│ Infrastructure            │
+│ Server                    │
+│ Hardware                  │
+│ Network                   │
+│ Billing                   │
+│ Infrastructure payment    │
+└───────────────────────────┘
+
+Keres may orchestrate infrastructure through supported provider APIs, but the provider remains responsible for the infrastructure account and infrastructure billing.
+
+---
+
 12. UX Complexity Model
 
 Keres should have three levels of complexity.
 
 Level 1 — Simple
-
-For ordinary users:
 
 Profiles
 Agents
@@ -1864,8 +2003,6 @@ Notifications
 
 Level 2 — Advanced
 
-For power users:
-
 Engine
 Network
 Browser Identity
@@ -1875,8 +2012,6 @@ Memory
 Execution Limits
 
 Level 3 — Developer
-
-For technical users:
 
 Runtime
 CDP
@@ -1964,6 +2099,24 @@ Rule 13 — No Undetectable Claims
 
 Keres measures consistency and compatibility. It does not promise universal detection avoidance.
 
+Rule 14 — Keres Does Not Own User Infrastructure
+
+When users deploy Keres to supported cloud providers, the infrastructure account and infrastructure billing remain with the user and provider.
+
+Rule 15 — Deployment Is a Product Capability
+
+Users should be able to deploy supported Keres environments through choices rather than SSH, manual installation, or infrastructure configuration.
+
+Rule 16 — Architecture Before Abstraction
+
+Do not introduce abstractions merely because they appear architecturally elegant.
+
+Every abstraction must solve a real Keres requirement.
+
+Rule 17 — Existing Architecture Is Not Rebuilt
+
+When an architecture document already defines a contract, implementation stages consume that contract instead of creating a duplicate subsystem.
+
 ---
 
 15. Core Vision
@@ -2001,3 +2154,7 @@ The fundamental product promise is:
 The fundamental architectural promise is:
 
 «Keres owns orchestration and execution contracts; browser engines, AI providers, connectors, and deployment environments remain replaceable infrastructure.»
+
+The fundamental development rule is:
+
+«Do not rebuild what already exists. Integrate the layers we have already designed, then add the next capability.

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::engines::core::selection::EngineSelector;
+use crate::enterprise::LaunchPolicy;
 use crate::errors::KeresError;
 use crate::fingerprint::manager::EnvironmentManager;
 use crate::fingerprint::manifest::EnvironmentManifest;
@@ -40,6 +41,12 @@ pub struct ProfileManager {
     /// the conservative direction.
     auto_restart_budget: Mutex<HashMap<String, Vec<u64>>>,
     auto_restart_armed: Mutex<bool>,
+    /// Enterprise launch-policy gate (Stage 18). `None` by default: the
+    /// profile layer never depends on the enterprise module, it only calls
+    /// the seam when one is installed. Every launch path — desktop IPC and
+    /// MCP-driven alike — passes through here, so policy enforcement cannot
+    /// be bypassed by choosing another client.
+    launch_gate: RwLock<Option<Arc<dyn LaunchPolicy>>>,
 }
 
 /// How often a profile may be auto-restarted before Keres gives up and waits
@@ -66,6 +73,28 @@ impl ProfileManager {
             network,
             auto_restart_budget: Mutex::new(HashMap::new()),
             auto_restart_armed: Mutex::new(false),
+            launch_gate: RwLock::new(None),
+        }
+    }
+
+    /// Installs the enterprise launch-policy gate (Stage 18). Called once
+    /// during app startup; `None` keeps the profile layer fully
+    /// enterprise-independent (hermetic tests rely on this).
+    pub fn set_launch_policy(&self, gate: Arc<dyn LaunchPolicy>) {
+        *self.launch_gate.write().expect("launch gate lock poisoned") = Some(gate);
+    }
+
+    /// Runs the installed launch-policy gate, if any. Policy refusals are
+    /// structured `POLICY_VIOLATION` errors — never silent reroutes.
+    fn enforce_launch_policy(&self, profile_id: &str, engine: Engine) -> Result<(), KeresError> {
+        match self
+            .launch_gate
+            .read()
+            .expect("launch gate lock poisoned")
+            .as_ref()
+        {
+            Some(gate) => gate.check_launch(profile_id, engine),
+            None => Ok(()),
         }
     }
 
@@ -238,6 +267,10 @@ impl ProfileManager {
         // never launched, and the selector fails explicitly rather than
         // silently switching to another engine.
         self.selector.ensure_launchable(engine)?;
+        // Enterprise policy gate (Stage 18): engine allow-list + concurrency
+        // caps. Applied after the engine resolves so `automatic` profiles are
+        // judged on the engine they would actually launch.
+        self.enforce_launch_policy(id, engine)?;
         // Network is resolved for the resolved engine. A profile that requires
         // a proxy can never silently launch direct: resolution fails and the
         // launch is refused (fail-safe, AGENTS.md §51).

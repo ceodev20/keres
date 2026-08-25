@@ -224,6 +224,20 @@ vi.mock("../services/runtime", () => ({
     operations: [],
     healthPass: null,
     security: { mcpAuthFailures: 0, gatewayAuthFailures: 0, permissionDenials: 0 },
+    agents: {
+      started: 0,
+      completed: 0,
+      partialSuccess: 0,
+      failed: 0,
+      cancelled: 0,
+      timedOut: 0,
+      limitReached: 0,
+      modelCalls: 0,
+      toolCalls: 0,
+      retries: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+    },
     collectedAtMs: 0,
   }),
 }));
@@ -237,6 +251,23 @@ vi.mock("../services/session", () => ({
   closePage: vi.fn(),
   permissionsForOwner: vi.fn(),
   subscribeSessionEvents: vi.fn(),
+}));
+
+vi.mock("../services/enterprise", () => ({
+  getEnterpriseStatus: vi.fn().mockResolvedValue({
+    mode: "personal",
+    organizationId: "org_personal",
+    organizationName: "Personal",
+    workspaceCount: 1,
+    memberCount: 1,
+    teamCount: 0,
+    managedResourceCount: 0,
+  }),
+  queryAuditLog: vi.fn().mockResolvedValue({
+    events: [],
+    skippedMalformed: 0,
+    hasMore: false,
+  }),
 }));
 
 function renderPage() {
@@ -434,6 +465,31 @@ describe("Diagnostics", () => {
       operations: [{ key: "navigate", count: 5, minMs: 80, maxMs: 400, lastMs: 120 }],
       healthPass: { key: "pass", count: 42, minMs: 1, maxMs: 9, lastMs: 2 },
       security: { mcpAuthFailures: 0, gatewayAuthFailures: 0, permissionDenials: 0 },
+      agents: {
+        started: 4,
+        completed: 2,
+        partialSuccess: 1,
+        failed: 0,
+        cancelled: 0,
+        timedOut: 1,
+        limitReached: 0,
+        modelCalls: 30,
+        toolCalls: 45,
+        retries: 3,
+        inputTokens: 12_000,
+        outputTokens: 900,
+        memoryWrites: 0,
+        memoryReads: 0,
+        memoryDeletes: 0,
+        memoryDenied: 0,
+        historySummaries: 0,
+        approvalsRequested: 0,
+        approvalsGranted: 0,
+        approvalsDenied: 0,
+        approvalsExpired: 0,
+        pauses: 0,
+        emergencyStops: 0,
+      },
       collectedAtMs: 0,
     });
 
@@ -444,6 +500,10 @@ describe("Diagnostics", () => {
     expect(section).toHaveTextContent(/camoufox start/);
     expect(section).toHaveTextContent(/Health pass/);
     await waitFor(() => expect(section).toHaveTextContent(/Automation latency/));
+    // Stage 20 agent counters ride the same snapshot.
+    const agentCard = await screen.findByTestId("agents-counters");
+    expect(agentCard).toHaveTextContent("4 / 4");
+    expect(agentCard).toHaveTextContent("30 · 45 · 3");
   });
 
   it("surfaces authorization counters and marks nonzero values for attention", async () => {
@@ -455,6 +515,31 @@ describe("Diagnostics", () => {
       operations: [],
       healthPass: null,
       security: { mcpAuthFailures: 3, gatewayAuthFailures: 0, permissionDenials: 1 },
+      agents: {
+        started: 0,
+        completed: 0,
+        partialSuccess: 0,
+        failed: 0,
+        cancelled: 0,
+        timedOut: 0,
+        limitReached: 0,
+        modelCalls: 0,
+        toolCalls: 0,
+        retries: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        memoryWrites: 0,
+        memoryReads: 0,
+        memoryDeletes: 0,
+        memoryDenied: 0,
+        historySummaries: 0,
+        approvalsRequested: 0,
+        approvalsGranted: 0,
+        approvalsDenied: 0,
+        approvalsExpired: 0,
+        pauses: 0,
+        emergencyStops: 0,
+      },
       collectedAtMs: 0,
     });
 

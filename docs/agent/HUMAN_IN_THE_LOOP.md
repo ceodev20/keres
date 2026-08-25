@@ -2,8 +2,8 @@ HUMAN_IN_THE_LOOP.md
 
 Project: Keres Browser
 Scope: Human-in-the-Loop (HITL) Architecture
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 22, ADR-022: approval requests created by the centralized Permission Engine, bound to the exact operation by SHA-256 action hash and single-use (first decision wins; replays refuse), fixed 5-minute expiry with bounded re-request loops, policy re-evaluated at resume so a policy turned to DENY refuses despite approval; desktop approval UI with what/why/where/effect + secret-screened size-capped preview; pause/resume at loop safe points and stop/emergency stop that force-resolves pending approvals and cancels the in-flight automation action without model cooperation. Deferred: notification-connector delivery of approvals → Stage 25–26; PWA/mobile approval surfaces → distributed stages; bulk/quorum/delegation/escalation approvals; browser takeover/control lock; structured questions & free-form human input)
+Version: 1.1
 
 ---
 

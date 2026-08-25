@@ -2,8 +2,8 @@ AGENT_RUNTIME.md
 
 Project: Keres Browser
 Scope: Autonomous Agent Runtime
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 19: integration path, presets, providers, bounded loop; Stage 20: execution state machine, bounded recovery/retries, layered timeouts, observation levels, context budget, sanitized traces, concurrency cap, metrics; Stage 21: agent-scoped long-term memory — admission-gated persistence, keyword+metadata retrieval, context injection, provider history summarization with static-marker fallback, retention/expiration/deletion/inspection; approvals/HITL later)
+Version: 1.1
 
 ---
 
@@ -14,9 +14,9 @@ The Keres Agent Runtime is the execution engine responsible for turning an agent
 It is the component that sits between:
 
 Agent Definition
-        ↓
+        â†“
 Agent Runtime
-        ↓
+        â†“
 Automation / Browser / Tools
 
 The runtime does not define the browser engine, profile storage, MCP protocol, model provider, or user interface.
@@ -25,7 +25,7 @@ Instead, it orchestrates those systems.
 
 Its responsibility is:
 
-«Take an authorized task, execute it through approved capabilities, observe the results, verify progress, and produce a reliable outcome.»
+Â«Take an authorized task, execute it through approved capabilities, observe the results, verify progress, and produce a reliable outcome.Â»
 
 ---
 
@@ -34,26 +34,26 @@ Its responsibility is:
 The Agent Runtime sits inside the execution plane.
 
                          Keres
-                           │
-             ┌─────────────┴─────────────┐
-             │                           │
+                           â”‚
+             â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+             â”‚                           â”‚
        Control Plane                Execution Plane
-             │                           │
+             â”‚                           â”‚
        Desktop / PWA                 Agent Runtime
-       Server / CLI                       │
-             │                    ┌────────┼────────┐
-             │                    ↓        ↓        ↓
-             │                 Profile   Tools    Model
-             │                    │        │        │
-             │                    └────┬───┴────────┘
-             │                         ↓
-             │                    Automation
-             │                         │
-             │                         ↓
-             │                      Browser
-             │                         │
-             │                         ↓
-             │                      Website
+       Server / CLI                       â”‚
+             â”‚                    â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”
+             â”‚                    â†“        â†“        â†“
+             â”‚                 Profile   Tools    Model
+             â”‚                    â”‚        â”‚        â”‚
+             â”‚                    â””â”€â”€â”€â”€â”¬â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+             â”‚                         â†“
+             â”‚                    Automation
+             â”‚                         â”‚
+             â”‚                         â†“
+             â”‚                      Browser
+             â”‚                         â”‚
+             â”‚                         â†“
+             â”‚                      Website
 
 ---
 
@@ -105,23 +105,23 @@ while true:
 Correct architecture:
 
 Task
- ↓
+ â†“
 Validate
- ↓
+ â†“
 Initialize
- ↓
+ â†“
 Observe
- ↓
+ â†“
 Plan
- ↓
+ â†“
 Authorize
- ↓
+ â†“
 Execute
- ↓
+ â†“
 Observe
- ↓
+ â†“
 Verify
- ↓
+ â†“
 Continue / Pause / Complete
 
 The runtime is the authority over execution.
@@ -168,14 +168,14 @@ TelemetryManager
 The primary hierarchy is:
 
 Agent
-  │
-  └── Task
-        │
-        └── Execution
-              │
-              └── Step
-                    │
-                    └── Tool Call
+  â”‚
+  â””â”€â”€ Task
+        â”‚
+        â””â”€â”€ Execution
+              â”‚
+              â””â”€â”€ Step
+                    â”‚
+                    â””â”€â”€ Tool Call
 
 For example:
 
@@ -237,17 +237,17 @@ The runtime state must not silently modify the agent definition.
 An execution represents one attempt to perform a task.
 
 Execution
-├── execution_id
-├── agent_id
-├── task_id
-├── profile_id
-├── session_id
-├── status
-├── started_at
-├── updated_at
-├── current_step
-├── counters
-└── result
+â”œâ”€â”€ execution_id
+â”œâ”€â”€ agent_id
+â”œâ”€â”€ task_id
+â”œâ”€â”€ profile_id
+â”œâ”€â”€ session_id
+â”œâ”€â”€ status
+â”œâ”€â”€ started_at
+â”œâ”€â”€ updated_at
+â”œâ”€â”€ current_step
+â”œâ”€â”€ counters
+â””â”€â”€ result
 
 Every execution receives a unique ID.
 
@@ -258,45 +258,45 @@ Every execution receives a unique ID.
 The canonical lifecycle is:
 
 Created
-   ↓
+   â†“
 Validating
-   ↓
+   â†“
 Queued
-   ↓
+   â†“
 Starting
-   ↓
+   â†“
 Initializing
-   ↓
+   â†“
 Running
-   ↓
+   â†“
 Completed
 
 Alternative paths:
 
 Running
-   ↓
+   â†“
 WaitingApproval
-   ↓
+   â†“
 Running
 
 Running
-   ↓
+   â†“
 Paused
-   ↓
+   â†“
 Resuming
-   ↓
+   â†“
 Running
 
 Running
-   ↓
+   â†“
 Failed
 
 Running
-   ↓
+   â†“
 Cancelled
 
 Running
-   ↓
+   â†“
 TimedOut
 
 ---
@@ -305,41 +305,41 @@ TimedOut
 
 The runtime must maintain an explicit state machine.
 
-                 ┌──────────────┐
-                 │   CREATED    │
-                 └──────┬───────┘
-                        ↓
-                 ┌──────────────┐
-                 │  VALIDATING  │
-                 └──────┬───────┘
-                        ↓
-                 ┌──────────────┐
-                 │    QUEUED    │
-                 └──────┬───────┘
-                        ↓
-                 ┌──────────────┐
-                 │  STARTING    │
-                 └──────┬───────┘
-                        ↓
-                 ┌──────────────┐
-                 │ INITIALIZING │
-                 └──────┬───────┘
-                        ↓
-                 ┌──────────────┐
-                 │   RUNNING    │
-                 └──────┬───────┘
-                        │
-          ┌─────────────┼─────────────┐
-          ↓             ↓             ↓
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚   CREATED    â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â†“
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚  VALIDATING  â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â†“
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚    QUEUED    â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â†“
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚  STARTING    â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â†“
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚ INITIALIZING â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â†“
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â”‚   RUNNING    â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”˜
+                        â”‚
+          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+          â†“             â†“             â†“
      WAITING         PAUSED        COMPLETED
      APPROVAL
-          │
-          ↓
+          â”‚
+          â†“
        RUNNING
 
-RUNNING ─────────→ FAILED
-RUNNING ─────────→ CANCELLED
-RUNNING ─────────→ TIMED_OUT
+RUNNING â”€â”€â”€â”€â”€â”€â”€â”€â”€â†’ FAILED
+RUNNING â”€â”€â”€â”€â”€â”€â”€â”€â”€â†’ CANCELLED
+RUNNING â”€â”€â”€â”€â”€â”€â”€â”€â”€â†’ TIMED_OUT
 
 Invalid state transitions must be rejected.
 
@@ -362,19 +362,19 @@ Execution Configuration
 Example:
 
 Task
- ↓
+ â†“
 Resolve Agent
- ↓
+ â†“
 Resolve Profile
- ↓
+ â†“
 Resolve Model
- ↓
+ â†“
 Resolve Tools
- ↓
+ â†“
 Resolve Policies
- ↓
+ â†“
 Validate Dependencies
- ↓
+ â†“
 Start
 
 ---
@@ -383,24 +383,24 @@ Start
 
 The runtime must perform preflight checks.
 
-✓ Agent exists
-✓ Task exists
-✓ Profile exists
-✓ Profile available
-✓ Browser engine available
-✓ Model available
-✓ Required tools available
-✓ Permissions valid
-✓ Domain policy valid
-✓ Connector available
-✓ Resource limits valid
+âœ“ Agent exists
+âœ“ Task exists
+âœ“ Profile exists
+âœ“ Profile available
+âœ“ Browser engine available
+âœ“ Model available
+âœ“ Required tools available
+âœ“ Permissions valid
+âœ“ Domain policy valid
+âœ“ Connector available
+âœ“ Resource limits valid
 
 If a required dependency is missing:
 
 Execution
- ↓
+ â†“
 Preflight Failure
- ↓
+ â†“
 Do Not Start
 
 The runtime must not partially initialize an unsafe execution.
@@ -412,13 +412,13 @@ The runtime must not partially initialize an unsafe execution.
 When browser automation is required:
 
 Agent Runtime
-      ↓
+      â†“
 Profile Manager
-      ↓
+      â†“
 Profile Lock
-      ↓
+      â†“
 Session Manager
-      ↓
+      â†“
 Browser
 
 The runtime must acquire the profile according to profile concurrency rules.
@@ -430,10 +430,10 @@ The runtime must acquire the profile according to profile concurrency rules.
 A profile normally supports one active interactive automation session at a time.
 
 Profile A
-   │
-   ├── Agent Execution 1 → LOCKED
-   │
-   └── Agent Execution 2 → QUEUED
+   â”‚
+   â”œâ”€â”€ Agent Execution 1 â†’ LOCKED
+   â”‚
+   â””â”€â”€ Agent Execution 2 â†’ QUEUED
 
 If concurrent profile sessions are supported in the future, they must be explicitly configured.
 
@@ -444,15 +444,15 @@ If concurrent profile sessions are supported in the future, they must be explici
 The runtime requests a browser session.
 
 Execution
- ↓
+ â†“
 Session Manager
- ↓
+ â†“
 Profile
- ↓
+ â†“
 Engine Selection
- ↓
+ â†“
 Browser Process
- ↓
+ â†“
 Session
 
 The runtime receives a session reference.
@@ -475,11 +475,11 @@ Native Automation
 It communicates through the Automation API.
 
 Agent Runtime
-      ↓
+      â†“
 Automation API
-      ↓
+      â†“
 Protocol Adapter
-      ↓
+      â†“
 Browser Engine
 
 This allows Keres to change browser engines without redesigning the agent system.
@@ -491,9 +491,9 @@ This allows Keres to change browser engines without redesigning the agent system
 The runtime requests a model session through the Model Adapter.
 
 Agent Runtime
-      ↓
+      â†“
 Model Adapter
-      ↓
+      â†“
 Configured Provider
 
 The provider may be:
@@ -527,21 +527,21 @@ Usage Counters
 Before execution:
 
 Task Requirements
-       ↓
+       â†“
 Model Capabilities
-       ↓
+       â†“
 Compatibility Check
 
 Example:
 
 Task requires vision
 Model supports vision
-→ Allowed
+â†’ Allowed
 
 If the task requires a capability unavailable to the selected model:
 
 Execution
- ↓
+ â†“
 Dependency Error
 
 The runtime must not silently downgrade unless the policy explicitly permits it.
@@ -553,16 +553,16 @@ The runtime must not silently downgrade unless the policy explicitly permits it.
 Every execution receives a context.
 
 Execution Context
-├── Goal
-├── Agent Instructions
-├── Task Instructions
-├── Policy
-├── Profile
-├── Session
-├── Current Observation
-├── Recent Actions
-├── Memory
-└── Limits
+â”œâ”€â”€ Goal
+â”œâ”€â”€ Agent Instructions
+â”œâ”€â”€ Task Instructions
+â”œâ”€â”€ Policy
+â”œâ”€â”€ Profile
+â”œâ”€â”€ Session
+â”œâ”€â”€ Current Observation
+â”œâ”€â”€ Recent Actions
+â”œâ”€â”€ Memory
+â””â”€â”€ Limits
 
 ---
 
@@ -571,11 +571,11 @@ Execution Context
 Contexts must be isolated between executions.
 
 Execution A
-   ↓
+   â†“
 Context A
 
 Execution B
-   ↓
+   â†“
 Context B
 
 Execution A must not automatically see:
@@ -604,7 +604,7 @@ Relevant Memory
 Current Observation
       +
 Execution State
-      ↓
+      â†“
 Model Context
 
 ---
@@ -616,19 +616,19 @@ The runtime should avoid sending unnecessary data.
 For browser pages:
 
 Full Page
-   ↓
+   â†“
 Relevant Elements
-   ↓
+   â†“
 Relevant Text
-   ↓
+   â†“
 Model Context
 
 For long execution histories:
 
 Execution History
-   ↓
+   â†“
 Summarization / Compaction
-   ↓
+   â†“
 Relevant Context
 
 ---
@@ -637,35 +637,35 @@ Relevant Context
 
 The central runtime loop is:
 
-┌─────────────────────┐
-│      OBSERVE        │
-└──────────┬──────────┘
-           ↓
-┌─────────────────────┐
-│      CONTEXT        │
-└──────────┬──────────┘
-           ↓
-┌─────────────────────┐
-│       PLAN          │
-└──────────┬──────────┘
-           ↓
-┌─────────────────────┐
-│      AUTHORIZE      │
-└──────────┬──────────┘
-           ↓
-┌─────────────────────┐
-│      EXECUTE        │
-└──────────┬──────────┘
-           ↓
-┌─────────────────────┐
-│      VERIFY         │
-└──────────┬──────────┘
-           ↓
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚      OBSERVE        â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚      CONTEXT        â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚       PLAN          â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚      AUTHORIZE      â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚      EXECUTE        â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚      VERIFY         â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+           â†“
        Continue?
         /      \
       Yes       No
-       │         │
-       ↓         ↓
+       â”‚         â”‚
+       â†“         â†“
     OBSERVE    RESULT
 
 ---
@@ -710,9 +710,9 @@ The model proposes the next action or sequence of actions.
 The runtime must treat the result as a proposal.
 
 Model
- ↓
+ â†“
 Proposed Action
- ↓
+ â†“
 Runtime Validation
 
 The model does not directly execute the action.
@@ -724,17 +724,17 @@ The model does not directly execute the action.
 Every proposed tool call passes through:
 
 Tool Router
- ↓
+ â†“
 Identity Check
- ↓
+ â†“
 Agent Permission
- ↓
+ â†“
 Profile Permission
- ↓
+ â†“
 Task Policy
- ↓
+ â†“
 Risk Policy
- ↓
+ â†“
 Approval Requirement
 
 Result:
@@ -750,11 +750,11 @@ WAIT_FOR_APPROVAL
 Only authorized actions reach the tool.
 
 Authorized Tool Call
-        ↓
+        â†“
 Tool Adapter
-        ↓
+        â†“
 External System
-        ↓
+        â†“
 Tool Result
 
 ---
@@ -764,11 +764,11 @@ Tool Result
 Important actions must be verified.
 
 Action
- ↓
+ â†“
 Observation
- ↓
+ â†“
 Expected Outcome
- ↓
+ â†“
 Verification
 
 Example:
@@ -792,12 +792,12 @@ Verified
 After verification:
 
 Goal Complete?
- ├── Yes → Complete
- └── No
-      ↓
+ â”œâ”€â”€ Yes â†’ Complete
+ â””â”€â”€ No
+      â†“
      More Actions?
-      ├── Yes → Observe
-      └── No → Blocked / Failed
+      â”œâ”€â”€ Yes â†’ Observe
+      â””â”€â”€ No â†’ Blocked / Failed
 
 The model cannot declare arbitrary success without runtime verification where verification is possible.
 
@@ -808,15 +808,15 @@ The model cannot declare arbitrary success without runtime verification where ve
 Each execution consists of steps.
 
 Step
-├── step_id
-├── execution_id
-├── sequence
-├── type
-├── input
-├── status
-├── started_at
-├── completed_at
-└── result
+â”œâ”€â”€ step_id
+â”œâ”€â”€ execution_id
+â”œâ”€â”€ sequence
+â”œâ”€â”€ type
+â”œâ”€â”€ input
+â”œâ”€â”€ status
+â”œâ”€â”€ started_at
+â”œâ”€â”€ completed_at
+â””â”€â”€ result
 
 Step types may include:
 
@@ -833,29 +833,29 @@ Recovery
 33. Tool Call Lifecycle
 
 Requested
-   ↓
+   â†“
 Validated
-   ↓
+   â†“
 Authorized
-   ↓
+   â†“
 Executing
-   ↓
+   â†“
 Completed
 
 Alternative:
 
 Requested
-   ↓
+   â†“
 Denied
 
 or:
 
 Requested
-   ↓
+   â†“
 WaitingApproval
-   ↓
+   â†“
 Approved
-   ↓
+   â†“
 Executing
 
 ---
@@ -881,12 +881,12 @@ Malformed tool calls never reach the underlying tool.
 Every tool call should have a timeout.
 
 Tool Call
- ↓
+ â†“
 Start
- ↓
+ â†“
 Timeout?
- ├── No → Complete
- └── Yes → Recover / Fail
+ â”œâ”€â”€ No â†’ Complete
+ â””â”€â”€ Yes â†’ Recover / Fail
 
 Timeouts must be configurable by tool class.
 
@@ -930,13 +930,13 @@ This allows recovery logic to determine whether an action was already attempted.
 Navigation should pass through the Automation API.
 
 Agent
- ↓
+ â†“
 browser.navigate
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Automation API
- ↓
+ â†“
 Session
 
 Domain restrictions must be evaluated before navigation where possible.
@@ -948,15 +948,15 @@ Domain restrictions must be evaluated before navigation where possible.
 Interaction follows the same path:
 
 Model
- ↓
+ â†“
 click(selector)
- ↓
+ â†“
 Tool Router
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Automation API
- ↓
+ â†“
 Browser
 
 The model never receives direct CDP/BiDi access.
@@ -966,13 +966,13 @@ The model never receives direct CDP/BiDi access.
 40. Browser Observation
 
 Browser
- ↓
+ â†“
 Automation API
- ↓
+ â†“
 Observation Manager
- ↓
+ â†“
 Context Manager
- ↓
+ â†“
 Model
 
 This creates a clean boundary between browser internals and agent reasoning.
@@ -1018,13 +1018,13 @@ The exact representation may evolve, but the security boundary must remain expli
 When an action requires approval:
 
 Running
- ↓
+ â†“
 Approval Requested
- ↓
+ â†“
 Persist Execution State
- ↓
+ â†“
 Notify User
- ↓
+ â†“
 Wait
 
 The runtime must release unnecessary resources while waiting where possible.
@@ -1036,13 +1036,13 @@ The runtime must release unnecessary resources while waiting where possible.
 After approval:
 
 Approval
- ↓
+ â†“
 Validate Approval
- ↓
+ â†“
 Restore Execution
- ↓
+ â†“
 Re-check Policy
- ↓
+ â†“
 Execute
 
 The runtime must re-check policy after approval rather than blindly executing a stale action.
@@ -1054,9 +1054,9 @@ The runtime must re-check policy after approval rather than blindly executing a 
 If rejected:
 
 Approval Rejected
- ↓
+ â†“
 Agent receives rejection
- ↓
+ â†“
 Agent may:
   stop
   revise
@@ -1071,9 +1071,9 @@ The model must not circumvent the rejected action.
 If approval expires:
 
 WaitingApproval
- ↓
+ â†“
 Expired
- ↓
+ â†“
 Paused
 
 The user may resume later.
@@ -1085,9 +1085,9 @@ The user may resume later.
 The runtime does not need to implement scheduling logic itself.
 
 Scheduler
- ↓
+ â†“
 Create Execution
- ↓
+ â†“
 Execution Manager
 
 This keeps scheduling independent.
@@ -1099,11 +1099,11 @@ This keeps scheduling independent.
 For server deployments:
 
 Scheduler
- ↓
+ â†“
 Task Queue
- ↓
+ â†“
 Worker
- ↓
+ â†“
 Agent Runtime
 
 The worker starts an execution.
@@ -1127,11 +1127,11 @@ The worker should not receive unnecessary secrets or unrelated workspace data.
 Multiple workers may exist:
 
                 Queue
-                  │
-       ┌──────────┼──────────┐
-       ↓          ↓          ↓
+                  â”‚
+       â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+       â†“          â†“          â†“
     Worker A   Worker B   Worker C
-       │          │          │
+       â”‚          â”‚          â”‚
     Runtime    Runtime    Runtime
 
 Execution ownership must be exclusive.
@@ -1145,15 +1145,15 @@ Two workers must not execute the same execution simultaneously.
 Distributed workers should use a lease.
 
 Execution
- ↓
+ â†“
 Lease acquired by Worker A
- ↓
+ â†“
 Worker A executes
 
 If Worker A disappears:
 
 Lease expires
- ↓
+ â†“
 Execution becomes recoverable
 
 Lease duration must account for long-running browser tasks.
@@ -1165,9 +1165,9 @@ Lease duration must account for long-running browser tasks.
 Active executions may emit heartbeats.
 
 Worker
- ↓
+ â†“
 Heartbeat
- ↓
+ â†“
 Execution Store
 
 Heartbeat data may include:
@@ -1184,13 +1184,13 @@ current_step
 If a worker crashes:
 
 Worker
- ↓
+ â†“
 Crash
- ↓
+ â†“
 Heartbeat Stops
- ↓
+ â†“
 Lease Expires
- ↓
+ â†“
 Recovery Manager
 
 The runtime must determine whether resuming is safe.
@@ -1223,15 +1223,15 @@ For side-effecting operations, the runtime should verify outcome before retrying
 The Recovery Manager classifies failures.
 
 Failure
- ↓
+ â†“
 Classify
- ├── Temporary
- ├── Browser
- ├── Model
- ├── Network
- ├── Policy
- ├── Dependency
- └── Unknown
+ â”œâ”€â”€ Temporary
+ â”œâ”€â”€ Browser
+ â”œâ”€â”€ Model
+ â”œâ”€â”€ Network
+ â”œâ”€â”€ Policy
+ â”œâ”€â”€ Dependency
+ â””â”€â”€ Unknown
 
 ---
 
@@ -1257,13 +1257,13 @@ Retries should use backoff.
 Conceptually:
 
 Attempt 1
- ↓
+ â†“
 Wait
- ↓
+ â†“
 Attempt 2
- ↓
+ â†“
 Longer Wait
- ↓
+ â†“
 Attempt 3
 
 Exact timing is implementation-specific.
@@ -1279,7 +1279,7 @@ max_retries
 When exhausted:
 
 Retry Budget Exhausted
- ↓
+ â†“
 Failure / Pause
 
 ---
@@ -1311,7 +1311,7 @@ deadline
 When the deadline is reached:
 
 Running
- ↓
+ â†“
 TimedOut
 
 ---
@@ -1336,13 +1336,13 @@ The runtime should distinguish cancellation reasons.
 Preferred:
 
 Cancel Request
- ↓
+ â†“
 Stop New Actions
- ↓
+ â†“
 Finish Safe Cleanup
- ↓
+ â†“
 Persist State
- ↓
+ â†“
 Cancelled
 
 ---
@@ -1352,9 +1352,9 @@ Cancelled
 If graceful cancellation fails:
 
 Cancel
- ↓
+ â†“
 Grace Period
- ↓
+ â†“
 Force Stop
 
 Force stop is a last resort.
@@ -1366,15 +1366,15 @@ Force stop is a last resort.
 When Keres shuts down:
 
 Runtime
- ↓
+ â†“
 Stop accepting executions
- ↓
+ â†“
 Notify workers
- ↓
+ â†“
 Pause recoverable executions
- ↓
+ â†“
 Persist state
- ↓
+ â†“
 Close sessions
 
 ---
@@ -1384,13 +1384,13 @@ Close sessions
 After restart:
 
 Stored Executions
- ↓
+ â†“
 Inspect State
- ↓
+ â†“
 Identify Interrupted Executions
- ↓
+ â†“
 Determine Recoverability
- ↓
+ â†“
 Resume / Pause / Fail
 
 The runtime must not blindly restart all previous tasks.
@@ -1438,12 +1438,12 @@ The strictest applicable limit wins.
 Before execution:
 
 Task
- ↓
+ â†“
 Resource Check
- ↓
+ â†“
 Resources Available?
- ├── Yes → Start
- └── No → Queue
+ â”œâ”€â”€ Yes â†’ Start
+ â””â”€â”€ No â†’ Queue
 
 ---
 
@@ -1452,9 +1452,9 @@ Resources Available?
 When workers or browser capacity are exhausted:
 
 New Task
- ↓
+ â†“
 Queue
- ↓
+ â†“
 Wait
 
 The system should not spawn unlimited browser processes.
@@ -1481,12 +1481,12 @@ from consuming unlimited memory.
 Context size should be tracked.
 
 Context
- ↓
+ â†“
 Estimate Tokens
- ↓
+ â†“
 Within Limit?
- ├── Yes → Send
- └── No → Compact
+ â”œâ”€â”€ Yes â†’ Send
+ â””â”€â”€ No â†’ Compact
 
 ---
 
@@ -1586,7 +1586,7 @@ Audit events describe security-relevant actions.
 They are related but not identical.
 
 Runtime Event
-    ≠
+    â‰ 
 Audit Event
 
 ---
@@ -1596,14 +1596,14 @@ Audit Event
 At completion, the runtime creates a structured result.
 
 Execution Result
-├── status
-├── summary
-├── steps
-├── actions_taken
-├── approvals
-├── errors
-├── metrics
-└── artifacts
+â”œâ”€â”€ status
+â”œâ”€â”€ summary
+â”œâ”€â”€ steps
+â”œâ”€â”€ actions_taken
+â”œâ”€â”€ approvals
+â”œâ”€â”€ errors
+â”œâ”€â”€ metrics
+â””â”€â”€ artifacts
 
 ---
 
@@ -1678,11 +1678,11 @@ unknown
 Low-level errors should be translated into useful runtime errors.
 
 Chromium Error
- ↓
+ â†“
 Automation Error
- ↓
+ â†“
 Runtime Error
- ↓
+ â†“
 User-Friendly Result
 
 The user should not receive raw browser internals unless in advanced diagnostics.
@@ -1742,11 +1742,11 @@ Tool results should be sanitized before entering model context where necessary.
 Example:
 
 Raw Result
- ↓
+ â†“
 Credential Redaction
- ↓
+ â†“
 Sensitive Data Filter
- ↓
+ â†“
 Context
 
 ---
@@ -1756,11 +1756,11 @@ Context
 Before sending results to connectors:
 
 Agent Result
- ↓
+ â†“
 Output Policy
- ↓
+ â†“
 Sensitive Data Check
- ↓
+ â†“
 Connector
 
 This prevents accidental leakage through notifications.
@@ -1788,11 +1788,11 @@ Auditability
 Secrets should be accessed through references.
 
 Agent
- ↓
+ â†“
 Credential Reference
- ↓
+ â†“
 Secret Store
- ↓
+ â†“
 Authorized Tool
 
 The model should not receive raw secrets unless explicitly required and permitted.
@@ -1804,9 +1804,9 @@ The model should not receive raw secrets unless explicitly required and permitte
 When a website requires authentication:
 
 Browser Profile
- ↓
+ â†“
 Existing Session
- ↓
+ â†“
 Authenticated Website
 
 The preferred mechanism is existing profile/session state.
@@ -1849,13 +1849,13 @@ It must not depend on engine-specific APIs directly.
 MCP tools can enter through the same Tool Router.
 
 MCP Tool
- ↓
+ â†“
 Tool Adapter
- ↓
+ â†“
 Tool Router
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Execution
 
 This ensures MCP tools cannot bypass Keres security controls.
@@ -1899,11 +1899,11 @@ keres agent run sales-agent
 becomes:
 
 CLI
- ↓
+ â†“
 Agent API
- ↓
+ â†“
 Execution Manager
- ↓
+ â†“
 Agent Runtime
 
 There should be no separate CLI execution engine.
@@ -1915,11 +1915,11 @@ There should be no separate CLI execution engine.
 The PWA displays runtime state through the API.
 
 Agent Runtime
- ↓
+ â†“
 Event / State Store
- ↓
+ â†“
 Keres API
- ↓
+ â†“
 PWA
 
 ---
@@ -1931,11 +1931,11 @@ On desktop, the runtime may run in-process or as a local service.
 Recommended logical separation:
 
 Tauri UI
-   ↓
+   â†“
 Local Keres API
-   ↓
+   â†“
 Agent Runtime
-   ↓
+   â†“
 Browser Runtime
 
 The UI should not directly manipulate agent execution state.
@@ -1947,13 +1947,13 @@ The UI should not directly manipulate agent execution state.
 Cloud execution should use workers.
 
 Keres API
- ↓
+ â†“
 Task Queue
- ↓
+ â†“
 Agent Worker
- ↓
+ â†“
 Agent Runtime
- ↓
+ â†“
 Browser Runtime
 
 ---
@@ -1975,10 +1975,10 @@ Authorized Workspace
 For cloud execution:
 
 Tenant A
- └── Worker Execution A
+ â””â”€â”€ Worker Execution A
 
 Tenant B
- └── Worker Execution B
+ â””â”€â”€ Worker Execution B
 
 The runtime must carry tenant identity through the entire execution chain.
 
@@ -2078,21 +2078,21 @@ These can be recreated when safe.
 Long-running executions should periodically checkpoint.
 
 Step 1
- ↓
+ â†“
 Checkpoint
- ↓
+ â†“
 Step 2
- ↓
+ â†“
 Checkpoint
- ↓
+ â†“
 Step 3
 
 If the process crashes:
 
 Restart
- ↓
+ â†“
 Load Last Checkpoint
- ↓
+ â†“
 Evaluate Resume Safety
 
 ---
@@ -2183,15 +2183,15 @@ Cross-tenant resources cannot be accessed.
 Every external action follows:
 
 Propose
- ↓
+ â†“
 Validate
- ↓
+ â†“
 Authorize
- ↓
+ â†“
 Execute
- ↓
+ â†“
 Observe
- ↓
+ â†“
 Verify
 
 No external side effect should bypass this pipeline.
@@ -2207,9 +2207,9 @@ Model:
 Open inbox.
 
 Runtime:
-✓ Tool allowed
-✓ Profile authorized
-✓ Domain allowed
+âœ“ Tool allowed
+âœ“ Profile authorized
+âœ“ Domain allowed
 
 Execute.
 
@@ -2220,7 +2220,7 @@ Model:
 Read unread conversation.
 
 Runtime:
-✓ Read operation allowed
+âœ“ Read operation allowed
 
 Execute.
 
@@ -2228,7 +2228,7 @@ Model:
 Send response.
 
 Runtime:
-⚠ External action requires approval.
+âš  External action requires approval.
 
 Pause.
 
@@ -2242,10 +2242,10 @@ Model:
 Send approved response.
 
 Runtime:
-✓ Tool allowed
-✓ Domain allowed
-✓ Policy permits
-✓ No approval required
+âœ“ Tool allowed
+âœ“ Domain allowed
+âœ“ Policy permits
+âœ“ No approval required
 
 Execute.
 
@@ -2287,9 +2287,9 @@ It does not become an instruction.
 If the model attempts to upload credentials:
 
 Tool Router
- ↓
+ â†“
 Policy
- ↓
+ â†“
 DENY
 
 ---
@@ -2323,7 +2323,7 @@ Every illegal transition should also be tested.
 
 Example:
 
-Completed → Running
+Completed â†’ Running
 
 must be rejected.
 
@@ -2333,11 +2333,11 @@ must be rejected.
 
 Test:
 
-Allowed Tool → Executes
-Denied Tool → Rejected
-Unknown Tool → Rejected
-Malformed Input → Rejected
-Expired Permission → Rejected
+Allowed Tool â†’ Executes
+Denied Tool â†’ Rejected
+Unknown Tool â†’ Rejected
+Malformed Input â†’ Rejected
+Expired Permission â†’ Rejected
 
 ---
 
@@ -2378,9 +2378,9 @@ Shell Escape
 The runtime should minimize overhead between:
 
 Observation
- ↓
+ â†“
 Model
- ↓
+ â†“
 Tool
 
 But security checks must not be bypassed merely for latency.
@@ -2412,8 +2412,8 @@ must be evaluated for conflicts.
 
 Potential conflict:
 
-Tool A → Edit Record
-Tool B → Delete Record
+Tool A â†’ Edit Record
+Tool B â†’ Delete Record
 
 These should not execute concurrently without explicit policy.
 
@@ -2467,11 +2467,11 @@ Core execution semantics should remain stable.
 Plugins must operate through explicit interfaces.
 
 Plugin
- ↓
+ â†“
 Runtime Interface
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Execution
 
 Plugins must not receive unrestricted internal access.
@@ -2507,13 +2507,13 @@ It must not silently run with incompatible semantics.
 During runtime upgrades:
 
 Old Runtime
- ↓
+ â†“
 Drain
- ↓
+ â†“
 Finish / Checkpoint
- ↓
+ â†“
 Upgrade
- ↓
+ â†“
 New Runtime
 
 Long-running executions may require explicit migration.
@@ -2525,11 +2525,11 @@ Long-running executions may require explicit migration.
 The agent runtime should not change merely because Chromium or Gecko is upgraded.
 
 Agent Runtime
-      │
-      ↓
+      â”‚
+      â†“
 Automation API
-      │
-      ↓
+      â”‚
+      â†“
 Engine Version
 
 Engine changes are isolated below the runtime boundary.
@@ -2541,9 +2541,9 @@ Engine changes are isolated below the runtime boundary.
 Similarly:
 
 Agent Runtime
-      ↓
+      â†“
 Model Adapter
-      ↓
+      â†“
 Model Version
 
 Model changes should be versioned and observable.
@@ -2613,33 +2613,33 @@ unless they open advanced diagnostics.
 140. Runtime Architecture Summary
 
                     AGENT RUNTIME
-                          │
-        ┌─────────────────┼─────────────────┐
-        ↓                 ↓                 ↓
+                          â”‚
+        â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+        â†“                 â†“                 â†“
    Execution Manager   Context          Resources
-        │              Manager           Manager
-        │                 │                 │
-        └────────────┬────┴────┬────────────┘
-                     ↓         ↓
+        â”‚              Manager           Manager
+        â”‚                 â”‚                 â”‚
+        â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”´â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                     â†“         â†“
                   Planner    Memory
-                     │
-                     ↓
+                     â”‚
+                     â†“
                 Tool Router
-                     │
-             ┌───────┼────────┐
-             ↓       ↓        ↓
+                     â”‚
+             â”Œâ”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”
+             â†“       â†“        â†“
           Browser   MCP     Other Tools
-             │
-             ↓
+             â”‚
+             â†“
         Automation API
-             │
-             ↓
+             â”‚
+             â†“
           Session
-             │
-             ↓
+             â”‚
+             â†“
           Profile
-             │
-             ↓
+             â”‚
+             â†“
       Chromium / Gecko
 
 ---
@@ -2649,55 +2649,55 @@ unless they open advanced diagnostics.
 The Keres Agent Runtime follows this invariant:
 
                      USER GOAL
-                         │
-                         ↓
+                         â”‚
+                         â†“
                   AGENT DEFINITION
-                         │
-                         ↓
+                         â”‚
+                         â†“
                     VALIDATION
-                         │
-                         ↓
+                         â”‚
+                         â†“
                     EXECUTION
-                         │
-              ┌──────────┴──────────┐
-              ↓                     ↓
+                         â”‚
+              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+              â†“                     â†“
           OBSERVATION             POLICY
-              │                     │
-              └──────────┬──────────┘
-                         ↓
+              â”‚                     â”‚
+              â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                         â†“
                        MODEL
-                         │
-                         ↓
+                         â”‚
+                         â†“
                    ACTION PROPOSAL
-                         │
-                         ↓
+                         â”‚
+                         â†“
                     TOOL ROUTER
-                         │
-              ┌──────────┼──────────┐
-              ↓          ↓          ↓
+                         â”‚
+              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+              â†“          â†“          â†“
            Allowed    Approval    Denied
-              │          │
-              ↓          ↓
+              â”‚          â”‚
+              â†“          â†“
            Execute    Wait
-              │          │
-              └────┬─────┘
-                   ↓
+              â”‚          â”‚
+              â””â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”˜
+                   â†“
                 OBSERVE
-                   ↓
+                   â†“
                 VERIFY
-                   ↓
-             ┌─────┴─────┐
-             ↓           ↓
+                   â†“
+             â”Œâ”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”
+             â†“           â†“
          Continue      Complete
-             │           │
-             └─────┐     │
-                   ↓     ↓
+             â”‚           â”‚
+             â””â”€â”€â”€â”€â”€â”     â”‚
+                   â†“     â†“
                 RESULT
-                   │
-                   ↓
+                   â”‚
+                   â†“
              OUTPUT ROUTER
-                   │
-                   ↓
+                   â”‚
+                   â†“
                   USER
 
 ---
@@ -2730,9 +2730,9 @@ The Agent Runtime must follow these rules:
 The fundamental abstraction is:
 
 Goal
- ↓
+ â†“
 Controlled Execution
- ↓
+ â†“
 Verified Result
 
 Everything else in the Keres Agent architecture exists to make that process reliable, secure, portable, observable, and scalable.

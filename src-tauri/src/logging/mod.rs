@@ -3,8 +3,9 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
 // Keep in exact sync with SENSITIVE_KEYS in src/lib/redact.ts. Both sides
 // assert the full list in their tests (`sensitive_keys_match_frontend_
 // contract` here; `sensitive keys match the Rust contract` there) so an edit
-// to one side without the other fails a gate.
-const SENSITIVE_KEYS: &[&str] = &[
+// to one side without the other fails a gate. The audit store reuses the same
+// list as a metadata-key filter, so it must stay crate-visible.
+pub(crate) const SENSITIVE_KEYS: &[&str] = &[
     "password",
     "passwd",
     "pwd",

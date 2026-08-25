@@ -9,6 +9,9 @@ static ENVIRONMENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static CREDENTIAL_COUNTER: AtomicU64 = AtomicU64::new(0);
 #[allow(dead_code)]
 static ACTION_COUNTER: AtomicU64 = AtomicU64::new(0);
+static AGENT_COUNTER: AtomicU64 = AtomicU64::new(0);
+static EXECUTION_COUNTER: AtomicU64 = AtomicU64::new(0);
+static MEMORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -64,6 +67,27 @@ pub fn next_credential_id() -> String {
 pub fn next_action_id() -> String {
     let counter = ACTION_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("action_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique, filesystem-safe agent id (Stage 19). Stable for the
+/// agent lifetime and independent of OS state.
+pub fn next_agent_id() -> String {
+    let counter = AGENT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("agent_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique execution id (Stage 19). One execution is one bounded
+/// attempt to perform a goal; ids are independent of agent ids.
+pub fn next_execution_id() -> String {
+    let counter = EXECUTION_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("exec_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique memory item id (Stage 21). Scoped to one agent's store;
+/// ids are independent of agent ids.
+pub fn next_memory_id() -> String {
+    let counter = MEMORY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("mem_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]

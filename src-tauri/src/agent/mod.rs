@@ -1,0 +1,29 @@
+//! Agent platform integration (Stage 19).
+//!
+//! One more consumer of the Browser Platform, never a replacement for it:
+//! agent definitions persist here; every browser action still flows through
+//! the Session → Automation pipeline. Keres remains browser/profile/
+//! automation software — agents are a capability (AGENTS.md §4).
+
+pub mod approvals;
+pub mod events;
+#[cfg(test)]
+mod live;
+pub mod manager;
+pub mod memory;
+pub mod model;
+pub mod permissions;
+pub mod policy;
+pub mod provider;
+pub mod runtime;
+pub mod service;
+pub mod state;
+pub mod store;
+#[cfg(test)]
+pub mod test_support;
+pub mod tools;
+pub mod trace;
+pub mod workspace;
+
+pub use events::{AgentEvent, AGENT_EVENT_CHANNEL};
+pub use service::AgentService;

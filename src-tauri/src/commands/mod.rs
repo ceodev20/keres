@@ -2,6 +2,7 @@ pub mod app;
 pub mod automation;
 pub mod config;
 pub mod engine;
+pub mod enterprise;
 pub mod environment;
 pub mod gateway;
 pub mod mcp;
@@ -12,3 +13,6 @@ pub mod profile;
 pub mod runtime;
 pub mod session;
 pub mod updates;
+
+// Stage 19 module (kept separate for a focused review diff).
+pub mod agent;

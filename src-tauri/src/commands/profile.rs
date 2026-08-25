@@ -1,5 +1,6 @@
 use tauri::State;
 
+use crate::enterprise::{Permission, ResourceKind};
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::profile::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
 use crate::state::AppState;
@@ -18,7 +19,29 @@ pub fn profile_create(
     state: State<AppState>,
     request: CreateProfileRequest,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
-    state.profiles.create(&request).map_err(Into::into)
+    let descriptor = state
+        .enterprise
+        .guarded(
+            "profile.create",
+            Permission::ProfileCreate,
+            None,
+            None,
+            || state.profiles.create(&request),
+        )
+        .map_err(KeresErrorDto::from)?;
+    // Ownership registration follows creation. A failure here must not
+    // undo the profile: adoption sweeps re-register missing entries at
+    // startup, so the resource can never be orphaned silently.
+    if let Err(error) = state
+        .enterprise
+        .register_resource(ResourceKind::Profile, &descriptor.id)
+    {
+        log::warn!(
+            "ownership registration failed for {}: {error}",
+            descriptor.id
+        );
+    }
+    Ok(descriptor)
 }
 
 #[tauri::command]
@@ -43,8 +66,14 @@ pub fn profile_update(
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
-        .profiles
-        .update(&profile_id, &request)
+        .enterprise
+        .guarded(
+            "profile.update",
+            Permission::ProfileUpdate,
+            Some(ResourceKind::Profile),
+            Some(&profile_id),
+            || state.profiles.update(&profile_id, &request),
+        )
         .map_err(Into::into)
 }
 
@@ -56,10 +85,19 @@ pub fn profile_delete(
 ) -> Result<(), KeresErrorDto> {
     validate_id(&profile_id)?;
     state
-        .profiles
-        .delete(&profile_id, force.unwrap_or(false))
+        .enterprise
+        .guarded(
+            "profile.delete",
+            Permission::ProfileDelete,
+            Some(ResourceKind::Profile),
+            Some(&profile_id),
+            || state.profiles.delete(&profile_id, force.unwrap_or(false)),
+        )
         .map_err(KeresErrorDto::from)?;
     state.network.delete_profile(&profile_id);
+    let _ = state
+        .enterprise
+        .remove_resource(ResourceKind::Profile, &profile_id);
     Ok(())
 }
 
@@ -69,15 +107,24 @@ pub async fn profile_launch(
     profile_id: String,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
+    let enterprise = state.enterprise.clone();
     let profiles = state.profiles.clone();
-    tauri::async_runtime::spawn_blocking(move || profiles.launch(&profile_id))
-        .await
-        .map_err(|error| {
-            KeresErrorDto::from(KeresError::internal(format!(
-                "profile launch task panicked: {error}"
-            )))
-        })?
-        .map_err(KeresErrorDto::from)
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "profile.launch",
+            Permission::ProfileLaunch,
+            Some(ResourceKind::Profile),
+            Some(&profile_id),
+            || profiles.launch(&profile_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "profile launch task panicked: {error}"
+        )))
+    })?;
+    outcome.map_err(Into::into)
 }
 
 #[tauri::command]
@@ -86,5 +133,14 @@ pub fn profile_stop(
     profile_id: String,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
-    state.profiles.stop(&profile_id).map_err(Into::into)
+    state
+        .enterprise
+        .guarded(
+            "profile.stop",
+            Permission::ProfileLaunch,
+            Some(ResourceKind::Profile),
+            Some(&profile_id),
+            || state.profiles.stop(&profile_id),
+        )
+        .map_err(Into::into)
 }

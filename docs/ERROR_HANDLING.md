@@ -167,6 +167,12 @@ Browser Engine
 Network
 Automation
 MCP
+Gateway
+Agent
+Session
+Fingerprint
+Enterprise
+Lab
 Storage
 IPC
 Security
@@ -174,6 +180,91 @@ Configuration
 Update
 ```
 ````
+
+---
+
+## 2a. As-built category map (Stage 19)
+
+Implemented categories and their codes (see each stage's docs for
+detail). Stage 18 added the `ENTERPRISE` category:
+
+```text
+ENTERPRISE
+├── PERMISSION_DENIED            authorization failed closed
+├── POLICY_VIOLATION             organization policy forbids the operation
+├── SETTINGS_PINNED              field is managed by organization policy
+├── ORGANIZATION_NOT_FOUND
+├── WORKSPACE_NOT_FOUND
+├── USER_NOT_FOUND
+├── RESOURCE_NOT_FOUND           no ownership entry for the resource
+├── ENTERPRISE_DATA_CORRUPTED    enterprise documents unreadable/unknown schema
+└── AUDIT_WRITE_FAILED           audit append failed (operation result unaffected)
+```
+
+Stage 19 added the `AGENT` category (agent platform integration; provider
+codes are normalized from every AI adapter — see `api/AGENT_API.md`).
+Stage 20 reuses the same codes (no additions): `EXECUTION_LIMIT_REACHED`
+now also covers the process-wide concurrency cap, deadline exhaustion is a
+distinct `timed_out` terminal status on execution records (not an error
+code), and retryable classification covers `PROVIDER_NETWORK_ERROR`,
+`PROVIDER_TIMEOUT`, `PROVIDER_UNAVAILABLE`, `SESSION_INTERRUPTED`, and
+`ENGINE_BIDI_RESPONSE_TIMEOUT`:
+
+```text
+AGENT
+├── AGENT_NOT_FOUND                referenced agent does not exist
+├── AGENT_INVALID                  definition failed validation/storage schema
+├── AGENT_ALREADY_RUNNING          one execution at a time per agent
+├── PROFILE_BUSY                   bound profile is locked by another session
+├── EXECUTION_NOT_FOUND            referenced execution does not exist
+├── EXECUTION_LIMIT_REACHED        hard limit hit (steps/tool calls/runtime)
+├── PROVIDER_NOT_CONFIGURED        no API key in the OS keyring for the provider
+├── PROVIDER_AUTH_FAILED           key rejected by the provider
+├── PROVIDER_RATE_LIMITED          provider is throttling requests
+├── PROVIDER_UNAVAILABLE           5xx / unknown transport state
+├── PROVIDER_TIMEOUT               completion exceeded the time budget
+├── PROVIDER_NETWORK_ERROR         could not reach the endpoint
+├── PROVIDER_REQUEST_REJECTED      4xx: bad request/model/size
+├── PROVIDER_INVALID_RESPONSE      response JSON could not be understood
+└── MODEL_CAPABILITY_UNSUPPORTED   declared model lacks a required capability
+```
+
+Stage 21 (agent memory, ADR-021) adds six `AGENT`-category codes. Memory
+failures degrade gracefully inside executions: retrieval/storage problems
+continue without memory, and admission refusals return to the model as
+failed steps — they never abort a run:
+
+```text
+AGENT
+├── AGENT_MEMORY_DISABLED          agent's definition has memory off
+├── AGENT_MEMORY_INVALID           blank/oversized content or bad enum argument
+├── AGENT_MEMORY_SECRET_REJECTED   content matches a credential shape
+├── AGENT_MEMORY_RATE_LIMITED      >10 model saves in one execution
+├── AGENT_MEMORY_LIMIT_REACHED     store full (200 items per agent)
+└── AGENT_MEMORY_DATA_CORRUPTED    items.json unreadable / unknown schema
+```
+
+Stage 22 (permissions & HITL, ADR-022) adds six `AGENT`-category codes. All
+of them classify as **denied steps** on execution records (`is_permission_
+denial` covers the `AGENT_POLICY_*` / `AGENT_APPROVAL_*` prefixes), so a
+refused action is an observation for the model, never a generic browser
+failure. `APPROVAL_NOT_FOUND` also surfaces to IPC when an approval id is
+unknown or already resolved (first decision wins; replays refuse):
+
+```text
+AGENT
+├── AGENT_POLICY_DENIED        policy rule/domain rule denies, or policy turned
+│                              to deny while an approval was pending
+├── AGENT_APPROVAL_DENIED      the human denied the approval request
+├── AGENT_APPROVAL_EXPIRED     request expired before any decision
+├── AGENT_APPROVAL_CANCELLED   stop/emergency stop/shutdown resolved it
+├── APPROVAL_NOT_FOUND         approval id unknown or already resolved
+└── EXECUTION_NOT_FOUND        pause/resume/stop target not running anymore
+```
+
+The MCP surface keeps `-32003 APPROVAL_REQUIRED` reserved (ADR-022 D6):
+interactive approvals from external clients are deferred until Tasks and
+Scheduler exist.
 
 ---
 

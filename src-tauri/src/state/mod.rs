@@ -1,10 +1,12 @@
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
+use crate::agent::service::AgentService;
 use crate::automation::manager::AutomationManager;
 use crate::config::manager::ConfigManager;
 use crate::config::AppConfig;
 use crate::engines::EngineRegistry;
+use crate::enterprise::EnterpriseManager;
 use crate::fingerprint::manager::EnvironmentManager;
 use crate::gateway_app::GatewayState;
 use crate::mcp_app::McpState;
@@ -12,6 +14,7 @@ use crate::network::manager::NetworkManager;
 use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
 use crate::session::manager::SessionManager;
+use crate::sidecar::SidecarManager;
 use crate::storage::StoragePaths;
 use crate::updates::UpdateManager;
 
@@ -29,5 +32,10 @@ pub struct AppState {
     pub engines: Arc<EngineRegistry>,
     pub mcp: Arc<McpState>,
     pub gateway: Arc<GatewayState>,
+    pub enterprise: Arc<EnterpriseManager>,
+    /// Agent platform integration (Stage 19).
+    pub agents: Arc<AgentService>,
+    /// Built-in local-model sidecar (ADR-023).
+    pub sidecar: Arc<SidecarManager>,
     pub started_at: Instant,
 }

@@ -15,6 +15,8 @@ pub enum ErrorCategory {
     Automation,
     Mcp,
     Gateway,
+    Agent,
+    Enterprise,
     Lab,
     Updates,
     Ipc,
@@ -38,6 +40,8 @@ impl std::fmt::Display for ErrorCategory {
             ErrorCategory::Automation => "AUTOMATION",
             ErrorCategory::Mcp => "MCP",
             ErrorCategory::Gateway => "GATEWAY",
+            ErrorCategory::Agent => "AGENT",
+            ErrorCategory::Enterprise => "ENTERPRISE",
             ErrorCategory::Lab => "LAB",
             ErrorCategory::Updates => "UPDATES",
             ErrorCategory::Ipc => "IPC",
@@ -196,6 +200,214 @@ impl KeresError {
 
     pub fn gateway_transport(message: impl Into<String>) -> Self {
         Self::new("GATEWAY_TRANSPORT_ERROR", ErrorCategory::Gateway, message)
+    }
+
+    /// Agent layer (Stage 19). An agent id was referenced but does not exist.
+    pub fn agent_not_found(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AGENT_NOT_FOUND",
+            ErrorCategory::Agent,
+            format!("agent {id} does not exist"),
+        )
+    }
+
+    /// An agent definition failed validation or storage rejected its schema.
+    #[allow(dead_code)]
+    pub fn agent_invalid(message: impl Into<String>) -> Self {
+        Self::new("AGENT_INVALID", ErrorCategory::Agent, message)
+    }
+
+    /// The agent already has a running execution; one at a time per agent.
+    pub fn agent_already_running(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AGENT_ALREADY_RUNNING",
+            ErrorCategory::Agent,
+            format!("agent {id} is already running"),
+        )
+    }
+
+    /// The bound profile is locked by another session/runtime. Never adopted
+    /// silently — profile concurrency rules stay authoritative.
+    pub fn profile_busy(profile_id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "PROFILE_BUSY",
+            ErrorCategory::Agent,
+            format!("the profile {profile_id} is already in use"),
+        )
+    }
+
+    /// An execution id was referenced but does not exist.
+    pub fn execution_not_found(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "EXECUTION_NOT_FOUND",
+            ErrorCategory::Agent,
+            format!("execution {id} does not exist"),
+        )
+    }
+
+    /// A runtime-enforced execution limit was reached (steps, tool calls,
+    /// wall clock). Limits are hard boundaries, never model-negotiable.
+    /// The Stage 19 runtime reports limit hits as a structured execution
+    /// status; this typed constructor is reserved for command surfaces.
+    #[allow(dead_code)]
+    pub fn execution_limit_reached(limit: impl std::fmt::Display) -> Self {
+        Self::new(
+            "EXECUTION_LIMIT_REACHED",
+            ErrorCategory::Agent,
+            format!("execution stopped: {limit} limit reached"),
+        )
+    }
+
+    /// No credentials are stored for the referenced AI provider.
+    pub fn provider_not_configured(provider: impl std::fmt::Display) -> Self {
+        Self::new(
+            "PROVIDER_NOT_CONFIGURED",
+            ErrorCategory::Agent,
+            format!("the AI provider {provider} has no API key configured"),
+        )
+    }
+
+    /// Provider authentication failed (invalid/revoked key). The key material
+    /// itself never appears in the message.
+    pub fn provider_auth_failed(provider: impl std::fmt::Display) -> Self {
+        Self::new(
+            "PROVIDER_AUTH_FAILED",
+            ErrorCategory::Agent,
+            format!("the AI provider {provider} rejected the configured API key"),
+        )
+    }
+
+    /// The provider is rate limiting Keres. Distinct from generic failure so
+    /// the runtime can classify it honestly instead of retry-spamming.
+    #[allow(dead_code)]
+    pub fn provider_rate_limited(provider: impl std::fmt::Display) -> Self {
+        Self::new(
+            "PROVIDER_RATE_LIMITED",
+            ErrorCategory::Agent,
+            format!("the AI provider {provider} is rate limiting requests"),
+        )
+    }
+
+    /// The selected model cannot fulfill a required capability (e.g. tool
+    /// calling). Never silently downgraded (AI_PROVIDER_ARCHITECTURE §100).
+    pub fn model_capability_unsupported(model: impl std::fmt::Display, capability: &str) -> Self {
+        Self::new(
+            "MODEL_CAPABILITY_UNSUPPORTED",
+            ErrorCategory::Agent,
+            format!("model {model} does not support {capability}"),
+        )
+    }
+
+    // --- Stage 22: permissions & human-in-the-loop (ADR-022) -----------------
+
+    /// The permission engine refused an action by policy (explicit rule,
+    /// domain rules, or a policy that turned to DENY while an approval was
+    /// pending). Distinct from tier denials so audits can tell them apart.
+    pub fn agent_policy_denied(
+        tool: impl std::fmt::Display,
+        reason: impl std::fmt::Display,
+    ) -> Self {
+        Self::new(
+            "AGENT_POLICY_DENIED",
+            ErrorCategory::Agent,
+            format!("'{tool}' was blocked by this agent's permission policy: {reason}"),
+        )
+    }
+
+    /// The human denied an approval request.
+    pub fn agent_approval_denied(tool: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AGENT_APPROVAL_DENIED",
+            ErrorCategory::Agent,
+            format!("'{tool}' was not approved by the user"),
+        )
+    }
+
+    /// An approval request expired before a decision arrived.
+    pub fn agent_approval_expired(tool: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AGENT_APPROVAL_EXPIRED",
+            ErrorCategory::Agent,
+            format!("approval for '{tool}' expired before a decision; ask again if still required"),
+        )
+    }
+
+    /// An approval request was cancelled (stop/emergency stop/shutdown).
+    pub fn agent_approval_cancelled(tool: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AGENT_APPROVAL_CANCELLED",
+            ErrorCategory::Agent,
+            format!("the approval for '{tool}' was cancelled because the execution stopped"),
+        )
+    }
+
+    /// An approval id was referenced but is not pending (unknown or already
+    /// resolved — first decision wins, replays are structured errors).
+    pub fn approval_not_found(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "APPROVAL_NOT_FOUND",
+            crate::errors::ErrorCategory::Agent,
+            format!("approval {id} is not pending"),
+        )
+    }
+
+    /// Enterprise layer (Stage 18). Authorization failed closed: the actor is
+    /// not a member of the owning organization, lacks workspace access, or the
+    /// authorization context could not be resolved. Never fails open.
+    pub fn enterprise_permission_denied(reason: impl std::fmt::Display) -> Self {
+        Self::new(
+            "PERMISSION_DENIED",
+            ErrorCategory::Enterprise,
+            format!("permission denied: {reason}"),
+        )
+    }
+
+    /// An organization policy forbids the requested operation.
+    pub fn policy_violation(message: impl Into<String>) -> Self {
+        Self::new("POLICY_VIOLATION", ErrorCategory::Enterprise, message)
+    }
+
+    /// A user attempted to change a configuration field pinned by an
+    /// organization policy (managed settings).
+    pub fn settings_pinned(field: impl std::fmt::Display) -> Self {
+        Self::new(
+            "SETTINGS_PINNED",
+            ErrorCategory::Enterprise,
+            format!("the setting {field} is managed by your organization's policy"),
+        )
+    }
+
+    /// An enterprise record was referenced but does not exist.
+    pub fn enterprise_not_found(kind: impl std::fmt::Display, id: impl std::fmt::Display) -> Self {
+        let code: &'static str = match kind.to_string().as_str() {
+            "organization" => "ORGANIZATION_NOT_FOUND",
+            "workspace" => "WORKSPACE_NOT_FOUND",
+            "user" => "USER_NOT_FOUND",
+            _ => "RESOURCE_NOT_FOUND",
+        };
+        Self::new(
+            code,
+            ErrorCategory::Enterprise,
+            format!("{kind} {id} does not exist"),
+        )
+    }
+
+    /// Enterprise data on disk is unreadable or uses an unsupported schema.
+    /// Never silently rewritten (profile-data convention).
+    #[allow(dead_code)]
+    pub fn enterprise_data_corrupted(message: impl Into<String>) -> Self {
+        Self::new(
+            "ENTERPRISE_DATA_CORRUPTED",
+            ErrorCategory::Enterprise,
+            message,
+        )
+    }
+
+    /// Writing an audit event failed. The triggering operation still reports
+    /// its own result; audit failure is surfaced and never swallowed.
+    #[allow(dead_code)]
+    pub fn audit_write_failed(message: impl Into<String>) -> Self {
+        Self::new("AUDIT_WRITE_FAILED", ErrorCategory::Enterprise, message)
     }
 
     pub fn to_dto(&self) -> KeresErrorDto {

@@ -2,7 +2,7 @@
 # AGENT_ARCHITECTURE.md
 
 **Project:** Keres  
-**Status:** Planning  
+**Status:** Partially Implemented (Stage 19)  
 **Scope:** Autonomous Agent System
 
 ---
@@ -21,21 +21,21 @@ Keres converts that intent into a controlled execution plan.
 
 ```text
 User Goal
-   ↓
+   â†“
 Agent
-   ↓
+   â†“
 Plan
-   ↓
+   â†“
 Tools
-   ↓
+   â†“
 Browser Profile
-   ↓
+   â†“
 Website
-   ↓
+   â†“
 Result
-   ↓
+   â†“
 Output Connector
-   ↓
+   â†“
 User
 ````
 
@@ -49,15 +49,15 @@ The architecture must separate:
 
 ```text
 Reasoning
-   ↓
+   â†“
 Planning
-   ↓
+   â†“
 Tool Authorization
-   ↓
+   â†“
 Execution
-   ↓
+   â†“
 Observation
-   ↓
+   â†“
 Verification
 ```
 
@@ -69,34 +69,34 @@ The language model should never directly control operating-system resources.
 
 ```text
                          Keres Agent
-                              │
-             ┌────────────────┼────────────────┐
-             ↓                ↓                ↓
+                              â”‚
+             â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+             â†“                â†“                â†“
           Goal             Policy          Context
-             │                │                │
-             └────────────────┼────────────────┘
-                              ↓
+             â”‚                â”‚                â”‚
+             â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                              â†“
                        Agent Runtime
-                              │
-              ┌───────────────┼───────────────┐
-              ↓               ↓               ↓
+                              â”‚
+              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+              â†“               â†“               â†“
            Planner         Memory          Scheduler
-              │               │               │
-              └───────────────┼───────────────┘
-                              ↓
+              â”‚               â”‚               â”‚
+              â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                              â†“
                          Tool Router
-                              │
-        ┌─────────────┬───────┼────────┬─────────────┐
-        ↓             ↓       ↓        ↓             ↓
+                              â”‚
+        â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+        â†“             â†“       â†“        â†“             â†“
      Browser         MCP     Files   Network       Output
-        │
-        ↓
+        â”‚
+        â†“
      Profile
-        │
-        ↓
+        â”‚
+        â†“
      Session
-        │
-        ↓
+        â”‚
+        â†“
  Browser Engine
 ```
 
@@ -197,19 +197,19 @@ unless the agent is explicitly cloned.
 
 ```text
 Created
-   ↓
+   â†“
 Configured
-   ↓
+   â†“
 Validated
-   ↓
+   â†“
 Ready
-   ↓
+   â†“
 Running
-   ↓
+   â†“
 Paused
-   ↓
+   â†“
 Stopped
-   ↓
+   â†“
 Archived
 ```
 
@@ -230,11 +230,11 @@ The Agent Runtime is the execution environment responsible for turning an agent 
 
 ```text
 Agent Definition
-       ↓
+       â†“
 Agent Runtime
-       ↓
+       â†“
 Task
-       ↓
+       â†“
 Execution Loop
 ```
 
@@ -259,9 +259,9 @@ A Task is an individual unit of work.
 
 ```text
 Agent
- ├── Task A
- ├── Task B
- └── Task C
+ â”œâ”€â”€ Task A
+ â”œâ”€â”€ Task B
+ â””â”€â”€ Task C
 ```
 
 Example:
@@ -284,13 +284,13 @@ An agent may execute through one or more browser sessions.
 
 ```text
 Agent
-   ↓
+   â†“
 Task
-   ↓
+   â†“
 Session
-   ↓
+   â†“
 Profile
-   ↓
+   â†“
 Browser
 ```
 
@@ -308,11 +308,11 @@ An agent normally operates against an explicitly assigned profile.
 
 ```text
 Agent
-  ↓
+  â†“
 Profile
-  ↓
+  â†“
 Session
-  ↓
+  â†“
 Browser
 ```
 
@@ -328,9 +328,9 @@ Advanced agents may be authorized to operate across multiple profiles.
 
 ```text
 Agent
- ├── Profile A
- ├── Profile B
- └── Profile C
+ â”œâ”€â”€ Profile A
+ â”œâ”€â”€ Profile B
+ â””â”€â”€ Profile C
 ```
 
 The allowed profile set must be explicit.
@@ -351,7 +351,7 @@ If an agent has access to Profile A:
 
 ```text
 Agent
- ↓
+ â†“
 Profile A
 ```
 
@@ -402,13 +402,13 @@ Natural-language goals should be normalized before execution.
 
 ```text
 User Goal
-   ↓
+   â†“
 Intent Extraction
-   ↓
+   â†“
 Constraints
-   ↓
+   â†“
 Expected Outcome
-   ↓
+   â†“
 Execution Plan
 ```
 
@@ -443,11 +443,11 @@ The planner converts goals into executable actions.
 
 ```text
 Goal
- ↓
+ â†“
 Planner
- ↓
+ â†“
 Plan
- ↓
+ â†“
 Step 1
 Step 2
 Step 3
@@ -493,19 +493,19 @@ The core agent loop is:
 
 ```text
 Observe
-   ↓
+   â†“
 Understand
-   ↓
+   â†“
 Plan
-   ↓
+   â†“
 Check Policy
-   ↓
+   â†“
 Execute Tool
-   ↓
+   â†“
 Observe Result
-   ↓
+   â†“
 Verify
-   ↓
+   â†“
 Continue / Stop
 ```
 
@@ -542,11 +542,11 @@ Keres should not hard-code the agent runtime to one AI provider.
 
 ```text
 Agent Runtime
-      ↓
+      â†“
 Model Adapter
-      ↓
-┌──────────┬──────────┬──────────┐
-↓          ↓          ↓
+      â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â†“          â†“          â†“
 Cloud LLM  Local LLM  Compatible API
 ```
 
@@ -579,9 +579,9 @@ Keres may operate with local models.
 
 ```text
 Agent
-  ↓
+  â†“
 Model Adapter
-  ↓
+  â†“
 Local Runtime
 ```
 
@@ -601,9 +601,9 @@ Cloud models may also be used.
 
 ```text
 Agent
-  ↓
+  â†“
 Model Adapter
-  ↓
+  â†“
 Provider API
 ```
 
@@ -639,17 +639,17 @@ The context manager must avoid unnecessarily sending sensitive data.
 
 ```text
 System Policy
-      ↓
+      â†“
 Organization Policy
-      ↓
+      â†“
 Workspace Policy
-      ↓
+      â†“
 Agent Policy
-      ↓
+      â†“
 Task Policy
-      ↓
+      â†“
 User Instruction
-      ↓
+      â†“
 Tool Result
 ```
 
@@ -663,11 +663,11 @@ Agent memory is divided into categories.
 
 ```text
 Memory
-├── Task Memory
-├── Working Memory
-├── Agent Memory
-├── User Memory
-└── Knowledge
+â”œâ”€â”€ Task Memory
+â”œâ”€â”€ Working Memory
+â”œâ”€â”€ Agent Memory
+â”œâ”€â”€ User Memory
+â””â”€â”€ Knowledge
 ```
 
 Each category must have independent retention and access rules.
@@ -756,17 +756,17 @@ Tools are capabilities exposed to the agent.
 
 ```text
 Tool Registry
-├── Browser
-├── Navigation
-├── DOM
-├── Screenshot
-├── Files
-├── Search
-├── Network
-├── MCP
-├── Messaging
-├── Scheduling
-└── Output
+â”œâ”€â”€ Browser
+â”œâ”€â”€ Navigation
+â”œâ”€â”€ DOM
+â”œâ”€â”€ Screenshot
+â”œâ”€â”€ Files
+â”œâ”€â”€ Search
+â”œâ”€â”€ Network
+â”œâ”€â”€ MCP
+â”œâ”€â”€ Messaging
+â”œâ”€â”€ Scheduling
+â””â”€â”€ Output
 ```
 
 Tools must be explicitly registered.
@@ -805,15 +805,15 @@ The Tool Router receives model requests and determines whether they can execute.
 
 ```text
 Model
- ↓
+ â†“
 Tool Request
- ↓
+ â†“
 Tool Router
- ↓
+ â†“
 Permission Check
- ↓
+ â†“
 Policy Check
- ↓
+ â†“
 Execution
 ```
 
@@ -882,19 +882,19 @@ Before executing a tool:
 
 ```text
 Tool Request
-      ↓
+      â†“
 Identity
-      ↓
+      â†“
 Profile Permission
-      ↓
+      â†“
 Agent Permission
-      ↓
+      â†“
 Task Permission
-      ↓
+      â†“
 Risk Policy
-      ↓
+      â†“
 Approval Requirement
-      ↓
+      â†“
 Allow / Deny / Pause
 ```
 
@@ -910,11 +910,11 @@ Example:
 Agent:
 "I drafted a response to John."
 
-       ↓
+       â†“
 
 Approval Required
 
-       ↓
+       â†“
 
 User:
 [Approve] [Edit] [Reject]
@@ -949,9 +949,9 @@ Approval requests should expire.
 
 ```text
 Pending
-   ↓
+   â†“
 Approved
-   ↓
+   â†“
 Execute
 ```
 
@@ -959,9 +959,9 @@ or:
 
 ```text
 Pending
-   ↓
+   â†“
 Expired
-   ↓
+   â†“
 Task Paused
 ```
 
@@ -975,15 +975,15 @@ Browser tools should operate through Keres browser abstractions.
 
 ```text
 Agent
- ↓
+ â†“
 Browser Tool
- ↓
+ â†“
 Automation API
- ↓
+ â†“
 Session
- ↓
+ â†“
 Profile
- ↓
+ â†“
 Engine
 ```
 
@@ -1023,13 +1023,13 @@ Keres can expose browser capabilities through MCP.
 
 ```text
 Agent
- ↓
+ â†“
 MCP Client
- ↓
+ â†“
 MCP Server
- ↓
+ â†“
 Keres Tools
- ↓
+ â†“
 Browser Runtime
 ```
 
@@ -1037,11 +1037,11 @@ Alternatively:
 
 ```text
 External Agent
- ↓
+ â†“
 Keres MCP Server
- ↓
+ â†“
 Profile
- ↓
+ â†“
 Browser
 ```
 
@@ -1055,8 +1055,8 @@ The internal agent runtime should not require MCP for every operation.
 
 ```text
 Agent Runtime
- ├── Native Tools
- └── MCP Tools
+ â”œâ”€â”€ Native Tools
+ â””â”€â”€ MCP Tools
 ```
 
 Native tools may provide lower-latency access to internal Keres functionality.
@@ -1071,13 +1071,13 @@ Protocol-specific operations should remain below the automation abstraction.
 
 ```text
 Agent
- ↓
+ â†“
 Automation API
- ↓
+ â†“
 Protocol Adapter
- ├── CDP
- └── BiDi
- ↓
+ â”œâ”€â”€ CDP
+ â””â”€â”€ BiDi
+ â†“
 Browser
 ```
 
@@ -1091,9 +1091,9 @@ External Playwright workflows may coexist with agents.
 
 ```text
 Playwright
-    ↓
+    â†“
 Keres Automation Layer
-    ↓
+    â†“
 Profile Session
 ```
 
@@ -1107,13 +1107,13 @@ The scheduler enables autonomous recurring execution.
 
 ```text
 Task
- ↓
+ â†“
 Schedule
- ↓
+ â†“
 Scheduler
- ↓
+ â†“
 Trigger
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -1167,11 +1167,11 @@ Architecture:
 
 ```text
 Event
- ↓
+ â†“
 Event Router
- ↓
+ â†“
 Task Trigger
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -1185,11 +1185,11 @@ Example:
 
 ```text
 New message arrives
-        ↓
+        â†“
 Is it from a known prospect?
-        ↓
-Yes → Run Agent
-No  → Ignore
+        â†“
+Yes â†’ Run Agent
+No  â†’ Ignore
 ```
 
 Conditions should be evaluated before expensive model execution where possible.
@@ -1202,13 +1202,13 @@ Tasks should enter a controlled execution queue.
 
 ```text
 Trigger
- ↓
+ â†“
 Task Queue
- ↓
+ â†“
 Scheduler
- ↓
+ â†“
 Worker
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -1229,9 +1229,9 @@ Example:
 
 ```text
 Agent A
- ├── Task 1 → Running
- ├── Task 2 → Queued
- └── Task 3 → Queued
+ â”œâ”€â”€ Task 1 â†’ Running
+ â”œâ”€â”€ Task 2 â†’ Queued
+ â””â”€â”€ Task 3 â†’ Queued
 ```
 
 Profile concurrency must also be enforced.
@@ -1244,9 +1244,9 @@ If an agent is using Profile A:
 
 ```text
 Agent
- ↓
+ â†“
 Profile A
- ↓
+ â†“
 Running
 ```
 
@@ -1285,9 +1285,9 @@ When a limit is reached:
 
 ```text
 Task
- ↓
+ â†“
 Limit Reached
- ↓
+ â†“
 Pause / Fail / Ask User
 ```
 
@@ -1301,13 +1301,13 @@ Example:
 
 ```text
 click
- ↓
+ â†“
 page unchanged
- ↓
+ â†“
 click
- ↓
+ â†“
 page unchanged
- ↓
+ â†“
 click
 ```
 
@@ -1331,7 +1331,7 @@ Bad:
 
 ```text
 click Send
- ↓
+ â†“
 Assume success
 ```
 
@@ -1339,11 +1339,11 @@ Preferred:
 
 ```text
 click Send
- ↓
+ â†“
 Observe
- ↓
+ â†“
 Verify confirmation
- ↓
+ â†“
 Record success
 ```
 
@@ -1411,14 +1411,14 @@ The agent needs structured observations.
 
 ```text
 Browser State
-   ↓
+   â†“
 Observation
-   ├── URL
-   ├── Title
-   ├── Visible Content
-   ├── Interactive Elements
-   ├── Screenshot
-   └── Relevant State
+   â”œâ”€â”€ URL
+   â”œâ”€â”€ Title
+   â”œâ”€â”€ Visible Content
+   â”œâ”€â”€ Interactive Elements
+   â”œâ”€â”€ Screenshot
+   â””â”€â”€ Relevant State
 ```
 
 Only necessary information should be sent to the model.
@@ -1431,9 +1431,9 @@ If the selected model supports vision:
 
 ```text
 Screenshot
-   ↓
+   â†“
 Vision Model
-   ↓
+   â†“
 Observation
 ```
 
@@ -1465,11 +1465,11 @@ Instead:
 
 ```text
 Page
- ↓
+ â†“
 Relevant Content Extraction
- ↓
+ â†“
 Context Selection
- ↓
+ â†“
 Model
 ```
 
@@ -1487,15 +1487,15 @@ Each execution has runtime state.
 
 ```text
 Execution
-├── execution_id
-├── agent_id
-├── task_id
-├── profile_id
-├── session_id
-├── status
-├── started_at
-├── updated_at
-└── result
+â”œâ”€â”€ execution_id
+â”œâ”€â”€ agent_id
+â”œâ”€â”€ task_id
+â”œâ”€â”€ profile_id
+â”œâ”€â”€ session_id
+â”œâ”€â”€ status
+â”œâ”€â”€ started_at
+â”œâ”€â”€ updated_at
+â””â”€â”€ result
 ```
 
 ---
@@ -1504,17 +1504,17 @@ Execution
 
 ```text
 Queued
-   ↓
+   â†“
 Starting
-   ↓
+   â†“
 Running
-   ↓
+   â†“
 WaitingApproval
-   ↓
+   â†“
 Paused
-   ↓
+   â†“
 Resuming
-   ↓
+   â†“
 Completed
 ```
 
@@ -1560,16 +1560,16 @@ Agent results must be delivered through an output layer.
 
 ```text
 Agent
- ↓
+ â†“
 Result
- ↓
+ â†“
 Output Router
- ├── Keres PWA
- ├── Desktop
- ├── CLI
- ├── Connector
- ├── Webhook
- └── Notification
+ â”œâ”€â”€ Keres PWA
+ â”œâ”€â”€ Desktop
+ â”œâ”€â”€ CLI
+ â”œâ”€â”€ Connector
+ â”œâ”€â”€ Webhook
+ â””â”€â”€ Notification
 ```
 
 The agent should not be hard-coded to one notification provider.
@@ -1599,13 +1599,13 @@ Keres may support a special receiver profile.
 
 ```text
 Agent Host
-     ↓
+     â†“
 Output Event
-     ↓
+     â†“
 Receiver Profile
-     ↓
+     â†“
 Web Application
-     ↓
+     â†“
 User Notification
 ```
 
@@ -1621,11 +1621,11 @@ After execution:
 
 ```text
 Agent
- ↓
+ â†“
 Task Completed
- ↓
+ â†“
 Output Router
- ↓
+ â†“
 Keres Notification
 ```
 
@@ -1684,9 +1684,9 @@ Auditing should record significant actions.
 
 ```text
 Agent
- ↓
+ â†“
 Action
- ↓
+ â†“
 Audit Event
 ```
 
@@ -1729,11 +1729,11 @@ The agent is not trusted merely because it is owned by the user.
 
 ```text
 User
- ↓
+ â†“
 Agent
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Tools
 ```
 
@@ -1757,7 +1757,7 @@ The architecture must distinguish:
 
 ```text
 Trusted Instructions
-      ≠
+      â‰ 
 Website Content
 ```
 
@@ -1769,17 +1769,17 @@ The agent should follow:
 
 ```text
 System Policy
-   ↓
+   â†“
 Organization Policy
-   ↓
+   â†“
 Workspace Policy
-   ↓
+   â†“
 Agent Policy
-   ↓
+   â†“
 Task Instructions
-   ↓
+   â†“
 User-approved Actions
-   ↓
+   â†“
 External Content
 ```
 
@@ -1806,9 +1806,9 @@ For example:
 
 ```text
 Private Page
-   ↓
+   â†“
 Agent
-   ↓
+   â†“
 External Connector
 ```
 
@@ -1836,11 +1836,11 @@ The agent may also be restricted by network policy.
 
 ```text
 Agent
- ↓
+ â†“
 Network Policy
- ├── Allowed Domains
- ├── Allowed Protocols
- └── Blocked Destinations
+ â”œâ”€â”€ Allowed Domains
+ â”œâ”€â”€ Allowed Protocols
+ â””â”€â”€ Blocked Destinations
 ```
 
 ---
@@ -1851,9 +1851,9 @@ If file tools are enabled:
 
 ```text
 Agent
- ↓
+ â†“
 File Policy
- ↓
+ â†“
 Allowed Paths
 ```
 
@@ -1867,10 +1867,10 @@ Downloads may require approval depending on policy.
 
 ```text
 Download
- ↓
+ â†“
 Policy
- ├── Allowed → Continue
- └── Restricted → Approval
+ â”œâ”€â”€ Allowed â†’ Continue
+ â””â”€â”€ Restricted â†’ Approval
 ```
 
 Downloaded files should be treated as untrusted content.
@@ -1885,11 +1885,11 @@ Therefore:
 
 ```text
 Upload
- ↓
+ â†“
 Policy
- ↓
+ â†“
 Destination Check
- ↓
+ â†“
 Approval if required
 ```
 
@@ -1901,9 +1901,9 @@ The Agent Runtime should be sandboxed from unnecessary operating-system capabili
 
 ```text
 Agent Runtime
- ├── Browser Access
- ├── Approved Tools
- └── Restricted System Access
+ â”œâ”€â”€ Browser Access
+ â”œâ”€â”€ Approved Tools
+ â””â”€â”€ Restricted System Access
 ```
 
 The model itself should never receive arbitrary shell execution by default.
@@ -1932,9 +1932,9 @@ Future Keres versions may allow agents to communicate.
 
 ```text
 Agent A
-   ↓
+   â†“
 Message
-   ↓
+   â†“
 Agent B
 ```
 
@@ -1950,13 +1950,13 @@ An agent may delegate a task.
 
 ```text
 Agent A
- ↓
+ â†“
 Delegation Request
- ↓
+ â†“
 Agent B
- ↓
+ â†“
 Result
- ↓
+ â†“
 Agent A
 ```
 
@@ -1972,9 +1972,9 @@ Keres may eventually support:
 
 ```text
 Supervisor Agent
-      │
- ┌────┴────┐
- ↓         ↓
+      â”‚
+ â”Œâ”€â”€â”€â”€â”´â”€â”€â”€â”€â”
+ â†“         â†“
 Worker A  Worker B
 ```
 
@@ -1990,14 +1990,14 @@ Agent failures should be recoverable.
 
 ```text
 Failure
- ↓
+ â†“
 Classify
- ├── Temporary
- ├── Browser
- ├── Network
- ├── Model
- ├── Policy
- └── External
+ â”œâ”€â”€ Temporary
+ â”œâ”€â”€ Browser
+ â”œâ”€â”€ Network
+ â”œâ”€â”€ Model
+ â”œâ”€â”€ Policy
+ â””â”€â”€ External
 ```
 
 Recovery strategy depends on the failure type.
@@ -2010,15 +2010,15 @@ Temporary failures may be retried.
 
 ```text
 Attempt 1
-   ↓
+   â†“
 Failure
-   ↓
+   â†“
 Backoff
-   ↓
+   â†“
 Attempt 2
-   ↓
+   â†“
 Failure
-   ↓
+   â†“
 Attempt 3
 ```
 
@@ -2034,15 +2034,15 @@ If the browser crashes:
 
 ```text
 Browser Crash
- ↓
+ â†“
 Session Failure
- ↓
+ â†“
 Profile Recovery
- ↓
+ â†“
 Restart Browser
- ↓
+ â†“
 Restore Session
- ↓
+ â†“
 Resume Task
 ```
 
@@ -2056,11 +2056,11 @@ If the model provider fails:
 
 ```text
 Model Failure
- ↓
+ â†“
 Retry
- ↓
+ â†“
 Alternative Model
- ↓
+ â†“
 Pause
 ```
 
@@ -2074,11 +2074,11 @@ For network failures:
 
 ```text
 Network Failure
- ↓
+ â†“
 Retry
- ↓
+ â†“
 Backoff
- ↓
+ â†“
 Continue
 ```
 
@@ -2086,7 +2086,7 @@ If the task requires a live connection:
 
 ```text
 Unable to Continue
- ↓
+ â†“
 Pause
 ```
 
@@ -2098,13 +2098,13 @@ Users must be able to stop an agent.
 
 ```text
 Running
-   ↓
+   â†“
 Cancel
-   ↓
+   â†“
 Stop New Actions
-   ↓
+   â†“
 Complete Safe Cleanup
-   ↓
+   â†“
 Cancelled
 ```
 
@@ -2118,13 +2118,13 @@ Keres should provide an emergency stop mechanism.
 
 ```text
 STOP AGENT
-     ↓
+     â†“
 Stop Execution
-     ↓
+     â†“
 Block New Tool Calls
-     ↓
+     â†“
 Terminate Active Automation
-     ↓
+     â†“
 Preserve State
 ```
 
@@ -2171,13 +2171,13 @@ In cloud deployments:
 
 ```text
 API
- ↓
+ â†“
 Task Queue
- ↓
+ â†“
 Agent Worker
- ↓
+ â†“
 Profile Runtime
- ↓
+ â†“
 Browser
 ```
 
@@ -2191,9 +2191,9 @@ Workers should not automatically access every profile.
 
 ```text
 Worker
- ↓
+ â†“
 Assigned Task
- ↓
+ â†“
 Authorized Profile
 ```
 
@@ -2207,10 +2207,10 @@ On desktop:
 
 ```text
 Keres Desktop
- ├── Agent Runtime
- ├── Scheduler
- ├── Browser Runtime
- └── Profiles
+ â”œâ”€â”€ Agent Runtime
+ â”œâ”€â”€ Scheduler
+ â”œâ”€â”€ Browser Runtime
+ â””â”€â”€ Profiles
 ```
 
 The machine can continue executing scheduled tasks according to local operating-system constraints.
@@ -2241,9 +2241,9 @@ The PWA is primarily a control plane.
 
 ```text
 PWA
- ↓
+ â†“
 Keres API
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -2257,16 +2257,16 @@ Keres should distinguish:
 
 ```text
 Control Plane
-     │
-     ├── UI
-     ├── API
-     └── Management
+     â”‚
+     â”œâ”€â”€ UI
+     â”œâ”€â”€ API
+     â””â”€â”€ Management
      
 Execution Plane
-     │
-     ├── Agent Workers
-     ├── Browser Sessions
-     └── Model Runtime
+     â”‚
+     â”œâ”€â”€ Agent Workers
+     â”œâ”€â”€ Browser Sessions
+     â””â”€â”€ Model Runtime
 ```
 
 This becomes particularly important for cloud deployments.
@@ -2363,19 +2363,19 @@ Ideal flow:
 
 ```text
 Create Agent
-      ↓
+      â†“
 Name Agent
-      ↓
+      â†“
 Choose Profile
-      ↓
+      â†“
 Describe Goal
-      ↓
+      â†“
 Choose Schedule
-      ↓
+      â†“
 Choose Approval Rules
-      ↓
+      â†“
 Review
-      ↓
+      â†“
 Enable
 ```
 
@@ -2452,12 +2452,12 @@ Goal:
 Check unread customer messages.
 
 Can:
-✓ Read messages
-✓ Navigate website
-✓ Draft responses
+âœ“ Read messages
+âœ“ Navigate website
+âœ“ Draft responses
 
 Requires approval:
-⚠ Send messages
+âš  Send messages
 
 Notifications:
 Keres App
@@ -2471,13 +2471,13 @@ Agents should support dry-run mode where practical.
 
 ```text
 Dry Run
- ↓
+ â†“
 Observe
- ↓
+ â†“
 Plan
- ↓
+ â†“
 Simulate Actions
- ↓
+ â†“
 Report
 ```
 
@@ -2493,10 +2493,10 @@ Example:
 Dry Run Complete
 
 Would have:
-✓ Opened inbox
-✓ Found 8 unread conversations
-✓ Drafted 3 responses
-⚠ Requested approval for 3 messages
+âœ“ Opened inbox
+âœ“ Found 8 unread conversations
+âœ“ Drafted 3 responses
+âš  Requested approval for 3 messages
 
 No messages were sent.
 ```
@@ -2509,9 +2509,9 @@ Agent definitions should be versioned.
 
 ```text
 Agent v1
-   ↓
+   â†“
 Edit
-   ↓
+   â†“
 Agent v2
 ```
 
@@ -2525,9 +2525,9 @@ Cloud environments may deploy agent definitions independently.
 
 ```text
 Development
-   ↓
+   â†“
 Test
-   ↓
+   â†“
 Production
 ```
 
@@ -2541,11 +2541,11 @@ If a new configuration causes problems:
 
 ```text
 Agent v3
-   ↓
+   â†“
 Problem
-   ↓
+   â†“
 Rollback
-   ↓
+   â†“
 Agent v2
 ```
 
@@ -2576,12 +2576,12 @@ Advanced users may inspect detailed execution events.
 Example:
 
 ```text
-09:00 — Agent started
-09:01 — Opened inbox
-09:02 — Found 12 unread messages
-09:04 — Identified 2 customer replies
-09:05 — Drafted responses
-09:05 — Waiting for approval
+09:00 â€” Agent started
+09:01 â€” Opened inbox
+09:02 â€” Found 12 unread messages
+09:04 â€” Identified 2 customer replies
+09:05 â€” Drafted responses
+09:05 â€” Waiting for approval
 ```
 
 This is more useful than raw logs for normal users.
@@ -2639,13 +2639,13 @@ The Verification Layer evaluates whether the intended outcome occurred.
 
 ```text
 Goal
- ↓
+ â†“
 Action
- ↓
+ â†“
 Observation
- ↓
+ â†“
 Verification
- ↓
+ â†“
 Result
 ```
 
@@ -2673,9 +2673,9 @@ Keres should distinguish:
 
 ```text
 Safe Autonomous Actions
-        ↓
+        â†“
 Human Approval Actions
-        ↓
+        â†“
 Forbidden Actions
 ```
 
@@ -2706,13 +2706,13 @@ Agents are capability-based.
 
 ```text
 Agent
-   ↓
+   â†“
 Capabilities
-   ├── Browser
-   ├── Profile
-   ├── Files
-   ├── Network
-   └── Output
+   â”œâ”€â”€ Browser
+   â”œâ”€â”€ Profile
+   â”œâ”€â”€ Files
+   â”œâ”€â”€ Network
+   â””â”€â”€ Output
 ```
 
 An agent receives only the capabilities required for its task.
@@ -2725,9 +2725,9 @@ Default principle:
 
 ```text
 No Capability
-      ↓
+      â†“
 Explicit Grant
-      ↓
+      â†“
 Capability Available
 ```
 
@@ -2751,9 +2751,9 @@ Agent credentials should be stored in the secure credential system.
 
 ```text
 Agent
- ↓
+ â†“
 Credential Reference
- ↓
+ â†“
 Secret Store
 ```
 
@@ -2767,11 +2767,11 @@ Output connectors follow the same model.
 
 ```text
 Agent
- ↓
+ â†“
 Output Connector
- ↓
+ â†“
 Credential Reference
- ↓
+ â†“
 Secret Store
 ```
 
@@ -2785,11 +2785,11 @@ Agents may send structured results to authorized webhooks.
 
 ```text
 Agent
- ↓
+ â†“
 Result
- ↓
+ â†“
 Webhook Connector
- ↓
+ â†“
 External System
 ```
 
@@ -2803,16 +2803,16 @@ The Output Router may route based on result type.
 
 ```text
 Success
-   → Notification
+   â†’ Notification
 
 Approval Required
-   → Push + PWA
+   â†’ Push + PWA
 
 Failure
-   → Notification + Log
+   â†’ Notification + Log
 
 Critical
-   → High-priority channel
+   â†’ High-priority channel
 ```
 
 ---
@@ -2823,17 +2823,17 @@ Example:
 
 ```text
 09:00
- ↓
+ â†“
 Agent starts
- ↓
+ â†“
 Task executes
- ↓
+ â†“
 09:08
- ↓
+ â†“
 Task completed
- ↓
+ â†“
 Notification
- ↓
+ â†“
 User receives:
 "Sales Agent completed successfully."
 ```
@@ -2848,13 +2848,13 @@ Preferred:
 
 ```text
 Trigger
- ↓
+ â†“
 Task
- ↓
+ â†“
 Execution
- ↓
+ â†“
 Result
- ↓
+ â†“
 Stop
 ```
 
@@ -2874,15 +2874,15 @@ Some use cases may require continuous monitoring.
 
 ```text
 Agent
- ↓
+ â†“
 Monitor
- ↓
+ â†“
 Event
- ↓
+ â†“
 Task
- ↓
+ â†“
 Result
- ↓
+ â†“
 Return to Monitoring
 ```
 
@@ -2923,59 +2923,59 @@ Keres notification
 
 ```text
                  User
-                   │
-                   ↓
+                   â”‚
+                   â†“
              Task Planner
-                   │
-                   ↓
+                   â”‚
+                   â†“
                  Agent
-                   │
-                   ↓
+                   â”‚
+                   â†“
                Scheduler
-                   │
+                   â”‚
                 09:00
-                   │
-                   ↓
+                   â”‚
+                   â†“
              Agent Runtime
-                   │
-          ┌────────┴────────┐
-          ↓                 ↓
+                   â”‚
+          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”
+          â†“                 â†“
        Planner            Policy
-          │                 │
-          └────────┬────────┘
-                   ↓
+          â”‚                 â”‚
+          â””â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                   â†“
                Tool Router
-                   │
-                   ↓
+                   â”‚
+                   â†“
                 Profile
-                   │
-                   ↓
+                   â”‚
+                   â†“
                 Session
-                   │
-                   ↓
+                   â”‚
+                   â†“
               Browser Engine
-                   │
-                   ↓
+                   â”‚
+                   â†“
                 Website
-                   │
-                   ↓
+                   â”‚
+                   â†“
                Observation
-                   │
-                   ↓
+                   â”‚
+                   â†“
               Verification
-                   │
-             ┌─────┴─────┐
-             ↓           ↓
+                   â”‚
+             â”Œâ”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”
+             â†“           â†“
           Complete     Approval
-             │           │
-             ↓           ↓
+             â”‚           â”‚
+             â†“           â†“
           Result       User
-             │           │
-             └─────┬─────┘
-                   ↓
+             â”‚           â”‚
+             â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”˜
+                   â†“
              Output Router
-                   │
-                   ↓
+                   â”‚
+                   â†“
                  User
 ```
 
@@ -3035,7 +3035,7 @@ Memory must have access controls.
 
 ```text
 Agent A
-   ↓
+   â†“
 Memory A
 ```
 
@@ -3055,9 +3055,9 @@ Organizations may provide shared knowledge.
 
 ```text
 Workspace
-   ↓
+   â†“
 Shared Knowledge
-   ↓
+   â†“
 Authorized Agents
 ```
 
@@ -3071,14 +3071,14 @@ In cloud environments:
 
 ```text
 Organization A
- ├── Agents
- ├── Profiles
- └── Tasks
+ â”œâ”€â”€ Agents
+ â”œâ”€â”€ Profiles
+ â””â”€â”€ Tasks
 
 Organization B
- ├── Agents
- ├── Profiles
- └── Tasks
+ â”œâ”€â”€ Agents
+ â”œâ”€â”€ Profiles
+ â””â”€â”€ Tasks
 ```
 
 No cross-tenant access is permitted.
@@ -3091,13 +3091,13 @@ Every Agent API request must authenticate and authorize the caller.
 
 ```text
 Request
- ↓
+ â†“
 Authentication
- ↓
+ â†“
 Authorization
- ↓
+ â†“
 Workspace
- ↓
+ â†“
 Agent
 ```
 
@@ -3109,9 +3109,9 @@ Internal services should use service identities.
 
 ```text
 Agent Worker
- ↓
+ â†“
 Service Authentication
- ↓
+ â†“
 Keres API
 ```
 
@@ -3143,11 +3143,11 @@ Where models incur usage costs:
 
 ```text
 Execution
- ↓
+ â†“
 Model Usage
- ↓
+ â†“
 Usage Meter
- ↓
+ â†“
 Workspace Billing
 ```
 
@@ -3204,13 +3204,13 @@ Before production deployment:
 
 ```text
 Agent
- ↓
+ â†“
 Sandbox Profile
- ↓
+ â†“
 Test Website / Mock
- ↓
+ â†“
 Execution
- ↓
+ â†“
 Validation
 ```
 
@@ -3224,17 +3224,17 @@ Recommended workflow:
 
 ```text
 Draft
- ↓
+ â†“
 Validate
- ↓
+ â†“
 Dry Run
- ↓
+ â†“
 Test
- ↓
+ â†“
 Review
- ↓
+ â†“
 Enable
- ↓
+ â†“
 Production
 ```
 
@@ -3245,15 +3245,15 @@ Production
 Before enabling an agent:
 
 ```text
-✓ Profile exists
-✓ Profile compatible
-✓ Model available
-✓ Required tools available
-✓ Permissions valid
-✓ Domains valid
-✓ Schedule valid
-✓ Output connector valid
-✓ Approval policy valid
+âœ“ Profile exists
+âœ“ Profile compatible
+âœ“ Model available
+âœ“ Required tools available
+âœ“ Permissions valid
+âœ“ Domains valid
+âœ“ Schedule valid
+âœ“ Output connector valid
+âœ“ Approval policy valid
 ```
 
 ---
@@ -3264,11 +3264,11 @@ If a required dependency becomes unavailable:
 
 ```text
 Agent
- ↓
+ â†“
 Dependency Check
- ↓
+ â†“
 Unavailable
- ↓
+ â†“
 Agent Paused
 ```
 
@@ -3300,25 +3300,25 @@ Users can explicitly expand capabilities.
 The agent system must remain separated into layers:
 
 ```text
-┌─────────────────────────────────┐
-│            Agent UX             │
-├─────────────────────────────────┤
-│         Agent Management        │
-├─────────────────────────────────┤
-│        Agent Runtime API        │
-├─────────────────────────────────┤
-│       Planner / Context         │
-├─────────────────────────────────┤
-│        Policy / Security        │
-├─────────────────────────────────┤
-│          Tool Router            │
-├─────────────────────────────────┤
-│        Automation API           │
-├─────────────────────────────────┤
-│       Session / Profile         │
-├─────────────────────────────────┤
-│         Browser Engine          │
-└─────────────────────────────────┘
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚            Agent UX             â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚         Agent Management        â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚        Agent Runtime API        â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚       Planner / Context         â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚        Policy / Security        â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚          Tool Router            â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚        Automation API           â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚       Session / Profile         â”‚
+â”œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¤
+â”‚         Browser Engine          â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
 ```
 
 This prevents the agent layer from becoming tightly coupled to browser internals.
@@ -3331,29 +3331,29 @@ The complete dependency model is:
 
 ```text
                     Keres
-                      │
-        ┌─────────────┴─────────────┐
-        ↓                           ↓
+                      â”‚
+        â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+        â†“                           â†“
     Control Plane               Runtime
-        │                           │
-        ↓                           ↓
+        â”‚                           â”‚
+        â†“                           â†“
      Desktop/PWA                Engine
-        │                           │
-        └─────────────┬─────────────┘
-                      ↓
+        â”‚                           â”‚
+        â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                      â†“
                     Agent
-                      │
-       ┌──────────────┼──────────────┐
-       ↓              ↓              ↓
+                      â”‚
+       â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+       â†“              â†“              â†“
     Profile         Tools          Model
-       │              │              │
-       ↓              ↓              ↓
+       â”‚              â”‚              â”‚
+       â†“              â†“              â†“
     Session       Automation      Provider
-       │              │
-       ↓              ↓
-    Browser ←─────────┘
-       │
-       ↓
+       â”‚              â”‚
+       â†“              â†“
+    Browser â†â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+       â”‚
+       â†“
     Website
 ```
 
@@ -3363,9 +3363,9 @@ The complete dependency model is:
 
 ```text
 CLI
- ↓
+ â†“
 Agent API
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -3377,10 +3377,10 @@ The CLI must not implement a second agent engine.
 
 ```text
 Server
- ├── API
- ├── Scheduler
- ├── Queue
- └── Agent Workers
+ â”œâ”€â”€ API
+ â”œâ”€â”€ Scheduler
+ â”œâ”€â”€ Queue
+ â””â”€â”€ Agent Workers
 ```
 
 The same Agent Runtime should operate locally and remotely.
@@ -3391,11 +3391,11 @@ The same Agent Runtime should operate locally and remotely.
 
 ```text
 Cloud
- ├── Control Plane
- ├── Task Queue
- ├── Agent Workers
- ├── Profile Storage
- └── Browser Runtime
+ â”œâ”€â”€ Control Plane
+ â”œâ”€â”€ Task Queue
+ â”œâ”€â”€ Agent Workers
+ â”œâ”€â”€ Profile Storage
+ â””â”€â”€ Browser Runtime
 ```
 
 The architecture should support scaling workers independently.
@@ -3406,9 +3406,9 @@ The architecture should support scaling workers independently.
 
 ```text
 PWA
- ↓
+ â†“
 API
- ↓
+ â†“
 Agent Runtime
 ```
 
@@ -3422,11 +3422,11 @@ On desktop:
 
 ```text
 Desktop
- ├── UI
- ├── Agent Runtime
- ├── Scheduler
- ├── Profiles
- └── Browser Engines
+ â”œâ”€â”€ UI
+ â”œâ”€â”€ Agent Runtime
+ â”œâ”€â”€ Scheduler
+ â”œâ”€â”€ Profiles
+ â””â”€â”€ Browser Engines
 ```
 
 The desktop can function as a complete autonomous execution host.
@@ -3439,7 +3439,7 @@ MCP is an interoperability layer.
 
 ```text
 Keres Agent
-   ↓
+   â†“
 Native Tools
    +
 MCP Tools
@@ -3453,13 +3453,13 @@ Keres should not make its entire internal architecture dependent on MCP.
 
 ```text
 Agent
- ↓
+ â†“
 Structured Result
- ↓
+ â†“
 Output Router
- ↓
+ â†“
 Connector
- ↓
+ â†“
 User
 ```
 
@@ -3473,8 +3473,8 @@ Agent configuration may be portable with a profile, but runtime resources must b
 
 ```text
 Profile
- ├── Agent Policy
- └── Agent Reference
+ â”œâ”€â”€ Agent Policy
+ â””â”€â”€ Agent Reference
 ```
 
 The destination must validate:
@@ -3514,12 +3514,12 @@ A future portable agent package may conceptually contain:
 
 ```text
 .kagent
-├── manifest
-├── agent-definition
-├── tasks
-├── policies
-├── schedules
-└── memory
+â”œâ”€â”€ manifest
+â”œâ”€â”€ agent-definition
+â”œâ”€â”€ tasks
+â”œâ”€â”€ policies
+â”œâ”€â”€ schedules
+â””â”€â”€ memory
 ```
 
 Credentials should not automatically be embedded.
@@ -3532,15 +3532,15 @@ Deployment flow:
 
 ```text
 Agent Definition
-      ↓
+      â†“
 Validate
-      ↓
+      â†“
 Resolve Dependencies
-      ↓
+      â†“
 Deploy
-      ↓
+      â†“
 Test
-      ↓
+      â†“
 Enable
 ```
 
@@ -3552,15 +3552,15 @@ Before enabling:
 
 ```text
 Agent
- ↓
+ â†“
 Profile
- ↓
+ â†“
 Engine
- ↓
+ â†“
 Model
- ↓
+ â†“
 Tools
- ↓
+ â†“
 Connector
 ```
 
@@ -3586,10 +3586,10 @@ Example:
 ```text
 Sales Agent
 
-✓ Profile
-✓ Browser
-✓ Model
-⚠ Notification connector unavailable
+âœ“ Profile
+âœ“ Browser
+âœ“ Model
+âš  Notification connector unavailable
 
 Status:
 Paused
@@ -3703,25 +3703,25 @@ The resulting mental model is:
 
 ```text
 Human
-  │
-  │ Goal
-  ↓
+  â”‚
+  â”‚ Goal
+  â†“
 Keres Agent
-  │
-  │ Work
-  ↓
+  â”‚
+  â”‚ Work
+  â†“
 Browser
-  │
-  │ Information / Actions
-  ↓
+  â”‚
+  â”‚ Information / Actions
+  â†“
 Internet
-  │
-  │ Result
-  ↓
+  â”‚
+  â”‚ Result
+  â†“
 Keres
-  │
-  │ Notification
-  ↓
+  â”‚
+  â”‚ Notification
+  â†“
 Human
 ```
 
@@ -3737,63 +3737,63 @@ The agent performs the repetitive work.
 
 ```text
                          USER
-                           │
-                           ↓
+                           â”‚
+                           â†“
                          GOAL
-                           │
-                           ↓
+                           â”‚
+                           â†“
                     AGENT DEFINITION
-                           │
-             ┌─────────────┼─────────────┐
-             ↓             ↓             ↓
+                           â”‚
+             â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+             â†“             â†“             â†“
           POLICY         MODEL        PROFILE
-             │             │             │
-             └─────────────┼─────────────┘
-                           ↓
+             â”‚             â”‚             â”‚
+             â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                           â†“
                      AGENT RUNTIME
-                           │
-                 ┌─────────┴─────────┐
-                 ↓                   ↓
+                           â”‚
+                 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                 â†“                   â†“
               PLANNER             MEMORY
-                 │                   │
-                 └─────────┬─────────┘
-                           ↓
+                 â”‚                   â”‚
+                 â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                           â†“
                       TOOL ROUTER
-                           │
-                ┌──────────┼──────────┐
-                ↓          ↓          ↓
+                           â”‚
+                â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                â†“          â†“          â†“
              Browser      MCP       Output
-                │
-                ↓
+                â”‚
+                â†“
              SESSION
-                │
-                ↓
+                â”‚
+                â†“
              PROFILE
-                │
-                ↓
+                â”‚
+                â†“
         CHROMIUM / GECKO
-                │
-                ↓
+                â”‚
+                â†“
              WEBSITE
-                │
-                ↓
+                â”‚
+                â†“
           OBSERVATION
-                │
-                ↓
+                â”‚
+                â†“
           VERIFICATION
-                │
-          ┌─────┴─────┐
-          ↓           ↓
+                â”‚
+          â”Œâ”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”
+          â†“           â†“
        COMPLETE    APPROVAL
-          │           │
-          └─────┬─────┘
-                ↓
+          â”‚           â”‚
+          â””â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”˜
+                â†“
              RESULT
-                │
-                ↓
+                â”‚
+                â†“
         OUTPUT CONNECTOR
-                │
-                ↓
+                â”‚
+                â†“
                USER
 ```
 

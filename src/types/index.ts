@@ -11,6 +11,8 @@
   | "AUTOMATION"
   | "MCP"
   | "GATEWAY"
+  | "AGENT"
+  | "ENTERPRISE"
   | "LAB"
   | "UPDATES"
   | "IPC"
@@ -227,6 +229,33 @@ export interface SecurityCounters {
   permissionDenials: number;
 }
 
+/** Cumulative agent-execution counters (Stage 20; memory 21; approvals 22). Counts and token sums only. */
+export interface AgentCounters {
+  started: number;
+  completed: number;
+  partialSuccess: number;
+  failed: number;
+  cancelled: number;
+  timedOut: number;
+  limitReached: number;
+  modelCalls: number;
+  toolCalls: number;
+  retries: number;
+  inputTokens: number;
+  outputTokens: number;
+  memoryWrites: number;
+  memoryReads: number;
+  memoryDeletes: number;
+  memoryDenied: number;
+  historySummaries: number;
+  approvalsRequested: number;
+  approvalsGranted: number;
+  approvalsDenied: number;
+  approvalsExpired: number;
+  pauses: number;
+  emergencyStops: number;
+}
+
 export interface MetricsSnapshot {
   launches: MetricsAggregate[];
   launchDetail: SerializedLaunch[];
@@ -234,6 +263,7 @@ export interface MetricsSnapshot {
   operations: MetricsAggregate[];
   healthPass: MetricsAggregate | null;
   security: SecurityCounters;
+  agents: AgentCounters;
   collectedAtMs: number;
 }
 
@@ -996,4 +1026,346 @@ export interface EngineUpdateInfo {
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
+}
+
+// ---- Enterprise Foundation (Stage 18) ----
+
+export type EnterpriseMode = "personal" | "organization";
+
+export interface EnterpriseStatus {
+  mode: EnterpriseMode;
+  organizationId: string;
+  organizationName: string;
+  workspaceCount: number;
+  memberCount: number;
+  teamCount: number;
+  managedResourceCount: number;
+}
+
+export type AuditResult = "allowed" | "denied" | "failed";
+
+export interface AuditEvent {
+  eventId: string;
+  timestampMs: number;
+  organizationId: string;
+  workspaceId: string | null;
+  actorId: string;
+  resourceType: string | null;
+  resourceId: string | null;
+  action: string;
+  result: AuditResult;
+  requestId: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface AuditQuery {
+  resourceType?: string | null;
+  actionPrefix?: string | null;
+  result?: AuditResult | null;
+  limit?: number | null;
+  offset?: number;
+}
+
+export interface AuditPage {
+  events: AuditEvent[];
+  skippedMalformed: number;
+  hasMore: boolean;
+}
+
+// --- Agents (Stage 19) -------------------------------------------------------
+
+export type AgentProviderKind =
+  | "mock"
+  | "openai_compatible"
+  | "anthropic"
+  | "google"
+  | "openai"
+  | "openrouter"
+  | "xai"
+  | "groq"
+  | "deepseek"
+  | "mistral"
+  | "together"
+  | "fireworks"
+  | "ollama_cloud"
+  | "ollama_local"
+  | "lm_studio"
+  | "vllm"
+  | "keres_local";
+
+export type ExecutionStatus =
+  "completed" | "partial_success" | "failed" | "cancelled" | "limit_reached" | "timed_out";
+
+export type StepStatus = "completed" | "failed" | "denied";
+
+/** Observation detail level chosen on the agent definition (Stage 20 §7). */
+export type ObservationLevel = "standard" | "minimal";
+
+// --- Agent memory (Stage 21, ADR-021) -----------------------------------------
+
+export type MemoryKind = "preference" | "fact" | "procedure" | "episode";
+
+export type MemorySource = "user" | "agent" | "system";
+
+export type MemoryConfidence = "explicit" | "inferred";
+
+export type MemoryImportance = "low" | "normal" | "high" | "critical";
+
+export type RetentionPreset = "days_30" | "days_90" | "permanent";
+
+export interface MemoryPolicy {
+  enabled: boolean;
+  retention: RetentionPreset;
+}
+
+/** One persisted long-term memory item (inspection-safe metadata + content). */
+export interface MemoryItem {
+  id: string;
+  agentId: string;
+  kind: MemoryKind;
+  content: string;
+  source: MemorySource;
+  confidence: MemoryConfidence;
+  importance: MemoryImportance;
+  createdAtMs: number;
+  updatedAtMs: number;
+  lastAccessedAtMs: number;
+  expiresAtMs?: number;
+  version: number;
+}
+
+export type FailureCategory =
+  | "validation_error"
+  | "permission_denied"
+  | "profile_unavailable"
+  | "browser_error"
+  | "model_error"
+  | "network_error"
+  | "cancelled";
+
+export interface AgentLimits {
+  maxSteps: number;
+  maxToolCalls: number;
+  maxRuntimeMs: number;
+  /** Shared retry budget for provider transport failures + session reconnects. */
+  maxRetries: number;
+  retryDelayMs: number;
+}
+
+export interface AgentSummary {
+  id: string;
+  name: string;
+  description: string;
+  profileId: string;
+  providerId: AgentProviderKind;
+  model: string;
+  permissionPreset: McpAccessPreset;
+  approvalPolicy: ApprovalPolicy;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+// --- Stage 22: permissions & human-in-the-loop (ADR-022) ----------------------
+
+export type ApprovalPreset = "safe" | "balanced" | "autonomous";
+
+export type PermissionDecision = "allow" | "ask" | "deny";
+
+export type ActionClass =
+  "observe" | "navigate" | "interact" | "script" | "file" | "clipboard" | "os_input";
+
+export type ApprovalRiskLevel = "low" | "medium" | "high" | "critical";
+
+/** Per-class overrides (advanced). Absent keys inherit the preset base. */
+export interface ClassOverrides {
+  observe?: PermissionDecision;
+  navigate?: PermissionDecision;
+  interact?: PermissionDecision;
+  script?: PermissionDecision;
+  file?: PermissionDecision;
+  clipboard?: PermissionDecision;
+  os_input?: PermissionDecision;
+}
+
+/** Navigation host rules; blocked always wins, non-empty allowed denies the rest. */
+export interface DomainRules {
+  allowed: string[];
+  blocked: string[];
+}
+
+export interface ApprovalPolicy {
+  preset: ApprovalPreset;
+  overrides?: ClassOverrides;
+  domains?: DomainRules;
+}
+
+/** One pending approval request. `preview` is the ONLY payload text surfaced
+ * (size-capped + secret-screened); never page dumps or credentials. */
+export interface ApprovalRequest {
+  id: string;
+  executionId: string;
+  agentId: string;
+  profileId: string;
+  tool: string;
+  actionClass: string;
+  risk: ApprovalRiskLevel;
+  reason: string;
+  preview: string | null;
+  actionHash: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+}
+
+export type AgentDefinition = AgentSummary & {
+  limits: AgentLimits;
+  observationLevel: ObservationLevel;
+  memoryPolicy: MemoryPolicy;
+};
+
+export interface AgentCreateRequest {
+  name: string;
+  description?: string;
+  profileId: string;
+  providerId: AgentProviderKind;
+  model: string;
+  permissionPreset: McpAccessPreset;
+  approvalPolicy?: ApprovalPolicy;
+  observationLevel?: ObservationLevel;
+  limits?: AgentLimits;
+  memoryPolicy?: MemoryPolicy;
+}
+
+export interface ExecutionDescriptor {
+  executionId: string;
+  agentId: string;
+  status: string;
+  /** Live state-machine phase: initializing | running | waiting_for_model | executing_tool | processing_result | recovering. */
+  phase: string;
+}
+
+export interface StepRecord {
+  seq: number;
+  tool: string;
+  status: StepStatus;
+  errorCode: string | null;
+  durationMs: number;
+}
+
+export interface FailureInfo {
+  category: FailureCategory;
+  code: string | null;
+  message: string;
+}
+
+export interface ExecutionRecord {
+  executionId: string;
+  agentId: string;
+  agentName: string;
+  goal: string;
+  status: ExecutionStatus;
+  startedAtMs: number;
+  finishedAtMs: number;
+  steps: StepRecord[];
+  resultSummary: string | null;
+  failure: FailureInfo | null;
+  limitHit: string | null;
+}
+
+export interface ModelInfo {
+  id: string;
+  supportsTools: boolean;
+  contextWindow: number | null;
+  vision: boolean;
+}
+
+export interface AdapterStatus {
+  providerId: AgentProviderKind;
+  displayName: string;
+  streaming: boolean;
+  configured: boolean;
+  models: ModelInfo[];
+  error: string | null;
+}
+
+export type AgentEventPayload =
+  | { type: "EXECUTION_STARTED"; executionId: string; agentId: string; profileId: string }
+  | { type: "PHASE_CHANGED"; executionId: string; phase: string }
+  | { type: "TURN_STARTED"; executionId: string; seq: number }
+  | {
+      type: "OBSERVATION_CREATED";
+      executionId: string;
+      seq: number;
+      level: ObservationLevel;
+    }
+  | {
+      type: "MODEL_COMPLETED";
+      executionId: string;
+      seq: number;
+      durationMs: number;
+    }
+  | {
+      type: "STEP_FINISHED";
+      executionId: string;
+      seq: number;
+      tool: string;
+      status: StepStatus;
+      durationMs: number;
+    }
+  | { type: "TOOL_REQUESTED"; executionId: string; seq: number; tool: string }
+  | { type: "RECOVERY_STARTED"; executionId: string; attempt: number }
+  | {
+      type: "RECOVERY_COMPLETED";
+      executionId: string;
+      attempt: number;
+      outcome: string;
+    }
+  | {
+      type: "EXECUTION_FINISHED";
+      executionId: string;
+      agentId: string;
+      status: ExecutionStatus;
+      errorCode: string | null;
+    }
+  // Stage 21 memory events (ids/counts only — never item content).
+  | {
+      type: "MEMORY_SAVED";
+      executionId: string;
+      agentId: string;
+      memoryId: string;
+      created: boolean;
+    }
+  | { type: "MEMORY_DENIED"; executionId: string; agentId: string; reasonCode: string }
+  | { type: "MEMORY_DELETED"; agentId: string; memoryId: string }
+  | { type: "MEMORY_CLEARED"; agentId: string; count: number }
+  // Stage 22 permission/HITL events (ids + policy labels only — never payloads).
+  | {
+      type: "APPROVAL_REQUESTED";
+      executionId: string;
+      agentId: string;
+      approvalId: string;
+      tool: string;
+      risk: string;
+      reason: string;
+    }
+  | {
+      type: "APPROVAL_RESOLVED";
+      executionId: string;
+      agentId: string;
+      approvalId: string;
+      outcome: string;
+    }
+  | { type: "EXECUTION_PAUSED"; executionId: string }
+  | { type: "EXECUTION_RESUMED"; executionId: string };
+
+/** One sanitized trace event (ids/kinds/statuses/durations only — never page content). */
+export interface TraceEvent {
+  seq: number;
+  tsMs: number;
+  kind: string;
+  phase?: string;
+  tool?: string;
+  status?: string;
+  durationMs?: number;
+  errorCode?: string;
+  targetId?: string;
 }

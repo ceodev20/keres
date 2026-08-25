@@ -56,6 +56,98 @@ pub struct SecuritySnapshot {
     pub permission_denials: u64,
 }
 
+/// Cumulative agent-execution counters (Stage 20, ADR-020 D6). Counts and
+/// token sums only — never identifiers, goals, or page content. They make
+/// execution behavior observable (AGENT_RUNTIME §84) without any new access
+/// machinery; Stage 37 monitoring can build on them later.
+#[derive(Debug, Default)]
+pub struct AgentCounters {
+    started: AtomicU64,
+    completed: AtomicU64,
+    partial_success: AtomicU64,
+    failed: AtomicU64,
+    cancelled: AtomicU64,
+    timed_out: AtomicU64,
+    limit_reached: AtomicU64,
+    model_calls: AtomicU64,
+    tool_calls: AtomicU64,
+    retries: AtomicU64,
+    input_tokens: AtomicU64,
+    output_tokens: AtomicU64,
+    // Stage 21 memory counters (ADR-021). Counts only — never item content.
+    memory_writes: AtomicU64,
+    memory_reads: AtomicU64,
+    memory_deletes: AtomicU64,
+    memory_denied: AtomicU64,
+    history_summaries: AtomicU64,
+    // Stage 22 permission/HITL counters. Counts only — never ids or reasons.
+    approvals_requested: AtomicU64,
+    approvals_granted: AtomicU64,
+    approvals_denied: AtomicU64,
+    approvals_expired: AtomicU64,
+    pauses: AtomicU64,
+    emergency_stops: AtomicU64,
+}
+
+impl AgentCounters {
+    fn snapshot(&self) -> AgentSnapshot {
+        AgentSnapshot {
+            started: self.started.load(Ordering::Relaxed),
+            completed: self.completed.load(Ordering::Relaxed),
+            partial_success: self.partial_success.load(Ordering::Relaxed),
+            failed: self.failed.load(Ordering::Relaxed),
+            cancelled: self.cancelled.load(Ordering::Relaxed),
+            timed_out: self.timed_out.load(Ordering::Relaxed),
+            limit_reached: self.limit_reached.load(Ordering::Relaxed),
+            model_calls: self.model_calls.load(Ordering::Relaxed),
+            tool_calls: self.tool_calls.load(Ordering::Relaxed),
+            retries: self.retries.load(Ordering::Relaxed),
+            input_tokens: self.input_tokens.load(Ordering::Relaxed),
+            output_tokens: self.output_tokens.load(Ordering::Relaxed),
+            memory_writes: self.memory_writes.load(Ordering::Relaxed),
+            memory_reads: self.memory_reads.load(Ordering::Relaxed),
+            memory_deletes: self.memory_deletes.load(Ordering::Relaxed),
+            memory_denied: self.memory_denied.load(Ordering::Relaxed),
+            history_summaries: self.history_summaries.load(Ordering::Relaxed),
+            approvals_requested: self.approvals_requested.load(Ordering::Relaxed),
+            approvals_granted: self.approvals_granted.load(Ordering::Relaxed),
+            approvals_denied: self.approvals_denied.load(Ordering::Relaxed),
+            approvals_expired: self.approvals_expired.load(Ordering::Relaxed),
+            pauses: self.pauses.load(Ordering::Relaxed),
+            emergency_stops: self.emergency_stops.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// IPC-safe view of the agent counters.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSnapshot {
+    pub started: u64,
+    pub completed: u64,
+    pub partial_success: u64,
+    pub failed: u64,
+    pub cancelled: u64,
+    pub timed_out: u64,
+    pub limit_reached: u64,
+    pub model_calls: u64,
+    pub tool_calls: u64,
+    pub retries: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub memory_writes: u64,
+    pub memory_reads: u64,
+    pub memory_deletes: u64,
+    pub memory_denied: u64,
+    pub history_summaries: u64,
+    pub approvals_requested: u64,
+    pub approvals_granted: u64,
+    pub approvals_denied: u64,
+    pub approvals_expired: u64,
+    pub pauses: u64,
+    pub emergency_stops: u64,
+}
+
 /// One measured browser launch, split into the phases the provider controls.
 #[derive(Debug, Clone)]
 pub struct LaunchSample {
@@ -96,6 +188,7 @@ pub struct MetricsSnapshot {
     pub operations: Vec<Aggregate>,
     pub health_pass: Option<Aggregate>,
     pub security: SecuritySnapshot,
+    pub agents: AgentSnapshot,
     pub collected_at_ms: u64,
 }
 
@@ -120,6 +213,7 @@ pub struct MetricsRegistry {
     operations: Mutex<VecDeque<OperationSample>>,
     health_passes_ms: Mutex<VecDeque<u64>>,
     security: SecurityCounters,
+    agents: AgentCounters,
 }
 
 impl MetricsRegistry {
@@ -202,6 +296,114 @@ impl MetricsRegistry {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Records one agent execution starting.
+    pub fn record_agent_started(&self) {
+        self.agents.started.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records the terminal status of one agent execution. Unknown statuses
+    /// are a programming error and are ignored rather than miscounted.
+    pub fn record_agent_finished(&self, status: crate::agent::model::ExecutionStatus) {
+        use crate::agent::model::ExecutionStatus as Status;
+        let counter = match status {
+            Status::Completed => &self.agents.completed,
+            Status::PartialSuccess => &self.agents.partial_success,
+            Status::Failed => &self.agents.failed,
+            Status::Cancelled => &self.agents.cancelled,
+            Status::TimedOut => &self.agents.timed_out,
+            Status::LimitReached => &self.agents.limit_reached,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one provider completion round-trip plus reported usage.
+    pub fn record_agent_model_call(&self, input_tokens: Option<u64>, output_tokens: Option<u64>) {
+        self.agents.model_calls.fetch_add(1, Ordering::Relaxed);
+        if let Some(tokens) = input_tokens {
+            self.agents
+                .input_tokens
+                .fetch_add(tokens, Ordering::Relaxed);
+        }
+        if let Some(tokens) = output_tokens {
+            self.agents
+                .output_tokens
+                .fetch_add(tokens, Ordering::Relaxed);
+        }
+    }
+
+    /// Records one authorized tool call reaching the automation pipeline.
+    pub fn record_agent_tool_call(&self) {
+        self.agents.tool_calls.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one bounded recovery attempt (retry or reconnect).
+    pub fn record_agent_retry(&self) {
+        self.agents.retries.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one admitted memory write (Stage 21). Reinforced duplicates
+    /// count too: they are real writes.
+    pub fn record_agent_memory_write(&self) {
+        self.agents.memory_writes.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one retrieval that surfaced at least one item.
+    pub fn record_agent_memory_read(&self) {
+        self.agents.memory_reads.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one user-initiated deletion batch (single item or clear).
+    pub fn record_agent_memory_delete(&self, items: u64) {
+        if items > 0 {
+            self.agents
+                .memory_deletes
+                .fetch_add(items, Ordering::Relaxed);
+        }
+    }
+
+    /// Records one refused model-proposed save.
+    pub fn record_agent_memory_denied(&self) {
+        self.agents.memory_denied.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one successful history summarization call (Stage 21).
+    pub fn record_agent_history_summary(&self) {
+        self.agents
+            .history_summaries
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one approval request created by the permission engine
+    /// (Stage 22).
+    pub fn record_agent_approval_requested(&self) {
+        self.agents
+            .approvals_requested
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records a terminal approval outcome. Unknown labels are ignored
+    /// rather than miscounted.
+    pub fn record_agent_approval_outcome(&self, outcome: &str) {
+        let counter = match outcome {
+            "approved" => &self.agents.approvals_granted,
+            "denied" => &self.agents.approvals_denied,
+            "expired" => &self.agents.approvals_expired,
+            _ => return,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one user pause taking effect at a safe point.
+    pub fn record_agent_pause(&self) {
+        self.agents.pauses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Records one emergency stop (stop that also force-resolves pending
+    /// approvals and cancels the in-flight action).
+    pub fn record_agent_emergency_stop(&self) {
+        self.agents.emergency_stops.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub fn snapshot(&self) -> MetricsSnapshot {
         let launches = aggregate(
             self.launches
@@ -260,6 +462,7 @@ impl MetricsRegistry {
             operations,
             health_pass,
             security: self.security.snapshot(),
+            agents: self.agents.snapshot(),
             collected_at_ms: crate::runtime::model::now_millis(),
         }
     }
@@ -414,5 +617,48 @@ mod tests {
         assert_eq!(json["security"]["mcpAuthFailures"], 2);
         assert_eq!(json["security"]["gatewayAuthFailures"], 1);
         assert_eq!(json["security"]["permissionDenials"], 1);
+    }
+
+    #[test]
+    fn agent_counters_track_statuses_calls_and_tokens() {
+        use crate::agent::model::ExecutionStatus as Status;
+        let registry = MetricsRegistry::new();
+        assert_eq!(registry.snapshot().agents.started, 0);
+
+        registry.record_agent_started();
+        registry.record_agent_model_call(Some(100), Some(20));
+        registry.record_agent_tool_call();
+        registry.record_agent_retry();
+        registry.record_agent_finished(Status::Completed);
+        registry.record_agent_finished(Status::TimedOut);
+        registry.record_agent_finished(Status::TimedOut);
+
+        let json = serde_json::to_value(registry.snapshot()).unwrap();
+        assert_eq!(json["agents"]["started"], 1);
+        assert_eq!(json["agents"]["completed"], 1);
+        assert_eq!(json["agents"]["timedOut"], 2);
+        assert_eq!(json["agents"]["modelCalls"], 1);
+        assert_eq!(json["agents"]["toolCalls"], 1);
+        assert_eq!(json["agents"]["retries"], 1);
+        assert_eq!(json["agents"]["inputTokens"], 100);
+        assert_eq!(json["agents"]["outputTokens"], 20);
+    }
+
+    #[test]
+    fn memory_counters_track_writes_reads_deletes_denials_and_summaries() {
+        let registry = MetricsRegistry::new();
+        registry.record_agent_memory_write();
+        registry.record_agent_memory_write();
+        registry.record_agent_memory_read();
+        registry.record_agent_memory_delete(3);
+        registry.record_agent_memory_delete(0); // no-op batch
+        registry.record_agent_memory_denied();
+        registry.record_agent_history_summary();
+        let json = serde_json::to_value(registry.snapshot()).unwrap();
+        assert_eq!(json["agents"]["memoryWrites"], 2);
+        assert_eq!(json["agents"]["memoryReads"], 1);
+        assert_eq!(json["agents"]["memoryDeletes"], 3);
+        assert_eq!(json["agents"]["memoryDenied"], 1);
+        assert_eq!(json["agents"]["historySummaries"], 1);
     }
 }

@@ -58,6 +58,7 @@ pub struct StoragePaths {
     pub temp_dir: PathBuf,
     pub runtime_dir: PathBuf,
     pub profiles_dir: PathBuf,
+    pub agents_dir: PathBuf,
     pub config_dir: PathBuf,
     pub config_file: PathBuf,
 }
@@ -90,6 +91,7 @@ impl StoragePaths {
     ) -> Self {
         let runtime_dir = data_dir.join("runtimes");
         let profiles_dir = data_dir.join("profiles");
+        let agents_dir = data_dir.join("agents");
         let config_dir = data_dir.join("config");
         let config_file = config_dir.join("config.json");
         Self {
@@ -99,6 +101,7 @@ impl StoragePaths {
             temp_dir,
             runtime_dir,
             profiles_dir,
+            agents_dir,
             config_dir,
             config_file,
         }
@@ -111,6 +114,7 @@ impl StoragePaths {
             &self.log_dir,
             &self.runtime_dir,
             &self.profiles_dir,
+            &self.agents_dir,
             &self.config_dir,
         ] {
             fs::create_dir_all(dir).map_err(|error| {
@@ -129,6 +133,7 @@ impl StoragePaths {
             ("temp", &self.temp_dir),
             ("runtimes", &self.runtime_dir),
             ("profiles", &self.profiles_dir),
+            ("agents", &self.agents_dir),
             ("config", &self.config_dir),
             ("config_file", &self.config_file),
         ];

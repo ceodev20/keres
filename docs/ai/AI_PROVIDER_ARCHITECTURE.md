@@ -2,7 +2,7 @@ AI_PROVIDER_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: AI model provider abstraction and agent intelligence
-Status: Planning
+Status: Partially Implemented (Stage 19: adapter seam, OpenAI-compatible/Anthropic/Gemini/Mock, BYOK keyring, normalized errors; streaming/managed-AI later)
 Version: 1.0
 
 ---
@@ -47,14 +47,14 @@ Custom API
 Architecture:
 
                     Keres Agent
-                         │
-                         ↓
+                         â”‚
+                         â†“
                AI Provider Interface
-                         │
-        ┌────────────────┼────────────────┐
-        │                │                │
+                         â”‚
+        â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+        â”‚                â”‚                â”‚
       Cloud            Local          Custom
-        │                │                │
+        â”‚                â”‚                â”‚
      Provider        Provider         Provider
 
 ---
@@ -64,11 +64,11 @@ Architecture:
 The agent runtime should communicate through a normalized interface.
 
 Agent
-  ↓
+  â†“
 AI Provider Manager
-  ↓
+  â†“
 Provider Adapter
-  ↓
+  â†“
 Provider API
 
 The provider adapter translates Keres requests into provider-specific requests.
@@ -77,29 +77,29 @@ The provider adapter translates Keres requests into provider-specific requests.
 
 4. Provider Architecture
 
-┌──────────────────────────────────────────┐
-│              Keres Agent                 │
-└────────────────────┬─────────────────────┘
-                     │
-                     ↓
-┌──────────────────────────────────────────┐
-│          AI Provider Manager              │
-│                                          │
-│ Model Selection                          │
-│ Routing                                  │
-│ Fallback                                │
-│ Limits                                  │
-│ Credentials                             │
-│ Capability Detection                    │
-└────────────────────┬─────────────────────┘
-                     │
-          ┌──────────┼───────────┐
-          │          │           │
-          ↓          ↓           ↓
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚              Keres Agent                 â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                     â”‚
+                     â†“
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚          AI Provider Manager              â”‚
+â”‚                                          â”‚
+â”‚ Model Selection                          â”‚
+â”‚ Routing                                  â”‚
+â”‚ Fallback                                â”‚
+â”‚ Limits                                  â”‚
+â”‚ Credentials                             â”‚
+â”‚ Capability Detection                    â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                     â”‚
+          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+          â”‚          â”‚           â”‚
+          â†“          â†“           â†“
       OpenAI      Anthropic    Local API
       Adapter      Adapter      Adapter
-          │          │           │
-          ↓          ↓           ↓
+          â”‚          â”‚           â”‚
+          â†“          â†“           â†“
       Provider     Provider    Runtime
 
 ---
@@ -111,13 +111,13 @@ Every provider is represented internally by an adapter.
 Conceptually:
 
 ProviderAdapter
-├── authenticate()
-├── list_models()
-├── get_capabilities()
-├── generate()
-├── stream()
-├── count_tokens()
-└── health_check()
+â”œâ”€â”€ authenticate()
+â”œâ”€â”€ list_models()
+â”œâ”€â”€ get_capabilities()
+â”œâ”€â”€ generate()
+â”œâ”€â”€ stream()
+â”œâ”€â”€ count_tokens()
+â””â”€â”€ health_check()
 
 Provider-specific implementation details remain inside the adapter.
 
@@ -128,22 +128,22 @@ Provider-specific implementation details remain inside the adapter.
 Without an abstraction:
 
 Agent
- ├── OpenAI code
- ├── Anthropic code
- ├── Google code
- ├── Ollama code
- └── custom provider code
+ â”œâ”€â”€ OpenAI code
+ â”œâ”€â”€ Anthropic code
+ â”œâ”€â”€ Google code
+ â”œâ”€â”€ Ollama code
+ â””â”€â”€ custom provider code
 
 This becomes difficult to maintain.
 
 With adapters:
 
 Agent
- ↓
+ â†“
 Provider Interface
- ↓
+ â†“
 Adapter
- ↓
+ â†“
 Provider
 
 The agent remains provider-independent.
@@ -208,11 +208,11 @@ Keres should support local AI where practical.
 Architecture:
 
 Keres Agent
-    ↓
+    â†“
 AI Provider Interface
-    ↓
+    â†“
 Local Provider
-    ↓
+    â†“
 Local Inference Runtime
 
 A local provider could point to:
@@ -230,11 +230,11 @@ Other local API
 Keres can eventually use its own local AI runtime.
 
 Keres
-├── Browser Runtime
-├── Agent Runtime
-└── AI Runtime
-       │
-       └── Local Model
+â”œâ”€â”€ Browser Runtime
+â”œâ”€â”€ Agent Runtime
+â””â”€â”€ AI Runtime
+       â”‚
+       â””â”€â”€ Local Model
 
 This is particularly useful for:
 
@@ -253,15 +253,15 @@ A provider configuration should contain only the information necessary to establ
 Conceptually:
 
 Provider
-├── provider_id
-├── name
-├── type
-├── endpoint
-├── authentication
-├── default_model
-├── capabilities
-├── limits
-└── status
+â”œâ”€â”€ provider_id
+â”œâ”€â”€ name
+â”œâ”€â”€ type
+â”œâ”€â”€ endpoint
+â”œâ”€â”€ authentication
+â”œâ”€â”€ default_model
+â”œâ”€â”€ capabilities
+â”œâ”€â”€ limits
+â””â”€â”€ status
 
 ---
 
@@ -291,13 +291,13 @@ Prompt history
 14. Credential Architecture
 
 Agent
- ↓
+ â†“
 Provider ID
- ↓
+ â†“
 Credential Manager
- ↓
+ â†“
 Secure Secret Store
- ↓
+ â†“
 Provider Adapter
 
 The agent should not receive the raw API key as part of its normal context.
@@ -387,13 +387,13 @@ Keres should maintain model capabilities.
 Conceptually:
 
 Model
-├── context_window
-├── vision
-├── tool_calling
-├── structured_output
-├── streaming
-├── reasoning
-└── embeddings
+â”œâ”€â”€ context_window
+â”œâ”€â”€ vision
+â”œâ”€â”€ tool_calling
+â”œâ”€â”€ structured_output
+â”œâ”€â”€ streaming
+â”œâ”€â”€ reasoning
+â””â”€â”€ embeddings
 
 The exact capability set should evolve with provider support.
 
@@ -413,9 +413,9 @@ Long context
 Provider Manager:
 
 Find compatible model
-        ↓
+        â†“
 Select provider
-        ↓
+        â†“
 Execute
 
 This is preferable to blindly selecting a model by name.
@@ -452,11 +452,11 @@ $X per task
 A task may override the agent's default model.
 
 Workspace
-   ↓
+   â†“
 Agent
-   ↓
+   â†“
 Task
-   ↓
+   â†“
 Model Policy
 
 Example:
@@ -476,15 +476,15 @@ Keres may eventually support routing policies.
 Example:
 
 Simple task
- ↓
+ â†“
 Cheap model
 
 Complex task
- ↓
+ â†“
 Advanced model
 
 Private task
- ↓
+ â†“
 Local model
 
 ---
@@ -505,7 +505,7 @@ A policy can prevent sensitive tasks from being sent to unauthorized cloud provi
 Example:
 
 CONFIDENTIAL
-      ↓
+      â†“
 Local models only
 
 ---
@@ -540,13 +540,13 @@ Authentication status
 Example:
 
 Provider A
-● Healthy
+â— Healthy
 
 Provider B
-● Rate limited
+â— Rate limited
 
 Local Model
-● Offline
+â— Offline
 
 ---
 
@@ -570,13 +570,13 @@ Basic connectivity
 If a provider fails:
 
 Agent
- ↓
+ â†“
 Provider
- ↓
+ â†“
 Failure
- ↓
+ â†“
 Retry policy
- ↓
+ â†“
 Fallback
 
 The fallback must respect:
@@ -596,15 +596,15 @@ Retries should be limited.
 Example:
 
 Attempt 1
- ↓
+ â†“
 Transient failure
- ↓
+ â†“
 Backoff
- ↓
+ â†“
 Attempt 2
- ↓
+ â†“
 Failure
- ↓
+ â†“
 Fallback
 
 Authentication errors should generally not be retried repeatedly.
@@ -659,16 +659,16 @@ Provider usage should be recorded separately from agent memory.
 Conceptually:
 
 AI Usage
-├── provider
-├── model
-├── request_id
-├── task_id
-├── agent_id
-├── input_units
-├── output_units
-├── duration
-├── estimated_cost
-└── timestamp
+â”œâ”€â”€ provider
+â”œâ”€â”€ model
+â”œâ”€â”€ request_id
+â”œâ”€â”€ task_id
+â”œâ”€â”€ agent_id
+â”œâ”€â”€ input_units
+â”œâ”€â”€ output_units
+â”œâ”€â”€ duration
+â”œâ”€â”€ estimated_cost
+â””â”€â”€ timestamp
 
 ---
 
@@ -677,11 +677,11 @@ AI Usage
 Providers that support streaming should be exposed through the normalized interface.
 
 Agent
- ↓
+ â†“
 Provider
- ↓
+ â†“
 Token Stream
- ↓
+ â†“
 Agent Runtime
 
 The agent does not need to know the provider's streaming protocol.
@@ -695,11 +695,11 @@ Tool calling is central to Keres autonomous agents.
 The architecture should normalize provider-specific tool-call formats into a Keres representation.
 
 Model
- ↓
+ â†“
 Tool Call
- ↓
+ â†“
 Keres Tool Interface
- ↓
+ â†“
 Browser / Connector / File / Task
 
 ---
@@ -711,13 +711,13 @@ The model must not directly execute operating-system operations.
 Instead:
 
 AI Model
- ↓
+ â†“
 Tool Request
- ↓
+ â†“
 Agent Runtime
- ↓
+ â†“
 Permission Check
- ↓
+ â†“
 Tool
 
 This keeps AI output separate from execution authority.
@@ -731,11 +731,11 @@ Keres may expose browser capabilities through MCP-compatible interfaces.
 Conceptually:
 
 AI Provider
- ↓
+ â†“
 Agent Runtime
- ↓
+ â†“
 MCP Tool Layer
- ↓
+ â†“
 Keres Browser
 
 The AI provider does not receive unrestricted browser access.
@@ -749,13 +749,13 @@ Different providers may express tool calls differently.
 Keres normalizes them:
 
 Provider-specific tool call
-             ↓
+             â†“
        Normalization
-             ↓
+             â†“
       Keres Tool Call
-             ↓
+             â†“
        Permission Check
-             ↓
+             â†“
           Execute
 
 ---
@@ -781,13 +781,13 @@ The runtime validates the structure before execution.
 Model output must never automatically become an executable operation.
 
 Model Output
- ↓
+ â†“
 Schema Validation
- ↓
+ â†“
 Policy Validation
- ↓
+ â†“
 Permission Validation
- ↓
+ â†“
 Execution
 
 ---
@@ -799,9 +799,9 @@ The provider layer should not own agent memory.
 Instead:
 
 Agent Memory
- ↓
+ â†“
 Context Builder
- ↓
+ â†“
 Provider Request
 
 This allows the same memory system to work across providers.
@@ -845,13 +845,13 @@ Different models have different context limits.
 Keres should detect context constraints.
 
 Context Builder
- ↓
+ â†“
 Token estimation
- ↓
+ â†“
 Model context limit
- ↓
+ â†“
 Trim / summarize / retrieve
- ↓
+ â†“
 Provider
 
 The provider adapter should expose the model's context capabilities.
@@ -865,17 +865,17 @@ Fallback should be capability-aware.
 Bad:
 
 Model A fails
- ↓
+ â†“
 Random Model B
 
 Good:
 
 Model A fails
- ↓
+ â†“
 Required capabilities
- ↓
+ â†“
 Find compatible fallback
- ↓
+ â†“
 Model B
 
 ---
@@ -911,13 +911,13 @@ Fallback to approved cloud model
 Architecture:
 
 Task
- ↓
+ â†“
 Local Model
- ↓
+ â†“
 Unavailable
- ↓
+ â†“
 Policy Check
- ↓
+ â†“
 Approved Cloud Provider
 
 ---
@@ -927,9 +927,9 @@ Approved Cloud Provider
 Other deployments may prefer:
 
 Cloud model
- ↓
+ â†“
 Fallback
- ↓
+ â†“
 Local model
 
 The policy remains configurable.
@@ -941,11 +941,11 @@ The policy remains configurable.
 In offline mode:
 
 Internet unavailable
-        ↓
+        â†“
 Cloud Providers unavailable
-        ↓
+        â†“
 Local Provider
-        ↓
+        â†“
 Agent continues
 
 If no compatible local model exists:
@@ -961,9 +961,9 @@ rather than silently failing.
 The UI may show:
 
 Provider| Status| Tool Calling| Vision| Local
-Provider A| Healthy| ✓| ✓| —
-Provider B| Healthy| ✓| ✓| —
-Local Model| Ready| ✓| Depends| ✓
+Provider A| Healthy| âœ“| âœ“| â€”
+Provider B| Healthy| âœ“| âœ“| â€”
+Local Model| Ready| âœ“| Depends| âœ“
 
 This is informational; actual capability detection should remain authoritative.
 
@@ -975,18 +975,18 @@ The user should not need to understand API internals.
 
 Preferred:
 
-┌─────────────────────────────────────┐
-│ AI PROVIDER                         │
-│                                     │
-│ Provider: [ OpenAI             ▼ ]  │
-│ Model:    [ Recommended        ▼ ]  │
-│                                     │
-│ API Key:  [••••••••••••••••]        │
-│                                     │
-│ ● Connection ready                  │
-│                                     │
-│ [Save]                              │
-└─────────────────────────────────────┘
+â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+â”‚ AI PROVIDER                         â”‚
+â”‚                                     â”‚
+â”‚ Provider: [ OpenAI             â–¼ ]  â”‚
+â”‚ Model:    [ Recommended        â–¼ ]  â”‚
+â”‚                                     â”‚
+â”‚ API Key:  [â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢]        â”‚
+â”‚                                     â”‚
+â”‚ â— Connection ready                  â”‚
+â”‚                                     â”‚
+â”‚ [Save]                              â”‚
+â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
 
 Advanced users may expose:
 
@@ -1040,15 +1040,15 @@ The preset maps to an appropriate provider/model configuration.
 The agent creation flow can be:
 
 Create Agent
-     ↓
+     â†“
 Choose Goal
-     ↓
+     â†“
 Choose AI
-     ↓
+     â†“
 Choose Browser Profile
-     ↓
+     â†“
 Choose Permissions
-     ↓
+     â†“
 Save
 
 The user does not need to manually configure an agent framework.
@@ -1077,9 +1077,9 @@ Advanced:
 A workspace may define a default provider.
 
 Workspace
- ↓
+ â†“
 Default AI Provider
- ↓
+ â†“
 Agents
 
 Agents inherit the default unless explicitly overridden.
@@ -1091,11 +1091,11 @@ Agents inherit the default unless explicitly overridden.
 Enterprise deployments may define:
 
 Organization
- ↓
+ â†“
 AI Policy
- ↓
+ â†“
 Workspaces
- ↓
+ â†“
 Agents
 
 This prevents individual users from bypassing enterprise provider rules.
@@ -1107,11 +1107,11 @@ This prevents individual users from bypassing enterprise provider rules.
 The effective provider configuration can be resolved as:
 
 Organization Policy
-        ↓
+        â†“
 Workspace Default
-        ↓
+        â†“
 Agent Configuration
-        ↓
+        â†“
 Task Override
 
 The most specific allowed configuration wins.
@@ -1123,14 +1123,14 @@ The most specific allowed configuration wins.
 Every provider request should pass through policy evaluation.
 
 Agent Request
- ↓
+ â†“
 Provider Selection
- ↓
+ â†“
 Policy Engine
- ↓
+ â†“
 Allowed?
- ├── Yes → Provider
- └── No  → Reject / Fallback
+ â”œâ”€â”€ Yes â†’ Provider
+ â””â”€â”€ No  â†’ Reject / Fallback
 
 ---
 
@@ -1171,15 +1171,15 @@ Authenticated browser state remains inside the browser profile.
 The AI receives only the browser information necessary to perform the task.
 
 Profile
- ├── Cookies
- ├── Tokens
- └── Browser DB
-       │
+ â”œâ”€â”€ Cookies
+ â”œâ”€â”€ Tokens
+ â””â”€â”€ Browser DB
+       â”‚
        X
-       │
+       â”‚
        AI Provider
 
-Browser state → controlled browser tools → Agent
+Browser state â†’ controlled browser tools â†’ Agent
 
 ---
 
@@ -1209,9 +1209,9 @@ Offline
 Example:
 
 Strict Private
- ↓
+ â†“
 Local providers only
- ↓
+ â†“
 No external AI request
 
 ---
@@ -1221,10 +1221,10 @@ No external AI request
 Each provider adapter should be isolated from unrelated runtime components.
 
 Provider Adapter
-      │
-      ├── Network
-      ├── Authentication
-      └── Model API
+      â”‚
+      â”œâ”€â”€ Network
+      â”œâ”€â”€ Authentication
+      â””â”€â”€ Model API
 
 It should not have unrestricted access to:
 
@@ -1279,15 +1279,15 @@ This provider receives data from your agent.
 When adding a provider:
 
 Configure
- ↓
+ â†“
 Test Connection
- ↓
+ â†“
 Authenticate
- ↓
+ â†“
 Detect Models
- ↓
+ â†“
 Detect Capabilities
- ↓
+ â†“
 Ready
 
 ---
@@ -1328,27 +1328,27 @@ The UI should not need to understand every provider's proprietary error format.
 71. Provider Request Lifecycle
 
 Agent
- ↓
+ â†“
 Build Context
- ↓
+ â†“
 Select Model
- ↓
+ â†“
 Select Provider
- ↓
+ â†“
 Policy Check
- ↓
+ â†“
 Credential Resolution
- ↓
+ â†“
 Request
- ↓
+ â†“
 Provider Adapter
- ↓
+ â†“
 Provider
- ↓
+ â†“
 Response
- ↓
+ â†“
 Normalize
- ↓
+ â†“
 Agent
 
 ---
@@ -1356,18 +1356,18 @@ Agent
 72. Provider Response Lifecycle
 
 Provider Response
- ↓
+ â†“
 Adapter
- ↓
+ â†“
 Normalize
- ↓
+ â†“
 Validate
- ↓
+ â†“
 Agent Runtime
- ↓
+ â†“
 Tool Call?
- ├── Yes → Tool Execution
- └── No  → Continue
+ â”œâ”€â”€ Yes â†’ Tool Execution
+ â””â”€â”€ No  â†’ Continue
 
 ---
 
@@ -1376,25 +1376,25 @@ Tool Call?
 The provider architecture supports the agent loop:
 
 Goal
- ↓
+ â†“
 Context
- ↓
+ â†“
 AI Provider
- ↓
+ â†“
 Model Decision
- ↓
+ â†“
 Tool Call
- ↓
+ â†“
 Browser Action
- ↓
+ â†“
 Observation
- ↓
+ â†“
 AI Provider
- ↓
+ â†“
 Next Decision
- ↓
+ â†“
 ...
- ↓
+ â†“
 Goal Completed
 
 The AI provider is therefore an intelligence component, not the agent itself.
@@ -1432,7 +1432,7 @@ The system should remain functional if a provider is replaced.
 For example:
 
 Provider A
-    ↓
+    â†“
 Provider B
 
 should not require rewriting:
@@ -1453,11 +1453,11 @@ Only the provider integration layer should change.
 The architecture may eventually support installable provider integrations.
 
 Keres
- ↓
+ â†“
 Provider Registry
- ├── Built-in Providers
- ├── OpenAI-Compatible
- └── Provider Plugins
+ â”œâ”€â”€ Built-in Providers
+ â”œâ”€â”€ OpenAI-Compatible
+ â””â”€â”€ Provider Plugins
 
 Provider plugins must run inside an appropriate security boundary.
 
@@ -1508,9 +1508,9 @@ Fallback tests
 Keres should provide a mock provider for testing.
 
 Agent
- ↓
+ â†“
 Mock AI Provider
- ↓
+ â†“
 Deterministic Response
 
 This allows agent-runtime tests without external API costs.
@@ -1557,16 +1557,16 @@ The UI may show:
 AI Providers
 
 Provider A
-● Healthy
+â— Healthy
 1,240 requests
 98.9% success
 
 Provider B
-● Rate limited
+â— Rate limited
 320 requests
 
 Local Model
-● Ready
+â— Ready
 
 ---
 
@@ -1596,7 +1596,7 @@ This is important for trust.
 Provider costs should remain separate from Keres subscription billing.
 
 Keres Subscription
-        ≠
+        â‰ 
 AI Provider Usage
 
 Depending on the product model, users may either:
@@ -1614,11 +1614,11 @@ Use Keres-managed AI
 BYOK should be supported.
 
 User
- ↓
+ â†“
 Add Provider Key
- ↓
+ â†“
 Secure Storage
- ↓
+ â†“
 Agent
 
 The key belongs to the user's provider account.
@@ -1630,11 +1630,11 @@ The key belongs to the user's provider account.
 Keres may eventually offer managed AI.
 
 User
- ↓
+ â†“
 Keres
- ↓
+ â†“
 Keres AI Gateway
- ↓
+ â†“
 Provider
 
 The provider credentials remain server-side.
@@ -1646,13 +1646,13 @@ The provider credentials remain server-side.
 If Keres provides managed AI, it should use a gateway.
 
 Keres Agent
- ↓
+ â†“
 Keres AI Gateway
- ↓
+ â†“
 Provider Router
- ├── Provider A
- ├── Provider B
- └── Provider C
+ â”œâ”€â”€ Provider A
+ â”œâ”€â”€ Provider B
+ â””â”€â”€ Provider C
 
 The gateway can provide:
 
@@ -1684,15 +1684,15 @@ Retention controls
 For cloud Keres:
 
 Tenant A
- ↓
+ â†“
 AI Request
- ↓
+ â†“
 Tenant A Context
 
 Tenant B
- ↓
+ â†“
 AI Request
- ↓
+ â†“
 Tenant B Context
 
 No provider request should accidentally mix tenant contexts.
@@ -1716,10 +1716,10 @@ Fallback Rules
 Provider selection should not determine memory storage.
 
 Agent Memory
-      │
-      ├── Provider A
-      ├── Provider B
-      └── Local Model
+      â”‚
+      â”œâ”€â”€ Provider A
+      â”œâ”€â”€ Provider B
+      â””â”€â”€ Local Model
 
 An agent can switch providers while retaining its Keres-managed memory.
 
@@ -1730,11 +1730,11 @@ An agent can switch providers while retaining its Keres-managed memory.
 Scheduled tasks use the same provider abstraction.
 
 Scheduler
- ↓
+ â†“
 Task
- ↓
+ â†“
 Agent
- ↓
+ â†“
 AI Provider
 
 The scheduler does not need provider-specific logic.
@@ -1746,15 +1746,15 @@ The scheduler does not need provider-specific logic.
 If the model requests a high-risk action:
 
 AI Provider
- ↓
+ â†“
 Agent
- ↓
+ â†“
 Permission Check
- ↓
+ â†“
 HITL
- ↓
+ â†“
 User Approval
- ↓
+ â†“
 Tool Execution
 
 The provider itself never grants permission.
@@ -1766,11 +1766,11 @@ The provider itself never grants permission.
 Remote control can manage AI configuration:
 
 PWA
- ↓
+ â†“
 AI Provider Settings
- ↓
+ â†“
 API
- ↓
+ â†“
 Provider Manager
 
 However, sensitive credentials should use secure credential workflows rather than ordinary remote configuration payloads.
@@ -1801,12 +1801,12 @@ Secrets
 Users should be able to change providers without recreating agents.
 
 Agent
- ↓
+ â†“
 Provider:
 A
- ↓
+ â†“
 Change
- ↓
+ â†“
 Provider:
 B
 
@@ -1828,48 +1828,48 @@ Users should not be able to override it.
 99. Final Architecture
 
                          KERES AGENT
-                              │
-                              ↓
-                     ┌────────────────┐
-                     │ Context Builder│
-                     └───────┬────────┘
-                             │
-                             ↓
-                   ┌────────────────────┐
-                   │ AI Provider Manager│
-                   └─────────┬──────────┘
-                             │
-                ┌────────────┼────────────┐
-                │            │            │
-                ↓            ↓            ↓
+                              â”‚
+                              â†“
+                     â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                     â”‚ Context Builderâ”‚
+                     â””â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                             â”‚
+                             â†“
+                   â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                   â”‚ AI Provider Managerâ”‚
+                   â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                             â”‚
+                â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                â”‚            â”‚            â”‚
+                â†“            â†“            â†“
              Routing       Policy      Credentials
-                │            │            │
-                └────────────┼────────────┘
-                             │
+                â”‚            â”‚            â”‚
+                â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                             â”‚
                        Provider Adapter
-                             │
-          ┌──────────────────┼──────────────────┐
-          │                  │                  │
-          ↓                  ↓                  ↓
+                             â”‚
+          â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+          â”‚                  â”‚                  â”‚
+          â†“                  â†“                  â†“
        Cloud              Local          OpenAI-Compatible
       Provider            Runtime              API
-          │                  │                  │
-          └──────────────────┼──────────────────┘
-                             │
+          â”‚                  â”‚                  â”‚
+          â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+                             â”‚
                           Response
-                             │
-                             ↓
+                             â”‚
+                             â†“
                      Keres Agent Runtime
-                             │
-                    ┌────────┴────────┐
-                    │                 │
+                             â”‚
+                    â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”
+                    â”‚                 â”‚
                  Decision           Tool Call
-                                      │
-                                      ↓
+                                      â”‚
+                                      â†“
                               Permission Engine
-                                      │
-                         ┌────────────┼────────────┐
-                         │            │            │
+                                      â”‚
+                         â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
+                         â”‚            â”‚            â”‚
                       Browser      Connector      Task
 
 ---

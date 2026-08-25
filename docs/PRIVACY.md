@@ -118,6 +118,45 @@ MCP responses should minimize sensitive page content and credentials.
 
 Keres must not automatically send profile data to an AI provider.
 
+**Agents (Stage 19):** the only data leaving the machine for reasoning is
+what the user's goal requires — a bounded page snapshot (URL, title,
+truncated interactive-element text), the goal itself, and short tool-result
+summaries. Provider API keys (BYOK) stay in the OS keyring and are never
+placed in prompts, logs, events, or execution records. Execution records
+keep step metadata only; snapshots and model responses are never persisted.
+Prompt-injection defense is structural: webpage text is framed as untrusted
+data, never as instructions.
+
+**Agent execution traces (Stage 20):** per-run JSONL traces record
+identifiers, kinds, statuses, durations, and error codes only — the trace
+type has no field that could hold page content or prompt text (pinned by
+test). Traces live under `<data>/agents/<id>/executions/` on this machine,
+are pruned to the newest 20 per agent, deleted with the agent, and never
+leave it. Duplicate consecutive observations collapse before they reach a
+provider, reducing what is sent unnecessarily.
+
+**Agent memory (Stage 21):** long-term memory is local-only plaintext JSON
+under `<data>/agents/<id>/memory/`, created exclusively by explicit acts —
+the model's admission-gated `memory_save` proposals (recorded as
+agent-authored, inferred) and the user's own notes. Nothing is remembered
+automatically: browser observations stay in working memory and die with the
+execution. Credential-shaped content is refused before storage; memory text
+never appears in events, traces, metrics, or logs. Retention is a user
+choice (30 days / 90 days / until deleted) with deterministic expiry, and
+users can inspect every item and delete one or all at any time from the
+agent page — deleting the agent deletes its memory. Memory never leaves the
+machine and is not exposed to MCP or Gateway clients.
+
+**Approvals (Stage 22):** when an action needs a human decision, the only
+place payload text (a form value, script, or URL) appears is the on-screen
+approval card — size-capped to 300 characters and screened for
+credential-shaped runs so secrets render as `[redacted secret]`. Previews
+exist in memory only: they are never written to traces, events, audit
+records, metrics, or logs, and vanish when the request resolves. The
+permission decisions themselves persist as metadata in the local enterprise
+audit store (ids, tool names, risk labels — no content), keeping approvals
+accountable without turning them into a browsing-history archive.
+
 ---
 
 ## 7. Logs and Diagnostics
@@ -134,6 +173,14 @@ Never include:
 - Private browsing contents
 
 Diagnostic exports must be explicitly initiated by the user.
+
+**Audit log (Stage 18):** the local audit history under
+`<data>/enterprise/audit/` records protected actions (who/what/when/outcome)
+in structured JSONL. Metadata passes the shared cross-language sensitive-key
+filter before writing, so passwords, tokens, cookies, and proxy credentials
+structurally cannot enter an audit event. Token reveal/rotate events record
+that they happened — never any token material. The log stays on this machine,
+is never transmitted anywhere, and is pruned by retention (newest 30 files).
 
 ---
 

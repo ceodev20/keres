@@ -149,6 +149,10 @@ export function Settings() {
         <McpCard />
       </div>
 
+      <p className="-mt-2 text-xs text-faint" data-testid="providers-moved-note">
+        AI provider keys now live with Agents — connect them on the Agents page.
+      </p>
+
       <div data-testid="developer-access-section">
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
           <Lock size={13} className="text-brand-500" aria-hidden="true" />

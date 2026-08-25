@@ -2,8 +2,8 @@ AGENT_PERMISSIONS.md
 
 Project: Keres Browser
 Scope: Agent Permission & Capability Architecture
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 22, ADR-022: centralized Permission Engine inside the single agent tool funnel resolving ALLOW/DENY/ASK before any browser execution; MCP access preset remains the capability ceiling with a layered agent approval policy (Safe/Balanced/Autonomous presets + per-class overrides); tool-level risk classification LOW/MEDIUM/HIGH/CRITICAL across classes observe/navigate/interact/script/file/clipboard/os_input plus navigation domain allow/deny rules; deterministic pure-function evaluation, most-restrictive-wins across app-default ← agent scopes; unknown classes fail closed to ASK. Round 3 (ADR-023 + workspace): host-side workspace tools (per-agent canonical-path sandboxed file/table I/O under <agents>/<id>/workspace/) and clipboard ride the same engine with risk-refined preset bases; OS-level input (os_click/os_type/os_key) is CRITICAL and ASKs under every preset, loosened only by an explicit per-class override. Deferred: task-scope policies → Stage 23; org/user/tenant scopes → multi-user stages; semantic action detection (message.send/payment.submit over generic browser ops) → future probes; time-window permissions and rate quotas; interactive MCP/Gateway approvals (-32003 stays reserved))
+Version: 1.1
 
 ---
 

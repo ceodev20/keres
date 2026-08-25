@@ -1,7 +1,9 @@
+mod agent;
 mod automation;
 mod commands;
 mod config;
 mod engines;
+mod enterprise;
 mod errors;
 mod fingerprint;
 mod gateway;
@@ -19,6 +21,7 @@ mod runtime;
 #[cfg(test)]
 mod security_baseline;
 mod session;
+mod sidecar;
 mod state;
 mod storage;
 mod updates;
@@ -155,6 +158,100 @@ fn build_updates(
     ))
 }
 
+/// Wires the Stage 19 agent service: definition store, AI provider registry
+/// (keyring-backed), and the execution runtime. Events emit on
+/// `agent://event` through the same bus→Tauri pattern as every other layer.
+#[allow(clippy::too_many_arguments)]
+fn build_agents(
+    app: &tauri::AppHandle,
+    storage: &StoragePaths,
+    runtime: &Arc<RuntimeManager>,
+    profiles: &Arc<ProfileManager>,
+    sessions: &Arc<SessionManager>,
+    automation: &Arc<AutomationManager>,
+    enterprise: &std::sync::Arc<enterprise::EnterpriseManager>,
+    sidecar: &std::sync::Arc<sidecar::SidecarManager>,
+) -> Result<Arc<agent::AgentService>, KeresErrorBox> {
+    use agent::manager::{production_adapters, AiProviderManager};
+    use agent::runtime::AgentRuntime;
+    use agent::store::AgentStore;
+
+    let events = Arc::new(agent::events::AgentEventBus::new());
+    let emitter = app.clone();
+    events.subscribe(Box::new(move |event: &agent::AgentEvent| {
+        use tauri::Emitter;
+        let _ = emitter.emit(agent::AGENT_EVENT_CHANNEL, event);
+    }));
+
+    let store = Arc::new(AgentStore::new(storage.agents_dir.clone()));
+    let providers = Arc::new(AiProviderManager::new(
+        production_adapters(),
+        Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        AgentStore::new(storage.agents_dir.clone()),
+    ));
+    providers.attach_sidecar(Arc::clone(sidecar));
+    let agent_runtime = AgentRuntime::with_audit(
+        Arc::clone(&store),
+        Arc::clone(&providers),
+        Arc::clone(profiles),
+        Arc::clone(runtime),
+        Arc::clone(sessions),
+        Arc::clone(automation),
+        Arc::new(agent::memory::MemoryStore::new(storage.agents_dir.clone())),
+        events,
+        Arc::new(EnterprisePermissionAudit {
+            enterprise: Arc::clone(enterprise),
+        }),
+    );
+    // Stage 21 housekeeping: deterministic expiry pass at startup.
+    agent_runtime.sweep_memory_at_startup();
+    Ok(Arc::new(agent::AgentService::new(
+        store,
+        providers,
+        agent_runtime,
+    )))
+}
+
+/// Stage 22 audit sink: funnels permission/approval events into the existing
+/// enterprise append-only audit store (ADR-022 D5). Metadata only — never
+/// action previews or payloads.
+struct EnterprisePermissionAudit {
+    enterprise: std::sync::Arc<enterprise::EnterpriseManager>,
+}
+
+impl agent::approvals::PermissionAudit for EnterprisePermissionAudit {
+    fn record(&self, event: agent::approvals::PermissionAuditEvent) {
+        use crate::enterprise::AuditResult;
+        let result = match event.outcome.as_str() {
+            "allow" | "approved" | "granted" | "resumed" => AuditResult::Allowed,
+            "deny" | "denied" | "expired" | "cancelled" | "stopped" | "paused" => {
+                AuditResult::Denied
+            }
+            _ => AuditResult::Failed,
+        };
+        let mut detail = format!("execution={}", event.execution_id);
+        if let Some(tool) = &event.tool {
+            detail.push_str(&format!(";tool={tool}"));
+        }
+        if let Some(approval_id) = &event.approval_id {
+            detail.push_str(&format!(";approval={approval_id}"));
+        }
+        self.enterprise.record_event(
+            event.action,
+            Some(crate::enterprise::model::ResourceKind::Agent),
+            if event.agent_id.is_empty() {
+                None
+            } else {
+                Some(event.agent_id.as_str())
+            },
+            result,
+            Some(detail),
+        );
+    }
+}
+
+type KeresErrorBox = crate::errors::KeresError;
+
 fn run_startup_update_check(state: &AppState) {
     // Fire-and-forget startup check (Stage 17): log-only on result so a feed
     // failure never nags the user at boot. Uses the built-in default feed
@@ -283,6 +380,46 @@ pub fn run() {
                 app.package_info().version.to_string(),
             );
 
+            // Enterprise Foundation (Stage 18): bootstraps the implicit
+            // personal organization + workspace (idempotent), loads the
+            // ownership registry and policy documents, and installs the
+            // launch-policy gate onto the profile manager so every launch
+            // path — desktop or MCP — passes policy enforcement.
+            let enterprise = enterprise::EnterpriseManager::open(&storage.data_dir)?;
+            enterprise.adopt_profiles(
+                &profiles
+                    .list()
+                    .into_iter()
+                    .map(|descriptor| descriptor.id)
+                    .collect::<Vec<_>>(),
+            )?;
+            profiles.set_launch_policy(Arc::new(enterprise::EnterpriseLaunchGate {
+                active_runtimes: {
+                    let runtime = Arc::clone(&runtime);
+                    Arc::new(move || runtime.list_runtimes().len())
+                },
+                enterprise: Arc::clone(&enterprise),
+            }));
+
+            // Built-in local model sidecar (ADR-023): one process, lazy
+            // start, stopped in shutdown order beside MCP/gateway.
+            let sidecar = Arc::new(sidecar::SidecarManager::new(
+                storage.runtime_dir.join("keres-local"),
+            ));
+
+            // Agent platform integration (Stage 19): definitions + provider
+            // registry + execution runtime, all over the existing seams.
+            let agents = build_agents(
+                app.handle(),
+                &storage,
+                &runtime,
+                &profiles,
+                &sessions,
+                &automation,
+                &enterprise,
+                &sidecar,
+            )?;
+
             app.manage(AppState {
                 storage,
                 config: RwLock::new(config),
@@ -296,7 +433,10 @@ pub fn run() {
                 engines,
                 mcp,
                 gateway,
+                enterprise,
+                agents,
                 updates,
+                sidecar,
                 started_at: Instant::now(),
             });
 
@@ -316,6 +456,34 @@ pub fn run() {
             commands::app::app_health,
             commands::config::config_get,
             commands::config::config_update,
+            commands::agent::agent_create,
+            commands::agent::agent_update,
+            commands::agent::agent_delete,
+            commands::agent::agent_list,
+            commands::agent::agent_get,
+            commands::agent::agent_run,
+            commands::agent::agent_cancel,
+            commands::agent::agent_running,
+            commands::agent::agent_pause,
+            commands::agent::agent_resume,
+            commands::agent::agent_approvals_list,
+            commands::agent::agent_approval_decide,
+            commands::agent::agent_executions,
+            commands::agent::agent_execution_get,
+            commands::agent::agent_execution_trace,
+            commands::agent::agent_memory_list,
+            commands::agent::agent_memory_add,
+            commands::agent::agent_memory_delete,
+            commands::agent::agent_memory_clear,
+            commands::agent::ai_provider_status,
+            commands::agent::ai_provider_configure,
+            commands::agent::ai_provider_disconnect,
+            commands::agent::ai_provider_test,
+            commands::agent::ai_provider_set_base_url,
+            commands::agent::sidecar_status,
+            commands::agent::sidecar_install,
+            commands::agent::sidecar_start,
+            commands::agent::sidecar_stop,
             commands::engine::engine_status,
             commands::engine::engine_install,
             commands::engine::engine_discover,
@@ -377,6 +545,17 @@ pub fn run() {
             commands::updates::update_status,
             commands::updates::update_check_now,
             commands::updates::update_install,
+            commands::enterprise::enterprise_status,
+            commands::enterprise::enterprise_org_get,
+            commands::enterprise::enterprise_org_rename,
+            commands::enterprise::enterprise_workspace_list,
+            commands::enterprise::enterprise_workspace_create,
+            commands::enterprise::enterprise_member_list,
+            commands::enterprise::enterprise_team_list,
+            commands::enterprise::enterprise_team_create,
+            commands::enterprise::enterprise_policy_get,
+            commands::enterprise::enterprise_policy_set,
+            commands::enterprise::enterprise_audit_query,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");
@@ -386,8 +565,14 @@ pub fn run() {
             if let Some(state) = app_handle.try_state::<AppState>() {
                 // Interface layers first: disconnecting clients must not race
                 // runtime shutdown, and endpoint files must not outlive us.
+                // Agent workers cancel next so they persist before browsers
+                // stop (Stage 19 shutdown ordering).
                 state.mcp.stop();
                 state.gateway.stop();
+                state.agents.shutdown_all();
+                // Built-in AI sidecar next (ADR-023): no agent can need it
+                // anymore, and its port must not outlive us.
+                state.sidecar.stop();
                 state.sessions.shutdown_all();
                 state.runtime.shutdown_all();
             }

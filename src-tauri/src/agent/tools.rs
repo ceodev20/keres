@@ -1,0 +1,576 @@
+//! Agent tool registry (Stage 19).
+//!
+//! Every browser capability an agent may invoke is declared here exactly
+//! once: a stable name, an honest description, a JSON-schema argument shape,
+//! and — critically — the [`ToolTier`] it requires. Each tool builds ONE
+//! [`AutomationOperation`]; execution happens exclusively through
+//! `AutomationManager::execute`, which enforces the session permission
+//! pipeline (ADR-019 D5). A pinned parity test in this module proves each
+//! tool's tier matches `gateway::core::operation_tier` for its built
+//! operation, so no agent naming can reach past what MCP presets allow.
+
+use crate::automation::model::{
+    AutomationOperation, ElementTarget, LoadState, Locator, SnapshotLimits,
+};
+use crate::errors::KeresError;
+use crate::mcp::preset::ToolTier;
+
+pub const FINISH_TOOL: &str = "finish";
+
+/// Declares one agent-invocable browser action.
+#[derive(Debug, Clone)]
+pub struct AgentTool {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub parameters: serde_json::Value,
+    pub tier: ToolTier,
+}
+
+fn target_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "oneOf": [
+            {"type": "object", "properties": {"ref": {"type": "string"}}, "required": ["ref"]},
+            {"type": "object", "properties": {"selector": {"type": "string"}}, "required": ["selector"]}
+        ]
+    })
+}
+
+/// The complete Stage 19 catalog. Ordered by sensitivity.
+pub fn catalog() -> Vec<AgentTool> {
+    vec![
+        AgentTool {
+            name: "snapshot",
+            description: "Read the current page: URL, title, and interactive elements with ref ids you can pass as targets.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "screenshot",
+            description: "Capture a PNG screenshot of the current viewport.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "navigate",
+            description: "Open a URL in the current page. http/https only.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"url": {"type": "string"}},
+                "required": ["url"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "wait_for_load",
+            description: "Wait until the page finishes loading.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "click",
+            description: "Click an element identified by a snapshot ref or CSS selector.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"target": target_schema()},
+                "required": ["target"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "fill",
+            description: "Clear and set the value of a form field.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"target": target_schema(), "value": {"type": "string"}},
+                "required": ["target", "value"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "press_key",
+            description: "Press a keyboard key (e.g. Enter, Tab) on an element or the page.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"key": {"type": "string"}},
+                "required": ["key"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "scroll",
+            description: "Scroll the page by pixels (positive y scrolls down).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+                "required": []
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "evaluate",
+            description: "Run JavaScript in the page and return the result. Powerful; granted only by the fully-automate permission level.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"script": {"type": "string"}},
+                "required": ["script"]
+            }),
+            tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: crate::agent::memory::MEMORY_SEARCH_TOOL,
+            description: "Search your own persistent memory (facts, preferences, procedures from earlier runs). Returns ranked matches or an empty list.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: crate::agent::memory::MEMORY_SAVE_TOOL,
+            description: "Propose saving ONE durable fact, preference, or reusable procedure for your future runs. Never save page content, temporary data, or anything that looks like a credential. Rejected when memory is disabled for this agent.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "content": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["preference", "fact", "procedure", "episode"]},
+                    "importance": {"type": "string", "enum": ["low", "normal", "high", "critical"]}
+                },
+                "required": ["content"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "list_files",
+            description: "List files in your own private workspace directory (per-agent sandbox on this machine). Returns names, sizes and types.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"subdir": {"type": "string", "description": "optional subdirectory inside the workspace"}},
+                "required": []
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "read_file",
+            description: "Read a UTF-8 text file from your workspace. Binary formats are refused; use read_table for csv/xlsx.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "write_file",
+            description: "Create or overwrite a UTF-8 text file inside your workspace (never outside it).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path", "content"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "read_table",
+            description: "Parse a CSV or XLSX file from your workspace into columns and rows (capped; totals included).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "sheet": {"type": "string", "description": "XLSX sheet name; defaults to the first sheet"},
+                    "max_rows": {"type": "integer", "description": "cap data rows returned (max 200)"}
+                },
+                "required": ["path"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "write_table",
+            description: "Write rows to a CSV or XLSX file in your workspace. Rows are arrays of strings/numbers/booleans.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "columns": {"type": "array", "items": {"type": "string"}},
+                    "rows": {"type": "array", "items": {"type": "array"}}
+                },
+                "required": ["path", "rows"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "clipboard_write",
+            description: "Copy text to the system clipboard (so a user can paste it anywhere).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "clipboard_read",
+            description: "Read TEXT currently on the system clipboard. Sensitive: users often copy passwords. Requires approval by default.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "os_click",
+            description: "Click at absolute screen coordinates OUTSIDE the browser (for native file pickers or OS dialogs the page cannot reach). Always requires user approval unless explicitly allowed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+                "required": ["x", "y"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "os_type",
+            description: "Type literal text through the OS keyboard outside the browser. Always requires user approval unless explicitly allowed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "os_key",
+            description: "Press one named key (enter, tab, f4, single characters) with optional modifiers ('ctrl', 'alt', 'shift', comma-separated) outside the browser. Always requires approval unless explicitly allowed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"key": {"type": "string"}, "modifiers": {"type": "string"}},
+                "required": ["key"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: FINISH_TOOL,
+            description: "Declare the goal finished and report the final answer to the user.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"summary": {"type": "string"}, "success": {"type": "boolean"}},
+                "required": ["summary"]
+            }),
+            // Control-plane tool: never touches a page, so it carries the
+            // observation floor tier and is gated by the runtime itself.
+            tier: ToolTier::Safe,
+        },
+    ]
+}
+
+/// Resolves a tool by name.
+pub fn find(name: &str) -> Option<AgentTool> {
+    catalog().into_iter().find(|tool| tool.name == name)
+}
+
+/// Workspace tools execute locally (no browser session needed) but still
+/// pass through the Permission Engine. Intercepted by the runtime before
+/// `build_operation`.
+pub fn is_workspace_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "list_files"
+            | "read_file"
+            | "write_file"
+            | "read_table"
+            | "write_table"
+            | "clipboard_write"
+            | "clipboard_read"
+            | "os_click"
+            | "os_type"
+            | "os_key"
+    )
+}
+
+/// Builds the single AutomationOperation behind a tool call.
+///
+/// `page_id` is always the execution's tracked page; agents cannot address
+/// pages outside their own session this stage.
+pub fn build_operation(
+    name: &str,
+    page_id: &str,
+    args: &serde_json::Value,
+) -> Result<AutomationOperation, KeresError> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| KeresError::invalid_argument("tool arguments must be a JSON object"))?;
+    let get_str = |key: &str| -> Result<String, KeresError> {
+        obj.get(key)
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                KeresError::invalid_argument(format!(
+                    "tool '{name}' needs a string argument '{key}'"
+                ))
+            })
+    };
+
+    let page = page_id.to_string();
+    let operation = match name {
+        "snapshot" => AutomationOperation::Snapshot {
+            page_id: page,
+            limits: Some(SnapshotLimits {
+                max_elements: 200,
+                max_text_length: 200,
+                interactive_only: false,
+                visible_only: true,
+            }),
+        },
+        "screenshot" => AutomationOperation::Screenshot {
+            page_id: page,
+            options: crate::automation::model::ScreenshotOptions::default(),
+        },
+        "navigate" => AutomationOperation::Navigate {
+            page_id: page,
+            url: get_str("url")?,
+            wait_until: Some(crate::automation::model::NavigationWaitUntil::Load),
+        },
+        "wait_for_load" => AutomationOperation::WaitForLoadState {
+            page_id: page,
+            state: LoadState::Load,
+            timeout_ms: None,
+        },
+        "click" | "fill" => {
+            let target = parse_target(obj)?;
+            match name {
+                "click" => AutomationOperation::Click {
+                    page_id: page,
+                    target,
+                    click_count: Some(1),
+                },
+                _ => AutomationOperation::Fill {
+                    page_id: page,
+                    target,
+                    value: get_str("value")?,
+                },
+            }
+        }
+        "press_key" => AutomationOperation::Press {
+            page_id: page,
+            target: ElementTarget::Ref {
+                ref_id: "__body__".to_string(),
+            },
+            key: get_str("key")?,
+        },
+        "scroll" => {
+            let x = obj.get("x").and_then(|v| v.as_i64()).unwrap_or(0);
+            let y = obj.get("y").and_then(|v| v.as_i64()).unwrap_or(0);
+            AutomationOperation::Scroll {
+                page_id: page,
+                x,
+                y,
+            }
+        }
+        "evaluate" => AutomationOperation::Evaluate {
+            page_id: page,
+            script: get_str("script")?,
+        },
+        FINISH_TOOL
+        | crate::agent::memory::MEMORY_SEARCH_TOOL
+        | crate::agent::memory::MEMORY_SAVE_TOOL => {
+            return Err(KeresError::invalid_argument(format!(
+                "'{name}' is a control-plane tool, not a browser operation"
+            )))
+        }
+        unknown if is_workspace_tool(unknown) => {
+            return Err(KeresError::invalid_argument(format!(
+                "'{unknown}' is a workspace tool, not a browser operation"
+            )))
+        }
+        unknown => {
+            return Err(KeresError::new(
+                "AGENT_INVALID",
+                crate::errors::ErrorCategory::Agent,
+                format!("unknown tool '{unknown}'"),
+            ))
+        }
+    };
+    Ok(operation)
+}
+
+/// Accepts either a snapshot ref (`{"ref": "el_1"}`) or a CSS selector.
+fn parse_target(
+    args: &serde_json::Map<String, serde_json::Value>,
+) -> Result<ElementTarget, KeresError> {
+    let target = args
+        .get("target")
+        .ok_or_else(|| KeresError::invalid_argument("tool needs a 'target'"))?;
+    if let Some(reference) = target.get("ref").and_then(|value| value.as_str()) {
+        if !reference.trim().is_empty() {
+            return Ok(ElementTarget::Ref {
+                ref_id: reference.to_string(),
+            });
+        }
+    }
+    if let Some(selector) = target.get("selector").and_then(|value| value.as_str()) {
+        if !selector.trim().is_empty() {
+            return Ok(ElementTarget::Locator {
+                locator: Locator::Css {
+                    selector: selector.to_string(),
+                },
+            });
+        }
+    }
+    Err(KeresError::invalid_argument(
+        "target must carry a non-empty 'ref' or 'selector'",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::automation::model::AutomationRequest;
+
+    #[test]
+    fn every_catalog_tool_builds_an_operation_with_matching_tier() {
+        for tool in catalog() {
+            if is_control_plane(tool.name) || is_workspace_tool(tool.name) {
+                continue;
+            }
+            let args = sample_arguments(tool.name);
+            let operation = build_operation(tool.name, "page_1", &args)
+                .unwrap_or_else(|error| panic!("{} failed to build: {error}", tool.name));
+            assert_eq!(
+                crate::gateway::core::operation_tier(&operation),
+                tool.tier,
+                "tier drift for tool {}",
+                tool.name
+            );
+        }
+    }
+
+    /// Control-plane tools are intercepted by the loop before the automation
+    /// pipeline; they build no operation (pinned below).
+    fn is_control_plane(name: &str) -> bool {
+        matches!(
+            name,
+            FINISH_TOOL
+                | crate::agent::memory::MEMORY_SEARCH_TOOL
+                | crate::agent::memory::MEMORY_SAVE_TOOL
+        )
+    }
+
+    /// Workspace tools run locally through the Permission Engine — they also
+    /// never become browser operations (pinned below).
+    fn local_tools_refuse_browser_operations() {
+        for name in [
+            "list_files",
+            "read_file",
+            "write_file",
+            "read_table",
+            "write_table",
+            "clipboard_write",
+            "clipboard_read",
+            "os_click",
+            "os_type",
+            "os_key",
+        ] {
+            let error = build_operation(name, "page_1", &serde_json::json!({})).unwrap_err();
+            assert_eq!(error.code, "IPC_INVALID_ARGUMENT", "{name}");
+        }
+    }
+
+    #[test]
+    fn control_plane_tools_never_become_browser_operations() {
+        for name in [
+            FINISH_TOOL,
+            crate::agent::memory::MEMORY_SEARCH_TOOL,
+            crate::agent::memory::MEMORY_SAVE_TOOL,
+        ] {
+            let error = build_operation(name, "page_1", &serde_json::json!({})).unwrap_err();
+            assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
+            assert_eq!(find(name).unwrap().tier, ToolTier::Safe);
+        }
+        local_tools_refuse_browser_operations();
+    }
+
+    #[test]
+    fn workspace_tool_tiers_bound_access_levels() {
+        // Reads ride the observation floor…
+        for read in ["list_files", "read_file", "read_table"] {
+            assert_eq!(find(read).unwrap().tier, ToolTier::Safe, "{read}");
+        }
+        // …writes and host-side actions need at least browse-and-interact.
+        for act in [
+            "write_file",
+            "write_table",
+            "clipboard_write",
+            "clipboard_read",
+            "os_click",
+            "os_type",
+            "os_key",
+        ] {
+            assert_eq!(find(act).unwrap().tier, ToolTier::Standard, "{act}");
+        }
+    }
+
+    fn sample_arguments(name: &str) -> serde_json::Value {
+        match name {
+            "navigate" => serde_json::json!({"url": "https://example.com"}),
+            "click" => serde_json::json!({"target": {"ref": "el_1"}}),
+            "fill" => serde_json::json!({"target": {"selector": "#q"}, "value": "x"}),
+            "press_key" => serde_json::json!({"key": "Enter"}),
+            "scroll" => serde_json::json!({"y": 400}),
+            "evaluate" => serde_json::json!({"script": "1+1"}),
+            _ => serde_json::json!({}),
+        }
+    }
+
+    #[test]
+    fn evaluate_is_advanced_and_observation_is_safe() {
+        assert_eq!(find("snapshot").unwrap().tier, ToolTier::Safe);
+        assert_eq!(find("evaluate").unwrap().tier, ToolTier::Advanced);
+        assert_eq!(find("navigate").unwrap().tier, ToolTier::Standard);
+    }
+
+    #[test]
+    fn finish_is_not_a_browser_operation() {
+        let error = build_operation(FINISH_TOOL, "p", &serde_json::json!({})).unwrap_err();
+        assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn unknown_tools_are_rejected() {
+        let error = build_operation("delete_account", "p", &serde_json::json!({})).unwrap_err();
+        assert_eq!(error.code, "AGENT_INVALID");
+    }
+
+    #[test]
+    fn targets_accept_ref_or_selector_only() {
+        let click = build_operation(
+            "click",
+            "p",
+            &serde_json::json!({"target": {"ref": "el_9"}}),
+        )
+        .unwrap();
+        assert!(matches!(
+            click,
+            AutomationOperation::Click {
+                target: ElementTarget::Ref { .. },
+                ..
+            }
+        ));
+        let bad = build_operation(
+            "click",
+            "p",
+            &serde_json::json!({"target": {"xpath": "//div"}}),
+        );
+        assert_eq!(bad.unwrap_err().code, "IPC_INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn operations_carry_the_execution_page_id() {
+        let operation = build_operation("snapshot", "page_7", &serde_json::json!({})).unwrap();
+        let request = AutomationRequest {
+            session_id: "s".to_string(),
+            action_id: None,
+            operation,
+        };
+        assert!(matches!(
+            request.operation,
+            AutomationOperation::Snapshot { ref page_id, .. } if page_id == "page_7"
+        ));
+    }
+}

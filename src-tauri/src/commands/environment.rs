@@ -38,15 +38,23 @@ pub fn environment_regenerate(
     profile_id: String,
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
-    // The regenerated identity keeps the profile's engine preference so the
-    // declared browser family stays coherent with the profile.
-    let descriptor = state
-        .profiles
-        .get(&profile_id)
-        .map_err(KeresErrorDto::from)?;
+    // Identity regeneration is a profile mutation (enterprise Stage 18).
     state
-        .environments
-        .regenerate(&profile_id, descriptor.engine)
+        .enterprise
+        .guarded(
+            "environment.regenerate",
+            crate::enterprise::Permission::ProfileUpdate,
+            Some(crate::enterprise::ResourceKind::Profile),
+            Some(&profile_id),
+            || {
+                // The regenerated identity keeps the profile's engine preference so the
+                // declared browser family stays coherent with the profile.
+                let descriptor = state.profiles.get(&profile_id)?;
+                state
+                    .environments
+                    .regenerate(&profile_id, descriptor.engine)
+            },
+        )
         .map_err(Into::into)
 }
 
@@ -58,8 +66,14 @@ pub fn environment_update(
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
-        .environments
-        .update(&profile_id, &request)
+        .enterprise
+        .guarded(
+            "environment.update",
+            crate::enterprise::Permission::ProfileUpdate,
+            Some(crate::enterprise::ResourceKind::Profile),
+            Some(&profile_id),
+            || state.environments.update(&profile_id, &request),
+        )
         .map_err(Into::into)
 }
 

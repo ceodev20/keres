@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Activity,
+  Bot as BotIcon,
   ChevronDown,
   Command,
   Home,
@@ -23,6 +24,7 @@ import { Toaster } from "./ui";
 const PRIMARY_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
+  { to: "/agents", label: "Agents", icon: BotIcon, end: false },
   { to: "/activity", label: "Activity", icon: Activity, end: false },
 ];
 

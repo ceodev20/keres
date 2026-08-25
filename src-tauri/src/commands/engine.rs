@@ -51,6 +51,12 @@ pub async fn engine_install(
     state: State<'_, AppState>,
     engine: Engine,
 ) -> Result<EngineInstallResult, KeresErrorDto> {
+    // Enterprise guard (Stage 18): engine runtimes are organization-managed
+    // resources; installing one is an EngineManage action.
+    state
+        .enterprise
+        .enforce_local(crate::enterprise::Permission::EngineManage, None)
+        .map_err(KeresErrorDto::from)?;
     let entry = state
         .engines
         .get(engine)
@@ -105,6 +111,10 @@ pub async fn engine_rollback(
     state: State<'_, AppState>,
     engine: Engine,
 ) -> Result<String, KeresErrorDto> {
+    state
+        .enterprise
+        .enforce_local(crate::enterprise::Permission::EngineManage, None)
+        .map_err(KeresErrorDto::from)?;
     let manager = state
         .engines
         .get(engine)

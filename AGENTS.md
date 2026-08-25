@@ -1762,6 +1762,31 @@ docs/
 
 └── AI_PROVIDER_ARCHITECTURE.md
 
+read when necessary for:
+/docs/cloud
 
+    CLOUD_ARCHITECTURE.md
+
+    SERVER_ARCHITECTURE.md
+
+    DEPLOYMENT_ARCHITECTURE.md
+
+    CLOUD_SYNC_ARCHITECTURE.md
+
+    DESIRED_STATE_ARCHITECTURE.md
+
+    PROVIDER_ARCHITECTURE.md
+
+    PROVIDER_CAPABILITIES.md
+
+    CLOUD_CREDENTIALS.md
+
+    CLOUD_BOOTSTRAP.md
+
+    CLOUD_RUNTIME.md
+
+    CLOUD_UPDATES.md
+
+    CLOUD_RECOVERY.md
 
 use /docs/MEMORY.md as our project memory just like claude-mem

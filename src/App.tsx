@@ -2,6 +2,8 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
 import { Activity } from "./pages/Activity";
+import { AgentDetail } from "./pages/AgentDetail";
+import { Agents } from "./pages/Agents";
 import { Diagnostics } from "./pages/Diagnostics";
 import { Home } from "./pages/Home";
 import { ProfileDetail } from "./pages/ProfileDetail";
@@ -15,6 +17,8 @@ export default function App() {
         <Route index element={<Home />} />
         <Route path="profiles" element={<Profiles />} />
         <Route path="profiles/:profileId" element={<ProfileDetail />} />
+        <Route path="agents" element={<Agents />} />
+        <Route path="agents/:agentId" element={<AgentDetail />} />
         <Route path="activity" element={<Activity />} />
         <Route path="diagnostics" element={<Diagnostics />} />
         <Route path="runtimes" element={<Navigate to="/diagnostics" replace />} />

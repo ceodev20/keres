@@ -1,15 +1,6 @@
-import { useEffect, type ReactNode } from "react";
+﻿import { useEffect, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import {
-  ArrowRight,
-  Bot,
-  CalendarClock,
-  Download,
-  Globe2,
-  LayoutGrid,
-  Plus,
-  ShieldAlert,
-} from "lucide-react";
+import { ArrowRight, Bot, Download, Globe2, LayoutGrid, Plus, ShieldAlert } from "lucide-react";
 
 import { useAppStore } from "../stores/appStore";
 import { useEngineStore } from "../stores/engineStore";
@@ -17,15 +8,7 @@ import { useMcpStore } from "../stores/mcpStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useRuntimeStore } from "../stores/runtimeStore";
 import { useUpdateStore } from "../stores/updateStore";
-import {
-  Badge,
-  Button,
-  Card,
-  CardBody,
-  SectionHeader,
-  StatCard,
-  StatusDot,
-} from "../components/ui";
+import { Button, Card, CardBody, SectionHeader, StatCard, StatusDot } from "../components/ui";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { ENGINE_LABELS, RUNTIME_ENGINE_LABELS } from "../lib/engines";
@@ -128,7 +111,7 @@ export function Home() {
               onClick={() => void installUpdate()}
               data-testid="home-install-update"
             >
-              {installing ? "Preparing…" : "Update now"}
+              {installing ? "Preparingâ€¦" : "Update now"}
             </Button>
           </CardBody>
         </Card>
@@ -276,7 +259,7 @@ export function Home() {
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-faint">
                         <span>{ENGINE_LABELS[profile.engine] ?? "Automatic"}</span>
-                        <span aria-hidden="true">·</span>
+                        <span aria-hidden="true">Â·</span>
                         <span className="capitalize">{profile.environment}</span>
                       </p>
                     </CardBody>
@@ -292,16 +275,22 @@ export function Home() {
         <Card>
           <CardBody className="flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface2 text-muted">
-              <CalendarClock size={16} aria-hidden="true" />
+              <Bot size={16} aria-hidden="true" />
             </span>
-            <div>
-              <p className="text-sm font-medium text-text">Agents &amp; scheduled tasks</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-text">Agents</p>
               <p className="mt-0.5 text-xs text-muted">
-                Autonomous agents that browse, monitor and act for you arrive in a future Keres
-                release. Browser profiles created today will be ready for them.
+                Give a browser profile a goal and a permission level â€” agents run inside Keres on
+                the profiles you already trust.
               </p>
               <div className="mt-2">
-                <Badge tone="brand">Planned</Badge>
+                <Link
+                  to="/agents"
+                  data-testid="home-agents-link"
+                  className="text-xs font-semibold text-brand-600 underline-offset-2 transition-colors hover:underline dark:text-brand-300"
+                >
+                  Open Agents â†’
+                </Link>
               </div>
             </div>
           </CardBody>

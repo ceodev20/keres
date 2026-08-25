@@ -2,7 +2,17 @@
 # MULTI_USER_ARCHITECTURE.md
 
 **Project:** Keres  
-**Status:** Planning
+**Status:** Partially Implemented — local primitives (Stage 18)
+
+> **Stage 18 note (2026-08):** the organizational model, centralized
+> ownership registry, role-based authorization (fail closed), policy
+> engine, and local audit log are implemented as local primitives in
+> `src-tauri/src/enterprise/` with a single provisioned personal
+> organization/workspace/user. Real identities, remote clients, and
+> multi-machine management arrive with Stages 29–36 and consume these
+> contracts unchanged. As-built detail:
+> `docs/architecture/ENTERPRISE_ARCHITECTURE.md`,
+> `decisions/ADR-018-enterprise-foundation.md`.
 
 ---
 

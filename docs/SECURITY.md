@@ -209,6 +209,32 @@ Every managed engine install records into `<runtime_dir>/<engine>/manifest.json`
 Launch paths never read the ledger; installs are its only writers.
 Pre-Stage-16 manifests load unchanged (additive field).
 
+## 10b. Built-in AI sidecar (ADR-023)
+
+The optional local-model runtime (`keres_local`) follows the same discipline
+plus the workspace-tool boundaries:
+
+- **Acquisition**: binary + model GGUFs come from the Keres release mirror,
+  described by a pinned-digest manifest (sha256 + size). Downloads verify
+  streaming sha256 FAIL-CLOSED before activation; a mismatch deletes the
+  staged artifact and refuses. Size guards reject hostile manifest values
+  before any byte flows.
+- **Loopback only**: the llama-server sidecar binds `127.0.0.1` on a dynamic
+  free port; no external interface, no remote access.
+- **Process hygiene**: tracked child, killed in shutdown order beside
+  MCP/gateway; readiness is bounded (`/health`); crashes mark unhealthy and
+  the next demand heals with a fresh process. No telemetry, no phone-home
+  beyond the user-initiated download.
+- **Workspace sandbox**: file/table tools see ONLY
+  `<data>/agents/<id>/workspace/` — absolute paths, `..` and symlink escapes
+  refuse structurally; reads/writes are size-capped.
+- **OS-level surface**: `os_click/os_type/os_key` and clipboard read leave
+  the browser sandbox. The permission engine never auto-allows OS input
+  (ASK under every preset; only an explicit per-class override loosens it),
+  clipboard reads default to ASK under `safe`/`balanced`, and every decision
+  is audited. Agent tool results are returned to the model — never logged,
+  traced, or audited beyond the permission metadata funnel (AGENTS.md §22).
+
 ---
 
 ## 11. Updates
@@ -316,3 +342,94 @@ and presented token material never reach a counter.
   outside Keres's trust boundary; see THREAT_MODEL §9.
 - Keres cannot protect data from an attacker with unrestricted admin/root
   access to the machine (THREAT_MODEL §8).
+
+---
+
+## 15. Enterprise authorization & audit (Stage 18)
+
+The enterprise layer (`src-tauri/src/enterprise/`, ADR-018) adds a
+fail-closed local authorization model and an append-only audit log:
+
+| Control | As-built | Proof |
+| ------- | -------- | ----- |
+| Central authorization | `enterprise/authz.rs` role×permission matrix; any unresolved context ⇒ Deny; policy restrictions applied after Allow | `authz.rs` matrix + fail-closed suites |
+| Resource ownership | Centralized registry (`enterprise/resources.json`); resources without entries are inaccessible even to the Owner | `registering_a_resource…` / `local_user_is_owner…` tests |
+| Launch policy | Engine allow-list + concurrent-runtime cap enforced at the `LaunchPolicy` seam inside `ProfileManager::launch` (all launch paths incl. MCP) | `launch_gate_blocks_disallowed_engines_and_caps_concurrency` |
+| Managed settings | Config-mutating commands diff serialized configs; pinned paths refused (`SETTINGS_PINNED`) | `settings_pins_refuse_changed_paths_only`, pin checks in config/MCP/Gateway commands |
+| Audit log | Append-only JSONL under `<data>/enterprise/audit/`; records actual outcome of protected ops incl. denied attempts | `guarded_records_denied_failed_and_allowed_outcomes`, audit store suite |
+
+Audit secrets posture: metadata passes the shared cross-language
+`SENSITIVE_KEYS` filter before writing; token reveal/rotate events record
+that they happened, never token values; rotation (daily UTC + size caps +
+30-file retention) bounds growth. Residual: with a single always-Owner
+actor, denials are reachable only through injected actors today — the
+evaluator is exercised by tests now and by real identities from Stage 32.
+
+---
+
+## 16. Agent platform & AI provider keys (Stage 19)
+
+Agents (ADR-019) reuse the existing security envelope; nothing new is
+trusted:
+
+| Control | As-built |
+| ------- | -------- |
+| BYOK storage | Provider API keys live only in the OS keyring (`com.keres.browser`, id `ai::<provider>`); never in agent definitions, config files, logs, events, or execution records |
+| Key handling | Keys travel over IPC once at save time; adapters receive resolved connections per call so rotation applies mid-run; diagnostics strip URLs' query strings (Gemini `key=`) |
+| Authority | Agent sessions are `SessionOwner::Agent` with the SAME three presets users chose for MCP; mapping pinned to `mcp::preset` by test; tools above the preset are not offered to the model and denied underneath |
+| No-bypass | Every browser action goes through `AutomationManager::execute`; tool tiers pinned against `operation_tier` so no agent naming can escape what MCP allows |
+| Execution bounds | Runtime-enforced step/tool-call/wall-clock limits; cooperative cancellation; one execution per agent; structured results persisted without page content |
+| Execution state machine (Stage 20) | Explicit phase machine with validated transitions (exhaustive table test); deadline exhaustion is a distinct `timed_out` outcome; child timeouts derive from the remaining wall clock so a model/tool call can delay but never extend the boundary |
+| Recovery bounds (Stage 20) | One shared retry budget (ceiling 10) for provider transport faults + session interruptions with capped backoff; browser actions are never auto-retried; reconnect attempts re-resolve pages inside the same session, never adopting foreign ones |
+| Concurrency cap (Stage 20) | At most 3 executions process-wide (`EXECUTION_LIMIT_REACHED` otherwise), internal constant, not user configuration |
+| Trace sanitization (Stage 20) | JSONL traces are written during runs and are structurally incapable of holding prompts/page content — the `TraceEvent` type has only ids/kinds/statuses/durations/error codes, pinned by test |
+| Enterprise | Agent create/update/delete/run pass enterprise authorization + audit via `guarded`; agents register ownership entries (`ResourceKind::Agent`) |
+
+Residuals, stated plainly: prompt-injection defense is structural
+(untrusted-content framing), not semantic — later stages own hardening;
+approvals/HITL do not exist yet (Stage 22), so presets bound authority up
+front; provider prompts necessarily include observation summaries of pages
+the agent was pointed at.
+
+---
+
+## 17. Agent memory (Stage 21)
+
+Memory (`agent/memory/`, ADR-021) adds a persistence surface for agents and
+therefore gets its own explicit controls:
+
+| Control | As-built |
+| ------- | -------- |
+| Not a credential store | Every save (model proposal or user note) passes a pinned secret-shape deny list (PEM blocks, `sk-`/`ghp_`/`xoxb-`/AWS token shapes, `Bearer`, `password=`/`api_key=` assignments); hits are refused with `AGENT_MEMORY_SECRET_REJECTED` before storage |
+| Explicit, not ambient | Nothing is persisted automatically; only the model's `memory_save` proposals through the admission gate and explicit user notes reach disk; browser observations stay in working memory and die with the execution |
+| Bounded | ≤ 2000 chars/item, 200 items/agent, 10 saves/execution, retrieval top-8 under a 1024-token slice — no unbounded growth path |
+| Ownership | Storage paths derive from the agent id; items pin `agent_id`; there is no API that reads another agent's store. Model-initiated deletion does not exist (Stage 22 approvals) — users delete via guarded IPC |
+| Metadata hygiene | Memory item content never enters events (`MEMORY_SAVED` carries ids/flags only), traces (no free-text field), or metrics (counts only). Injection blocks are marked `<retrieved_memory>` with the "context, not authority" line so stored text cannot silently masquerade as instructions |
+| Poisoning posture | External page content can become memory ONLY through the model's own save proposal, recorded as `source=agent, confidence=inferred` — never as trusted user knowledge; the system prompt states current observation outranks retrieved memory |
+| Encryption at rest | Honest note: items.json is plaintext JSON like every other local Keres store (profiles, config); the platform threat model assumes local-user access. Platform-appropriate secure storage for sensitive material remains the OS keyring |
+
+Residual: the secret deny list is shape-based defense in depth, not a
+guarantee — arbitrary prose containing a pasted credential may evade it.
+The authoritative rule stands: secrets belong in the keyring; memory is
+context, not a vault.
+
+## 18. Agent permissions & human-in-the-loop (Stage 22)
+
+The permission engine (`agent/policy.rs` + `agent/approvals.rs`, ADR-022) is
+the security gate between autonomous decisions and browser actions:
+
+| Control | As-built |
+| ------- | -------- |
+| Centralized enforcement | Every browser tool call resolves ALLOW/DENY/ASK inside the single tool funnel (`RunContext::invoke_tool`) before any automation execution — there is no per-tool branch and no path around the engine; the loop core cannot authorize anything |
+| Two-layer authority | The MCP access preset remains the capability ceiling (shared matrix, pinned test vs MCP/Gateway); the agent approval policy only ever narrows what runs underneath it |
+| Fail-closed defaults | Unclassified actions resolve to ASK; unknown approval ids refuse replay (`APPROVAL_NOT_FOUND`); a non-empty domain allow list denies every unmatched host |
+| Approval integrity | Each request is bound by SHA-256 over the canonical operation, is single-use (first decision wins atomically), expires on a fixed 5-minute TTL, and is re-validated (binding + fresh policy evaluation) before execution — approvals cannot be replayed, widened, or outlive policy changes to DENY |
+| Bounded interaction | Max 12 approval requests per execution prevents approve/deny spirals; waits never outlive the execution deadline |
+| Stop authority | Pause/resume/stop/emergency-stop are runtime flags honored at safe points independent of model cooperation; stop force-resolves pending approvals and cancels the in-flight automation action id |
+| Payload hygiene | Approval previews are the ONLY surface carrying action payload text — size-capped (300 chars) and secret-screened before leaving the process; previews never enter events, traces, metrics, or audit records |
+| Auditable | Permission allowed/denied, full approval lifecycle, pause/resume/emergency stop append to the enterprise audit store via one sink seam; `AgentCounters` expose volumes without identifiers |
+
+Residual: classification is tool-level (+ navigation domains). Semantic
+actions (a "send message" that is really a fill+click) are not separately
+detectable yet, so policies reason about capabilities, not intents — this is
+documented honestly in stage22.md rather than claimed otherwise.

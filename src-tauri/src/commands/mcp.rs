@@ -10,6 +10,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::config::McpAccessPreset;
+use crate::enterprise::{AuditResult, Permission};
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::mcp_app::McpStatusDto;
 use crate::state::AppState;
@@ -37,6 +38,54 @@ pub async fn mcp_configure(
     state: State<'_, AppState>,
     updates: McpUpdates,
 ) -> Result<McpStatusDto, KeresErrorDto> {
+    // Enterprise guard (Stage 18): AI-access configuration is security
+    // administration. Async work cannot run inside the synchronous
+    // `guarded` wrapper, so enforcement + audit are applied explicitly.
+    if let Err(error) = state
+        .enterprise
+        .enforce_local(Permission::SecurityManage, None)
+    {
+        state.enterprise.record_event(
+            "security.mcp_configure",
+            None,
+            None,
+            AuditResult::Denied,
+            Some(error.message.clone()),
+        );
+        return Err(error.into());
+    }
+    match apply_mcp_updates(state.inner(), &updates).await {
+        Ok(status) => {
+            state.enterprise.record_event(
+                "security.mcp_configure",
+                None,
+                None,
+                AuditResult::Allowed,
+                None,
+            );
+            Ok(status)
+        }
+        Err(error) => {
+            state.enterprise.record_event(
+                "security.mcp_configure",
+                None,
+                None,
+                AuditResult::Failed,
+                Some(error.message.clone()),
+            );
+            Err(error.into())
+        }
+    }
+}
+
+/// Applies MCP settings + propagates the preset to the gateway. Split out of
+/// the command body so it can run inside the enterprise `guarded` wrapper.
+async fn apply_mcp_updates(
+    state: &AppState,
+    updates: &McpUpdates,
+) -> Result<McpStatusDto, KeresError> {
+    let before = serde_json::to_value(&*state.config.read().map_err(|_| lock_poisoned())?)
+        .map_err(|error| KeresError::internal(error.to_string()))?;
     let settings = {
         let mut config = state.config.write().map_err(|_| lock_poisoned())?;
         if let Some(enabled) = updates.enabled {
@@ -49,10 +98,10 @@ pub async fn mcp_configure(
             config.mcp.default_preset = preset;
         }
         config.mcp.validate()?;
-        state
-            .config_manager
-            .save(&config)
-            .map_err(|error| error.to_dto())?;
+        let after = serde_json::to_value(&*config)
+            .map_err(|error| KeresError::internal(error.to_string()))?;
+        state.enterprise.check_config_change(&before, &after)?;
+        state.config_manager.save(&config)?;
         log::info!(
             "mcp configuration updated (enabled={}, port={}, preset={})",
             config.mcp.enabled,
@@ -67,12 +116,7 @@ pub async fn mcp_configure(
     let apply_settings = settings.clone();
     tauri::async_runtime::spawn_blocking(move || mcp.apply_settings(&apply_settings))
         .await
-        .map_err(|error| {
-            KeresErrorDto::from(KeresError::internal(format!(
-                "mcp apply task panicked: {error}"
-            )))
-        })?
-        .map_err(KeresErrorDto::from)?;
+        .map_err(|error| KeresError::internal(format!("mcp apply task panicked: {error}")))??;
 
     // One user choice governs both local automation interfaces (Stage 12):
     // keep the gateway's authorization in sync with the preset.
@@ -83,33 +127,81 @@ pub async fn mcp_configure(
 }
 
 /// Rotates the local bearer token. Verification always uses the active token,
-/// so rotation invalidates outstanding clients immediately — by design.
+/// so rotation invalidates outstanding clients immediately - by design.
 #[tauri::command]
 pub async fn mcp_rotate_token(state: State<'_, AppState>) -> Result<(), KeresErrorDto> {
-    let tokens = Arc::clone(&state.mcp.tokens);
-    tauri::async_runtime::spawn_blocking(move || tokens.rotate())
-        .await
-        .map_err(|error| {
-            KeresErrorDto::from(KeresError::internal(format!(
-                "token rotate task panicked: {error}"
-            )))
-        })?
+    guard_security_action(state.inner(), "security.mcp_rotate_token")
         .map_err(KeresErrorDto::from)?;
-    log::info!("mcp token rotated via UI");
-    Ok(())
+    let tokens = Arc::clone(&state.mcp.tokens);
+    // rotate() yields the new token material: discard it here. The audit
+    // event records THAT rotation happened - never any token value.
+    let result: Result<(), KeresErrorDto> =
+        tauri::async_runtime::spawn_blocking(move || tokens.rotate().map(|_rotated_token| ()))
+            .await
+            .map_err(|error| {
+                KeresErrorDto::from(KeresError::internal(format!(
+                    "token rotate task panicked: {error}"
+                )))
+            })?
+            .map_err(KeresErrorDto::from);
+    audit_outcome(state.inner(), "security.mcp_rotate_token", &result);
+    if result.is_ok() {
+        log::info!("mcp token rotated via UI");
+    }
+    result
 }
 
 /// Reveals the current bearer token. Explicit user action only; the value is
 /// shown in the UI for copy-paste into HTTP-based MCP clients.
 #[tauri::command]
 pub async fn mcp_reveal_token(state: State<'_, AppState>) -> Result<String, KeresErrorDto> {
+    guard_security_action(state.inner(), "security.mcp_reveal_token")
+        .map_err(KeresErrorDto::from)?;
     let tokens = Arc::clone(&state.mcp.tokens);
-    tauri::async_runtime::spawn_blocking(move || tokens.token())
+    let result = tauri::async_runtime::spawn_blocking(move || tokens.token())
         .await
         .map_err(|error| {
             KeresErrorDto::from(KeresError::internal(format!(
                 "token reveal task panicked: {error}"
             )))
         })?
-        .map_err(Into::into)
+        .map_err(KeresErrorDto::from);
+    audit_outcome(state.inner(), "security.mcp_reveal_token", &result);
+    // The audit event records THAT a reveal happened - never the value.
+    result
+}
+
+/// Enterprise enforcement for security-manage actions (fail closed).
+fn guard_security_action(state: &AppState, action: &'static str) -> Result<(), KeresError> {
+    match state
+        .enterprise
+        .enforce_local(crate::enterprise::Permission::SecurityManage, None)
+    {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            state.enterprise.record_event(
+                action,
+                None,
+                None,
+                crate::enterprise::AuditResult::Denied,
+                Some(error.message.clone()),
+            );
+            Err(error)
+        }
+    }
+}
+
+/// Records the outcome of an already-enforced async action. The error's
+/// message is metadata (it never contains secrets by repo convention).
+fn audit_outcome<T>(state: &AppState, action: &'static str, result: &Result<T, KeresErrorDto>) {
+    let (audit_result, detail) = match result {
+        Ok(_) => (crate::enterprise::AuditResult::Allowed, None),
+        Err(error) => (
+            crate::enterprise::AuditResult::Failed,
+            Some(error.message.clone()),
+        ),
+    };
+    state
+        .enterprise
+        .record_event(action, None, None, audit_result, detail);
 }

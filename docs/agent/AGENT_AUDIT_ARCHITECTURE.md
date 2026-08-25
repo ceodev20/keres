@@ -2,8 +2,8 @@ AGENT_AUDIT_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: Agent Audit, Observability & Accountability Architecture
-Status: Planning
-Version: 1.0
+Status: Partially Implemented (Stage 22, ADR-022: every permission/approval event — permission allowed/denied, approval requested/resolved (approved|denied|expired|cancelled), pause/resume/emergency stop — appends to the existing enterprise append-only daily-JSONL audit store via a narrow sink seam; sanitized per-execution traces carry approval lifecycle lines as metadata only; AgentCounters expose approval/pause/stop volumes for Stage 37. Pre-existing: execution records + JSONL traces (Stage 20), enterprise audit with SENSITIVE_KEYS filtering and denial capture (Stage 18). Deferred: dedicated agent-audit event store/timeline UI beyond the existing surfaces → Stage 37; evidence capture (screenshots/DOM) policies; integrity hash chains; export/SIEM streaming)
+Version: 1.1
 
 ---
 

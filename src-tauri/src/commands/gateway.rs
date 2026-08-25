@@ -35,6 +35,37 @@ pub async fn gateway_configure(
     state: State<'_, AppState>,
     updates: GatewayUpdates,
 ) -> Result<GatewayStatusDto, KeresErrorDto> {
+    // Enterprise guard (Stage 18): AI-access configuration. The async work
+    // cannot run inside the synchronous `guarded` wrapper, so enforcement
+    // and audit are applied explicitly (same pattern as mcp_configure).
+    if let Err(error) = state
+        .enterprise
+        .enforce_local(crate::enterprise::Permission::SecurityManage, None)
+    {
+        state.enterprise.record_event(
+            "security.gateway_configure",
+            None,
+            None,
+            crate::enterprise::AuditResult::Denied,
+            Some(error.message.clone()),
+        );
+        return Err(error.into());
+    }
+    let result = apply_gateway_updates(state.inner(), &updates)
+        .await
+        .map_err(KeresErrorDto::from);
+    audit_outcome(state.inner(), "security.gateway_configure", &result);
+    result
+}
+
+/// Applies gateway settings. Split out of the command body for the
+/// enforce-then-audit pattern.
+async fn apply_gateway_updates(
+    state: &AppState,
+    updates: &GatewayUpdates,
+) -> Result<GatewayStatusDto, KeresError> {
+    let before = serde_json::to_value(&*state.config.read().map_err(|_| lock_poisoned())?)
+        .map_err(|error| KeresError::internal(error.to_string()))?;
     let settings = {
         let mut config = state.config.write().map_err(|_| lock_poisoned())?;
         if let Some(enabled) = updates.enabled {
@@ -44,10 +75,10 @@ pub async fn gateway_configure(
             config.gateway.port = port;
         }
         config.gateway.validate()?;
-        state
-            .config_manager
-            .save(&config)
-            .map_err(|error| error.to_dto())?;
+        let after = serde_json::to_value(&*config)
+            .map_err(|error| KeresError::internal(error.to_string()))?;
+        state.enterprise.check_config_change(&before, &after)?;
+        state.config_manager.save(&config)?;
         log::info!(
             "gateway configuration updated (enabled={}, port={})",
             config.gateway.enabled,
@@ -64,64 +95,111 @@ pub async fn gateway_configure(
         gateway.apply_settings(&settings, automation_events, session_events)
     })
     .await
-    .map_err(|error| {
-        KeresErrorDto::from(KeresError::internal(format!(
-            "gateway apply task panicked: {error}"
-        )))
-    })?
-    .map_err(KeresErrorDto::from)?;
+    .map_err(|error| KeresError::internal(format!("gateway apply task panicked: {error}")))??;
 
     let config = state.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.gateway.status(&config))
 }
 
 /// Rotates the local gateway token. Verification always uses the active
-/// token, so rotation invalidates outstanding clients immediately — by design.
+/// token, so rotation invalidates outstanding clients immediately - by design.
 #[tauri::command]
 pub async fn gateway_rotate_token(state: State<'_, AppState>) -> Result<(), KeresErrorDto> {
-    let tokens = Arc::clone(&state.gateway.tokens);
-    tauri::async_runtime::spawn_blocking(move || tokens.rotate())
-        .await
-        .map_err(|error| {
-            KeresErrorDto::from(KeresError::internal(format!(
-                "token rotate task panicked: {error}"
-            )))
-        })?
+    guard_security_action(state.inner(), "security.gateway_rotate_token")
         .map_err(KeresErrorDto::from)?;
-    log::info!("gateway token rotated via UI");
-    Ok(())
+    let tokens = Arc::clone(&state.gateway.tokens);
+    // rotate() yields the new token material: discard it here (never
+    // returned over IPC, never logged, never audited).
+    let result: Result<(), KeresErrorDto> =
+        tauri::async_runtime::spawn_blocking(move || tokens.rotate().map(|_rotated_token| ()))
+            .await
+            .map_err(|error| {
+                KeresErrorDto::from(KeresError::internal(format!(
+                    "token rotate task panicked: {error}"
+                )))
+            })?
+            .map_err(KeresErrorDto::from);
+    audit_outcome(state.inner(), "security.gateway_rotate_token", &result);
+    if result.is_ok() {
+        log::info!("gateway token rotated via UI");
+    }
+    result
 }
 
 /// Reveals the current gateway token. Explicit user action only; the value is
 /// shown for copy-paste into `@keres/playwright` configuration.
 #[tauri::command]
 pub async fn gateway_reveal_token(state: State<'_, AppState>) -> Result<String, KeresErrorDto> {
+    guard_security_action(state.inner(), "security.gateway_reveal_token")
+        .map_err(KeresErrorDto::from)?;
     let tokens = Arc::clone(&state.gateway.tokens);
-    tauri::async_runtime::spawn_blocking(move || tokens.token())
+    let result = tauri::async_runtime::spawn_blocking(move || tokens.token())
         .await
         .map_err(|error| {
             KeresErrorDto::from(KeresError::internal(format!(
                 "token reveal task panicked: {error}"
             )))
         })?
-        .map_err(Into::into)
+        .map_err(KeresErrorDto::from);
+    audit_outcome(state.inner(), "security.gateway_reveal_token", &result);
+    result
 }
 
 /// Toggles developer-access disclosure (raw CDP/BiDi connection details in
-/// the Runtimes UI). A disclosure control only — see stage12.md Phase F.
+/// the Runtimes UI). A disclosure control only - see stage12.md Phase F.
 #[tauri::command]
 pub async fn dev_access_configure(
     state: State<'_, AppState>,
     show_endpoints: bool,
 ) -> Result<(), KeresErrorDto> {
+    guard_security_action(state.inner(), "security.dev_access").map_err(KeresErrorDto::from)?;
+    let result = (|| {
+        {
+            let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+            config.developer_access.show_endpoints = show_endpoints;
+            state
+                .config_manager
+                .save(&config)
+                .map_err(|error| error.to_dto())?;
+        }
+        log::info!("developer access disclosure updated (show_endpoints={show_endpoints})");
+        Ok(())
+    })();
+    audit_outcome(state.inner(), "security.dev_access", &result);
+    result
+}
+
+/// Enterprise enforcement for security-manage actions (fail closed).
+fn guard_security_action(state: &AppState, action: &'static str) -> Result<(), KeresError> {
+    match state
+        .enterprise
+        .enforce_local(crate::enterprise::Permission::SecurityManage, None)
     {
-        let mut config = state.config.write().map_err(|_| lock_poisoned())?;
-        config.developer_access.show_endpoints = show_endpoints;
-        state
-            .config_manager
-            .save(&config)
-            .map_err(|error| error.to_dto())?;
+        Ok(()) => Ok(()),
+        Err(error) => {
+            state.enterprise.record_event(
+                action,
+                None,
+                None,
+                crate::enterprise::AuditResult::Denied,
+                Some(error.message.clone()),
+            );
+            Err(error)
+        }
     }
-    log::info!("developer access disclosure updated (show_endpoints={show_endpoints})");
-    Ok(())
+}
+
+/// Records the outcome of an already-enforced async action. The error's
+/// message is metadata (it never contains secrets by repo convention).
+fn audit_outcome<T>(state: &AppState, action: &'static str, result: &Result<T, KeresErrorDto>) {
+    let (audit_result, detail) = match result {
+        Ok(_) => (crate::enterprise::AuditResult::Allowed, None),
+        Err(error) => (
+            crate::enterprise::AuditResult::Failed,
+            Some(error.message.clone()),
+        ),
+    };
+    state
+        .enterprise
+        .record_event(action, None, None, audit_result, detail);
 }

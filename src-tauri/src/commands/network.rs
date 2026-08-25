@@ -105,6 +105,14 @@ pub fn credential_set(
     request: CredentialSetRequest,
 ) -> Result<CredentialSetResponse, KeresErrorDto> {
     validate_id(&profile_id)?;
+    // Enterprise guard (Stage 18): credentials are profile-sensitive.
+    state
+        .enterprise
+        .enforce_local(
+            crate::enterprise::Permission::ProfileCredentials,
+            Some((&crate::enterprise::ResourceKind::Profile, &profile_id)),
+        )
+        .map_err(KeresErrorDto::from)?;
     let descriptor = state
         .profiles
         .get(&profile_id)
@@ -154,6 +162,13 @@ pub fn credential_set(
 #[tauri::command]
 pub fn credential_clear(state: State<AppState>, profile_id: String) -> Result<(), KeresErrorDto> {
     validate_id(&profile_id)?;
+    state
+        .enterprise
+        .enforce_local(
+            crate::enterprise::Permission::ProfileCredentials,
+            Some((&crate::enterprise::ResourceKind::Profile, &profile_id)),
+        )
+        .map_err(KeresErrorDto::from)?;
     let descriptor = state
         .profiles
         .get(&profile_id)

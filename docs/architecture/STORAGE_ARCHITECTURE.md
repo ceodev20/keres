@@ -94,6 +94,19 @@ Keres Data
 │       ├── extensions/
 │       └── state/
 ├── sessions/
+├── enterprise/          (Stage 18)
+│   ├── org.json
+│   ├── resources.json
+│   ├── policies.json
+│   └── audit/*.jsonl
+├── agents/              (Stage 19–21)
+│   ├── providers.json
+│   └── <agent-id>/
+│       ├── agent.json
+│       ├── memory/items.json          (Stage 21 agent-scoped long-term memory,
+│       │                               schema v1, admission-gated, never secrets)
+│       └── executions/exec_*.json
+│           executions/exec_*.trace.jsonl   (Stage 20 sanitized traces)
 ├── logs/
 └── cache/
 ```

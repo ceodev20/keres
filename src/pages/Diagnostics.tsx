@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 
 import { LoadingState } from "../components/LoadingState";
+import { AuditLog } from "../components/AuditLog";
 import { SessionSection } from "../components/SessionSection";
 import {
   Badge,
@@ -266,6 +267,8 @@ export function Diagnostics() {
       <PerformanceSection />
 
       <SessionSection runtimes={runtimes} />
+
+      <AuditLog />
     </div>
   );
 }
@@ -582,9 +585,79 @@ export function PerformanceSection() {
             </Card>
           ) : null}
           <SecurityReadout snapshot={snapshot} />
+          <AgentsReadout snapshot={snapshot} />
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Agent-execution counters (Stage 20). Counts and token sums only — never
+ * goals, identifiers, or page content. Zero rows mean no agent has run yet.
+ */
+function AgentsReadout({ snapshot }: { snapshot: MetricsSnapshot }) {
+  const { agents } = snapshot;
+  const finished =
+    agents.completed +
+    agents.partialSuccess +
+    agents.failed +
+    agents.cancelled +
+    agents.timedOut +
+    agents.limitReached;
+  if (agents.started === 0) {
+    return (
+      <Card data-testid="agents-counters">
+        <CardBody className="py-3.5">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Agents</p>
+          <p className="text-xs text-muted">No agent executions this session.</p>
+        </CardBody>
+      </Card>
+    );
+  }
+  return (
+    <Card data-testid="agents-counters">
+      <CardBody className="py-3.5">
+        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-faint">Agents</p>
+        <ul className="space-y-1 text-xs">
+          <li className="flex items-center justify-between" data-testid="agent-runs">
+            <span className="text-muted">Executions (finished / started)</span>
+            <span className="text-text">
+              {finished} / {agents.started}
+            </span>
+          </li>
+          <li className="flex items-center justify-between" data-testid="agent-outcomes">
+            <span className="text-muted">Completed · partial · failed</span>
+            <span className="text-text">
+              {agents.completed} · {agents.partialSuccess} · {agents.failed}
+            </span>
+          </li>
+          <li className="flex items-center justify-between" data-testid="agent-stopped">
+            <span className="text-muted">Cancelled · timed out · limit reached</span>
+            <span className="text-text">
+              {agents.cancelled} · {agents.timedOut} · {agents.limitReached}
+            </span>
+          </li>
+          <li className="flex items-center justify-between" data-testid="agent-work">
+            <span className="text-muted">Model calls · tool calls · retries</span>
+            <span className="text-text">
+              {agents.modelCalls} · {agents.toolCalls} · {agents.retries}
+            </span>
+          </li>
+          {(agents.approvalsRequested > 0 || agents.pauses > 0 || agents.emergencyStops > 0) && (
+            <li className="flex items-center justify-between" data-testid="agent-approvals">
+              <span className="text-muted">Approvals asked · granted · denied</span>
+              <span className="text-text">
+                {agents.approvalsRequested} · {agents.approvalsGranted} · {agents.approvalsDenied}
+              </span>
+            </li>
+          )}
+        </ul>
+        <p className="mt-2 text-[11px] text-faint">
+          Counted locally; page content and prompts are never recorded.
+        </p>
+      </CardBody>
+    </Card>
   );
 }
 
