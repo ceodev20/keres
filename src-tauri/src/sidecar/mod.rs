@@ -398,6 +398,15 @@ fn spawn_os_process(spec: &SpawnSpec) -> Result<Box<dyn ServerProcess>, KeresErr
 
 /// The exact llama-server argument line (unit-pinned).
 pub(crate) fn server_args(model_path: &std::path::Path, port: u16) -> Vec<String> {
+    // CPU-tuning flags for small local models (observed: 43-58 s/turn on a
+    // 2-core host without them). --mlock pins weights in RAM (no page-fault
+    // stalls), -ub raises the prompt-eval batch size (fewer passes over the
+    // prompt on few cores), and explicit thread counts stop llama.cpp from
+    // under- or over-subscribing this box.
+    let threads = std::thread::available_parallelism()
+        .map(|count| count.get().clamp(1, 16))
+        .unwrap_or(2)
+        .to_string();
     vec![
         "-m".to_string(),
         model_path.to_string_lossy().to_string(),
@@ -410,6 +419,13 @@ pub(crate) fn server_args(model_path: &std::path::Path, port: u16) -> Vec<String
         // stays modest for 0.5B/1.5B Q4 models.
         "-c".to_string(),
         "16384".to_string(),
+        "--threads".to_string(),
+        threads.clone(),
+        "--threads-batch".to_string(),
+        threads,
+        "--mlock".to_string(),
+        "-ub".to_string(),
+        "1024".to_string(),
     ]
 }
 
@@ -499,6 +515,10 @@ mod tests {
         let args = server_args(std::path::Path::new("C:\\m\\q.gguf"), 9377);
         let contains = |flag: &str| args.iter().any(|a| a == flag);
         assert!(contains("--jinja"), "native chat template for tool calls");
+        assert!(contains("--mlock"), "pin weights in RAM");
+        assert!(contains("-ub"), "prompt-eval batch");
+        assert!(contains("--threads"));
+        assert!(contains("--threads-batch"));
         assert!(contains("-c"));
         let ctx = args
             .iter()

@@ -81,7 +81,10 @@ const STALL_GIVE_UP: u32 = 6;
 /// tool-calling deterministic; fixed internal constant, not configuration.
 const AGENT_TEMPERATURE: f32 = 0.1;
 /// Completion cap in LITE mode (small windows): less rambling, faster turns.
-const LITE_MAX_TOKENS: u32 = 512;
+/// A 0.5B model on 2 CPU cores generates ~10 tok/s, so a cap is the single
+/// biggest latency lever — 160 tokens comfortably fits one navigate/click
+/// tool call; prose rambling is what used to cost 40-60 s per turn.
+const LITE_MAX_TOKENS: u32 = 160;
 /// Abuse-guard only, NOT a practical prompt limit: users may paste long
 /// instructions. The provider's own context window remains the real bound —
 /// oversized goals simply crowd observations inside the existing token
@@ -389,6 +392,7 @@ impl AgentRuntime {
             last_snapshot: None,
             last_render: None,
             last_auto_clicked_ref: None,
+            last_auto_navigate_url: None,
         };
 
         std::thread::Builder::new()
@@ -669,6 +673,8 @@ struct RunContext {
     /// Last element ref the deterministic click executor acted on (once-only
     /// guard).
     last_auto_clicked_ref: Option<String>,
+    /// Last URL the deterministic navigate executor planned (once-only guard).
+    last_auto_navigate_url: Option<String>,
 }
 
 impl RunContext {
@@ -1782,7 +1788,9 @@ fn run_agent_loop(
         // permission/audit/step pipeline instead of waiting for a (weak)
         // model to notice.
         let auto_goal = io.goal();
+        let mut auto_ran = false;
         if let Some(auto_call) = io.plan_auto_action(&auto_goal) {
+            auto_ran = true;
             io.emit(&AgentEvent::ToolRequested {
                 execution_id: execution_id.clone(),
                 seq,
@@ -1840,6 +1848,39 @@ fn run_agent_loop(
             if Instant::now() >= deadline {
                 return Ok(LoopOutcome::TimedOut);
             }
+            // Deterministic completion (Rust-as-hands): the goal's explicit
+            // click request succeeded, so the task is done — finish properly
+            // instead of letting a weak model end the run with garbled prose
+            // (observed partial_success runs).
+            if status == StepStatus::Completed {
+                if let Some(ref_id) = auto_call
+                    .arguments
+                    .get("target")
+                    .and_then(|target| target.get("ref"))
+                    .and_then(|value| value.as_str())
+                {
+                    return Ok(LoopOutcome::FinishedWithSummary {
+                        summary: format!(
+                            "Opened the target page and clicked the requested element \
+                             (ref {ref_id}); task complete."
+                        ),
+                        success: true,
+                    });
+                }
+            }
+        }
+        // Deterministic fast path: an auto action (e.g. navigate) succeeded —
+        // skip the slow model call this turn and re-observe the result.
+        // Only on SUCCESS: a failed/denied auto action falls through so the
+        // model can react, and the once-only guards stop infinite replanning.
+        if auto_ran
+            && record
+                .steps
+                .last()
+                .map(|step| step.status == StepStatus::Completed)
+                .unwrap_or(false)
+        {
+            continue;
         }
 
         // Context + one reasoning turn.
@@ -2265,6 +2306,7 @@ fn system_prompt_lite(policy_line: &str) -> String {
         "Browser agent. One bounded task. {policy_line}\n\
          Reply with EXACTLY ONE tool call (navigate first, then snapshot, then click/fill). \
          Never reply with plain text before the task is done.\n\
+         When the task IS done, call finish with {{\"summary\":\"what you did\",\"success\":true}}.\n\
          If the goal names a website, navigate to IT - never to the current chrome:// or \
          about: page, never to a URL that is already open.\n\
          Snapshot once, then ACT on refs (click/fill/press_key). Never repeat a \
@@ -2345,7 +2387,12 @@ impl LoopIo for RunContext {
                             // unchanged pages collapse to marker + ref digest
                             // so targets are ALWAYS in the freshest message.
                             self.last_snapshot = Some(snapshot.clone());
-                            let full = render_snapshot(&snapshot);
+                            let lite = self.lite_mode();
+                            let full = if lite {
+                                render_snapshot_lite(&snapshot)
+                            } else {
+                                render_snapshot(&snapshot)
+                            };
                             let mut message = if self.last_render.as_deref() == Some(full.as_str())
                             {
                                 format!(
@@ -2415,6 +2462,35 @@ impl LoopIo for RunContext {
 
     fn plan_auto_action(&mut self, goal: &str) -> Option<NormalizedToolCall> {
         let debug = std::env::var_os("KERES_TEST_REAL_AGENTS").is_some();
+        // 1) Deterministic NAVIGATE: the goal names a host we are not on yet
+        // → go there without the model (policy ALLOW only). Once-only per URL.
+        if let Some(url) = self
+            .last_snapshot
+            .as_ref()
+            .and_then(|snapshot| goal_navigate_url(goal, &snapshot.url))
+        {
+            if self.last_auto_navigate_url.as_deref() != Some(url.as_str()) {
+                let profile = permission::classify("navigate")?;
+                if self
+                    .definition
+                    .approval_policy
+                    .evaluate(&profile, None)
+                    .decision
+                    == Decision::Allow
+                {
+                    if debug {
+                        eprintln!("[auto-dbg] auto-navigate planned on {url}");
+                    }
+                    self.last_auto_navigate_url = Some(url.clone());
+                    return Some(NormalizedToolCall {
+                        id: format!("auto-navigate-{}", self.execution_id),
+                        name: "navigate".to_string(),
+                        arguments: serde_json::json!({ "url": url }),
+                    });
+                }
+            }
+        }
+        // 2) Deterministic CLICK on the goal's explicit target.
         let Some(snapshot) = self.last_snapshot.as_ref() else {
             if debug {
                 eprintln!("[auto-dbg] no cached snapshot");
@@ -2805,6 +2881,26 @@ fn ref_digest(snapshot: &PageSnapshot) -> String {
     truncate_chars(&lines.join("\n"), 400)
 }
 
+/// LITE-mode observation: URL, title, and the top interactive controls only
+/// (~600 chars). A tiny model's prompt stays small, so prompt-eval on a
+/// low-core CPU stays fast — the deterministic click executor + navigate
+/// hint do the targeting, the model just confirms and acts.
+fn render_snapshot_lite(snapshot: &PageSnapshot) -> String {
+    let mut controls = Vec::new();
+    collect_interactive(&snapshot.elements, 0, &mut controls);
+    let mut lines = vec![
+        format!("URL: {}", snapshot.url),
+        format!("Title: {}", snapshot.title),
+    ];
+    for (element, _) in controls.iter().take(14) {
+        render_element_line(element, 0, &mut lines);
+    }
+    if controls.len() > 14 {
+        lines.push(format!("\u{2026} {} more", controls.len() - 14));
+    }
+    truncate_chars(&lines.join("\n"), 600)
+}
+
 // --- goal-intent matcher (hint-only: Rust aims, the brain fires) ------------
 
 const ACTION_VERBS: [&str; 7] = [
@@ -2947,6 +3043,16 @@ fn goal_hint(goal: &str, snapshot: &PageSnapshot) -> Option<String> {
 /// resolved https URL. Guards against tiny models echoing the current
 /// chrome:// page instead of the goal target (observed live on 0.5B).
 fn goal_navigate_hint(goal: &str, current_url: &str) -> Option<String> {
+    goal_navigate_url(goal, current_url).map(|host| {
+        format!("Goal says open this site \u{2192} call navigate now with {{\"url\":\"{host}\"}}.")
+    })
+}
+
+/// Resolves the goal's named host to an https URL when (a) the goal uses an
+/// open/visit verb, (b) the phrase is a plausible bare host, and (c) we are
+/// not already on it. Deterministic; powers BOTH the model hint and the
+/// auto-navigate executor.
+fn goal_navigate_url(goal: &str, current_url: &str) -> Option<String> {
     let lower = goal.to_lowercase();
     let open_verb = ["open", "visit", "go to"]
         .iter()
@@ -2967,11 +3073,7 @@ fn goal_navigate_hint(goal: &str, current_url: &str) -> Option<String> {
             format!("{phrase}.com")
         };
         if !current_url.contains(&host) {
-            return Some(format!(
-                "Goal says open '{phrase}' \u{2192} call navigate now with \
-                 {{\"url\":\"https://{host}\"}} (use it only if '{phrase}' is really a \
-                 website name)."
-            ));
+            return Some(format!("https://{host}"));
         }
     }
     None
@@ -3642,6 +3744,39 @@ mod tests {
             io.invoked.iter().any(|name| name == "click"),
             "click executed: {:?}",
             io.invoked
+        );
+    }
+
+    #[test]
+    fn lite_observation_is_compact_and_keeps_refs() {
+        let elements = (0..30)
+            .map(|index| {
+                element(
+                    &format!("el_{index}"),
+                    "a",
+                    Some("link"),
+                    Some(&format!("Target {index}")),
+                )
+            })
+            .collect::<Vec<_>>();
+        let snapshot = PageSnapshot {
+            page_id: "page_t".to_string(),
+            url: "https://x.test".to_string(),
+            title: "X".to_string(),
+            elements,
+            truncated: false,
+        };
+        let rendered = render_snapshot_lite(&snapshot);
+        assert!(rendered.contains("URL: https://x.test"), "{rendered}");
+        assert!(rendered.contains("[el_5] link 'Target 5'"), "{rendered}");
+        assert!(
+            !rendered.contains("el_20"),
+            "capped at 14 controls: {rendered}"
+        );
+        assert!(
+            rendered.chars().count() <= 600,
+            "compact for a tiny model: {}",
+            rendered.chars().count()
         );
     }
 

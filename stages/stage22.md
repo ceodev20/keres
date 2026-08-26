@@ -212,6 +212,38 @@ sidecar) against the canonical "open Google and click on Sign in" goal.
   host's DNS to Google is flaky (Chrome `net error -2`), so Google loads
   intermittently; the machinery is proven against stable pages regardless.
 
+### Round 5 record (2026-08 — local-model speed + deterministic completion)
+
+Goal: make the LOCAL model (Qwen2.5-0.5B on a 2-core CPU) work as well as
+cloud gemma4 — i.e. accurate AND fast. Live measurement showed 43-58 s per
+model turn: generation hit the old 512-token cap at ~10 tok/s on 2 cores,
+and prompt-eval is slow there too. Fixes:
+
+- **Deterministic fast path** (biggest win): `plan_auto_action` now plans
+  NAVIGATE too (goal names a host we're not on → auto-navigate, policy-ALLOW
+  only, once-per-URL), and the loop **skips the model call** when an auto
+  action succeeded (`continue`). For simple explicit goals ("open X and
+  click Y") the ENTIRE task is deterministic: auto-navigate → snapshot →
+  auto-click → deterministic finish — **zero model calls**. Measured live:
+  keres_local "open Google and click on sign in button" →
+  **Completed in 12.3 s, 2 steps** (was ~90 s, was ~3 min partial_success).
+  Failed/denied auto actions fall through to the model; once-only guards
+  prevent replanning loops; steps/limits still enforced.
+- **Deterministic completion**: after a successful auto-click on the goal's
+  explicit target, the run finishes properly (`FinishedWithSummary`,
+  success=true) with a clean summary instead of the 0.5B's garbled prose
+  ending in `partial_success`.
+- **Speed knobs**: `LITE_MAX_TOKENS` 512 → **160** (one tool call fits; the
+  cap was the dominant latency — 512 tokens ≈ 50 s at 10 tok/s); compact
+  `render_snapshot_lite` observation (~600 chars) for lite mode; sidecar
+  launch flags `--mlock`, `--threads/--threads-batch <n>`, `-ub 1024` for
+  few-core hosts; lite prompt now teaches the finish JSON.
+- **Harness**: `KERES_TEST_REAL_AGENTS_ONLY` supports `provider:keres_local`
+  / `provider:ollama_cloud` filters; `KERES_TEST_REAL_AGENTS_GOAL` override.
+- **Gates (round 5):** fmt clean; clippy `-D warnings` clean; **1087 Rust
+  hermetic green** (+1: lite-observation compactness). Live keres_local smoke
+  PASSED at **Completed in 12.3 s** (auto-navigate → auto-click → finish).
+
 ## Exit criteria (vision §Exit → verification)
 
 - Protected actions cannot execute without permission evaluation (tier gate +

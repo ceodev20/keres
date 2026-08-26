@@ -1094,9 +1094,13 @@ fn real_agents_smoke_over_installed_stack() {
         .into_iter()
         .filter(|agent| match (&allowlist, probe_mode) {
             (_, true) => true, // probe mode runs no agents at all
-            (Some(list), _) => list
-                .iter()
-                .any(|needle| agent.name.to_lowercase().contains(needle)),
+            (Some(list), _) => list.iter().any(|needle| {
+                if let Some(kind) = needle.strip_prefix("provider:") {
+                    agent.provider_id.as_str() == kind
+                } else {
+                    agent.name.to_lowercase().contains(needle)
+                }
+            }),
             (None, _) => true,
         })
         .collect();
