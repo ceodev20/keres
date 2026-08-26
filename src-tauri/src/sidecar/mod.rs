@@ -376,16 +376,13 @@ impl SidecarManager {
 }
 
 /// Production launcher: tree-kill friendly child on the OS level.
+///
+/// `--jinja` is REQUIRED for reliable tool-calling: it makes llama-server use
+/// the model's native chat template (Qwen2.5 handles tool calls well through
+/// it) instead of the legacy completion fallback (small-model round).
 fn spawn_os_process(spec: &SpawnSpec) -> Result<Box<dyn ServerProcess>, KeresError> {
     let child = std::process::Command::new(&spec.exe)
-        .arg("-m")
-        .arg(&spec.model_path)
-        .arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
-        .arg(spec.port.to_string())
-        .arg("-c")
-        .arg("8192")
+        .args(server_args(&spec.model_path, spec.port))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -397,6 +394,23 @@ fn spawn_os_process(spec: &SpawnSpec) -> Result<Box<dyn ServerProcess>, KeresErr
             )
         })?;
     Ok(Box::new(OsProcess(std::sync::Mutex::new(child))))
+}
+
+/// The exact llama-server argument line (unit-pinned).
+pub(crate) fn server_args(model_path: &std::path::Path, port: u16) -> Vec<String> {
+    vec![
+        "-m".to_string(),
+        model_path.to_string_lossy().to_string(),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--jinja".to_string(),
+        // 16k context: agent budget ~12k tokens after reserve; KV-RAM cost
+        // stays modest for 0.5B/1.5B Q4 models.
+        "-c".to_string(),
+        "16384".to_string(),
+    ]
 }
 
 /// Production readiness: poll GET /health until 200 or deadline.
@@ -478,6 +492,21 @@ mod tests {
             let spec = model_spec(model).unwrap();
             std::fs::write(root.join("models").join(spec.file_name), b"gguf").unwrap();
         }
+    }
+
+    #[test]
+    fn launch_flags_enable_tool_templates_and_16k_context() {
+        let args = server_args(std::path::Path::new("C:\\m\\q.gguf"), 9377);
+        let contains = |flag: &str| args.iter().any(|a| a == flag);
+        assert!(contains("--jinja"), "native chat template for tool calls");
+        assert!(contains("-c"));
+        let ctx = args
+            .iter()
+            .position(|a| a == "-c")
+            .and_then(|index| args.get(index + 1))
+            .expect("-c carries a value");
+        assert_eq!(ctx, "16384");
+        assert!(args.windows(2).any(|w| w[0] == "--port" && w[1] == "9377"));
     }
 
     #[test]

@@ -92,6 +92,7 @@ impl GoogleAdapter {
         }
         payload["generationConfig"] = serde_json::json!({
             "maxOutputTokens": request.max_tokens,
+            "temperature": request.temperature.unwrap_or(1.0),
         });
         payload
     }
@@ -220,6 +221,7 @@ mod tests {
                 parameters: serde_json::json!({"type":"object"}),
             }],
             max_tokens: 512,
+            temperature: None,
             timeout_secs: None,
         };
         let payload = adapter.build_payload(&request);

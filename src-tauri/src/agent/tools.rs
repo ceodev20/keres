@@ -284,6 +284,45 @@ pub fn is_workspace_tool(name: &str) -> bool {
     )
 }
 
+/// Declared context windows at or below this threshold run in LITE mode:
+/// compressed tool specs, compact system prompt, short completions
+/// (small-model round; ADR-023 models qualify at 16384).
+pub const LITE_WINDOW_MAX_TOKENS: u64 = 16_384;
+
+/// First sentence of a description (lite mode): enough for a small model to
+/// pick the right tool without burning context.
+pub fn lite_description(description: &str) -> String {
+    let trimmed = description.trim();
+    match trimmed.find(". ") {
+        Some(index) => {
+            let cut = &trimmed[..index + 1];
+            if cut.chars().count() >= 12 {
+                cut.to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
+        None => trimmed.to_string(),
+    }
+}
+
+/// Recursively strips "description" keys from a JSON schema, keeping types,
+/// required lists and enums intact.
+pub fn lite_parameters(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .filter(|(key, _)| key.as_str() != "description")
+                .map(|(key, value)| (key.clone(), lite_parameters(value)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(lite_parameters).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 /// Builds the single AutomationOperation behind a tool call.
 ///
 /// `page_id` is always the execution's tracked page; agents cannot address
@@ -313,9 +352,14 @@ pub fn build_operation(
             page_id: page,
             limits: Some(SnapshotLimits {
                 max_elements: 200,
-                max_text_length: 200,
+                max_text_length: 120,
+                // Capture the full tree: backend visibility/interactive
+                // filtering returns ZERO elements in headless runs, which
+                // starves both the model refs and the deterministic click
+                // executor (observed live). The RENDERER already prioritizes
+                // controls for the model.
                 interactive_only: false,
-                visible_only: true,
+                visible_only: false,
             }),
         },
         "screenshot" => AutomationOperation::Screenshot {
@@ -324,7 +368,7 @@ pub fn build_operation(
         },
         "navigate" => AutomationOperation::Navigate {
             page_id: page,
-            url: get_str("url")?,
+            url: normalize_navigate_url(&get_str("url")?),
             wait_until: Some(crate::automation::model::NavigationWaitUntil::Load),
         },
         "wait_for_load" => AutomationOperation::WaitForLoadState {
@@ -388,6 +432,17 @@ pub fn build_operation(
         }
     };
     Ok(operation)
+}
+
+/// Tolerates schemeless URLs from small models ("google.com") by assuming
+/// https. Anything with a scheme, whitespace, or empty passes through to the
+/// URL policy untouched (which fails closed on genuinely bad input).
+fn normalize_navigate_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains("://") || trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return trimmed.to_string();
+    }
+    format!("https://{trimmed}")
 }
 
 /// Accepts either a snapshot ref (`{"ref": "el_1"}`) or a CSS selector.
@@ -526,6 +581,44 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_captures_the_full_tree() {
+        let op = build_operation("snapshot", "p", &serde_json::json!({})).unwrap();
+        let AutomationOperation::Snapshot { limits, .. } = op else {
+            panic!("expected snapshot");
+        };
+        let limits = limits.expect("static limits");
+        // Backend interactive/visible pre-filtering returns zero elements in
+        // headless runs; capture the tree and let the renderer prioritize.
+        assert!(!limits.interactive_only, "no backend pre-filter");
+        assert!(!limits.visible_only, "no backend pre-filter");
+        assert_eq!(limits.max_elements, 200);
+    }
+
+    #[test]
+    fn lite_compression_keeps_contract_drops_prose() {
+        let navigate = find("navigate").unwrap();
+        let short = lite_description(navigate.description);
+        assert!(short.len() < navigate.description.len());
+        assert!(short.ends_with('.'));
+        // Degenerate input passes through.
+        assert_eq!(lite_description("Act."), "Act.");
+
+        let stripped = lite_parameters(&navigate.parameters);
+        assert_eq!(
+            stripped["required"],
+            serde_json::json!(["url"]),
+            "required survives"
+        );
+        assert!(stripped["properties"]["url"].get("description").is_none());
+        assert_eq!(stripped["properties"]["url"]["type"], "string");
+
+        // target_schema oneOf branches survive structurally (ref/selector).
+        let click = find("click").unwrap();
+        let click_stripped = lite_parameters(&click.parameters);
+        assert!(click_stripped["properties"]["target"]["oneOf"].is_array());
+    }
+
+    #[test]
     fn finish_is_not_a_browser_operation() {
         let error = build_operation(FINISH_TOOL, "p", &serde_json::json!({})).unwrap_err();
         assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
@@ -535,6 +628,26 @@ mod tests {
     fn unknown_tools_are_rejected() {
         let error = build_operation("delete_account", "p", &serde_json::json!({})).unwrap_err();
         assert_eq!(error.code, "AGENT_INVALID");
+    }
+
+    #[test]
+    fn navigate_auto_prefixes_schemeless_urls() {
+        let build = |url: &str| {
+            build_operation("navigate", "p", &serde_json::json!({ "url": url })).unwrap()
+        };
+        let AutomationOperation::Navigate { url, .. } = build("google.com") else {
+            panic!("navigate");
+        };
+        assert_eq!(url, "https://google.com");
+        let AutomationOperation::Navigate { url, .. } = build("https://example.test/x") else {
+            panic!("navigate");
+        };
+        assert_eq!(url, "https://example.test/x");
+        // Bad shapes pass through so the URL policy fails them honestly.
+        let AutomationOperation::Navigate { url, .. } = build("not a url") else {
+            panic!("navigate");
+        };
+        assert_eq!(url, "not a url");
     }
 
     #[test]

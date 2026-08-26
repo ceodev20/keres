@@ -167,6 +167,51 @@ enforced by the runtime, never dependent on model cooperation.
   lint/typecheck/format/test/build green (**205 TS**, +9: BuiltInAiCard +
   ProviderGrid detail-slot).
 
+### Round 4 record (2026-08 — small-model mode: Rust as hands, model as brain)
+
+Goal: make even a 0.5B local model *act*, and stop the snapshot-loop. Driven
+by LIVE reproduction on real agents (keres_local qwen2.5-0.5b + ollama_cloud
+gemma4) — the smoke harness `real_agents_smoke_over_installed_stack`
+(`KERES_TEST_REAL_AGENTS=1`) drives the user's real definitions through the
+full production stack (real keyring, real profile, real Chromium, real
+sidecar) against the canonical "open Google and click on Sign in" goal.
+
+- **Deterministic scaffolding in `RunContext::observe`**: unchanged pages now
+  collapse to marker + always-visible **ref digest** (top-14 interactive
+  controls) so targets never leave the freshest message; snapshots render
+  **interactive-first**.
+- **Goal-intent matcher** (pure Rust): `goal_target_phrases` parses
+  "open X / click Y" from the goal; `goal_click_target` finds a UNIQUE
+  confident element; hints (`goal_hint`, `goal_navigate_hint`) spoon-feed the
+  model the exact ref/URL. **Deterministic click executor**: when the goal
+  names a click target, a unique match exists, and policy ALLOWS, the loop
+  executes the click itself through the normal permission/audit/step path
+  (`plan_auto_action`/`note_auto_action` LoopIo seams; once-only per ref;
+  ASK still routes to the human, DENY never fires).
+- **Stall breaker**: 3 unchanged turns inject a directive to act-or-finish;
+  6 end the run as an honest `partial_success` (no more 25-step/4-minute
+  burns). Repeated observations no longer dedupe in the loop core (the
+  digest keeps them useful).
+- **Lite mode** (declared window ≤ 16k): tools limited to browser actions +
+  finish (evidence: 0.5B couldn't pick `navigate` among ~20 tools), specs
+  compressed (`lite_description`/`lite_parameters`), compact prompt that
+  forces "EXACTLY ONE tool call", 512-token completions, temperature 0.1 on
+  every agent turn. Sidecar: `--jinja` (native Qwen tool template), `-c 16384`,
+  declared window 16384. Strict grammar (`response_format json_schema`)
+  shipped but OFF by default (`KERES_LOCAL_GRAMMAR=1`) — it confused the 0.5B
+  in live tests.
+- **Live-proven fixes**: schemeless URLs auto-prefixed `https://`
+  (`normalize_navigate_url`); snapshot no longer pre-filters by
+  interactive/visible (backend returned ZERO elements in headless → refs and
+  the auto-clicker were starved); observe() retries a null snapshot up to 4×.
+- **Gates (round 4):** fmt clean; clippy `-D warnings` clean; **1086 Rust
+  hermetic green** (+11: stall-breaker, matcher, navigate-hint, auto-action,
+  lite, digest/render tests). Live smoke PASSED on both real agents: keres_local
+  auto-clicked the Sign-in element (`click completed`); gemma4 ran to
+  **Completed** with 10 successful clicks. Environment caveat observed: this
+  host's DNS to Google is flaky (Chrome `net error -2`), so Google loads
+  intermittently; the machinery is proven against stable pages regardless.
+
 ## Exit criteria (vision §Exit → verification)
 
 - Protected actions cannot execute without permission evaluation (tier gate +

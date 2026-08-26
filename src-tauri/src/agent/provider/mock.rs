@@ -2,7 +2,7 @@
 //!
 //! Never selectable in production: the IPC layer refuses to bind an agent to
 //! [`ProviderKind::Mock`] and the UI never offers it. It exists so agent-loop
-//! tests are deterministic and free (AI_PROVIDER_ARCHITECTURE §80–81) and so
+//! tests are deterministic and free (AI_PROVIDER_ARCHITECTURE Â§80â€“81) and so
 //! the gated live check can drive a real browser without network AI.
 
 use super::{
@@ -96,6 +96,7 @@ mod tests {
             messages: vec![],
             tools: vec![],
             max_tokens: 16,
+            temperature: None,
             timeout_secs: None,
         };
         assert_eq!(

@@ -2,13 +2,13 @@
 //!
 //! Speaks the `/chat/completions` dialect. Because the dialect is the de-facto
 //! standard for self-hosted inference (Ollama, vLLM, LM Studio, llama.cpp
-//! server), one adapter covers cloud and local endpoints alike â€” only the
-//! base URL changes (AI_PROVIDER_ARCHITECTURE Â§9/Â§66).
+//! server), one adapter covers cloud and local endpoints alike Ã¢â‚¬â€ only the
+//! base URL changes (AI_PROVIDER_ARCHITECTURE Ã‚Â§9/Ã‚Â§66).
 
 use super::{
     http_post_json, invalid_response, normalize_http_error, ChatRequest, ChatResponse, ChatRole,
-    ModelInfo, NormalizedToolCall, ProviderAdapter, ProviderConnection, COMPLETION_TIMEOUT_SECS,
-    LISTING_TIMEOUT_SECS,
+    ModelInfo, NormalizedToolCall, ProviderAdapter, ProviderConnection, ToolSpec,
+    COMPLETION_TIMEOUT_SECS, LISTING_TIMEOUT_SECS,
 };
 use crate::agent::model::ProviderKind;
 use crate::errors::KeresError;
@@ -100,6 +100,9 @@ impl OpenAiCompatAdapter {
             "model": request.model,
             "messages": messages,
         });
+        if let Some(temperature) = request.temperature {
+            payload["temperature"] = serde_json::json!(temperature);
+        }
         if !request.tools.is_empty() {
             payload["tools"] = serde_json::Value::Array(
                 request
@@ -199,11 +202,12 @@ impl ProviderAdapter for OpenAiCompatAdapter {
 
     fn known_models(&self) -> Vec<ModelInfo> {
         // The built-in sidecar declares its two installable models honestly
-        // (ADR-023 D3): tool-capable, 8k window, no vision.
+        // (ADR-023 D3): tool-capable, 16k window (small-model round), no
+        // vision.
         if self.kind == ProviderKind::KeresLocal {
             return crate::sidecar::KNOWN_MODELS
                 .iter()
-                .map(|spec| model(spec.id, true, Some(8192)))
+                .map(|spec| model(spec.id, true, Some(16_384)))
                 .collect();
         }
         // Honest catalog: nothing is declared until the provider answers
@@ -248,13 +252,32 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         request: ChatRequest,
     ) -> Result<ChatResponse, KeresError> {
         let url = self.endpoint(connection, "/chat/completions");
-        let payload = self.build_payload(&request);
-        let outcome = http_post_json(
-            &url,
-            &[("Authorization", &format!("Bearer {}", connection.api_key))],
-            &payload,
-            request.timeout_secs.unwrap_or(COMPLETION_TIMEOUT_SECS),
-        )?;
+        let mut payload = self.build_payload(&request);
+        // Constrained decoding for the built-in sidecar is EXPERIMENTAL and
+        // OFF by default: the strict json_schema grammar confused Qwen2.5-0.5B
+        // in live testing (prose with no tool call). Enable with
+        // KERES_LOCAL_GRAMMAR=1 to try it; we rely on --jinja + temperature
+        // 0.1 + a reduced tool set instead.
+        let constrained = self.kind == ProviderKind::KeresLocal
+            && std::env::var_os("KERES_LOCAL_GRAMMAR").is_some()
+            && !request.tools.is_empty();
+        if constrained {
+            payload["response_format"] = turn_schema(&request.tools);
+        }
+        let headers = [("Authorization", format!("Bearer {}", connection.api_key))];
+        let header_refs = headers
+            .iter()
+            .map(|(k, v)| (*k, v.as_str()))
+            .collect::<Vec<_>>();
+        let timeout = request.timeout_secs.unwrap_or(COMPLETION_TIMEOUT_SECS);
+        let mut outcome = http_post_json(&url, &header_refs, &payload, timeout)?;
+        if constrained && outcome.status == 400 {
+            payload
+                .as_object_mut()
+                .expect("payload object")
+                .remove("response_format");
+            outcome = http_post_json(&url, &header_refs, &payload, timeout)?;
+        }
         if outcome.status != 200 {
             return Err(completion_error(
                 outcome.status,
@@ -267,9 +290,43 @@ impl ProviderAdapter for OpenAiCompatAdapter {
     }
 }
 
+/// JSON-schema grammar for one constrained agent turn (keres_local only):
+/// either prose or well-formed tool calls â€” never garbage.
+fn turn_schema(tools: &[ToolSpec]) -> serde_json::Value {
+    let names: Vec<serde_json::Value> = tools
+        .iter()
+        .map(|tool| serde_json::json!(tool.name))
+        .collect();
+    serde_json::json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "keres_turn",
+            "strict": true,
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string"},
+                    "tool_calls": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": {"type": "string", "enum": names},
+                                "arguments": {"type": "object"},
+                            },
+                            "required": ["name"],
+                        },
+                    },
+                },
+                "additionalProperties": false,
+            },
+        },
+    })
+}
+
 /// Completion-specific error normalization. Auth-shaped failures are the
 /// most confusing agent failure there is, so the message says exactly which
-/// endpoint and model were involved — and 403 is called out as a model-access
+/// endpoint and model were involved â€” and 403 is called out as a model-access
 /// problem, because several providers (Ollama Cloud observed) LIST models an
 /// account may not run, rejecting those with empty-body 403s that look
 /// exactly like bad-key errors otherwise.
@@ -286,7 +343,7 @@ fn completion_error(status: u16, body: &str, model: &str, url: &str) -> KeresErr
             error.code = "PROVIDER_REQUEST_REJECTED";
             error.message = format!(
                 "{host} refused access to model '{model}' (HTTP 403). The provider lists this \
-                 model but your account/plan cannot run it — pick another model."
+                 model but your account/plan cannot run it â€” pick another model."
             );
         }
         _ => {
@@ -335,6 +392,7 @@ mod tests {
                 parameters: serde_json::json!({"type":"object","properties":{"url":{"type":"string"}}}),
             }],
             max_tokens: 1024,
+            temperature: None,
             timeout_secs: None,
         };
         let payload = adapter.build_payload(&request);
@@ -413,7 +471,7 @@ mod tests {
     #[test]
     fn listed_but_unentitled_models_report_access_not_auth() {
         // Ollama Cloud observed: empty-body 403 for models the plan cannot
-        // run — must NOT read as "bad API key".
+        // run â€” must NOT read as "bad API key".
         let error = completion_error(
             403,
             "",

@@ -185,6 +185,9 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolSpec>,
     pub max_tokens: u32,
+    /// Sampling temperature. The runtime fixes a low constant on agent
+    /// turns (deterministic tool-calling); `None` = provider default.
+    pub temperature: Option<f32>,
     /// Wall-clock cap for this call (ADR-020 D3). `None` uses the adapter's
     /// default (120 s); the runtime always derives it from the remaining
     /// execution deadline so a child call can delay but never extend the run.

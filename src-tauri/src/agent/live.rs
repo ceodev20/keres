@@ -1040,3 +1040,526 @@ fn agent_approval_flow_over_real_chromium() {
         "no browser may survive the executions"
     );
 }
+
+/// Small-model round: drive the USER'S REAL agents (e.g. one bound to
+/// keres_local's Qwen GGUF sidecar, one to ollama_cloud gemma4) through the
+/// FULL production stack — real keyring credentials, real profiles, real
+/// Chromium, real sidecar — against the canonical failing goal
+/// ("open Google and click on sign in button").
+///
+/// Gated behind `KERES_TEST_REAL_AGENTS=1` so ordinary suites never touch
+/// user data or spend tokens. Optional allowlist:
+/// `KERES_TEST_REAL_AGENTS_ONLY=<name-substring>[,<substring>…]`.
+///
+/// Assertions are honest about what intelligence cannot guarantee: every
+/// terminal status is acceptable EXCEPT crashes/panics; what MUST hold is
+/// bounded behavior (steps within limits, browser cleaned up, record
+/// persisted with an observation pipeline that worked).
+#[test]
+fn real_agents_smoke_over_installed_stack() {
+    use crate::network::credential_store::KeyringCredentialStore;
+    use crate::sidecar::SidecarManager;
+
+    if std::env::var_os("KERES_TEST_REAL_AGENTS").is_none() {
+        eprintln!(
+            "skipping: set KERES_TEST_REAL_AGENTS=1 to drive the real configured \
+             agents (uses keyring + downloads-free local model + tokens)"
+        );
+        return;
+    }
+
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist for the real-agent smoke");
+    };
+    let base = appdata.join("com.keres.browser");
+
+    let store = Arc::new(crate::agent::store::AgentStore::new(base.join("agents")));
+    let all = store.list().expect("read real agents");
+    assert!(!all.is_empty(), "no agents configured");
+    let allowlist: Option<Vec<String>> =
+        std::env::var("KERES_TEST_REAL_AGENTS_ONLY")
+            .ok()
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(|entry| entry.trim().to_lowercase())
+                    .filter(|entry| !entry.is_empty())
+                    .collect()
+            });
+    let probe_mode = allowlist
+        .as_ref()
+        .map(|list| list.iter().any(|entry| entry == "probe"))
+        .unwrap_or(false);
+    let targets: Vec<_> = all
+        .into_iter()
+        .filter(|agent| match (&allowlist, probe_mode) {
+            (_, true) => true, // probe mode runs no agents at all
+            (Some(list), _) => list
+                .iter()
+                .any(|needle| agent.name.to_lowercase().contains(needle)),
+            (None, _) => true,
+        })
+        .collect();
+    assert!(
+        !targets.is_empty() || probe_mode,
+        "allowlist filtered out every agent"
+    );
+    for agent in &targets {
+        println!(
+            "[smoke] agent '{}' provider={} model={} profile={}",
+            agent.name,
+            agent.provider_id.as_str(),
+            agent.model,
+            agent.profile_id
+        );
+    }
+
+    // --- production stack over REAL roots -----------------------------------
+    let runtimes_dir = base.join("runtimes");
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    );
+
+    let sessions = SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    );
+    let automation = AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    );
+
+    let repository = ProfileRepository::new(base.join("profiles"));
+    repository.ensure_root().expect("profiles root");
+    let environment_runtime = Arc::clone(&runtime_manager);
+    use crate::fingerprint::manager::EnvironmentManager;
+    use crate::fingerprint::repository::EnvironmentRepository;
+    use crate::network::events::NetworkEventBus as NetworkEvents;
+    use crate::network::manager::NetworkManager;
+    let environments = Arc::new(EnvironmentManager::new(
+        EnvironmentRepository::new(base.join("profiles")),
+        Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+    ));
+    let profiles = Arc::new(ProfileManager::new(
+        repository,
+        Arc::new(ProfileEventBus::new()),
+        Arc::clone(&runtime_manager),
+        Arc::new(ChromiumSelector),
+        environments,
+        Arc::new(NetworkManager::new(
+            Arc::new(KeyringCredentialStore),
+            Arc::new(NetworkEvents::new()),
+        )),
+    ));
+
+    let providers_manager = crate::agent::manager::AiProviderManager::new(
+        crate::agent::manager::production_adapters(),
+        Arc::new(KeyringCredentialStore),
+        crate::agent::store::AgentStore::new(base.join("agents")),
+    );
+    let sidecar = Arc::new(SidecarManager::new(runtimes_dir.join("keres-local")));
+    providers_manager.attach_sidecar(Arc::clone(&sidecar));
+
+    let runtime = crate::agent::runtime::AgentRuntime::new(
+        Arc::clone(&store),
+        Arc::new(providers_manager),
+        Arc::clone(&profiles),
+        Arc::clone(&runtime_manager),
+        Arc::clone(&sessions),
+        Arc::clone(&automation),
+        Arc::new(crate::agent::memory::MemoryStore::new(base.join("agents"))),
+        Arc::new(crate::agent::events::AgentEventBus::new()),
+    );
+
+    // --- run each agent against the canonical goal --------------------------
+    // --- engine probe: does THIS harness navigate at all? ------------------
+    // Isolates "engine/harness problem" from "model sends a bad URL" when a
+    // real agent's navigate fails instantly.
+    {
+        let probe_descriptor = runtime_manager
+            .create_runtime(
+                Engine::Chromium,
+                None,
+                None,
+                None,
+                true,
+                Some("about:blank".to_string()),
+                None,
+            )
+            .expect("probe runtime create");
+        let started = runtime_manager
+            .start_runtime(&probe_descriptor.runtime_id)
+            .expect("probe runtime start");
+        let perms = crate::agent::permissions::session_permissions(McpAccessPreset::FullyAutomate);
+        let probe_session = sessions
+            .create_session_with_permissions(
+                &started.runtime_id,
+                SessionOwner::Agent {
+                    id: "smoke_probe".to_string(),
+                },
+                perms,
+            )
+            .expect("probe session");
+        let probe_page = sessions
+            .list_pages(&probe_session.session_id)
+            .expect("probe pages")[0]
+            .page_id
+            .clone();
+        let probe_result = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: probe_session.session_id.clone(),
+            action_id: None,
+            operation: tools::build_operation(
+                "navigate",
+                &probe_page,
+                &serde_json::json!({ "url": "https://example.com" }),
+            )
+            .expect("probe op"),
+        });
+        match &probe_result {
+            Ok(result) => println!(
+                "[smoke] PROBE navigate https://example.com -> {:?} error={:?}",
+                result.status, result.error
+            ),
+            Err(error) => {
+                println!("[smoke] PROBE navigate https://example.com -> execute error {error}")
+            }
+        }
+        // Count elements on the STABLE example.com page (interactive flags).
+        let mut example_snap = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: probe_session.session_id.clone(),
+            action_id: None,
+            operation: tools::build_operation("snapshot", &probe_page, &serde_json::json!({}))
+                .expect("probe snap example"),
+        });
+        for _ in 0..4 {
+            if example_snap
+                .as_ref()
+                .map(|r| r.data.is_some())
+                .unwrap_or(false)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            example_snap = automation.execute(crate::automation::model::AutomationRequest {
+                session_id: probe_session.session_id.clone(),
+                action_id: None,
+                operation: tools::build_operation("snapshot", &probe_page, &serde_json::json!({}))
+                    .expect("probe snap example retry"),
+            });
+        }
+        match &example_snap {
+            Err(error) => println!("[smoke] EXAMPLE snapshot execute error {error}"),
+            Ok(result) => {
+                let raw = result.data.clone().unwrap_or(serde_json::Value::Null);
+                let value = raw.get("snapshot").cloned().unwrap_or(raw);
+                let page: Result<crate::automation::model::PageSnapshot, _> =
+                    serde_json::from_value(value);
+                match page {
+                    Ok(page) => {
+                        println!(
+                            "[smoke] EXAMPLE snapshot elements={} truncated={}",
+                            page.elements.len(),
+                            page.truncated
+                        );
+                        fn dump(
+                            els: &[crate::automation::model::SnapshotElement],
+                            depth: usize,
+                            out: &mut Vec<String>,
+                        ) {
+                            for el in els {
+                                out.push(format!(
+                                    "{}[{}] tag={} role={:?} name={:?} text={:?} sel={:?}",
+                                    "  ".repeat(depth.min(2)),
+                                    el.ref_id,
+                                    el.tag,
+                                    el.role,
+                                    el.name,
+                                    el.text,
+                                    el.selector
+                                ));
+                                dump(&el.children, depth + 1, out);
+                            }
+                        }
+                        let mut lines = Vec::new();
+                        dump(&page.elements, 0, &mut lines);
+                        for line in lines.iter().take(20) {
+                            println!("[smoke]   {line}");
+                        }
+                    }
+                    Err(error) => println!("[smoke] EXAMPLE snapshot parse error {error}"),
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        // Diagnostic: what does google.com's interactive snapshot actually
+        // contain for "sign in"? This tells us whether the deterministic
+        // click executor can ever fire here.
+        let probe_google = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: probe_session.session_id.clone(),
+            action_id: None,
+            operation: tools::build_operation(
+                "navigate",
+                &probe_page,
+                &serde_json::json!({ "url": "https://google.com" }),
+            )
+            .expect("probe op google"),
+        });
+        match &probe_google {
+            Ok(result) => println!(
+                "[smoke] PROBE navigate https://google.com -> {:?} error={:?}",
+                result.status, result.error
+            ),
+            Err(error) => println!("[smoke] PROBE google navigate execute error {error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let mut snap = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: probe_session.session_id.clone(),
+            action_id: None,
+            operation: tools::build_operation("snapshot", &probe_page, &serde_json::json!({}))
+                .expect("probe snap"),
+        });
+        // Flaky DNS on this host: retry the snapshot until it yields real
+        // element data (the agent path gets real data via its own wait).
+        for _attempt in 0..5 {
+            if snap.as_ref().map(|r| r.data.is_some()).unwrap_or(false) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            snap = automation.execute(crate::automation::model::AutomationRequest {
+                session_id: probe_session.session_id.clone(),
+                action_id: None,
+                operation: tools::build_operation("snapshot", &probe_page, &serde_json::json!({}))
+                    .expect("probe snap retry"),
+            });
+        }
+        match &snap {
+            Err(error) => println!("[smoke] GOOGLE snapshot execute error {error}"),
+            Ok(snap) => {
+                let raw = snap.data.clone().unwrap_or(serde_json::Value::Null);
+                let value = raw.get("snapshot").cloned().unwrap_or(raw);
+                if let Ok(page) =
+                    serde_json::from_value::<crate::automation::model::PageSnapshot>(value.clone())
+                {
+                    println!(
+                        "[smoke] GOOGLE snapshot: {} elements (truncated={})",
+                        page.elements.len(),
+                        page.truncated
+                    );
+                    fn walk(
+                        els: &[crate::automation::model::SnapshotElement],
+                        acc: &mut Vec<String>,
+                    ) {
+                        for el in els {
+                            let hay = format!(
+                                "{} {} {}",
+                                el.role.clone().unwrap_or_default(),
+                                el.name.clone().unwrap_or_default(),
+                                el.text.clone().unwrap_or_default()
+                            );
+                            if hay.to_lowercase().contains("sign")
+                                || hay.to_lowercase().contains("google")
+                            {
+                                acc.push(format!(
+                                    "[{}] {} name={:?} text={:?}",
+                                    el.ref_id, el.tag, el.name, el.text
+                                ));
+                            }
+                            walk(&el.children, acc);
+                        }
+                    }
+                    let mut acc = Vec::new();
+                    walk(&page.elements, &mut acc);
+                    // Also dump the full interactive control list (first 20) so we
+                    // can see what the matcher could ever find.
+                    let mut all_interactive = Vec::new();
+                    fn walk_all(
+                        els: &[crate::automation::model::SnapshotElement],
+                        acc: &mut Vec<String>,
+                    ) {
+                        for el in els {
+                            let role = el.role.clone().unwrap_or_default();
+                            if matches!(
+                                role.as_str(),
+                                "button" | "link" | "textbox" | "searchbox" | "combobox" | "tab"
+                            ) {
+                                acc.push(format!(
+                                    "[{}] role={} name={:?} text={:?}",
+                                    el.ref_id, role, el.name, el.text
+                                ));
+                            }
+                            walk_all(&el.children, acc);
+                        }
+                    }
+                    walk_all(&page.elements, &mut all_interactive);
+                    for line in acc.iter().take(15) {
+                        println!("[smoke]   el: {line}");
+                    }
+                    println!("[smoke]   INTERACTIVE({}):", all_interactive.len());
+                    for line in all_interactive.iter().take(20) {
+                        println!("[smoke]     {line}");
+                    }
+                    println!("[smoke]   ({} sign/google-ish elements total)", acc.len());
+                } else {
+                    let raw = serde_json::to_string(&value).unwrap_or_default();
+                    println!(
+                        "[smoke] GOOGLE snapshot PARSE FAILED; raw head: {}",
+                        &raw[..raw.len().min(300)]
+                    );
+                }
+            }
+        }
+        let _ = sessions.close_session(&probe_session.session_id);
+        runtime_manager
+            .stop_runtime(&probe_descriptor.runtime_id)
+            .expect("probe runtime stop");
+        // Fast diagnostic mode: only run the engine probe, skip the agents.
+        if std::env::var("KERES_TEST_REAL_AGENTS_ONLY")
+            .map(|value| value.eq_ignore_ascii_case("probe"))
+            .unwrap_or(false)
+        {
+            return;
+        }
+    }
+
+    let goal = std::env::var("KERES_TEST_REAL_AGENTS_GOAL")
+        .unwrap_or_else(|_| "open Google and click on sign in button".into());
+    // Self-sufficiency: make sure the built-in runtime artifacts exist before
+    // a keres_local agent runs (same acquisition path as the UI Install
+    // button; no-op when already installed).
+    for agent in targets
+        .iter()
+        .filter(|agent| agent.provider_id == crate::agent::model::ProviderKind::KeresLocal)
+    {
+        let needs_binary = !sidecar.status().binary_installed;
+        let needs_model = !sidecar.has_model(&agent.model);
+        if needs_binary || needs_model {
+            println!(
+                "[smoke] acquiring built-in runtime (binary={needs_binary}, model={needs_model})..."
+            );
+            let manifest = crate::sidecar::manifest::fetch_manifest(
+                None,
+                crate::sidecar::manifest::DEFAULT_SIDECAR_MANIFEST_URL,
+            )
+            .expect("mirror manifest reachable");
+            crate::sidecar::manifest::install_sidecar(sidecar.root(), &manifest)
+                .expect("sidecar install");
+            crate::sidecar::manifest::install_model(sidecar.root(), &manifest, &agent.model)
+                .expect("model install");
+        }
+    }
+    for agent in &targets {
+        println!("[smoke] running '{}' ...", agent.name);
+        let started = Instant::now();
+        let descriptor = match runtime.run(&agent.id, &goal) {
+            Ok(descriptor) => descriptor,
+            Err(error) => {
+                // Preflight refusals (model not installed, key missing) are
+                // honest outcomes worth reporting, not harness failures —
+                // but they DO mean the stack is not excellent yet.
+                panic!("'{}' refused to start: {error}", agent.name);
+            }
+        };
+
+        // Generous wall clock: CPU inference on 0.5B can be slow per turn.
+        let deadline = Instant::now() + Duration::from_secs(15 * 60);
+        let record = loop {
+            let records = store.list_executions(&agent.id);
+            if let Ok(records) = &records {
+                if let Some(record) = records
+                    .iter()
+                    .find(|record| record.execution_id == descriptor.execution_id)
+                {
+                    break record.clone();
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "'{}' did not finish within 15 min",
+                agent.name
+            );
+            std::thread::sleep(Duration::from_millis(500));
+        };
+        let elapsed = started.elapsed();
+
+        println!(
+            "[smoke] '{}' -> {:?} in {:.1}s, {} steps",
+            agent.name,
+            record.status,
+            elapsed.as_secs_f32(),
+            record.steps.len()
+        );
+        for step in &record.steps {
+            println!(
+                "[smoke]   {:<10} {:<9} {}{}",
+                step.tool,
+                format!("{:?}", step.status).to_lowercase(),
+                step.duration_ms,
+                step.error_code
+                    .as_deref()
+                    .map(|code| format!("  ({code})"))
+                    .unwrap_or_default()
+            );
+        }
+        if let Some(summary) = &record.result_summary {
+            println!("[smoke]   summary: {summary}");
+        }
+
+        // Honest excellence contract:
+        assert!(
+            record
+                .steps
+                .iter()
+                .any(|step| matches!(step.tool.as_str(), "navigate" | "snapshot")
+                    && step.status == crate::agent::model::StepStatus::Completed),
+            "'{}': observation pipeline never completed a step: {:?}",
+            agent.name,
+            record.steps
+        );
+        let hard_cap = agent.limits.max_steps + 2;
+        assert!(
+            (record.steps.len() as u32) <= hard_cap,
+            "'{}': exceeded its own step budget",
+            agent.name
+        );
+        match record.status {
+            crate::agent::model::ExecutionStatus::Completed => {
+                // Excellent: finished with an explicit answer.
+            }
+            crate::agent::model::ExecutionStatus::PartialSuccess => {
+                println!(
+                    "[smoke]   NOTE: partial success — inspect steps above; stall-breaker \
+                     or denied actions may be involved"
+                );
+            }
+            other => {
+                println!("[smoke]   NOTE: terminal status {other:?} — acceptable but review");
+            }
+        }
+    }
+
+    // No browser may survive any run.
+    sidecar.stop();
+    runtime_manager.shutdown_all();
+    assert!(
+        runtime_manager
+            .list_runtimes()
+            .iter()
+            .all(|entry| entry.state != crate::runtime::state::RuntimeState::Running),
+        "no browser may survive the smoke runs"
+    );
+}

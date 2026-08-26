@@ -75,6 +75,9 @@ impl AnthropicAdapter {
             "max_tokens": request.max_tokens.max(MAX_TOKENS_FLOOR),
             "messages": contents,
         });
+        if let Some(temperature) = request.temperature {
+            payload["temperature"] = serde_json::json!(temperature);
+        }
         if !request.system.is_empty() {
             payload["system"] = serde_json::json!(request.system);
         }
@@ -227,6 +230,7 @@ mod tests {
                 parameters: serde_json::json!({"type":"object"}),
             }],
             max_tokens: 1024,
+            temperature: None,
             timeout_secs: None,
         };
         let payload = adapter.build_payload(&request);
@@ -273,6 +277,7 @@ mod tests {
             messages: vec![ChatMessage::user("hi")],
             tools: vec![],
             max_tokens: 10,
+            temperature: None,
             timeout_secs: None,
         };
         let payload = adapter.build_payload(&request);

@@ -1,16 +1,16 @@
 //! Live AI-provider gate (test-only).
 //!
 //! Exercises the REAL OpenAI-compatible adapter against a reachable
-//! endpoint (xAI, OpenAI, Ollama, …) using credentials supplied through the
-//! environment — never committed, never printed. Matches
-//! AI_PROVIDER_ARCHITECTURE §15 (env-based secrets) and the house rule that
+//! endpoint (xAI, OpenAI, Ollama, â€¦) using credentials supplied through the
+//! environment â€” never committed, never printed. Matches
+//! AI_PROVIDER_ARCHITECTURE Â§15 (env-based secrets) and the house rule that
 //! live checks are skipped unless explicitly enabled.
 //!
 //! ```text
 //! KERES_TEST_PROVIDER_LIVE=1
-//! KERES_PROVIDER_LIVE_KEY=…        (required)
-//! KERES_PROVIDER_LIVE_BASE_URL=…   (optional override, e.g. https://api.x.ai/v1)
-//! KERES_PROVIDER_LIVE_MODEL=…      (optional; defaults to first listed model)
+//! KERES_PROVIDER_LIVE_KEY=â€¦        (required)
+//! KERES_PROVIDER_LIVE_BASE_URL=â€¦   (optional override, e.g. https://api.x.ai/v1)
+//! KERES_PROVIDER_LIVE_MODEL=â€¦      (optional; defaults to first listed model)
 //! ```
 
 #![cfg(test)]
@@ -36,7 +36,7 @@ fn live_openai_compatible_list_and_complete() {
     let adapter = OpenAiCompatAdapter::new();
 
     // 1. Authentication + discovery: listing models proves the key works
-    //    without spending tokens (§27 lightweight health checks).
+    //    without spending tokens (Â§27 lightweight health checks).
     let models = adapter
         .list_models(&connection)
         .expect("model listing should succeed with a valid key");
@@ -54,6 +54,7 @@ fn live_openai_compatible_list_and_complete() {
                 messages: vec![ChatMessage::user("ping")],
                 tools: vec![],
                 max_tokens: 16,
+                temperature: None,
                 timeout_secs: None,
             },
         )
@@ -65,7 +66,7 @@ fn live_openai_compatible_list_and_complete() {
         response.input_tokens,
         response.output_tokens,
     );
-    // Honest assertion: SOMETHING came back — content or a tool call.
+    // Honest assertion: SOMETHING came back â€” content or a tool call.
     assert!(
         response
             .text
