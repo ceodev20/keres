@@ -47,3 +47,10 @@ calamine = { version = "0.28", features = ["chrono"] }
 rust_xlsxwriter = "0.99"
 arboard = "3"
 enigo = "0.6"
+
+# The dev profile's default full debug info (debuginfo=2) produces a ~1.3 GB
+# keres_lib.lib plus multi-hundred-MB PDBs — too large for small dev drives
+# and slow to link. Line tables preserve usable backtraces (important for a
+# browser runtime) at a fraction of the size. Release is unaffected.
+[profile.dev]
+debug = "line-tables-only"

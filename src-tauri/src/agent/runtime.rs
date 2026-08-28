@@ -77,6 +77,22 @@ const STALL_DIRECTIVE: &str = "[system] The page has not changed for several ste
  call finish with an honest summary of what blocked you.]";
 /// Six unchanged turns end the run honestly instead of burning the budget.
 const STALL_GIVE_UP: u32 = 6;
+/// A small model looping on a broken action (same tool failing every step,
+/// e.g. an invalid click shape) is directed once after this many consecutive
+/// failures…
+const FAILURE_STREAK_DIRECT: u32 = 3;
+/// …and the run finishes honestly after this many, instead of burning the
+/// whole step budget on identical failures.
+const FAILURE_GIVE_UP: u32 = 6;
+const FAILURE_DIRECTIVE: &str = "[system] The same action has failed repeatedly. STOP retrying \
+ it unchanged. Either copy a snapshot ref exactly as shown and send \
+ {\"target\":{\"ref\":\"el_1\"}}, use a CSS selector, or call finish with an honest summary of \
+ what blocked you.]";
+/// Provider 429 (rate-limited) retries: three escalating attempts at a 10 s
+/// base (10 s → 20 s → 40 s) ride a dedicated budget so a burst of small-model
+/// turns survives free-tier throttling without eating the generic retry budget.
+const RATE_LIMIT_MAX_RETRIES: u32 = 3;
+const RATE_LIMIT_BACKOFF_MS: u64 = 10_000;
 /// Sampling temperature for agent turns (small-model round). Low values make
 /// tool-calling deterministic; fixed internal constant, not configuration.
 const AGENT_TEMPERATURE: f32 = 0.1;
@@ -1723,8 +1739,16 @@ fn run_agent_loop(
     let mut history: Vec<ChatMessage> = vec![ChatMessage::user(goal_text)];
     let mut retry_budget_left = limits.max_retries;
     let mut retries_used: u32 = 0;
+    // Dedicated budget for provider 429s (separate from the generic transient
+    // retry budget): free tiers throttle bursts for tens of seconds, which the
+    // small generic budget cannot cover.
+    let mut rate_limit_retries_left: u32 = RATE_LIMIT_MAX_RETRIES;
     let mut unchanged_streak: u32 = 0;
     let mut stall_directed = false;
+    // Consecutive failed steps of the SAME tool (small-model loop breaker).
+    let mut failure_streak: u32 = 0;
+    let mut last_failed_tool: Option<String> = None;
+    let mut failure_directed = false;
 
     loop {
         // Hard boundaries before any external call.
@@ -1749,6 +1773,23 @@ fn run_agent_loop(
             .count();
         if tool_calls_used >= limits.max_tool_calls as usize {
             return Ok(LoopOutcome::LimitReached("tool call"));
+        }
+        // A model stuck retrying one failing tool gets one directive, then an
+        // honest early finish instead of burning the whole step budget.
+        if failure_streak >= FAILURE_GIVE_UP {
+            return Ok(LoopOutcome::FinishedWithSummary {
+                summary: format!(
+                    "Agent's action '{}' failed {} times in a row; finished early to avoid \
+                     repeating the same failure.",
+                    last_failed_tool.as_deref().unwrap_or("unknown tool"),
+                    failure_streak
+                ),
+                success: false,
+            });
+        }
+        if failure_streak == FAILURE_STREAK_DIRECT && !failure_directed {
+            history.push(ChatMessage::user(FAILURE_DIRECTIVE.to_string()));
+            failure_directed = true;
         }
 
         // Observe. Repeat-collapse now happens INSIDE production observe()
@@ -1833,6 +1874,13 @@ fn run_agent_loop(
                     .map(|error| error.code.to_string()),
                 duration_ms,
             });
+            update_failure_streak(
+                &auto_call.name,
+                status,
+                &mut failure_streak,
+                &mut last_failed_tool,
+                &mut failure_directed,
+            );
             io.emit(&AgentEvent::StepFinished {
                 execution_id: execution_id.clone(),
                 seq: step_index,
@@ -1899,6 +1947,22 @@ fn run_agent_loop(
                     crate::runtime::metrics::global()
                         .record_agent_model_call(response.input_tokens, response.output_tokens);
                     break response;
+                }
+                // Provider 429s get their own, more generous backoff so a
+                // burst of small-model turns does not kill a run: free tiers
+                // throttle for tens of seconds, far beyond the generic
+                // retry_delay_ms (observed on ollama.com).
+                Err(error)
+                    if error.code == "PROVIDER_RATE_LIMITED"
+                        && rate_limit_retries_left > 0
+                        && Instant::now() < deadline =>
+                {
+                    rate_limit_retries_left -= 1;
+                    retries_used += 1;
+                    crate::runtime::metrics::global().record_agent_retry();
+                    if !backoff_wait(io, retries_used, RATE_LIMIT_BACKOFF_MS, deadline) {
+                        return Ok(LoopOutcome::Cancelled);
+                    }
                 }
                 Err(error) if retry_budget_left > 0 && is_retryable(&error) => {
                     retry_budget_left -= 1;
@@ -2037,6 +2101,13 @@ fn run_agent_loop(
                 error_code: result.as_ref().err().map(|error| error.code.to_string()),
                 duration_ms,
             });
+            update_failure_streak(
+                &call.name,
+                status,
+                &mut failure_streak,
+                &mut last_failed_tool,
+                &mut failure_directed,
+            );
             io.emit(&AgentEvent::StepFinished {
                 execution_id: execution_id.clone(),
                 seq: step_index,
@@ -2058,6 +2129,33 @@ fn run_agent_loop(
 
 fn goal_message_for(io: &dyn LoopIo) -> String {
     goal_message_inline(&io.goal(), io.preset())
+}
+
+/// Tracks consecutive failed steps of the SAME tool. A success (or a different
+/// tool) resets the streak; a permission denial is NOT counted as a failure
+/// loop (the model must see and react to the denial text).
+fn update_failure_streak(
+    tool: &str,
+    status: StepStatus,
+    failure_streak: &mut u32,
+    last_failed_tool: &mut Option<String>,
+    failure_directed: &mut bool,
+) {
+    match status {
+        StepStatus::Failed => {
+            if last_failed_tool.as_deref() == Some(tool) {
+                *failure_streak += 1;
+            } else {
+                *last_failed_tool = Some(tool.to_string());
+                *failure_streak = 1;
+            }
+        }
+        _ => {
+            *last_failed_tool = None;
+            *failure_streak = 0;
+            *failure_directed = false;
+        }
+    }
 }
 
 /// Bounded backoff between retry attempts, sliced so cancellation stays
@@ -2132,7 +2230,12 @@ fn is_retryable(error: &KeresError) -> bool {
 fn is_transient_provider_error(error: &KeresError) -> bool {
     matches!(
         error.code,
-        "PROVIDER_NETWORK_ERROR" | "PROVIDER_TIMEOUT" | "PROVIDER_UNAVAILABLE"
+        // 429 included: Ollama Cloud throttles bursts of small-model turns;
+        // a bounded backoff retry is the correct response, not a fatal error.
+        "PROVIDER_NETWORK_ERROR"
+            | "PROVIDER_TIMEOUT"
+            | "PROVIDER_UNAVAILABLE"
+            | "PROVIDER_RATE_LIMITED"
     )
 }
 
@@ -2585,7 +2688,21 @@ impl LoopIo for RunContext {
                 ),
             ));
         }
-        let mut operation = tools::build_operation(&call.name, page_id, &call.arguments)?;
+        let mut operation = match tools::build_operation(&call.name, page_id, &call.arguments) {
+            Ok(operation) => operation,
+            Err(error) => {
+                // Live-gate diagnostics: echo the exact args a real model sent
+                // when building the operation failed, so target-shape problems
+                // are visible (env-gated, never in ordinary logs).
+                if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                    eprintln!(
+                        "[smoke-dbg] tool '{}' build failed: {error}\n[smoke-dbg]   raw args: {}",
+                        call.name, call.arguments
+                    );
+                }
+                return Err(error);
+            }
+        };
         // Live-gate diagnostics: echo the exact args a real model sent when a
         // smoke run fails, so URL-shape problems are visible (env-gated, not
         // user data beyond the smoke goal's own targets).
@@ -3650,6 +3767,22 @@ mod tests {
     }
 
     #[test]
+    fn rate_limited_provider_error_retries_then_succeeds() {
+        // Ollama Cloud throttles bursts of small-model turns with 429; that
+        // must be a bounded backoff retry, not an instant fatal failure.
+        let mut io = FakeIo::new(vec![
+            Err(provider_error("PROVIDER_RATE_LIMITED")),
+            Ok(tool_response(vec![finish_call("recovered", true)])),
+        ]);
+        let outcome = run(&mut io, &ok_limits()).unwrap();
+        assert!(matches!(outcome, LoopOutcome::FinishedWithSummary { .. }));
+        assert!(io.events.iter().any(|event| matches!(
+            event,
+            AgentEvent::RecoveryCompleted { outcome, .. } if outcome == "recovered"
+        )));
+    }
+
+    #[test]
     fn retry_budget_exhaustion_fails_loudly() {
         let mut io = FakeIo::new(vec![
             Err(provider_error("PROVIDER_TIMEOUT")),
@@ -3842,6 +3975,89 @@ mod tests {
             .any(|message| message.text == STALL_DIRECTIVE));
         // Exactly STALL_GIVE_UP model turns ran; the 7th never happened.
         assert_eq!(io.captured_histories.len(), STALL_GIVE_UP as usize);
+    }
+
+    #[test]
+    fn repeated_tool_failures_direct_then_finish_honestly() {
+        // A small model stuck retrying ONE broken tool (e.g. click with an
+        // unsupported target shape — the exact observed gemma4 loop) must get
+        // a directive and then finish early instead of burning the whole step
+        // budget on identical failures.
+        let completions = (0..FAILURE_GIVE_UP)
+            .map(|_| {
+                Ok(tool_response(vec![call(
+                    "click",
+                    serde_json::json!({"target": {"ref_id": "el_1"}}),
+                )]))
+            })
+            .collect::<Vec<_>>();
+        let mut io = FakeIo::new(completions);
+        for _ in 0..FAILURE_GIVE_UP {
+            io.invocations.push_back(Err(KeresError::new(
+                "IPC_INVALID_ARGUMENT",
+                ErrorCategory::Ipc,
+                "target must carry a non-empty ref",
+            )));
+        }
+        // No finish call is scripted: the BREAKER must end the run.
+        let outcome = run(&mut io, &ok_limits()).unwrap();
+        match outcome {
+            LoopOutcome::FinishedWithSummary { summary, success } => {
+                assert!(!success);
+                assert!(summary.contains("failed 6 times"), "{summary}");
+            }
+            other => panic!("expected failure-breaker finish, got {other:?}"),
+        }
+        // Turn 4's history carried the one-time directive (streak hit 3).
+        let directive_turn = &io.captured_histories[3];
+        assert!(directive_turn
+            .iter()
+            .any(|message| message.text == FAILURE_DIRECTIVE));
+        // Exactly FAILURE_GIVE_UP model turns ran; the next never happened.
+        assert_eq!(io.captured_histories.len(), FAILURE_GIVE_UP as usize);
+        // The whole step budget was NOT spent: 6 steps, not max_steps.
+        assert_eq!(io.invoked.len(), FAILURE_GIVE_UP as usize);
+    }
+
+    #[test]
+    fn different_tool_or_success_resets_the_failure_streak() {
+        // click fails twice, then navigate succeeds, then click fails again —
+        // the streak resets on success, so no early give-up fires.
+        let mut io = FakeIo::new(vec![
+            Ok(tool_response(vec![call(
+                "click",
+                serde_json::json!({"target": {"ref": "el_1"}}),
+            )])),
+            Ok(tool_response(vec![call(
+                "click",
+                serde_json::json!({"target": {"ref": "el_1"}}),
+            )])),
+            Ok(tool_response(vec![call(
+                "navigate",
+                serde_json::json!({"url": "https://b.test"}),
+            )])),
+            Ok(tool_response(vec![finish_call("done", true)])),
+        ]);
+        io.invocations.push_back(Err(KeresError::new(
+            "IPC_INVALID_ARGUMENT",
+            ErrorCategory::Ipc,
+            "bad target",
+        )));
+        io.invocations.push_back(Err(KeresError::new(
+            "IPC_INVALID_ARGUMENT",
+            ErrorCategory::Ipc,
+            "bad target",
+        )));
+        io.invocations.push_back(Ok("{\"status\":\"ok\"}".to_string()));
+        let outcome = run(&mut io, &ok_limits()).unwrap();
+        assert!(matches!(
+            outcome,
+            LoopOutcome::FinishedWithSummary { success: true, .. }
+        ));
+        // The directive must never have been injected.
+        assert!(io.captured_histories.iter().all(|history| history
+            .iter()
+            .all(|message| message.text != FAILURE_DIRECTIVE)));
     }
 
     #[test]

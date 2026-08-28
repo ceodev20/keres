@@ -577,25 +577,29 @@ fn normalize_navigate_url(raw: &str) -> String {
     format!("https://{trimmed}")
 }
 
+/// Keys a small model may use to mean "a snapshot ref id".
+const REF_ALIAS_KEYS: &[&str] = &["ref", "ref_id", "refId", "element_id", "elementId", "element"];
+/// Keys a small model may use to mean "a CSS selector".
+const SELECTOR_ALIAS_KEYS: &[&str] = &["selector", "css", "css_selector"];
+
 /// Accepts either a snapshot ref (`{"ref": "el_1"}`) or a CSS selector.
 /// Gemma/small models hallucinate shapes — tolerate all of:
-/// `{"target":{"ref":"el_1"}}`, `{"target":"el_1"}`, `{"ref":"el_1"}`,
-/// `{"target":{"selector":"..."}}`, `{"selector":"..."}`.
+/// `{"target":{"ref":"el_1"}}`, `{"target":{"ref_id":"el_1"}}`,
+/// `{"target":"el_1"}`, `{"ref":"el_1"}`, `{"ref_id":"el_1"}`,
+/// `{"target":{"selector":"..."}}`, `{"selector":"..."}`, `{"css":"..."}`.
 fn parse_target(
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<ElementTarget, KeresError> {
-    // 1) Canonical: {"target": {"ref"|"selector"}}
+    // 1) Canonical: {"target": {"ref"|"ref_id"|"selector"|...}}
     if let Some(target) = args.get("target") {
         if let Some(obj) = target.as_object() {
-            if let Some(reference) = obj.get("ref").and_then(|v| v.as_str()) {
-                if !reference.trim().is_empty() {
-                    return Ok(ElementTarget::Ref { ref_id: reference.to_string() });
-                }
+            if let Some(reference) = ref_string(obj, REF_ALIAS_KEYS) {
+                return Ok(ElementTarget::Ref { ref_id: reference });
             }
-            if let Some(selector) = obj.get("selector").and_then(|v| v.as_str()) {
-                if !selector.trim().is_empty() {
-                    return Ok(ElementTarget::Locator { locator: Locator::Css { selector: selector.to_string() } });
-                }
+            if let Some(selector) = ref_string(obj, SELECTOR_ALIAS_KEYS) {
+                return Ok(ElementTarget::Locator {
+                    locator: Locator::Css { selector },
+                });
             }
         }
         if let Some(s) = target.as_str() {
@@ -608,30 +612,36 @@ fn parse_target(
             }
         }
     }
-    // 2) Flattened: {"ref":"el_1"} or {"selector":"..."} at top level (gemma hallucination)
-    if let Some(reference) = args.get("ref").and_then(|v| v.as_str()) {
-        if !reference.trim().is_empty() {
-            return Ok(ElementTarget::Ref { ref_id: reference.to_string() });
-        }
+    // 2) Flattened: {"ref":"el_1"} / {"ref_id":"el_1"} / {"selector":"..."}
+    // at top level (gemma hallucination).
+    if let Some(reference) = ref_string(args, REF_ALIAS_KEYS) {
+        return Ok(ElementTarget::Ref { ref_id: reference });
     }
-    if let Some(selector) = args.get("selector").and_then(|v| v.as_str()) {
-        if !selector.trim().is_empty() {
-            return Ok(ElementTarget::Locator { locator: Locator::Css { selector: selector.to_string() } });
-        }
-    }
-    // 3) Alternate key "element" used by some small models
-    if let Some(reference) = args.get("element").and_then(|v| v.as_str()) {
-        if !reference.trim().is_empty() {
-            let t = reference.trim().to_string();
-            if t.starts_with("el_") {
-                return Ok(ElementTarget::Ref { ref_id: t });
-            }
-            return Ok(ElementTarget::Locator { locator: Locator::Css { selector: t } });
-        }
+    if let Some(selector) = ref_string(args, SELECTOR_ALIAS_KEYS) {
+        return Ok(ElementTarget::Locator {
+            locator: Locator::Css { selector },
+        });
     }
     Err(KeresError::invalid_argument(
-        "target must carry a non-empty 'ref' or 'selector' — try {\"target\":{\"ref\":\"el_1\"}} from the snapshot",
+        "target must carry a non-empty 'ref' (e.g. {\"target\":{\"ref\":\"el_1\"}}) or a CSS \
+         'selector' — copy the ref id exactly as it appears in the observation",
     ))
+}
+
+/// Returns the first non-empty string value among `keys` in `obj`, trimmed.
+fn ref_string(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> Option<String> {
+    for key in keys {
+        if let Some(value) = obj.get(*key).and_then(|v| v.as_str()) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Reads a non-empty string value from the first present key among `keys`
@@ -868,6 +878,66 @@ mod tests {
             &serde_json::json!({"target": {"xpath": "//div"}}),
         );
         assert_eq!(bad.unwrap_err().code, "IPC_INVALID_ARGUMENT");
+    }
+
+    #[test]
+    fn small_model_ref_alias_shapes_parse() {
+        // Gemma observed in production sending {"target":{"ref_id":"el_..."}} —
+        // every alias shape must resolve to a Ref, never IPC_INVALID_ARGUMENT.
+        for args in [
+            serde_json::json!({"target": {"ref_id": "el_1787941903310_246"}}),
+            serde_json::json!({"target": {"refId": "el_1"}}),
+            serde_json::json!({"target": {"element_id": "el_1"}}),
+            serde_json::json!({"target": {"elementId": "el_1"}}),
+            serde_json::json!({"ref_id": "el_1"}),
+            serde_json::json!({"refId": "el_1"}),
+            serde_json::json!({"element_id": "el_1"}),
+            serde_json::json!({"target": "el_1"}),
+        ] {
+            let click = build_operation("click", "p", &args)
+                .unwrap_or_else(|error| panic!("{args} failed to build: {error}"));
+            assert!(
+                matches!(
+                    click,
+                    AutomationOperation::Click {
+                        target: ElementTarget::Ref { .. },
+                        ..
+                    }
+                ),
+                "{args} should be a Ref"
+            );
+        }
+        // Selector aliases likewise.
+        for args in [
+            serde_json::json!({"target": {"selector": "#btn"}}),
+            serde_json::json!({"target": {"css": "#btn"}}),
+            serde_json::json!({"selector": "#btn"}),
+            serde_json::json!({"css": "#btn"}),
+            serde_json::json!({"target": "#btn"}),
+        ] {
+            let click = build_operation("click", "p", &args)
+                .unwrap_or_else(|error| panic!("{args} failed to build: {error}"));
+            assert!(
+                matches!(
+                    click,
+                    AutomationOperation::Click {
+                        target: ElementTarget::Locator { .. },
+                        ..
+                    }
+                ),
+                "{args} should be a Locator"
+            );
+        }
+        // Empty / missing targets still fail loudly.
+        for args in [
+            serde_json::json!({"target": {}}),
+            serde_json::json!({"target": {"ref": ""}}),
+            serde_json::json!({"xpath": "//div"}),
+            serde_json::json!({}),
+        ] {
+            let error = build_operation("click", "p", &args).unwrap_err();
+            assert_eq!(error.code, "IPC_INVALID_ARGUMENT", "{args}");
+        }
     }
 
     #[test]
