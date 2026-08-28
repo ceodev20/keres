@@ -7,6 +7,7 @@ import { ConnectProviderFields, ProviderGrid } from "./ProviderConnect";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import { useProfileStore } from "../stores/profileStore";
+import { useTaskStore } from "../stores/taskStore";
 import type {
   AgentCreateRequest,
   AgentProviderKind,
@@ -61,6 +62,7 @@ const PURPOSE_SUGGESTIONS = [
 ];
 
 const STEPS = ["Purpose", "AI", "Browser", "Permissions", "Review"] as const;
+/** Goal is per-run, not baked into the automation — we optionally seed the first job. */
 
 export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { agents, providers, loadProviders, create, busyId } = useAgentStore();
@@ -74,7 +76,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [providerId, setProviderId] = useState<AgentProviderKind>("openai");
   const [model, setModel] = useState("");
   const [profileId, setProfileId] = useState("");
-  const [preset, setPreset] = useState<McpAccessPreset>("observe_only");
+  const [preset, setPreset] = useState<McpAccessPreset>("browse_and_interact");
   const [approvalPreset, setApprovalPreset] = useState<ApprovalPreset>("balanced");
   const [advanced, setAdvanced] = useState(false);
   const [permissionAdvanced, setPermissionAdvanced] = useState(false);
@@ -93,11 +95,13 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
   const [overrideOsInput, setOverrideOsInput] = useState<PermissionDecision | "default">("default");
   const [allowedDomains, setAllowedDomains] = useState("");
   const [blockedDomains, setBlockedDomains] = useState("");
-  const [maxSteps, setMaxSteps] = useState(25);
+  const [maxSteps, setMaxSteps] = useState(50);
   const [maxRetries, setMaxRetries] = useState(2);
   const [observationLevel, setObservationLevel] = useState<"standard" | "minimal">("standard");
   const [memoryEnabled, setMemoryEnabled] = useState(false);
   const [memoryRetention, setMemoryRetention] = useState<RetentionPreset>("days_30");
+  const [firstGoal, setFirstGoal] = useState("");
+  const [firstInstructions, setFirstInstructions] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,7 +112,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
       setProviderId("openai_compatible");
       setModel("");
       setProfileId("");
-      setPreset("observe_only");
+      setPreset("browse_and_interact");
       setApprovalPreset("balanced");
       setAdvanced(false);
       setPermissionAdvanced(false);
@@ -123,6 +127,8 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
       setBlockedDomains("");
       setMemoryEnabled(false);
       setMemoryRetention("days_30");
+      setFirstGoal("");
+      setFirstInstructions("");
       setError(null);
       void loadProviders().then(() => {
         // Open on an already-connected provider when one exists so the user
@@ -234,8 +240,35 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
         : undefined,
     };
     const ok = await create(request);
-    if (ok) onClose();
-    else setError(useAgentStore.getState().error ?? "Could not create the agent.");
+    if (!ok) {
+      setError(useAgentStore.getState().error ?? "Could not create the automation.");
+      return;
+    }
+    // Couple as single entity: if the user typed a first goal, seed the
+    // first job under the newly created automation so the flow feels like
+    // one object. Failure to seed is non-fatal — the automation exists.
+    const goalTrimmed = firstGoal.trim();
+    if (goalTrimmed) {
+      const agentsAfter = useAgentStore.getState().agents;
+      const created = agentsAfter.find((a) => a.name === name.trim()) ?? agentsAfter[agentsAfter.length - 1];
+      if (created) {
+        try {
+          const task = await useTaskStore.getState().create({
+            name: goalTrimmed.length > 48 ? `${goalTrimmed.slice(0, 48)}…` : goalTrimmed,
+            description: "",
+            agentId: created.id,
+            goal: goalTrimmed,
+            instructions: firstInstructions.trim(),
+            retry: { maxAttempts: 1, backoffMs: 5000 },
+            dependsOn: [],
+          });
+          if (task) await useTaskStore.getState().run(task.id);
+        } catch {
+          // Job seeding is best-effort; the automation was already created.
+        }
+      }
+    }
+    onClose();
   }
 
   return (
@@ -246,7 +279,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
       title={
         <span className="flex items-center gap-2">
           <Bot size={15} className="text-brand-500" aria-hidden="true" />
-          New agent · step {step + 1} of {STEPS.length} — {STEPS[step]}
+          New automation · step {step + 1} of {STEPS.length} — {STEPS[step]}
         </span>
       }
       footer={
@@ -269,7 +302,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
               </Button>
             ) : (
               <Button size="sm" disabled={busyId === "new"} onClick={() => void submit()}>
-                {busyId === "new" ? "Creating..." : "Create agent"}
+                {busyId === "new" ? "Creating..." : "Create automation"}
               </Button>
             )}
           </div>
@@ -288,7 +321,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
 
         {step === 0 ? (
           <div className="space-y-4">
-            <Field label="What is this agent for?" htmlFor="agent-name">
+            <Field label="What is this automation for?" htmlFor="agent-name">
               <Input
                 id="agent-name"
                 value={name}
@@ -558,6 +591,34 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                 approvalPreset
               }`}
             />
+            <div className="rounded-xl border border-line bg-surface px-3 py-3" data-testid="first-goal-section">
+              <Field label="First goal (optional)" htmlFor="wizard-first-goal" hint="If you fill this, Keres creates the first job and runs it right away — no second prompt to remember.">
+                <Textarea
+                  id="wizard-first-goal"
+                  value={firstGoal}
+                  onChange={(event) => setFirstGoal(event.target.value)}
+                  rows={2}
+                  placeholder={'e.g. "Check today\'s top stories and summarise them."'}
+                  data-testid="wizard-first-goal"
+                />
+              </Field>
+              {firstGoal.trim() ? (
+                <div className="mt-2">
+                  <Field label="Extra instructions for this first run (optional)" htmlFor="wizard-first-instructions">
+                    <Input
+                      id="wizard-first-instructions"
+                      value={firstInstructions}
+                      onChange={(event) => setFirstInstructions(event.target.value)}
+                      placeholder={'e.g. "Only public pages. Don\'t submit forms."'} 
+                      data-testid="wizard-first-instructions"
+                    />
+                  </Field>
+                </div>
+              ) : null}
+              <p className="mt-2 text-xs text-faint">
+                An automation's goal is per-run — you can give it a different goal every time from its page.
+              </p>
+            </div>
             <div className="rounded-lg bg-surface2 px-3 py-2.5" data-testid="memory-choice">
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs font-medium uppercase tracking-wide text-faint">

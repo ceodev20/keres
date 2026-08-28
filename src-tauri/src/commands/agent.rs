@@ -280,6 +280,40 @@ pub async fn agent_run(
     .map_err(Into::into)
 }
 
+/// Distills a raw user prompt through the agent's configured AI into a
+/// structured, agent-friendly goal (see `agent::interpreter`). Read-only: it
+/// never launches a browser or starts an execution. The enterprise gate rides
+/// the same `AgentExecute` seam as running an agent.
+#[tauri::command]
+pub async fn agent_interpret_prompt(
+    state: State<'_, AppState>,
+    agent_id: String,
+    prompt: String,
+) -> Result<crate::agent::interpreter::InterpretedPrompt, KeresErrorDto> {
+    validate_agent_id(&agent_id)?;
+    if prompt.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "prompt must not be empty",
+        )));
+    }
+    let service = state.agents.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.enforce_local(
+            Permission::AgentExecute,
+            Some((&ResourceKind::Agent, &agent_id)),
+        )?;
+        service.interpret_prompt(&agent_id, &prompt)
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "agent interpret task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
 #[tauri::command]
 pub async fn agent_cancel(
     state: State<'_, AppState>,

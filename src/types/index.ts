@@ -12,6 +12,7 @@
   | "MCP"
   | "GATEWAY"
   | "AGENT"
+  | "TASK"
   | "ENTERPRISE"
   | "LAB"
   | "UPDATES"
@@ -1369,3 +1370,128 @@ export interface TraceEvent {
   errorCode?: string;
   targetId?: string;
 }
+
+// ---------------------------------------------------------------------------
+// Stage 23: task system (durable unit of work; definitions vs attempts).
+// ---------------------------------------------------------------------------
+
+export type TaskStatus =
+  | "draft"
+  | "ready"
+  | "queued"
+  | "running"
+  | "paused"
+  | "cancelling"
+  | "retrying"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type AttemptStatus = "running" | "completed" | "failed" | "cancelled" | "interrupted";
+
+export type TaskPriority = "low" | "normal" | "high" | "critical";
+export type OutputPolicy = "save_result";
+export type ExecutionTarget = "auto" | "desktop";
+
+export interface TaskRetryPolicy {
+  maxAttempts: number;
+  backoffMs: number;
+}
+
+export interface TaskConstraints {
+  timeoutMs?: number | null;
+  requiredEngine?: string | null;
+}
+
+export interface TaskDefinition {
+  id: string;
+  name: string;
+  description: string;
+  agentId: string;
+  goal: string;
+  instructions: string;
+  priority: TaskPriority;
+  outputPolicy: OutputPolicy;
+  executionTarget: ExecutionTarget;
+  constraints: TaskConstraints;
+  retry: TaskRetryPolicy;
+  dependsOn: string[];
+  scheduleId?: string | null;
+  status: TaskStatus;
+  version: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  schemaVersion: number;
+}
+
+/** One execution attempt of a task. Immutable once terminal. */
+export interface AttemptRecord {
+  attemptId: string;
+  taskId: string;
+  taskVersion: number;
+  attemptNumber: number;
+  agentId: string;
+  agentExecutionId?: string | null;
+  prompt: string;
+  status: AttemptStatus;
+  queuedAtMs: number;
+  startedAtMs?: number | null;
+  finishedAtMs?: number | null;
+  error?: FailureInfo | null;
+  resultSummary?: string | null;
+}
+
+export interface TaskCreateRequest {
+  name: string;
+  description: string;
+  agentId: string;
+  goal: string;
+  instructions: string;
+  priority?: TaskPriority | null;
+  outputPolicy?: OutputPolicy | null;
+  executionTarget?: ExecutionTarget | null;
+  constraints?: { timeoutMs?: number | null; requiredEngine?: string | null } | null;
+  retry?: { maxAttempts: number; backoffMs: number } | null;
+  dependsOn?: string[] | null;
+}
+
+/** Task lifecycle events (`task://event`). Ids/statuses only — never goals,
+ * prompts, results, or page content. */
+export type TaskEventPayload =
+  | { type: "CREATED"; taskId: string }
+  | { type: "UPDATED"; taskId: string; version: number }
+  | { type: "DELETED"; taskId: string }
+  | { type: "VALIDATED"; taskId: string }
+  | { type: "QUEUED"; taskId: string; priority: TaskPriority }
+  | {
+      type: "STARTED";
+      taskId: string;
+      attemptId: string;
+      attemptNumber: number;
+    }
+  | { type: "PAUSED"; taskId: string }
+  | { type: "RESUMED"; taskId: string }
+  | { type: "CANCELLING"; taskId: string }
+  | { type: "CANCELLED"; taskId: string }
+  | { type: "COMPLETED"; taskId: string; attemptId: string }
+  | {
+      type: "FAILED";
+      taskId: string;
+      attemptId: string;
+      errorCode: string | null;
+    }
+  | {
+      type: "RETRYING";
+      taskId: string;
+      attemptNumber: number;
+      nextAttemptNumber: number;
+      backoffMs: number;
+    }
+  | { type: "REARMED"; taskId: string }
+  | {
+      type: "ATTEMPT_FINISHED";
+      taskId: string;
+      attemptId: string;
+      status: AttemptStatus;
+      errorCode: string | null;
+    };

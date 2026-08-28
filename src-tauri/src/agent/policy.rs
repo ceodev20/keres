@@ -105,7 +105,7 @@ pub struct ActionProfile {
 /// Unknown tools also return `None`; callers must fail closed.
 pub fn classify(tool: &str) -> Option<ActionProfile> {
     let profile = match tool {
-        "snapshot" | "screenshot" | "wait_for_load" | "scroll" => ActionProfile {
+        "snapshot" | "screenshot" | "wait_for_load" | "scroll" | "list_tabs" => ActionProfile {
             class: ActionClass::Observe,
             risk: RiskLevel::Low,
         },
@@ -113,10 +113,14 @@ pub fn classify(tool: &str) -> Option<ActionProfile> {
             class: ActionClass::Navigate,
             risk: RiskLevel::Medium,
         },
-        "click" | "fill" | "press_key" => ActionProfile {
-            class: ActionClass::Interact,
-            risk: RiskLevel::Medium,
-        },
+        // Tab management changes browser state like navigation; the read-only
+        // listing above stays observational.
+        "click" | "fill" | "press_key" | "open_tab" | "switch_tab" | "close_tab" => {
+            ActionProfile {
+                class: ActionClass::Interact,
+                risk: RiskLevel::Medium,
+            }
+        }
         "evaluate" => ActionProfile {
             class: ActionClass::Script,
             risk: RiskLevel::High,
@@ -419,10 +423,14 @@ mod tests {
             ("screenshot", ActionClass::Observe),
             ("wait_for_load", ActionClass::Observe),
             ("scroll", ActionClass::Observe),
+            ("list_tabs", ActionClass::Observe),
             ("navigate", ActionClass::Navigate),
             ("click", ActionClass::Interact),
             ("fill", ActionClass::Interact),
             ("press_key", ActionClass::Interact),
+            ("open_tab", ActionClass::Interact),
+            ("switch_tab", ActionClass::Interact),
+            ("close_tab", ActionClass::Interact),
             ("evaluate", ActionClass::Script),
             ("list_files", ActionClass::File),
             ("read_file", ActionClass::File),

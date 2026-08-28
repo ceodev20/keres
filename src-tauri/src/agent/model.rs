@@ -15,9 +15,9 @@ pub const AGENT_SCHEMA_VERSION: u32 = 1;
 
 /// Hard clamps for user-editable limits. The definition defaults are bounded;
 /// even a hostile or buggy definition cannot disable the runtime's limits.
-pub const MAX_STEPS_DEFAULT: u32 = 25;
+pub const MAX_STEPS_DEFAULT: u32 = 50;
 pub const MAX_STEPS_CEILING: u32 = 200;
-pub const MAX_TOOL_CALLS_DEFAULT: u32 = 100;
+pub const MAX_TOOL_CALLS_DEFAULT: u32 = 150;
 pub const MAX_TOOL_CALLS_CEILING: u32 = 500;
 pub const MAX_RUNTIME_MS_DEFAULT: u64 = 10 * 60 * 1000;
 pub const MAX_RUNTIME_MS_CEILING: u64 = 60 * 60 * 1000;

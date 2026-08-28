@@ -2,8 +2,37 @@ TASK_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: Autonomous Task Architecture
-Status: Planning
-Version: 1.0
+Status: Partially Implemented
+Version: 1.1
+Stage: 23 implemented the durable task core (ADR-024); scheduling arrives
+with Stage 24, output delivery with Stage 25.
+
+As-built map (Stage 23 → sections):
+- §3 Task vs Execution ............ tasks/model.rs (TaskDefinition | AttemptRecord)
+- §4–5 Lifecycle .................. stage-doc set v1: DRAFT/READY/QUEUED/RUNNING/
+                                    PAUSED/CANCELLING/RETRYING/COMPLETED/FAILED/
+                                    CANCELLED + explicit re-arm; DISABLED/SCHEDULED/
+                                    EXPIRED/WAITING_* arrive with later stages.
+- §6–7 Identity ................... task_<ms>_<n> / att_<ms>_<n> (runtime/id.rs)
+- §8 Definition ................... TaskDefinition schema v1 (no machine-specific
+                                    fields by construction; no permission policy —
+                                    attempts run under the agent's ADR-022 policy)
+- §16 Triggers .................... manual "Run now" only this stage (§17+ schedules
+                                    = Stage 24); schedule_id refused until then
+- §19–20 Queue/priority .......... in-memory priority queue rebuilt from disk;
+                                    MAX_RUNNING_TASKS=2; profile locking stays authoritative
+- §26–28 Execution context ....... AttemptRecord pins task version + exact prompt
+- §51–57 Retry/idempotency ....... retryable = network/model/browser/profile-unavailable;
+                                    permission/validation/cancel never retry
+- §58–61 Versioning .............. version bump on edit; attempts pin version+prompt
+- §62–63 Templates/duplicate ..... duplicateTask = fresh DRAFT w/ new id/history
+- §64–66 Dependencies ............ data model only: existence + cycle validation,
+                                    non-gating (no workflow engine)
+- §79–82 Results/output .......... resultSummary on attempts; delivery = Stage 25
+- §87/97 Audit/deletion .......... lifecycle events on task://event; delete removes
+                                    history with the definition (desktop scope)
+- §110 Storage separation ........ <data>/tasks/<id>/task.json + attempts/*.json
+- §147 API ....................... api/TASK_API.md (IPC commands listed there)
 
 ---
 

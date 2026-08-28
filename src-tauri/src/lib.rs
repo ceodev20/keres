@@ -24,6 +24,7 @@ mod session;
 mod sidecar;
 mod state;
 mod storage;
+mod tasks;
 mod updates;
 
 use std::sync::{Arc, RwLock};
@@ -250,6 +251,40 @@ impl agent::approvals::PermissionAudit for EnterprisePermissionAudit {
     }
 }
 
+/// Wires the Stage 23 task system: durable store over `<data>/tasks`, the
+/// AgentService-backed dispatch seam, and the single dispatcher tick thread.
+/// Startup recovery reclassifies interrupted attempts deterministically.
+fn build_tasks(
+    app: &tauri::AppHandle,
+    tasks_dir: std::path::PathBuf,
+    agents: &Arc<agent::AgentService>,
+    profiles: &Arc<ProfileManager>,
+) -> Result<Arc<tasks::TaskManager>, KeresErrorBox> {
+    use tasks::runner::AgentServiceRunner;
+
+    let events = Arc::new(tasks::events::TaskEventBus::new());
+    let emitter = app.clone();
+    events.subscribe(Box::new(move |event: &tasks::TaskEvent| {
+        use tauri::Emitter;
+        let _ = emitter.emit(tasks::TASK_EVENT_CHANNEL, event);
+    }));
+
+    let manager = tasks::TaskManager::new(
+        tasks_dir,
+        Arc::new(AgentServiceRunner::new(
+            Arc::clone(agents),
+            Arc::clone(profiles),
+        )),
+        events,
+    );
+    let recovered = manager.recover()?;
+    if recovered > 0 {
+        log::info!("task recovery touched {recovered} task(s)");
+    }
+    manager.start_dispatcher();
+    Ok(manager)
+}
+
 type KeresErrorBox = crate::errors::KeresError;
 
 fn run_startup_update_check(state: &AppState) {
@@ -420,6 +455,10 @@ pub fn run() {
                 &sidecar,
             )?;
 
+            // Task system (Stage 23): durable tasks + queue + dispatcher over
+            // the agent service seam.
+            let tasks = build_tasks(app.handle(), storage.tasks_dir.clone(), &agents, &profiles)?;
+
             app.manage(AppState {
                 storage,
                 config: RwLock::new(config),
@@ -435,6 +474,7 @@ pub fn run() {
                 gateway,
                 enterprise,
                 agents,
+                tasks,
                 updates,
                 sidecar,
                 started_at: Instant::now(),
@@ -462,6 +502,7 @@ pub fn run() {
             commands::agent::agent_list,
             commands::agent::agent_get,
             commands::agent::agent_run,
+            commands::agent::agent_interpret_prompt,
             commands::agent::agent_cancel,
             commands::agent::agent_running,
             commands::agent::agent_pause,
@@ -484,6 +525,20 @@ pub fn run() {
             commands::agent::sidecar_install,
             commands::agent::sidecar_start,
             commands::agent::sidecar_stop,
+            commands::task::task_create,
+            commands::task::task_update,
+            commands::task::task_get,
+            commands::task::task_list,
+            commands::task::task_delete,
+            commands::task::task_validate,
+            commands::task::task_run,
+            commands::task::task_rearm,
+            commands::task::task_cancel,
+            commands::task::task_pause,
+            commands::task::task_resume,
+            commands::task::task_duplicate,
+            commands::task::task_attempts,
+            commands::task::task_attempt_get,
             commands::engine::engine_status,
             commands::engine::engine_install,
             commands::engine::engine_discover,
@@ -569,6 +624,9 @@ pub fn run() {
                 // stop (Stage 19 shutdown ordering).
                 state.mcp.stop();
                 state.gateway.stop();
+                // Tasks first: cancelling attempts propagates through the
+                // agent runtime while it is still alive (Stage 23 ordering).
+                state.tasks.shutdown_all();
                 state.agents.shutdown_all();
                 // Built-in AI sidecar next (ADR-023): no agent can need it
                 // anymore, and its port must not outlive us.

@@ -15,6 +15,7 @@ import { ApprovalsCard } from "../components/ApprovalsCard";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { MemoryCard } from "../components/MemoryCard";
+import { TasksPanel } from "../components/TasksPanel";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import { getAgent, getExecutionTrace, listExecutions } from "../services/agent";
@@ -254,16 +255,16 @@ export function AgentDetail() {
     if (ok) setGoal("");
   }
 
-  if (loading && !agent) return <LoadingState label="Loading agent..." />;
+  if (loading && !agent) return <LoadingState label="Loading automation..." />;
   if (!agent) {
     return (
       <EmptyState
         icon={<Bot size={20} aria-hidden="true" />}
-        title="Agent not found"
+        title="Automation not found"
         description="It may have been deleted."
         action={
           <Link to="/agents" className="text-sm font-medium text-brand-600 dark:text-brand-300">
-            Back to agents
+            Back to automations
           </Link>
         }
       />
@@ -281,7 +282,7 @@ export function AgentDetail() {
         to="/agents"
         className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-text"
       >
-        <ArrowLeft size={14} aria-hidden="true" /> Agents
+        <ArrowLeft size={14} aria-hidden="true" /> Automations
       </Link>
 
       <SectionHeader title={agent.name} description={agent.description || undefined} />
@@ -392,6 +393,16 @@ export function AgentDetail() {
       <ApprovalsCard agentId={agent.id} />
 
       <MemoryCard agent={agent} />
+
+      <Card>
+        <CardHeader title="Jobs for this automation" />
+        <CardBody>
+          <p className="mb-3 text-xs text-muted">
+            Every run becomes a job with retries and history — no separate task prompt to manage.
+          </p>
+          <TasksPanel agents={agents} filterAgentId={agent.id} compact />
+        </CardBody>
+      </Card>
 
       <Card>
         <CardHeader title="Past runs" />

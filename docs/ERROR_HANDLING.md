@@ -266,6 +266,26 @@ The MCP surface keeps `-32003 APPROVAL_REQUIRED` reserved (ADR-022 D6):
 interactive approvals from external clients are deferred until Tasks and
 Scheduler exist.
 
+Stage 23 (task system, ADR-024) adds the `TASK` category. Task failures keep
+the underlying cause: attempts record the agent layer's structured failure
+(category + code + message), and task-level codes only add lifecycle truth —
+failures are never flattened into a generic "task failed":
+
+```text
+TASK
+├── TASK_NOT_FOUND              referenced task does not exist
+├── TASK_INVALID                definition failed validation/storage schema
+├── TASK_STATE_INVALID          lifecycle transition refused (e.g. queue a running task)
+├── TASK_ALREADY_QUEUED         task already has a queued/running attempt
+├── TASK_VALIDATION_FAILED      pre-activation issues; message lists them in plain language
+├── TASK_CONCURRENCY_LIMIT      global running-attempt cap reached
+├── TASK_ATTEMPT_NOT_FOUND      referenced attempt does not exist
+├── TASK_DATA_CORRUPTED         task.json / attempt file unreadable or wrong schema
+├── TASK_SCHEDULE_UNSUPPORTED   schedule references wait for the Stage 24 scheduler
+├── TASK_AGENT_UNAVAILABLE      referenced agent cannot start right now
+└── TASK_RETRY_EXHAUSTED        every allowed attempt was made
+```
+
 ---
 
 ## 3. Structured Errors

@@ -24,7 +24,7 @@ import { Toaster } from "./ui";
 const PRIMARY_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
-  { to: "/agents", label: "Agents", icon: BotIcon, end: false },
+  { to: "/agents", label: "Automations", icon: BotIcon, end: false },
   { to: "/activity", label: "Activity", icon: Activity, end: false },
 ];
 

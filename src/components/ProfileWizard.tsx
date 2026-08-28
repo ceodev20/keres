@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Check } from "lucide-react";
 
 import { BROWSER_CHOICES, IDENTITY_PRESETS } from "../lib/engines";
+import { setCredentials } from "../services/network";
 import { useEngineStore } from "../stores/engineStore";
 import { useProfileStore } from "../stores/profileStore";
 import { Button, Field, Input, Modal, Select, Switch, toast } from "./ui";
@@ -152,7 +153,6 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         return;
       }
       if (proxyUsername.trim() !== "" && proxyPassword !== "") {
-        const { setCredentials } = await import("../services/network");
         try {
           await setCredentials(created.id, {
             username: proxyUsername.trim(),

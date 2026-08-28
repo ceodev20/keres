@@ -1,0 +1,535 @@
+//! Task definitions and attempt records (Stage 23).
+//!
+//! A task is the durable description of work (TASK_ARCHITECTURE §1): what
+//! should happen, for which agent, under which goal. An attempt is one
+//! execution of that work. The two never merge — the task survives every
+//! attempt, and attempts are immutable history once finished.
+//!
+//! Tasks deliberately carry no permission policy of their own (ADR-024 D4):
+//! they run strictly under the referenced agent's Stage 22 approval policy,
+//! so a task can never grant or loosen authority.
+
+use serde::{Deserialize, Serialize};
+
+use crate::agent::model::FailureInfo;
+
+pub const TASK_SCHEMA_VERSION: u32 = 1;
+
+/// Bounds for user-editable retry behavior. Ceilings keep a misbehaving
+/// definition from producing unbounded work.
+pub const MAX_ATTEMPTS_DEFAULT: u32 = 1;
+pub const MAX_ATTEMPTS_CEILING: u32 = 5;
+pub const RETRY_BACKOFF_MS_DEFAULT: u64 = 5_000;
+pub const RETRY_BACKOFF_MS_CEILING: u64 = 300_000;
+/// Per-attempt wall-clock ceiling; `None` inherits the agent's own limits.
+pub const ATTEMPT_TIMEOUT_MS_CEILING: u64 = 60 * 60 * 1000;
+
+/// Durable task lifecycle (stage23.md §5). The Stage 24 scheduler will add
+/// DISABLED/SCHEDULED/EXPIRED on top; WAITING_FOR_APPROVAL/WAITING_FOR_USER
+/// remain attempt-level phases surfaced through the agent layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskStatus {
+    /// Created but not yet validated.
+    Draft,
+    /// Validated and eligible to be queued.
+    Ready,
+    /// Waiting in the local queue for dispatch.
+    Queued,
+    /// An attempt is executing right now.
+    Running,
+    /// The user paused the running attempt at its next safe point.
+    Paused,
+    /// Cancellation requested; propagating downward through existing contracts.
+    Cancelling,
+    /// A retryable failure occurred; waiting out the backoff before requeueing.
+    Retrying,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskStatus::Draft => "draft",
+            TaskStatus::Ready => "ready",
+            TaskStatus::Queued => "queued",
+            TaskStatus::Running => "running",
+            TaskStatus::Paused => "paused",
+            TaskStatus::Cancelling => "cancelling",
+            TaskStatus::Retrying => "retrying",
+            TaskStatus::Completed => "completed",
+            TaskStatus::Failed => "failed",
+            TaskStatus::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// One attempt's terminal/live status. Attempts persist only when finished —
+/// except the interrupted shape produced by startup recovery, which records
+/// honestly that Keres crashed mid-run (stage23.md §25: never fake COMPLETED).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+    /// Killed by an application restart; classified like a crash.
+    Interrupted,
+}
+
+impl AttemptStatus {
+    #[allow(dead_code)]
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, AttemptStatus::Running)
+    }
+}
+
+/// Queue ordering weight (stage23.md §20). Priority influences dequeue order
+/// only; it never bypasses permissions, limits, profile locking, or policies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskPriority {
+    Low,
+    #[default]
+    Normal,
+    High,
+    Critical,
+}
+
+/// Retry policy (stage23.md §14). The task system decides WHETHER another
+/// execution is created; the agent runtime keeps ownership of how one
+/// execution recovers internally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRetryPolicy {
+    /// Total attempts allowed per queue request (1 = no retries).
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: u32,
+    /// Wait between attempt N and N+1 (fixed; exponential backoff is the
+    /// agent runtime's job inside one execution).
+    #[serde(default = "default_retry_backoff_ms")]
+    pub backoff_ms: u64,
+}
+
+fn default_max_attempts() -> u32 {
+    MAX_ATTEMPTS_DEFAULT
+}
+
+fn default_retry_backoff_ms() -> u64 {
+    RETRY_BACKOFF_MS_DEFAULT
+}
+
+impl Default for TaskRetryPolicy {
+    fn default() -> Self {
+        Self {
+            max_attempts: MAX_ATTEMPTS_DEFAULT,
+            backoff_ms: RETRY_BACKOFF_MS_DEFAULT,
+        }
+    }
+}
+
+impl TaskRetryPolicy {
+    pub fn sanitized(max_attempts: u32, backoff_ms: u64) -> Self {
+        Self {
+            max_attempts: max_attempts.clamp(1, MAX_ATTEMPTS_CEILING),
+            backoff_ms: backoff_ms.clamp(0, RETRY_BACKOFF_MS_CEILING),
+        }
+    }
+}
+
+/// Portable execution constraints (stage23.md §12). Infrastructure details
+/// (container ids, paths, ports) are unrepresentable here by construction.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskConstraints {
+    /// Hard per-attempt wall clock. `None` defers to the agent's own limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
+    /// Refuse to queue unless the agent's bound profile runs this engine.
+    /// Engine identity, not infrastructure (stage23.md §12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_engine: Option<String>,
+}
+
+impl TaskConstraints {
+    pub fn sanitized(timeout_ms: Option<u64>, required_engine: Option<String>) -> Self {
+        Self {
+            timeout_ms: timeout_ms.map(|ms| ms.clamp(1_000, ATTEMPT_TIMEOUT_MS_CEILING)),
+            required_engine: required_engine.filter(|engine| !engine.trim().is_empty()),
+        }
+    }
+}
+
+/// Where results go (stage23.md §23). Delivery itself belongs to the Stage 25
+/// output system; v1 only records the choice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutputPolicy {
+    #[default]
+    SaveResult,
+}
+
+/// Where the work may execute (stage23.md §11). Only AUTO/DESKTOP resolve
+/// today; the portable definition survives future environments unchanged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionTarget {
+    #[default]
+    Auto,
+    Desktop,
+}
+
+/// The persistent task configuration (schema v1). References agents by id —
+/// never duplicates their definition (stage23.md §9) — and inherits their
+/// bound browser profile (ADR-024 D3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskDefinition {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub agent_id: String,
+    /// The primary objective handed to the agent runtime (stage23.md §7).
+    pub goal: String,
+    /// Optional task-specific constraints for the agent (stage23.md §8).
+    /// Part of the task definition, distinct from permissions and from the
+    /// agent's own instructions.
+    #[serde(default)]
+    pub instructions: String,
+    #[serde(default)]
+    pub priority: TaskPriority,
+    #[serde(default)]
+    pub output_policy: OutputPolicy,
+    #[serde(default)]
+    pub execution_target: ExecutionTarget,
+    #[serde(default)]
+    pub constraints: TaskConstraints,
+    #[serde(default)]
+    pub retry: TaskRetryPolicy,
+    /// Data-model-only dependency references (stage23.md §22): validated for
+    /// existence/cycles, never used to gate execution in this stage.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Reserved for the Stage 24 scheduler; must stay empty until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_id: Option<String>,
+    pub status: TaskStatus,
+    /// Bumped on every edit; attempts pin the version they ran (§58–59).
+    #[serde(default)]
+    pub version: u32,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub schema_version: u32,
+}
+
+/// Maximum composed prompt size — mirrors the agent runtime's own guard so
+/// oversized tasks fail validation instead of mid-dispatch.
+pub const MAX_TASK_TEXT_CHARS: usize = 50_000;
+const MAX_NAME_CHARS: usize = 100;
+const MAX_DESCRIPTION_CHARS: usize = 500;
+
+impl TaskDefinition {
+    /// Storage-independent field checks shared by create/update/import.
+    /// Referential checks (agent/profile/engine) live in [`crate::tasks::validation`].
+    pub fn validate(&self) -> Result<(), crate::errors::KeresError> {
+        let name = self.name.trim();
+        if name.is_empty() {
+            return Err(crate::errors::KeresError::task_invalid(
+                "a task needs a name",
+            ));
+        }
+        if name.len() > MAX_NAME_CHARS {
+            return Err(crate::errors::KeresError::task_invalid(
+                "the task name must be 100 characters or fewer",
+            ));
+        }
+        if self.description.len() > MAX_DESCRIPTION_CHARS {
+            return Err(crate::errors::KeresError::task_invalid(
+                "the task description must be 500 characters or fewer",
+            ));
+        }
+        if self.agent_id.trim().is_empty() {
+            return Err(crate::errors::KeresError::task_invalid(
+                "a task needs an agent",
+            ));
+        }
+        if self.goal.trim().is_empty() {
+            return Err(crate::errors::KeresError::task_invalid(
+                "a task needs a goal — describe what Keres should do",
+            ));
+        }
+        if self.goal.len() > MAX_TASK_TEXT_CHARS {
+            return Err(crate::errors::KeresError::task_invalid(
+                "the task goal is too long",
+            ));
+        }
+        if self.instructions.len() > MAX_TASK_TEXT_CHARS {
+            return Err(crate::errors::KeresError::task_invalid(
+                "the task instructions are too long",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The exact prompt dispatched to the agent runtime: goal as the primary
+    /// objective, instructions appended as bounded task context. Composed once
+    /// per attempt so the attempt record captures what actually ran (§60).
+    pub fn compose_prompt(&self) -> String {
+        let mut prompt = self.goal.trim().to_string();
+        let instructions = self.instructions.trim();
+        if !instructions.is_empty() {
+            prompt.push_str("\n\nTask instructions:\n");
+            prompt.push_str(instructions);
+        }
+        prompt
+    }
+
+    /// IPC-safe list item: identifiers and choices only.
+    #[allow(dead_code)]
+    pub fn summary(&self) -> TaskSummary {
+        TaskSummary {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            description: self.description.clone(),
+            agent_id: self.agent_id.clone(),
+            status: self.status,
+            priority: self.priority,
+            version: self.version,
+            created_at_ms: self.created_at_ms,
+            updated_at_ms: self.updated_at_ms,
+        }
+    }
+}
+
+/// Wire-shape list item for the frontend.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSummary {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub agent_id: String,
+    pub status: TaskStatus,
+    pub priority: TaskPriority,
+    pub version: u32,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+}
+
+/// One recorded execution attempt (stage23.md §13). Immutable once terminal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptRecord {
+    pub attempt_id: String,
+    pub task_id: String,
+    /// Definition version this attempt ran against (§58: executions reference
+    /// the version they were created from).
+    pub task_version: u32,
+    /// 1-based ordinal within one queue request's retry budget.
+    pub attempt_number: u32,
+    pub agent_id: String,
+    /// Set while the underlying agent execution is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_execution_id: Option<String>,
+    /// The exact prompt executed (goal + instructions snapshot, §60).
+    pub prompt: String,
+    pub status: AttemptStatus,
+    pub queued_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finished_at_ms: Option<u64>,
+    /// Structured failure preserving the original source (stage23.md §24):
+    /// category/code/message from the agent layer, never flattened into
+    /// a generic "task failed".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<FailureInfo>,
+    /// The agent's final answer via the finish tool, when provided.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result_summary: Option<String>,
+}
+
+impl AttemptRecord {
+    /// True when the failure class may legitimately produce another attempt
+    /// (stage23.md §14: transient failures retry; policy/permission/validation
+    /// failures never do).
+    pub fn failure_is_retryable(&self) -> bool {
+        match &self.error {
+            Some(failure) => matches!(
+                failure.category,
+                crate::agent::model::FailureCategory::NetworkError
+                    | crate::agent::model::FailureCategory::BrowserError
+                    | crate::agent::model::FailureCategory::ProfileUnavailable
+                    | crate::agent::model::FailureCategory::ModelError
+            ),
+            // Statuses without a structured failure: timeouts/limits behave
+            // like transient failures; cancellations never retry.
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::model::{FailureCategory, FailureInfo};
+
+    fn sample() -> TaskDefinition {
+        TaskDefinition {
+            id: crate::runtime::id::next_task_id(),
+            name: "Daily research".to_string(),
+            description: String::new(),
+            agent_id: "agent_1".to_string(),
+            goal: "Research 20 companies".to_string(),
+            instructions: String::new(),
+            priority: TaskPriority::Normal,
+            output_policy: OutputPolicy::SaveResult,
+            execution_target: ExecutionTarget::Auto,
+            constraints: TaskConstraints::default(),
+            retry: TaskRetryPolicy::default(),
+            depends_on: Vec::new(),
+            schedule_id: None,
+            status: TaskStatus::Draft,
+            version: 1,
+            created_at_ms: 1_000,
+            updated_at_ms: 1_000,
+            schema_version: TASK_SCHEMA_VERSION,
+        }
+    }
+
+    #[test]
+    fn definition_serializes_camel_case_with_schema_version() {
+        let json = serde_json::to_value(sample()).unwrap();
+        assert_eq!(json["schemaVersion"], 1);
+        assert_eq!(json["agentId"], "agent_1");
+        assert_eq!(json["status"], "draft");
+        assert_eq!(json["priority"], "normal");
+        assert_eq!(json["retry"]["maxAttempts"], 1);
+        assert_eq!(json["executionTarget"], "auto");
+    }
+
+    #[test]
+    fn strict_rejects_unknown_fields_and_wrong_schema() {
+        let raw = serde_json::json!({
+            "id": "task_1", "name": "x", "agentId": "a", "goal": "g",
+            "status": "draft", "createdAtMs": 1, "updatedAtMs": 1,
+            "schemaVersion": 99, "surprise": true
+        });
+        let parsed: Result<TaskDefinition, _> = serde_json::from_value(raw);
+        assert!(parsed.is_err());
+    }
+
+    #[test]
+    fn minimal_v1_document_parses_with_defaults() {
+        let raw = serde_json::json!({
+            "id": "task_1", "name": "x", "agentId": "a", "goal": "g",
+            "status": "ready", "createdAtMs": 1, "updatedAtMs": 1,
+            "schemaVersion": 1
+        });
+        let parsed: TaskDefinition = serde_json::from_value(raw).unwrap();
+        assert_eq!(parsed.priority, TaskPriority::Normal);
+        assert_eq!(parsed.retry, TaskRetryPolicy::default());
+        assert_eq!(parsed.version, 0); // pre-versioning documents parse as v0
+        assert!(parsed.depends_on.is_empty());
+        assert!(parsed.schedule_id.is_none());
+    }
+
+    #[test]
+    fn validation_requires_name_agent_goal() {
+        let mut def = sample();
+        assert!(def.validate().is_ok());
+        def.name = "  ".to_string();
+        assert!(def.validate().is_err());
+        def.name = "ok".into();
+        def.agent_id = String::new();
+        assert!(def.validate().is_err());
+        def.agent_id = "agent_1".into();
+        def.goal = "".into();
+        assert!(def.validate().is_err());
+    }
+
+    #[test]
+    fn prompt_composition_appends_instructions_once() {
+        let mut def = sample();
+        assert_eq!(def.compose_prompt(), "Research 20 companies");
+        def.instructions = "Only public information.".into();
+        assert_eq!(
+            def.compose_prompt(),
+            "Research 20 companies\n\nTask instructions:\nOnly public information."
+        );
+    }
+
+    #[test]
+    fn retry_and_constraints_sanitize_into_ceiling_bounds() {
+        let retry = TaskRetryPolicy::sanitized(u32::MAX, u64::MAX);
+        assert_eq!(retry.max_attempts, MAX_ATTEMPTS_CEILING);
+        assert_eq!(retry.backoff_ms, RETRY_BACKOFF_MS_CEILING);
+        let constraints = TaskConstraints::sanitized(Some(u64::MAX), Some("  ".into()));
+        assert_eq!(constraints.timeout_ms, Some(ATTEMPT_TIMEOUT_MS_CEILING));
+        assert_eq!(constraints.required_engine, None);
+    }
+
+    fn failed_attempt(category: FailureCategory) -> AttemptRecord {
+        AttemptRecord {
+            attempt_id: crate::runtime::id::next_attempt_id(),
+            task_id: "task_1".into(),
+            task_version: 1,
+            attempt_number: 1,
+            agent_id: "agent_1".into(),
+            agent_execution_id: None,
+            prompt: "p".into(),
+            status: AttemptStatus::Failed,
+            queued_at_ms: 1,
+            started_at_ms: Some(2),
+            finished_at_ms: Some(3),
+            error: Some(FailureInfo {
+                category,
+                code: None,
+                message: "m".into(),
+            }),
+            result_summary: None,
+        }
+    }
+
+    #[test]
+    fn retry_classification_matches_stage_contract() {
+        // Retryable: transient failures.
+        assert!(failed_attempt(FailureCategory::NetworkError).failure_is_retryable());
+        assert!(failed_attempt(FailureCategory::BrowserError).failure_is_retryable());
+        assert!(failed_attempt(FailureCategory::ProfileUnavailable).failure_is_retryable());
+        assert!(failed_attempt(FailureCategory::ModelError).failure_is_retryable());
+        // Never retry: permission/policy/validation/cancel shapes.
+        assert!(!failed_attempt(FailureCategory::PermissionDenied).failure_is_retryable());
+        assert!(!failed_attempt(FailureCategory::ValidationError).failure_is_retryable());
+        assert!(!failed_attempt(FailureCategory::Cancelled).failure_is_retryable());
+    }
+
+    #[test]
+    fn statuses_round_trip_as_snake_case() {
+        for status in [
+            TaskStatus::Draft,
+            TaskStatus::Ready,
+            TaskStatus::Queued,
+            TaskStatus::Running,
+            TaskStatus::Paused,
+            TaskStatus::Cancelling,
+            TaskStatus::Retrying,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Cancelled,
+        ] {
+            let json = serde_json::to_string(&status).unwrap();
+            let back: TaskStatus = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, status);
+        }
+        assert_eq!(
+            serde_json::to_string(&AttemptStatus::Interrupted).unwrap(),
+            "\"interrupted\""
+        );
+    }
+}

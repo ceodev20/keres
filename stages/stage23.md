@@ -1,5 +1,35 @@
 Stage 23 — Task System
 
+**Status:** Implemented (2026-08)
+**Decision record:** `decisions/ADR-024-task-system.md`
+**API contract:** `api/TASK_API.md`
+**As-built summary:**
+
+- `src-tauri/src/tasks/` — `model.rs` (TaskDefinition schema v1 + AttemptRecord;
+  camelCase, `deny_unknown_fields`, no machine-specific fields, NO permission
+  policy by construction), `state.rs` (exhaustive pinned transition table incl.
+  Queued→Failed/Retrying dispatch-refusal edges and Paused→terminal), `store.rs`
+  (`<data>/tasks/<id>/task.json` + `attempts/att_*.json`, atomic writes, torn
+  tolerance, traversal-proof ids), `validation.rs` (agent existence, required-
+  engine vs profile, schedule refusal until Stage 24, dependency existence +
+  cycles), `runner.rs` (`TaskRunner` seam over `AgentService` + ProfileManager),
+  `manager.rs` (single tick-thread dispatcher: promote due retries → dispatch by
+  priority/FIFO within `MAX_RUNNING_TASKS=2` → poll live attempts with grace
+  ticks; per-attempt timeout enforcement; deterministic startup recovery that
+  records INTERRUPTED honestly and re-applies retry policy; queue rebuilt from
+  disk).
+- IPC `commands/task.rs`: create/update/get/list/delete/validate/run/rearm/
+  cancel/pause/resume/duplicate/attempts/attempt_get — enterprise-guarded via
+  pre-declared `ResourceKind::Task` permissions; ownership registry registration.
+- Events on `task://event` (ids/statuses only); task and agent event
+  vocabularies stay separate.
+- Frontend: single "Agents & Tasks" page (tabbed) — Tasks tab has a one-question
+  create card ("What should Keres do?" + agent choice + optional instructions/
+  retry budget) with Run now, grouped Active/Saved/History lists, per-task
+  pause/resume/cancel/run-again/duplicate/delete and expandable attempt history.
+- Deliberately NOT built (per §41): scheduler (24), output delivery (25),
+  MCP task tools (-32003 stays reserved), workflow engine, cloud execution.
+
 Purpose
 
 Implement the Keres task abstraction that turns an agent goal into a durable, executable unit of work.

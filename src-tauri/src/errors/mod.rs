@@ -16,6 +16,7 @@ pub enum ErrorCategory {
     Mcp,
     Gateway,
     Agent,
+    Task,
     Enterprise,
     Lab,
     Updates,
@@ -41,6 +42,7 @@ impl std::fmt::Display for ErrorCategory {
             ErrorCategory::Mcp => "MCP",
             ErrorCategory::Gateway => "GATEWAY",
             ErrorCategory::Agent => "AGENT",
+            ErrorCategory::Task => "TASK",
             ErrorCategory::Enterprise => "ENTERPRISE",
             ErrorCategory::Lab => "LAB",
             ErrorCategory::Updates => "UPDATES",
@@ -348,6 +350,112 @@ impl KeresError {
             "APPROVAL_NOT_FOUND",
             crate::errors::ErrorCategory::Agent,
             format!("approval {id} is not pending"),
+        )
+    }
+
+    // --- Stage 23: task system ------------------------------------------------
+
+    /// A task id was referenced but does not exist.
+    pub fn task_not_found(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_NOT_FOUND",
+            ErrorCategory::Task,
+            format!("task {id} does not exist"),
+        )
+    }
+
+    /// A task definition failed validation or storage rejected its schema.
+    pub fn task_invalid(message: impl Into<String>) -> Self {
+        Self::new("TASK_INVALID", ErrorCategory::Task, message)
+    }
+
+    /// A lifecycle transition was refused (e.g. queueing a running task).
+    pub fn task_state_invalid(from: impl std::fmt::Display, to: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_STATE_INVALID",
+            ErrorCategory::Task,
+            format!("a task cannot move from {from} to {to}"),
+        )
+    }
+
+    /// The task already has a queued or running attempt.
+    pub fn task_already_queued(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_ALREADY_QUEUED",
+            ErrorCategory::Task,
+            format!("task {id} is already queued or running"),
+        )
+    }
+
+    /// Pre-activation validation failed. The message lists the human-readable
+    /// issues (TASK_ARCHITECTURE §138); it never contains page content.
+    pub fn task_validation_failed(issues: &[String]) -> Self {
+        Self::new(
+            "TASK_VALIDATION_FAILED",
+            ErrorCategory::Task,
+            format!("this task is not ready yet: {}", issues.join("; ")),
+        )
+    }
+
+    /// Global task-attempt concurrency cap reached.
+    #[allow(dead_code)]
+    pub fn task_concurrency_limit(limit: usize) -> Self {
+        Self::new(
+            "TASK_CONCURRENCY_LIMIT",
+            ErrorCategory::Task,
+            format!("too many tasks are running; the limit is {limit}"),
+        )
+    }
+
+    /// An attempt id was referenced but does not exist.
+    pub fn task_attempt_not_found(id: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_ATTEMPT_NOT_FOUND",
+            ErrorCategory::Task,
+            format!("task attempt {id} does not exist"),
+        )
+    }
+
+    /// Persisted task data could not be parsed (wrong schema/corruption).
+    /// Never silently rewritten.
+    #[allow(dead_code)]
+    pub fn task_data_corrupted(context: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_DATA_CORRUPTED",
+            ErrorCategory::Task,
+            "task data could not be read",
+        )
+        .with_context(context.to_string())
+    }
+
+    /// Schedules arrive with the Stage 24 scheduler; a supplied schedule
+    /// reference is refused rather than silently ignored.
+    #[allow(dead_code)]
+    pub fn task_schedule_unsupported() -> Self {
+        Self::new(
+            "TASK_SCHEDULE_UNSUPPORTED",
+            ErrorCategory::Task,
+            "scheduled tasks are not available yet; run the task manually for now",
+        )
+    }
+
+    /// The referenced agent cannot start a new run right now.
+    #[allow(dead_code)]
+    pub fn task_agent_unavailable(reason: impl std::fmt::Display) -> Self {
+        Self::new(
+            "TASK_AGENT_UNAVAILABLE",
+            ErrorCategory::Task,
+            format!("the agent for this task cannot start: {reason}"),
+        )
+    }
+
+    /// Every retry attempt was made and the task still failed.
+    #[allow(dead_code)]
+    pub fn task_retry_exhausted(attempts: u32) -> Self {
+        Self::new(
+            "TASK_RETRY_EXHAUSTED",
+            ErrorCategory::Task,
+            format!("the task failed after {attempts} attempt(s)"),
         )
     }
 

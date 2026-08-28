@@ -1,0 +1,278 @@
+//! Task validation (Stage 23).
+//!
+//! Pre-activation gate (stage23.md §30–31): a task becomes READY only when
+//! its references resolve and its constraints are satisfiable. Validation is
+//! read-only — it never starts anything. Issues come back as human-readable
+//! strings (TASK_ARCHITECTURE §138) alongside the structured error.
+
+use crate::errors::KeresError;
+use crate::tasks::model::{TaskDefinition, MAX_TASK_TEXT_CHARS};
+use crate::tasks::runner::TaskRunner;
+
+/// Validates everything the task store cannot know: that the agent exists,
+/// that its bound profile satisfies a required engine, and that dependency
+/// references form an acyclic, existing set. `all_tasks` supplies sibling
+/// definitions for dependency checks.
+///
+/// Returns the human-readable issue list; empty means valid.
+pub fn validate_task(
+    definition: &TaskDefinition,
+    runner: &dyn TaskRunner,
+    all_tasks: &[TaskDefinition],
+) -> Vec<String> {
+    let mut issues = Vec::new();
+
+    // The agent must exist and be usable.
+    match runner.agent_info(&definition.agent_id) {
+        Ok(agent) => {
+            if let Some(required) = definition.constraints.required_engine.as_deref() {
+                match runner.profile_engine(&agent.profile_id) {
+                    Ok(engine) => {
+                        if !engine.eq_ignore_ascii_case(required.trim()) {
+                            issues.push(format!(
+                                "the selected agent uses the {engine} browser, but this task requires {required}"
+                            ));
+                        }
+                    }
+                    Err(_) => issues.push(
+                        "the agent's browser profile could not be checked; fix the agent first"
+                            .to_string(),
+                    ),
+                }
+            }
+        }
+        Err(_) => issues.push("the selected agent does not exist".to_string()),
+    }
+
+    // Schedule references wait for the Stage 24 scheduler.
+    if definition.schedule_id.is_some() {
+        issues.push("scheduled tasks are not available yet; leave 'when' as run-now".to_string());
+    }
+
+    // Dependencies (data-model boundary only, stage23.md §22).
+    for dep in &definition.depends_on {
+        if dep == &definition.id {
+            issues.push("a task cannot depend on itself".to_string());
+            continue;
+        }
+        if !all_tasks.iter().any(|task| &task.id == dep) {
+            issues.push(format!(
+                "this task depends on '{dep}', which does not exist"
+            ));
+        }
+    }
+    if has_cycle(definition, all_tasks) {
+        issues.push("task dependencies form a cycle".to_string());
+    }
+
+    issues
+}
+
+/// Cycle check over the depends_on graph (DFS with in-stack coloring). A
+/// cycle anywhere reachable from this task's references is a validation
+/// issue; the check never follows cycles forever by construction.
+fn has_cycle(start: &TaskDefinition, all_tasks: &[TaskDefinition]) -> bool {
+    fn dfs(
+        id: &str,
+        all_tasks: &[TaskDefinition],
+        colors: &mut std::collections::HashMap<String, u8>, // 1 = in stack, 2 = done
+    ) -> bool {
+        match colors.get(id) {
+            Some(1) => return true, // back edge: cycle found
+            Some(2) => return false,
+            _ => {}
+        }
+        colors.insert(id.to_string(), 1);
+        let deps = all_tasks
+            .iter()
+            .find(|task| task.id == id)
+            .map(|task| task.depends_on.clone())
+            .unwrap_or_default();
+        for dep in deps {
+            if dfs(&dep, all_tasks, colors) {
+                return true;
+            }
+        }
+        colors.insert(id.to_string(), 2);
+        false
+    }
+
+    let mut colors = std::collections::HashMap::new();
+    // The task under validation may not be persisted yet; include it so
+    // cycles that run back through it are visible.
+    let mut graph: Vec<TaskDefinition> = all_tasks.to_vec();
+    if !graph.iter().any(|task| task.id == start.id) {
+        graph.push(start.clone());
+    }
+    dfs(&start.id.clone(), &graph, &mut colors)
+}
+
+/// Queue-time re-check: cheaper than full validation and catches drift
+/// between validation and dispatch (agent deleted, text grown past bounds).
+pub fn preflight_for_dispatch(
+    definition: &TaskDefinition,
+    runner: &dyn TaskRunner,
+) -> Result<(), KeresError> {
+    if runner.agent_info(&definition.agent_id).is_err() {
+        return Err(KeresError::task_validation_failed(&[
+            "the selected agent no longer exists".to_string(),
+        ]));
+    }
+    if definition.goal.trim().is_empty() || definition.goal.len() > MAX_TASK_TEXT_CHARS {
+        return Err(KeresError::task_invalid(
+            "the task goal must be present and within the size limit",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tasks::model::{
+        ExecutionTarget, OutputPolicy, TaskConstraints, TaskPriority, TaskRetryPolicy, TaskStatus,
+        TASK_SCHEMA_VERSION,
+    };
+
+    struct FakeRunner;
+    impl TaskRunner for FakeRunner {
+        fn start(
+            &self,
+            _agent_id: &str,
+            _prompt: &str,
+        ) -> Result<crate::agent::runtime::ExecutionDescriptor, KeresError> {
+            unreachable!("validation never starts work")
+        }
+        fn cancel(&self, _execution_id: &str) -> Result<(), KeresError> {
+            unreachable!()
+        }
+        fn pause(&self, _execution_id: &str) -> Result<(), KeresError> {
+            unreachable!()
+        }
+        fn resume(&self, _execution_id: &str) -> Result<(), KeresError> {
+            unreachable!()
+        }
+        fn list_running(&self) -> Vec<crate::agent::runtime::ExecutionDescriptor> {
+            Vec::new()
+        }
+        fn load_record(
+            &self,
+            _agent_id: &str,
+            _execution_id: &str,
+        ) -> Result<crate::agent::model::ExecutionRecord, KeresError> {
+            unreachable!()
+        }
+        fn agent_info(
+            &self,
+            agent_id: &str,
+        ) -> Result<crate::agent::model::AgentSummary, KeresError> {
+            if agent_id == "agent_1" {
+                Ok(crate::agent::model::AgentSummary {
+                    id: agent_id.to_string(),
+                    name: "Research Assistant".into(),
+                    description: String::new(),
+                    profile_id: "profile_1".into(),
+                    provider_id: crate::agent::model::ProviderKind::OpenAiCompatible,
+                    model: "m".into(),
+                    permission_preset: crate::config::McpAccessPreset::BrowseAndInteract,
+                    approval_policy: Default::default(),
+                    created_at_ms: 0,
+                    updated_at_ms: 0,
+                })
+            } else {
+                Err(KeresError::agent_not_found(agent_id))
+            }
+        }
+        fn profile_engine(&self, _profile_id: &str) -> Result<String, KeresError> {
+            Ok("chromium".into())
+        }
+    }
+
+    fn sample() -> TaskDefinition {
+        TaskDefinition {
+            id: "task_a".into(),
+            name: "t".into(),
+            description: String::new(),
+            agent_id: "agent_1".into(),
+            goal: "g".into(),
+            instructions: String::new(),
+            priority: TaskPriority::Normal,
+            output_policy: OutputPolicy::SaveResult,
+            execution_target: ExecutionTarget::Auto,
+            constraints: TaskConstraints::default(),
+            retry: TaskRetryPolicy::default(),
+            depends_on: Vec::new(),
+            schedule_id: None,
+            status: TaskStatus::Draft,
+            version: 1,
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            schema_version: TASK_SCHEMA_VERSION,
+        }
+    }
+
+    #[test]
+    fn valid_task_has_no_issues() {
+        assert!(validate_task(&sample(), &FakeRunner, &[]).is_empty());
+    }
+
+    #[test]
+    fn missing_agent_is_reported_in_human_terms() {
+        let mut def = sample();
+        def.agent_id = "agent_gone".into();
+        let issues = validate_task(&def, &FakeRunner, &[]);
+        assert_eq!(issues.len(), 1);
+        assert!(issues[0].contains("does not exist"));
+    }
+
+    #[test]
+    fn required_engine_mismatch_blocks_readiness() {
+        let mut def = sample();
+        def.constraints.required_engine = Some("gecko".into());
+        let issues = validate_task(&def, &FakeRunner, &[]);
+        assert!(issues[0].contains("chromium"), "{issues:?}");
+    }
+
+    #[test]
+    fn schedule_references_are_refused_until_stage_24() {
+        let mut def = sample();
+        def.schedule_id = Some("schedule_1".into());
+        assert!(validate_task(&def, &FakeRunner, &[])
+            .iter()
+            .any(|issue| issue.contains("not available yet")));
+    }
+
+    #[test]
+    fn dependencies_validate_existence_self_reference_and_cycles() {
+        let mut other = sample();
+        other.id = "task_b".into();
+
+        let mut missing = sample();
+        missing.depends_on = vec!["task_ghost".into()];
+        assert!(validate_task(&missing, &FakeRunner, &[other.clone()])
+            .iter()
+            .any(|issue| issue.contains("does not exist")));
+
+        let mut self_dep = sample();
+        self_dep.depends_on = vec!["task_a".into()];
+        assert!(validate_task(&self_dep, &FakeRunner, &[self_dep.clone()])
+            .iter()
+            .any(|issue| issue.contains("cannot depend on itself")));
+
+        // A ↔ B cycle.
+        let mut b = other.clone();
+        b.depends_on = vec!["task_a".into()];
+        let mut a = sample();
+        a.depends_on = vec!["task_b".into()];
+        let issues = validate_task(&a, &FakeRunner, &[b]);
+        assert!(issues.iter().any(|issue| issue.contains("cycle")));
+    }
+
+    #[test]
+    fn preflight_rejects_missing_agents_before_dispatch() {
+        let mut def = sample();
+        def.agent_id = "agent_gone".into();
+        let error = preflight_for_dispatch(&def, &FakeRunner).unwrap_err();
+        assert_eq!(error.code, "TASK_VALIDATION_FAILED");
+    }
+}

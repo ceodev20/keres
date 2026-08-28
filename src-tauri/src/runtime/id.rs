@@ -12,6 +12,8 @@ static ACTION_COUNTER: AtomicU64 = AtomicU64::new(0);
 static AGENT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static EXECUTION_COUNTER: AtomicU64 = AtomicU64::new(0);
 static MEMORY_COUNTER: AtomicU64 = AtomicU64::new(0);
+static TASK_COUNTER: AtomicU64 = AtomicU64::new(0);
+static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -88,6 +90,20 @@ pub fn next_execution_id() -> String {
 pub fn next_memory_id() -> String {
     let counter = MEMORY_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("mem_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique, filesystem-safe task id (Stage 23). Stable for the
+/// task lifetime across retries, restarts, and future execution migration.
+pub fn next_task_id() -> String {
+    let counter = TASK_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("task_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique attempt id (Stage 23). One attempt is one execution
+/// attempt of a task; ids are independent of task and agent-execution ids.
+pub fn next_attempt_id() -> String {
+    let counter = ATTEMPT_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("att_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]

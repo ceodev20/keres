@@ -62,6 +62,34 @@ vi.mock("../components/AgentWizard", () => ({
   AgentWizard: ({ open }: { open: boolean }) => (open ? <div data-testid="agent-wizard" /> : null),
 }));
 
+// Stage 23: the coupled Tasks tab lives inside this page; keep it inert here.
+const taskState = {
+  tasks: [],
+  loading: false,
+  busyId: null,
+  error: null,
+  attemptsByTask: {},
+  attemptsLoadingId: null,
+  load: vi.fn(),
+  create: vi.fn(),
+  remove: vi.fn(),
+  run: vi.fn(),
+  rearm: vi.fn(),
+  cancel: vi.fn(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  duplicate: vi.fn(),
+  loadAttempts: vi.fn(),
+  clearError: vi.fn(),
+  initTaskEvents: vi.fn(async () => {}),
+};
+vi.mock("../stores/taskStore", () => {
+  const hook = (selector?: (s: typeof taskState) => unknown) =>
+    selector ? selector(taskState) : taskState;
+  hook.getState = () => taskState;
+  return { useTaskStore: hook, resetTaskStore: vi.fn() };
+});
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={["/agents"]}>
@@ -81,7 +109,7 @@ describe("Agents", () => {
 
   it("shows the empty state and loads agents on mount", async () => {
     renderPage();
-    expect(screen.getByText(/No agents yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No automations yet/i)).toBeInTheDocument();
     await waitFor(() => expect(mock.state.load).toHaveBeenCalled());
     expect(mock.state.initAgentEvents).toHaveBeenCalled();
   });
@@ -109,7 +137,7 @@ describe("Agents", () => {
     ];
     renderPage();
     expect(screen.getByText(/Running/i)).toBeInTheDocument();
-    const remove = screen.getByRole("button", { name: /Actions for Price watcher/i });
+    const remove = screen.getByRole("button", { name: /Delete Price watcher/i });
     expect(remove).toBeDisabled();
   });
 

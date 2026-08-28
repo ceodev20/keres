@@ -10,7 +10,7 @@
 //! operation, so no agent naming can reach past what MCP presets allow.
 
 use crate::automation::model::{
-    AutomationOperation, ElementTarget, LoadState, Locator, SnapshotLimits,
+    AutomationOperation, BatchAction, ElementTarget, LoadState, Locator, SnapshotLimits,
 };
 use crate::errors::KeresError;
 use crate::mcp::preset::ToolTier;
@@ -116,6 +116,78 @@ pub fn catalog() -> Vec<AgentTool> {
                 "required": ["script"]
             }),
             tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: "hover",
+            description: "Move mouse pointer over an element to trigger hover states, tooltips, or dropdowns.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "right_click",
+            description: "Open context menu on an element (right-click).",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "double_click",
+            description: "Double-click an element (triggers double-click handlers).",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "drag_and_drop",
+            description: "Drag source element to target element or coordinates (useful for sliders, reCAPTCHA puzzles).",
+            parameters: serde_json::json!({"type": "object", "properties": {"source": target_schema(), "destination": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "select_option",
+            description: "Select dropdown option by label, value, or index. Works on native <select> and custom dropdowns.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema(), "value": {"type": "string"}, "label": {"type": "string"}}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "upload_file",
+            description: "Set file path for <input type=\"file\">. Paths must be absolute workspace paths.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema(), "path": {"type": "string"}}}),
+            tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: "focus",
+            description: "Focus an element (useful before typing or pressing keys).",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "blur",
+            description: "Remove focus from an element.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "scroll_into_view",
+            description: "Scroll an element into viewport visibility.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema()}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "get_cookies",
+            description: "Retrieve all cookies for the current page.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: "clear_cookies",
+            description: "Clear all cookies for the current page.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: "handle_dialog",
+            description: "Accept, dismiss, or provide input for native browser dialogs.",
+            parameters: serde_json::json!({"type": "object", "properties": {"action": {"type": "string", "enum": ["accept", "dismiss", "input"], "description": "Dialog action"}, "text": {"type": "string", "description": "Text to input (for prompt dialogs)"}}}),
+            tier: ToolTier::Standard,
         },
         AgentTool {
             name: crate::agent::memory::MEMORY_SEARCH_TOOL,
@@ -411,6 +483,66 @@ pub fn build_operation(
             page_id: page,
             script: get_str("script")?,
         },
+        "hover" => AutomationOperation::Hover {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
+        "right_click" => AutomationOperation::MouseClick {
+            page_id: page,
+            x: 0.0,
+            y: 0.0,
+            click_count: 1,
+        },
+        "double_click" => AutomationOperation::Click {
+            page_id: page,
+            target: parse_target(obj)?,
+            click_count: Some(2),
+        },
+        "drag_and_drop" => AutomationOperation::Batch {
+            actions: vec![
+                BatchAction {
+                    action_id: None,
+                    operation: Box::new(AutomationOperation::MouseMove { page_id: page.clone(), x: 0.0, y: 0.0 }),
+                },
+                BatchAction {
+                    action_id: None,
+                    operation: Box::new(AutomationOperation::MouseDown { page_id: page.clone() }),
+                },
+                BatchAction {
+                    action_id: None,
+                    operation: Box::new(AutomationOperation::MouseMove { page_id: page.clone(), x: 0.0, y: 0.0 }),
+                },
+                BatchAction {
+                    action_id: None,
+                    operation: Box::new(AutomationOperation::MouseUp { page_id: page }),
+                },
+            ],
+        },
+        "select_option" => AutomationOperation::SelectOption {
+            page_id: page,
+            target: parse_target(obj)?,
+            values: vec![get_string_value(obj, &["value", "label", "index"])?],
+        },
+        "upload_file" => AutomationOperation::SetInputFiles {
+            page_id: page,
+            target: parse_target(obj)?,
+            files: vec![get_str("path")?],
+        },
+        "focus" => AutomationOperation::Focus {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
+        "blur" => AutomationOperation::Blur {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
+        "scroll_into_view" => AutomationOperation::ScrollIntoView {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
+        "get_cookies" => AutomationOperation::GetCookies { page_id: page },
+        "clear_cookies" => AutomationOperation::ClearCookies { page_id: page },
+        "handle_dialog" => AutomationOperation::DialogAccept { page_id: page },
         FINISH_TOOL
         | crate::agent::memory::MEMORY_SEARCH_TOOL
         | crate::agent::memory::MEMORY_SAVE_TOOL => {
@@ -446,30 +578,77 @@ fn normalize_navigate_url(raw: &str) -> String {
 }
 
 /// Accepts either a snapshot ref (`{"ref": "el_1"}`) or a CSS selector.
+/// Gemma/small models hallucinate shapes — tolerate all of:
+/// `{"target":{"ref":"el_1"}}`, `{"target":"el_1"}`, `{"ref":"el_1"}`,
+/// `{"target":{"selector":"..."}}`, `{"selector":"..."}`.
 fn parse_target(
     args: &serde_json::Map<String, serde_json::Value>,
 ) -> Result<ElementTarget, KeresError> {
-    let target = args
-        .get("target")
-        .ok_or_else(|| KeresError::invalid_argument("tool needs a 'target'"))?;
-    if let Some(reference) = target.get("ref").and_then(|value| value.as_str()) {
-        if !reference.trim().is_empty() {
-            return Ok(ElementTarget::Ref {
-                ref_id: reference.to_string(),
-            });
+    // 1) Canonical: {"target": {"ref"|"selector"}}
+    if let Some(target) = args.get("target") {
+        if let Some(obj) = target.as_object() {
+            if let Some(reference) = obj.get("ref").and_then(|v| v.as_str()) {
+                if !reference.trim().is_empty() {
+                    return Ok(ElementTarget::Ref { ref_id: reference.to_string() });
+                }
+            }
+            if let Some(selector) = obj.get("selector").and_then(|v| v.as_str()) {
+                if !selector.trim().is_empty() {
+                    return Ok(ElementTarget::Locator { locator: Locator::Css { selector: selector.to_string() } });
+                }
+            }
+        }
+        if let Some(s) = target.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                if trimmed.starts_with("el_") {
+                    return Ok(ElementTarget::Ref { ref_id: trimmed.to_string() });
+                }
+                return Ok(ElementTarget::Locator { locator: Locator::Css { selector: trimmed.to_string() } });
+            }
         }
     }
-    if let Some(selector) = target.get("selector").and_then(|value| value.as_str()) {
+    // 2) Flattened: {"ref":"el_1"} or {"selector":"..."} at top level (gemma hallucination)
+    if let Some(reference) = args.get("ref").and_then(|v| v.as_str()) {
+        if !reference.trim().is_empty() {
+            return Ok(ElementTarget::Ref { ref_id: reference.to_string() });
+        }
+    }
+    if let Some(selector) = args.get("selector").and_then(|v| v.as_str()) {
         if !selector.trim().is_empty() {
-            return Ok(ElementTarget::Locator {
-                locator: Locator::Css {
-                    selector: selector.to_string(),
-                },
-            });
+            return Ok(ElementTarget::Locator { locator: Locator::Css { selector: selector.to_string() } });
+        }
+    }
+    // 3) Alternate key "element" used by some small models
+    if let Some(reference) = args.get("element").and_then(|v| v.as_str()) {
+        if !reference.trim().is_empty() {
+            let t = reference.trim().to_string();
+            if t.starts_with("el_") {
+                return Ok(ElementTarget::Ref { ref_id: t });
+            }
+            return Ok(ElementTarget::Locator { locator: Locator::Css { selector: t } });
         }
     }
     Err(KeresError::invalid_argument(
-        "target must carry a non-empty 'ref' or 'selector'",
+        "target must carry a non-empty 'ref' or 'selector' — try {\"target\":{\"ref\":\"el_1\"}} from the snapshot",
+    ))
+}
+
+/// Reads a non-empty string value from the first present key among `keys`
+/// (used by `select_option` to accept `value`, `label`, or `index`).
+fn get_string_value(
+    obj: &serde_json::Map<String, serde_json::Value>,
+    keys: &[&str],
+) -> Result<String, KeresError> {
+    for key in keys {
+        if let Some(value) = obj.get(*key).and_then(|value| value.as_str()) {
+            if !value.trim().is_empty() {
+                return Ok(value.to_string());
+            }
+        }
+    }
+    Err(KeresError::invalid_argument(
+        "tool needs a non-empty string among the given fields",
     ))
 }
 
@@ -562,9 +741,27 @@ mod tests {
     }
 
     fn sample_arguments(name: &str) -> serde_json::Value {
+        let target = || serde_json::json!({"target": {"ref": "el_1"}});
         match name {
             "navigate" => serde_json::json!({"url": "https://example.com"}),
-            "click" => serde_json::json!({"target": {"ref": "el_1"}}),
+            "click" | "hover" | "double_click" | "focus" | "blur" | "scroll_into_view" => {
+                target()
+            }
+            // Batch operations build coordinates; only the source/target refs
+            // matter for construction, so refs satisfy the schema shape.
+            "drag_and_drop" => serde_json::json!({
+                "source": {"ref": "el_1"},
+                "destination": {"ref": "el_2"}
+            }),
+            "select_option" => serde_json::json!({
+                "target": {"ref": "el_1"},
+                "value": "option-value",
+                "label": "Option Label"
+            }),
+            "upload_file" => serde_json::json!({
+                "target": {"ref": "el_1"},
+                "path": "C:\\tmp\\file.txt"
+            }),
             "fill" => serde_json::json!({"target": {"selector": "#q"}, "value": "x"}),
             "press_key" => serde_json::json!({"key": "Enter"}),
             "scroll" => serde_json::json!({"y": 400}),

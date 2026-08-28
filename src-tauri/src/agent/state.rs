@@ -24,6 +24,10 @@ pub enum ExecutionPhase {
     Running,
     /// Waiting for the AI provider to answer.
     WaitingForModel,
+    /// Layered planner is producing a Plan (observe->plan).
+    Planning,
+    /// Verifying the result of the last executed step.
+    Verifying,
     /// A tool call is suspended until a human decides its approval request
     /// (Stage 22). Exits only back to `Running`.
     WaitingForPermission,
@@ -45,11 +49,13 @@ impl ExecutionPhase {
             ExecutionPhase::Initializing => 0,
             ExecutionPhase::Running => 1,
             ExecutionPhase::WaitingForModel => 2,
-            ExecutionPhase::WaitingForPermission => 3,
-            ExecutionPhase::ExecutingTool => 4,
-            ExecutionPhase::ProcessingResult => 5,
-            ExecutionPhase::Recovering => 6,
-            ExecutionPhase::Paused => 7,
+            ExecutionPhase::Planning => 3,
+            ExecutionPhase::Verifying => 4,
+            ExecutionPhase::WaitingForPermission => 5,
+            ExecutionPhase::ExecutingTool => 6,
+            ExecutionPhase::ProcessingResult => 7,
+            ExecutionPhase::Recovering => 8,
+            ExecutionPhase::Paused => 9,
         }
     }
 
@@ -58,11 +64,13 @@ impl ExecutionPhase {
             0 => Some(ExecutionPhase::Initializing),
             1 => Some(ExecutionPhase::Running),
             2 => Some(ExecutionPhase::WaitingForModel),
-            3 => Some(ExecutionPhase::WaitingForPermission),
-            4 => Some(ExecutionPhase::ExecutingTool),
-            5 => Some(ExecutionPhase::ProcessingResult),
-            6 => Some(ExecutionPhase::Recovering),
-            7 => Some(ExecutionPhase::Paused),
+            3 => Some(ExecutionPhase::Planning),
+            4 => Some(ExecutionPhase::Verifying),
+            5 => Some(ExecutionPhase::WaitingForPermission),
+            6 => Some(ExecutionPhase::ExecutingTool),
+            7 => Some(ExecutionPhase::ProcessingResult),
+            8 => Some(ExecutionPhase::Recovering),
+            9 => Some(ExecutionPhase::Paused),
             _ => None,
         }
     }
@@ -73,6 +81,8 @@ impl ExecutionPhase {
             ExecutionPhase::Initializing => "initializing",
             ExecutionPhase::Running => "running",
             ExecutionPhase::WaitingForModel => "waiting_for_model",
+            ExecutionPhase::Planning => "planning",
+            ExecutionPhase::Verifying => "verifying",
             ExecutionPhase::WaitingForPermission => "waiting_for_permission",
             ExecutionPhase::ExecutingTool => "executing_tool",
             ExecutionPhase::ProcessingResult => "processing_result",
@@ -91,17 +101,19 @@ pub fn can_transition(from: ExecutionPhase, to: ExecutionPhase) -> bool {
         Initializing => to == Running,
         Running => matches!(
             to,
-            WaitingForModel | ExecutingTool | ProcessingResult | Recovering | Paused
+            WaitingForModel | Planning | Verifying | ExecutingTool | ProcessingResult | Recovering | Paused
         ),
         // Model answers move through result processing; transport failures
         // enter recovery; nothing else leaves the wait mid-flight.
-        WaitingForModel => matches!(to, ProcessingResult | Recovering),
+        WaitingForModel => matches!(to, ProcessingResult | Recovering | Planning),
+        Planning => matches!(to, ExecutingTool | ProcessingResult | Recovering | WaitingForModel),
+        Verifying => matches!(to, Running | Recovering),
         // Stage 22 contract: an approval decision resumes or cancels the run.
         // (Cancellation exits via outcomes, not the phase table.)
         WaitingForPermission => to == Running,
-        ExecutingTool => matches!(to, ProcessingResult | Recovering | WaitingForPermission),
-        ProcessingResult => matches!(to, Running | WaitingForModel | ExecutingTool | Paused),
-        Recovering => matches!(to, Running | WaitingForModel | ExecutingTool),
+        ExecutingTool => matches!(to, ProcessingResult | Verifying | Recovering | WaitingForPermission),
+        ProcessingResult => matches!(to, Running | WaitingForModel | Planning | ExecutingTool | Paused | Verifying),
+        Recovering => matches!(to, Running | WaitingForModel | Planning | ExecutingTool),
         Paused => to == Running,
     }
 }
@@ -110,10 +122,12 @@ pub fn can_transition(from: ExecutionPhase, to: ExecutionPhase) -> bool {
 mod tests {
     use super::*;
 
-    const ALL: [ExecutionPhase; 8] = [
+    const ALL: [ExecutionPhase; 10] = [
         ExecutionPhase::Initializing,
         ExecutionPhase::Running,
         ExecutionPhase::WaitingForModel,
+        ExecutionPhase::Planning,
+        ExecutionPhase::Verifying,
         ExecutionPhase::WaitingForPermission,
         ExecutionPhase::ExecutingTool,
         ExecutionPhase::ProcessingResult,
@@ -127,16 +141,20 @@ mod tests {
             Initializing => vec![Running],
             Running => vec![
                 WaitingForModel,
+                Planning,
+                Verifying,
                 ExecutingTool,
                 ProcessingResult,
                 Recovering,
                 Paused,
             ],
-            WaitingForModel => vec![ProcessingResult, Recovering],
+            WaitingForModel => vec![ProcessingResult, Recovering, Planning],
+            Planning => vec![ExecutingTool, ProcessingResult, Recovering, WaitingForModel],
+            Verifying => vec![Running, Recovering],
             WaitingForPermission => vec![Running],
-            ExecutingTool => vec![ProcessingResult, Recovering, WaitingForPermission],
-            ProcessingResult => vec![Running, WaitingForModel, ExecutingTool, Paused],
-            Recovering => vec![Running, WaitingForModel, ExecutingTool],
+            ExecutingTool => vec![ProcessingResult, Verifying, Recovering, WaitingForPermission],
+            ProcessingResult => vec![Running, WaitingForModel, Planning, ExecutingTool, Paused, Verifying],
+            Recovering => vec![Running, WaitingForModel, Planning, ExecutingTool],
             Paused => vec![Running],
         }
     }
@@ -195,7 +213,7 @@ mod tests {
         // The machine has no Cancelled/Completed variants; outcomes are
         // recorded on the record outside the phase table.
         assert_ne!(ExecutionPhase::from_u8(0), None);
-        assert_eq!(ExecutionPhase::from_u8(8), None);
+        assert_eq!(ExecutionPhase::from_u8(10), None);
     }
 
     #[test]

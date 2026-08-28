@@ -35,6 +35,8 @@ pub struct AppState {
     pub enterprise: Arc<EnterpriseManager>,
     /// Agent platform integration (Stage 19).
     pub agents: Arc<AgentService>,
+    /// Task system (Stage 23): durable tasks, queue, dispatcher.
+    pub tasks: Arc<crate::tasks::TaskManager>,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
     pub started_at: Instant,

@@ -107,6 +107,14 @@ Keres Data
 │       │                               schema v1, admission-gated, never secrets)
 │       └── executions/exec_*.json
 │           executions/exec_*.trace.jsonl   (Stage 20 sanitized traces)
+├── tasks/               (Stage 23 — durable work; definitions ≠ attempts)
+│   └── <task-id>/
+│       ├── task.json                  (TaskDefinition schema v1: goal, agent
+│       │                               reference, retry policy, constraints;
+│       │                               no machine-specific fields, no secrets)
+│       └── attempts/att_*.json        (AttemptRecord: attempt number, pinned
+│                                       task version, prompt snapshot, status,
+│                                       structured failure, result summary)
 ├── logs/
 └── cache/
 ```

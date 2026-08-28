@@ -42,6 +42,24 @@ impl AgentService {
         self.runtime.run(agent_id, goal)
     }
 
+    /// Stage 23/24 helper: distills a raw user prompt through the configured
+    /// provider into a structured, agent-friendly goal. The agent definition
+    /// supplies the provider + model; failures preserve the raw prompt as the
+    /// goal so the caller can always run.
+    pub fn interpret_prompt(
+        &self,
+        agent_id: &str,
+        raw: &str,
+    ) -> Result<crate::agent::interpreter::InterpretedPrompt, KeresError> {
+        let definition = self.store.load(agent_id)?;
+        crate::agent::interpreter::interpret(
+            &self.providers,
+            definition.provider_id,
+            &definition.model,
+            raw,
+        )
+    }
+
     pub fn cancel(&self, execution_id: &str) -> Result<(), KeresError> {
         self.runtime.cancel(execution_id)
     }

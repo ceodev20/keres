@@ -120,6 +120,10 @@ impl OpenAiCompatAdapter {
                     })
                     .collect(),
             );
+            // Gemma via Ollama Cloud reliably emits tool calls only when
+            // tool_choice is explicit; "auto" preserves provider default for
+            // OpenAI/Groq/etc while fixing Ollama+Gemma silent-prose failures.
+            payload["tool_choice"] = serde_json::json!("auto");
         }
         payload["max_tokens"] = serde_json::json!(request.max_tokens);
         payload

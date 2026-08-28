@@ -2647,10 +2647,30 @@ impl LoopIo for RunContext {
                     tool: Some(call.name.clone()),
                     approval_id: None,
                 });
-                let result = self.run_automation(&session_id, action_id, &call.name, operation)?;
+                let tool_name = call.name.clone();
+                let result = self.run_automation(&session_id, action_id, &call.name, operation);
+                let result = match result {
+                    Ok(data) => Ok(data),
+                    Err(mut error)
+                        if error.code.contains("ELEMENT")
+                            || error.code.contains("REF")
+                            || error.message.to_lowercase().contains("ref")
+                            || error.message.to_lowercase().contains("stale") =>
+                    {
+                        if let Some(snapshot) = &self.last_snapshot {
+                            let digest = ref_digest(snapshot);
+                            error.message = format!(
+                                "{} — check the ref exists. {}\nHint: use exactly one ref from the latest snapshot, e.g. {{\"target\":{{\"ref\":\"el_1\"}}}}. Do not invent refs.",
+                                error.message, digest
+                            );
+                        }
+                        Err(error)
+                    }
+                    Err(error) => Err(error),
+                }?;
                 // navigate settles the page itself (small-model round): one
                 // less model decision, no load-churn snapshots afterwards.
-                if call.name == "navigate" {
+                if tool_name == "navigate" {
                     self.settle_after_navigate(&session_id, &page_id, remaining_ms);
                 }
                 Ok(result)

@@ -7,6 +7,7 @@
 
 pub mod approvals;
 pub mod events;
+pub mod interpreter;
 #[cfg(test)]
 mod live;
 pub mod manager;
@@ -15,6 +16,7 @@ pub mod model;
 pub mod permissions;
 pub mod policy;
 pub mod provider;
+pub mod planner;
 pub mod runtime;
 pub mod service;
 pub mod state;

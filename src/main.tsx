@@ -11,10 +11,13 @@ void initFrontendLogging();
 bootstrapTheme();
 initThemeFollow();
 
+const BrowserRouterWithFuture = BrowserRouter as unknown as React.ComponentType<
+  React.PropsWithChildren<{ future?: Record<string, boolean> }>
+>;
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <BrowserRouterWithFuture future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <App />
-    </BrowserRouter>
+    </BrowserRouterWithFuture>
   </React.StrictMode>,
 );

@@ -3,13 +3,14 @@ import { Link } from "react-router-dom";
 import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
 
 import { AgentWizard } from "../components/AgentWizard";
-import { BuiltInAiCard } from "../components/BuiltInAiCard";
 import { ConnectProviderModal } from "../components/ProviderConnect";
+import { TasksPanel } from "../components/TasksPanel";
 import { Badge, Button, Card, ConfirmDialog, SectionHeader, StatusDot } from "../components/ui";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
+import { useTaskStore } from "../stores/taskStore";
 import type { AgentProviderKind, AgentSummary, ApprovalPreset, McpAccessPreset } from "../types";
 
 const PRESET_LABELS: Record<McpAccessPreset, string> = {
@@ -18,15 +19,12 @@ const PRESET_LABELS: Record<McpAccessPreset, string> = {
   fully_automate: "Fully automate",
 };
 
-/** Stage 22 human-readable approval-policy labels. */
 const APPROVAL_LABELS: Record<ApprovalPreset, string> = {
   safe: "Asks before page actions",
   balanced: "Asks about powerful actions",
   autonomous: "Runs without asking",
 };
 
-/** Chips shown in the page header: one per provider the user has connected,
- *  plus a connect button. Clicking a chip manages that provider. */
 function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind) => void }) {
   const providers = useAgentStore((state) => state.providers);
   const connected = providers.filter((provider) => provider.configured);
@@ -58,9 +56,22 @@ function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind) => vo
   );
 }
 
+/**
+ * Unified Automations page.
+ *
+ * Previously this was two confusing tabs — Agents and Tasks — each with its
+ * own goal prompt. Now there is ONE entity: an automation = (AI + profile +
+ * permissions). You give it a goal when you run it (in its detail page).
+ * Tasks are just that automation's job history, surfaced inline and in detail,
+ * with no duplicate prompt.
+ */
 export function Agents() {
   const { agents, running, loading, load, initAgentEvents, loadProviders, providersLoading } =
     useAgentStore();
+  const tasks = useTaskStore((state) => state.tasks);
+  const tasksLoading = useTaskStore((state) => state.loading);
+  const initTaskEvents = useTaskStore((state) => state.initTaskEvents);
+  const loadTasks = useTaskStore((state) => state.load);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AgentSummary | null>(null);
   const [manageKind, setManageKind] = useState<AgentProviderKind | null>(null);
@@ -69,30 +80,42 @@ export function Agents() {
     () => providers.some((provider) => provider.configured),
     [providers],
   );
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  const jobsByAgent = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of tasks) map.set(t.agentId, (map.get(t.agentId) ?? 0) + 1);
+    return map;
+  }, [tasks]);
 
   useEffect(() => {
     void initAgentEvents();
     void load();
     void loadProviders();
-  }, [load, initAgentEvents, loadProviders]);
+    void initTaskEvents();
+    void loadTasks();
+  }, [load, initAgentEvents, loadProviders, initTaskEvents, loadTasks]);
 
   if (loading && agents.length === 0) {
-    return <LoadingState label="Loading agents..." />;
+    return <LoadingState label="Loading automations..." />;
   }
+
+  const hasAny = agents.length > 0;
+  const showNudge = !providersLoading && !anyConnected && !hasAny;
 
   return (
     <div className="space-y-5">
       <SectionHeader
-        title="Agents"
-        description="Give a browser profile a goal and a permission level. Agents run inside Keres using the same isolated profiles and automation you already use."
+        title="Automations"
+        description="An automation is one AI + one browser profile + what it's allowed to do. Open it, give it a goal, run — Keres keeps the history and retries."
         actions={
           <Button size="sm" onClick={() => setWizardOpen(true)} data-testid="open-agent-wizard">
-            New Agent
+            New automation
           </Button>
         }
       />
 
-      {!providersLoading && !anyConnected && agents.length === 0 ? (
+      {showNudge ? (
         <Card data-testid="connect-ai-nudge">
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-glow-sm">
@@ -110,38 +133,69 @@ export function Agents() {
         </Card>
       ) : null}
 
-      {agents.length > 0 || anyConnected ? (
+      {hasAny || anyConnected ? (
         <div className="flex items-center justify-between gap-2">
           <ProviderChips onManage={setManageKind} />
+          {tasks.length > 0 ? (
+            <span className="text-xs text-faint" data-testid="jobs-count">
+              {tasks.length} job{tasks.length === 1 ? "" : "s"} total
+            </span>
+          ) : null}
         </div>
       ) : null}
 
-      <BuiltInAiCard />
-
-      {agents.length === 0 ? (
+      {hasAny ? (
+        <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="agent-grid">
+          {agents.map((agent) => {
+            const isRunning = running.some((entry) => entry.agentId === agent.id);
+            const jobCount = jobsByAgent.get(agent.id) ?? 0;
+            const expanded = expandedId === agent.id;
+            return (
+              <li key={agent.id} className="flex flex-col gap-2">
+                <AgentCard
+                  agent={agent}
+                  running={isRunning}
+                  jobCount={jobCount}
+                  expanded={expanded}
+                  onToggleHistory={() => setExpandedId(expanded ? null : agent.id)}
+                  onDelete={() => setDeleteTarget(agent)}
+                />
+                {expanded ? (
+                  <div className="rounded-xl border border-line bg-surface2/50 p-3">
+                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-faint">
+                      Jobs for {agent.name}
+                    </p>
+                    <TasksPanel agents={agents} filterAgentId={agent.id} compact />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
         <EmptyState
           icon={<Bot size={20} aria-hidden="true" />}
-          title="No agents yet"
-          description="Create an agent to run bounded browser tasks on one of your profiles. You choose the AI, the profile and what it may do."
+          title="No automations yet"
+          description="Create one — choose the AI, the browser profile, and what it may do. You'll give it a goal each time you run it."
           action={
             <Button size="sm" onClick={() => setWizardOpen(true)}>
-              Create your first agent
+              Create your first automation
             </Button>
           }
         />
-      ) : (
-        <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="agent-grid">
-          {agents.map((agent) => (
-            <li key={agent.id}>
-              <AgentCard
-                agent={agent}
-                running={running.some((entry) => entry.agentId === agent.id)}
-                onDelete={() => setDeleteTarget(agent)}
-              />
-            </li>
-          ))}
-        </ul>
       )}
+
+      {/* Single global history (no prompt) — useful once the user has many automations. */}
+      {hasAny && tasks.length > 0 ? (
+        <section className="space-y-3 pt-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">Recent jobs</h2>
+          {tasksLoading ? (
+            <p className="text-sm text-muted">Loading history...</p>
+          ) : (
+            <TasksPanel agents={agents} compact={false} />
+          )}
+        </section>
+      ) : null}
 
       <section className="pt-2">
         <Card>
@@ -150,10 +204,11 @@ export function Agents() {
               <Bot size={16} aria-hidden="true" />
             </span>
             <div>
-              <p className="text-sm font-medium text-text">Agents work inside your rules</p>
+              <p className="text-sm font-medium text-text">One prompt, one place</p>
               <p className="mt-0.5 text-xs text-muted">
-                Every action an agent takes passes the same permission boundary as the rest of
-                Keres. Runs are step-limited and can be stopped at any moment.
+                Each run starts from the automation's detail page — type the goal there and watch it
+                happen. History and retries live with that same automation, so there's no second prompt
+                to wonder about.
               </p>
             </div>
           </div>
@@ -175,11 +230,9 @@ export function Agents() {
           if (deleteTarget) void useAgentStore.getState().remove(deleteTarget.id);
           setDeleteTarget(null);
         }}
-        title={`Delete ${deleteTarget?.name ?? "agent"}?`}
-        confirmLabel="Delete agent"
-        message={
-          <>The agent definition and its run history will be removed. Profiles are not touched.</>
-        }
+        title={`Delete ${deleteTarget?.name ?? "automation"}?`}
+        confirmLabel="Delete automation"
+        message={<>The automation and its run history will be removed. Profiles are not touched.</>}
       />
     </div>
   );
@@ -188,10 +241,16 @@ export function Agents() {
 function AgentCard({
   agent,
   running,
+  jobCount,
+  expanded,
+  onToggleHistory,
   onDelete,
 }: {
   agent: AgentSummary;
   running: boolean;
+  jobCount: number;
+  expanded: boolean;
+  onToggleHistory: () => void;
   onDelete: () => void;
 }) {
   return (
@@ -224,11 +283,19 @@ function AgentCard({
               <span data-testid="agent-card-policy">
                 {APPROVAL_LABELS[agent.approvalPolicy.preset]}
               </span>
+              {jobCount > 0 ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-faint">
+                    {jobCount} job{jobCount === 1 ? "" : "s"}
+                  </span>
+                </>
+              ) : null}
             </p>
           </div>
           <button
             type="button"
-            aria-label={`Actions for ${agent.name}`}
+            aria-label={`Delete ${agent.name}`}
             onClick={onDelete}
             disabled={running}
             className="shrink-0 rounded-lg p-1.5 text-faint transition-colors hover:bg-surface2 hover:text-danger-strong focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-40 dark:hover:text-danger"
@@ -237,18 +304,29 @@ function AgentCard({
           </button>
         </div>
       </div>
-      <div className="px-5 pb-4 pt-3">
-        <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2 px-5 pb-4 pt-3">
+        <div className="flex items-center gap-2">
           <span className={`text-xs font-medium ${running ? "text-success" : "text-faint"}`}>
             {running ? "Running" : "Idle"}
           </span>
-          <Link
-            to={`/agents/${agent.id}`}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-gradient px-3 py-1.5 text-xs font-medium text-white shadow-glow-sm transition-all hover:brightness-110"
-          >
-            <Play size={11} aria-hidden="true" /> Open &amp; run
-          </Link>
+          {jobCount > 0 ? (
+            <button
+              type="button"
+              onClick={onToggleHistory}
+              className="rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-muted hover:border-brand-500/40 hover:text-text"
+              data-testid={`toggle-history-${agent.id}`}
+              aria-expanded={expanded}
+            >
+              {expanded ? "Hide jobs" : "Jobs"}
+            </button>
+          ) : null}
         </div>
+        <Link
+          to={`/agents/${agent.id}`}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-gradient px-3 py-1.5 text-xs font-medium text-white shadow-glow-sm transition-all hover:brightness-110"
+        >
+          <Play size={11} aria-hidden="true" /> Open &amp; run
+        </Link>
       </div>
     </Card>
   );

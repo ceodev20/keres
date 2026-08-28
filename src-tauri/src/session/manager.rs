@@ -42,11 +42,12 @@ const SESSION_CONNECT_CEILING: std::time::Duration = std::time::Duration::from_s
 
 #[cfg(test)]
 fn session_connect_ceiling() -> std::time::Duration {
-    // Env-gated LIVE checks (KERES_TEST_AGENT_LIVE=1) drive a REAL browser
-    // from test builds; they need the production ceiling, not the hermetic
-    // 200 ms stub that keeps fake-session tests fast.
+    // Env-gated LIVE checks (KERES_TEST_AGENT_LIVE=1, KERES_TEST_TASK_LIVE=1)
+    // drive a REAL browser from test builds; they need the production ceiling,
+    // not the hermetic 200 ms stub that keeps fake-session tests fast.
     if std::env::var_os("KERES_TEST_AGENT_LIVE").is_some()
         || std::env::var_os("KERES_TEST_REAL_AGENTS").is_some()
+        || std::env::var_os("KERES_TEST_TASK_LIVE").is_some()
     {
         return SESSION_CONNECT_CEILING;
     }
