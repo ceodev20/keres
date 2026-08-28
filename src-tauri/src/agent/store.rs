@@ -24,6 +24,17 @@ use crate::agent::model::{
 use crate::errors::KeresError;
 use crate::storage::atomic_write;
 
+/// Strips a UTF-8 BOM so files written by PowerShell/editors that prepend one
+/// still parse. serde_json rejects a leading BOM with "expected value at
+/// line 1 column 1", which otherwise bricks the whole agent list.
+fn strip_bom(bytes: &[u8]) -> &[u8] {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        &bytes[3..]
+    } else {
+        bytes
+    }
+}
+
 pub struct AgentStore {
     agents_dir: PathBuf,
 }
@@ -90,14 +101,16 @@ impl AgentStore {
                 KeresError::storage("unable to read agent").with_context(error.to_string())
             }
         })?;
-        let definition: AgentDefinition = serde_json::from_slice(&bytes).map_err(|error| {
-            KeresError::new(
-                "AGENT_INVALID",
-                crate::errors::ErrorCategory::Agent,
-                "agent data could not be read",
-            )
-            .with_context(error.to_string())
-        })?;
+        let definition: AgentDefinition = serde_json::from_slice(strip_bom(&bytes)).map_err(
+            |error| {
+                KeresError::new(
+                    "AGENT_INVALID",
+                    crate::errors::ErrorCategory::Agent,
+                    "agent data could not be read",
+                )
+                .with_context(error.to_string())
+            },
+        )?;
         if definition.schema_version != AGENT_SCHEMA_VERSION {
             return Err(KeresError::agent_invalid(format!(
                 "agent schema version {} is not supported (expected {AGENT_SCHEMA_VERSION})",
@@ -123,16 +136,22 @@ impl AgentStore {
             if !path.is_file() {
                 continue;
             }
-            let bytes = std::fs::read(&path).map_err(|error| {
-                KeresError::storage("unable to read agent").with_context(error.to_string())
-            })?;
-            let definition: AgentDefinition = serde_json::from_slice(&bytes).map_err(|error| {
-                KeresError::agent_invalid(format!(
-                    "stored agent at {} is unreadable: {error}",
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!("skipping unreadable agent {}: {error}", path.display());
+                    continue;
+                }
+            };
+            // One torn file must not hide every other agent (AGENTS.md §48);
+            // the execution store already skips torn records the same way.
+            match serde_json::from_slice::<AgentDefinition>(strip_bom(&bytes)) {
+                Ok(definition) => agents.push(definition),
+                Err(error) => log::warn!(
+                    "skipping unreadable agent {}: {error}",
                     path.display()
-                ))
-            })?;
-            agents.push(definition);
+                ),
+            }
         }
         agents.sort_by_key(|agent| agent.created_at_ms);
         Ok(agents)
@@ -321,7 +340,7 @@ impl AgentStore {
             }
         };
         let document: ProviderSettingsDocument =
-            serde_json::from_slice(&bytes).map_err(|error| {
+            serde_json::from_slice(strip_bom(&bytes)).map_err(|error| {
                 KeresError::storage("provider settings are unreadable")
                     .with_context(error.to_string())
             })?;
@@ -412,6 +431,37 @@ mod tests {
         assert_eq!(error.code, "AGENT_INVALID");
         // The corrupt file is left in place for diagnosis.
         assert!(path.exists());
+    }
+
+    #[test]
+    fn utf8_bom_prefixed_definitions_still_load() {
+        // A PowerShell `Set-Content -Encoding UTF8` write prepends a UTF-8 BOM,
+        // which serde_json rejects ("expected value at line 1 column 1") and
+        // which previously bricked the whole agent list. Both `load` and `list`
+        // must tolerate the BOM.
+        let (_dir, store) = temp_store();
+        store.create(sample("agent_bom")).unwrap();
+        let path = store.definition_path("agent_bom").unwrap();
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(&std::fs::read(&path).unwrap());
+        std::fs::write(&path, bytes).unwrap();
+        let loaded = store.load("agent_bom").unwrap();
+        assert_eq!(loaded.name, "Watcher");
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn list_skips_unreadable_agents_and_keeps_the_rest() {
+        // One torn agent must not hide every other agent (AGENTS.md §48) —
+        // mirror the execution store's torn-record tolerance.
+        let (_dir, store) = temp_store();
+        store.create(sample("agent_ok")).unwrap();
+        let bad = store.agents_dir.join("agent_bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("agent.json"), b"{torn").unwrap();
+        let agents = store.list().unwrap();
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].id, "agent_ok");
     }
 
     #[test]
