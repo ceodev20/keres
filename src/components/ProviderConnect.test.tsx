@@ -156,6 +156,17 @@ describe("ConnectProviderModal", () => {
     expect(service.configureProvider).toHaveBeenCalled();
   });
 
+  it("keeps save disabled for a cloud provider until a key is pasted", () => {
+    render(<ConnectProviderModal open initialKind="deepseek" onClose={() => undefined} />);
+    const save = screen.getByTestId("connect-save-deepseek");
+    expect(save).toBeDisabled();
+    // Selecting DeepSeek alone must never attempt an empty-key connect.
+    fireEvent.change(screen.getByTestId("connect-key-deepseek"), {
+      target: { value: "sk-ds-abc123" },
+    });
+    expect(save).toBeEnabled();
+  });
+
   it("shows an already-connected note and disconnects on request", async () => {
     useAgentStore.setState({ providers: [status("anthropic", true)] });
     render(<ConnectProviderModal open initialKind="anthropic" onClose={() => undefined} />);

@@ -25,7 +25,7 @@ const APPROVAL_LABELS: Record<ApprovalPreset, string> = {
   autonomous: "Runs without asking",
 };
 
-function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind) => void }) {
+function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind | null) => void }) {
   const providers = useAgentStore((state) => state.providers);
   const connected = providers.filter((provider) => provider.configured);
 
@@ -46,7 +46,7 @@ function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind) => vo
       <Button
         variant={connected.length === 0 ? "primary" : "secondary"}
         size="sm"
-        onClick={() => onManage(connected.length === 0 ? "openai" : connected[0].providerId)}
+        onClick={() => onManage(null)}
         data-testid="add-provider"
       >
         <KeyRound size={12} aria-hidden="true" />
@@ -75,6 +75,14 @@ export function Agents() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AgentSummary | null>(null);
   const [manageKind, setManageKind] = useState<AgentProviderKind | null>(null);
+  const [providerModalOpen, setProviderModalOpen] = useState(false);
+  // Opens the provider modal: the kind (or null for the full list) selects
+  // the starting stage, while the modal's visibility is owned separately so
+  // "Add provider" can always show the chooser.
+  const openProviderModal = (kind: AgentProviderKind | null) => {
+    setManageKind(kind);
+    setProviderModalOpen(true);
+  };
   const providers = useAgentStore((state) => state.providers);
   const anyConnected = useMemo(
     () => providers.some((provider) => provider.configured),
@@ -128,14 +136,14 @@ export function Agents() {
                 credential vault.
               </p>
             </div>
-            <ProviderChips onManage={setManageKind} />
+            <ProviderChips onManage={openProviderModal} />
           </div>
         </Card>
       ) : null}
 
       {hasAny || anyConnected ? (
         <div className="flex items-center justify-between gap-2">
-          <ProviderChips onManage={setManageKind} />
+          <ProviderChips onManage={openProviderModal} />
           {tasks.length > 0 ? (
             <span className="text-xs text-faint" data-testid="jobs-count">
               {tasks.length} job{tasks.length === 1 ? "" : "s"} total
@@ -207,8 +215,8 @@ export function Agents() {
               <p className="text-sm font-medium text-text">One prompt, one place</p>
               <p className="mt-0.5 text-xs text-muted">
                 Each run starts from the automation's detail page — type the goal there and watch it
-                happen. History and retries live with that same automation, so there's no second prompt
-                to wonder about.
+                happen. History and retries live with that same automation, so there's no second
+                prompt to wonder about.
               </p>
             </div>
           </div>
@@ -218,8 +226,11 @@ export function Agents() {
       <AgentWizard open={wizardOpen} onClose={() => setWizardOpen(false)} />
 
       <ConnectProviderModal
-        open={manageKind !== null}
-        onClose={() => setManageKind(null)}
+        open={providerModalOpen}
+        onClose={() => {
+          setProviderModalOpen(false);
+          setManageKind(null);
+        }}
         initialKind={manageKind}
       />
 

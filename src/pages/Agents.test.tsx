@@ -146,4 +146,25 @@ describe("Agents", () => {
     fireEvent.click(screen.getByTestId("open-agent-wizard"));
     expect(await screen.findByTestId("agent-wizard")).toBeInTheDocument();
   });
+
+  it("add provider opens the full provider list instead of deep-linking", async () => {
+    mock.state.agents = [mock.agent];
+    (mock.state.providers as import("../types").AdapterStatus[]) = [
+      {
+        providerId: "google",
+        displayName: "Google Gemini",
+        streaming: false,
+        configured: true,
+        models: [],
+        error: null,
+      },
+    ];
+    renderPage();
+    fireEvent.click(screen.getByTestId("add-provider"));
+    // The chooser (list of all providers) is shown, not Gemini's key form.
+    expect(await screen.findByTestId("provider-grid")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-choice-google")).toBeInTheDocument();
+    expect(screen.getByTestId("provider-choice-deepseek")).toBeInTheDocument();
+    expect(screen.queryByTestId("connect-key-google")).not.toBeInTheDocument();
+  });
 });

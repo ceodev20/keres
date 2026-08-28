@@ -173,7 +173,10 @@ export function ConnectProviderFields({
 
   const needsUrl = Boolean(entry.needsBaseUrl);
   const isLocal = Boolean(entry.local);
-  const canSave = needsUrl ? baseUrl.trim().length > 0 : true;
+  // Local runtimes need no key; custom endpoints need a URL; cloud providers
+  // need an actual key. Disabling Save with an empty key avoids the confusing
+  // "API key must be 1–4096 characters" error when a provider is merely chosen.
+  const canSave = isLocal ? true : needsUrl ? baseUrl.trim().length > 0 : apiKey.trim().length > 0;
 
   async function handleConnect() {
     // Local runtimes need no key: an empty string stores the backend

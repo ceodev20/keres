@@ -151,6 +151,10 @@ export function AgentDetail() {
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
   const [trace, setTrace] = useState<TraceEvent[] | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
+  // The store starts with `loading: false` and an empty list, so the first
+  // paint must not read "Automation not found" while the list is still being
+  // fetched. This flips only once the initial load has settled.
+  const [storeSettled, setStoreSettled] = useState(false);
   const activityRef = useRef<HTMLUListElement>(null);
 
   const agent = useMemo<AgentDefinition | null>(
@@ -188,7 +192,7 @@ export function AgentDetail() {
   }, [agentId]);
 
   useEffect(() => {
-    void load();
+    void load().finally(() => setStoreSettled(true));
     void initAgentEvents();
   }, [load, initAgentEvents]);
 
@@ -255,7 +259,9 @@ export function AgentDetail() {
     if (ok) setGoal("");
   }
 
-  if (loading && !agent) return <LoadingState label="Loading automation..." />;
+  if (loading || (!agent && !storeSettled)) {
+    return <LoadingState label="Loading automation..." />;
+  }
   if (!agent) {
     return (
       <EmptyState

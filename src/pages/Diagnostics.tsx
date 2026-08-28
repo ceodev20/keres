@@ -9,7 +9,6 @@ import {
   TriangleAlert,
 } from "lucide-react";
 
-import { LoadingState } from "../components/LoadingState";
 import { AuditLog } from "../components/AuditLog";
 import { SessionSection } from "../components/SessionSection";
 import {
@@ -75,19 +74,8 @@ function formatUptime(ms: number | null): string {
 }
 
 export function Diagnostics() {
-  const {
-    runtimes,
-    loading,
-    busyId,
-    error,
-    load,
-    create,
-    start,
-    stop,
-    restart,
-    recover,
-    clearError,
-  } = useRuntimeStore();
+  const { runtimes, busyId, error, load, create, start, stop, restart, recover, clearError } =
+    useRuntimeStore();
 
   const {
     descriptors,
@@ -143,10 +131,6 @@ export function Diagnostics() {
     if (profile && profile.engine !== "automatic") {
       setEngine(profile.engine);
     }
-  }
-
-  if (loading && runtimes.length === 0) {
-    return <LoadingState label="Checking browser engines..." />;
   }
 
   return (

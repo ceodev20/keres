@@ -18,13 +18,16 @@ interface EngineStore {
   updates: Partial<Record<Engine, EngineUpdateInfo>>;
   checking: Partial<Record<Engine, boolean>>;
   rollingBack: Partial<Record<Engine, boolean>>;
-  loadAll: () => Promise<void>;
+  /** Force a fresh discovery (used after install/rollback). */
+  loadAll: (force?: boolean) => Promise<void>;
   install: (engine: Engine) => Promise<EngineInstallResult | null>;
   checkUpdate: (engine: Engine) => Promise<boolean>;
   rollback: (engine: Engine) => Promise<boolean>;
   clearError: () => void;
   clearUpdate: (engine: Engine) => void;
 }
+
+let discoveredOnce = false;
 
 export const useEngineStore = create<EngineStore>((set, get) => ({
   descriptors: {},
@@ -35,13 +38,19 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
   checking: {},
   rollingBack: {},
 
-  loadAll: async () => {
+  loadAll: async (force = false) => {
+    // Discovery probes browser binaries and is comparatively expensive; the
+    // results change only through install/rollback, so after the first
+    // successful discovery every page mount reuses the store instead of
+    // re-probing. This is what keeps the Diagnostics/Settings nav instant.
+    if (discoveredOnce && !force) return;
     set({ loading: true, error: null });
     try {
       const descriptors = await discoverEngines();
       const byEngine = Object.fromEntries(
         descriptors.map((descriptor) => [descriptor.engine, descriptor]),
       ) as Partial<Record<Engine, EngineDescriptor>>;
+      discoveredOnce = true;
       set({ descriptors: byEngine, loading: false });
     } catch (cause) {
       set({ error: toKeresError(cause).message, loading: false });
@@ -52,7 +61,7 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
     set({ error: null, installing: engine });
     try {
       const result = await installEngine(engine);
-      await get().loadAll();
+      await get().loadAll(true);
       return result;
     } catch (cause) {
       set({ error: toKeresError(cause).message });
@@ -81,7 +90,7 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
     set({ rollingBack: { ...get().rollingBack, [engine]: true }, error: null });
     try {
       await rollbackEngine(engine);
-      await get().loadAll();
+      await get().loadAll(true);
       // The active version changed; a previous check result is stale.
       const updates = { ...get().updates };
       delete updates[engine];
