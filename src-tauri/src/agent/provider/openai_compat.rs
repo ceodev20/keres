@@ -228,7 +228,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             LISTING_TIMEOUT_SECS,
         )?;
         if outcome.0 != 200 {
-            let mut error = normalize_http_error("provider", outcome.0, "");
+            let mut error = normalize_http_error(self.kind.display_name(), outcome.0, "");
             if matches!(outcome.0, 401 | 403) {
                 error.message = format!("the API key was rejected by {}", host_of(&url));
             } else {
@@ -284,6 +284,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         }
         if outcome.status != 200 {
             return Err(completion_error(
+                self.kind.display_name(),
                 outcome.status,
                 &outcome.body,
                 &request.model,
@@ -334,9 +335,9 @@ fn turn_schema(tools: &[ToolSpec]) -> serde_json::Value {
 /// problem, because several providers (Ollama Cloud observed) LIST models an
 /// account may not run, rejecting those with empty-body 403s that look
 /// exactly like bad-key errors otherwise.
-fn completion_error(status: u16, body: &str, model: &str, url: &str) -> KeresError {
+fn completion_error(provider: &str, status: u16, body: &str, model: &str, url: &str) -> KeresError {
     let host = host_of(url);
-    let mut error = normalize_http_error("provider", status, body);
+    let mut error = normalize_http_error(provider, status, body);
     match (status, error.code) {
         // Key rejected by the endpoint itself.
         (401, _) => {
@@ -477,6 +478,7 @@ mod tests {
         // Ollama Cloud observed: empty-body 403 for models the plan cannot
         // run â€” must NOT read as "bad API key".
         let error = completion_error(
+            "Ollama Cloud",
             403,
             "",
             "deepseek-v4-flash:0731",
@@ -490,7 +492,13 @@ mod tests {
 
     #[test]
     fn key_rejections_name_the_endpoint() {
-        let error = completion_error(401, "{}", "m", "https://api.openai.com/v1/chat/completions");
+        let error = completion_error(
+            "OpenAI-compatible",
+            401,
+            "{}",
+            "m",
+            "https://api.openai.com/v1/chat/completions",
+        );
         assert_eq!(error.code, "PROVIDER_AUTH_FAILED");
         assert!(error.message.contains("api.openai.com"));
         assert!(!error.message.to_lowercase().contains("openai_compatible"));
@@ -498,8 +506,29 @@ mod tests {
 
     #[test]
     fn other_completion_errors_carry_model_and_host_context() {
-        let error = completion_error(500, "", "m", "http://localhost:11434/v1/chat/completions");
+        let error = completion_error(
+            "Ollama",
+            500,
+            "",
+            "m",
+            "http://localhost:11434/v1/chat/completions",
+        );
         assert_eq!(error.code, "PROVIDER_UNAVAILABLE");
         assert!(error.message.contains("localhost:11434") && error.message.contains("model 'm'"));
+    }
+
+    #[test]
+    fn rate_limited_errors_name_the_provider() {
+        let error = completion_error(
+            "Ollama Cloud",
+            429,
+            r#"{"error":{"message":"weekly usage limit"}}"#,
+            "gemma4:31b",
+            "https://ollama.com/v1/chat/completions",
+        );
+        assert_eq!(error.code, "PROVIDER_RATE_LIMITED");
+        // The provider name must appear, never the placeholder "provider".
+        assert!(error.message.contains("Ollama Cloud"), "{}", error.message);
+        assert!(!error.message.contains("provider provider"), "{}", error.message);
     }
 }
