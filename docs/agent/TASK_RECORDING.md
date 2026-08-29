@@ -1,0 +1,143 @@
+# Task Recording & LLM-free Playback
+
+**Status:** Implemented (recording + playback + scheduler seam)
+**Stage:** Recording/playback stage
+**ADR:** ADR-025 — Task Recording and Playback
+
+## 1. Purpose
+
+An agent task is a sequence of tool calls. When that sequence succeeds, it is
+the *compiled program* for the task: the exact arguments the model sent and the
+exact results the tools returned. Keres captures that stream as a **task
+recording** and can re-execute it **deterministically with no LLM** — a
+playback run that drives the same browser, workspace, and tab machinery the
+agent used. The scheduler (Stage 24) will consume these recordings as runnable
+units.
+
+```
+Agent run (LLM)                        Playback run (LLM-free)
+  RunContext::invoke_tool                  PlaybackRunner
+       │  ┌───────────────────┐                │
+       ├──┤ RecordingWriter   ├──► recordings/ │
+       │  └───────────────────┘     <id>.json  │
+       └───────────────────────────────────────┴──► shared tool dispatch
+```
+
+## 2. The recording format
+
+`agent::recording::TaskRecording` (schema v1, versioned for migration):
+
+- **Provenance:** recording_id, source_execution_id, agent_id/name, profile_id,
+  engine, goal, status (`completed` | `partial`), timestamps.
+- **Steps:** `RecordingStep` — for every tool call:
+  - `tool` + `arguments` — the exact arguments the model (or auto-executor) sent.
+  - `result` — the exact serialized result returned to the model.
+  - `status`/`error_code`/`duration_ms` — the step outcome.
+  - `page_id`/`page_url` — which session page it ran on (captured after
+    dispatch, so tab-creating steps point at the page they produced).
+  - `ref_selectors` — every snapshot `ref_id` the step used, resolved to its
+    stable CSS selector at record time (see §4).
+
+Because arguments *and* results are captured verbatim, generated values —
+temporary emails, passwords created inside `evaluate` scripts, confirmation
+links — are compiled into the recording exactly as the agent used them.
+
+### Why not the existing records?
+
+`StepRecord` is deliberately metadata-only and `TraceEvent` is a sanitized
+whitelist (AGENTS.md §22). A recording is a **separate, opt-in local artifact**
+that holds full-fidelity payloads. It is stored beside profile data, never in
+git, logs, or traces. Recordings are sensitive data (credentials, cookies,
+page payloads) and are treated as such.
+
+## 3. Recording — the capture seam
+
+Every tool call funnels through `RunContext::invoke_tool` (browser, workspace,
+tab, and control-plane tools alike). The recording writer wraps that funnel:
+
+- `begin_step(tool, args, page, ref_selectors)` before dispatch;
+- `complete_step(status, error, result, duration, page, url)` after;
+- the terminal `finish` tool is appended via the `LoopIo::note_finish` hook so
+  the recording always ends with the task's summary + success verdict.
+
+Recording is always on (in-memory), and the recording is persisted **always**
+via `RecordingStore` at `<data>/recordings/<recording_id>.json`, tagged
+`completed`/`partial` from the execution status. `partial` recordings are kept
+for debugging but refused by the scheduler unless explicitly forced.
+
+## 4. Replaying refs across sessions
+
+Snapshot ref ids (`el_...`) are session-scoped and never survive a fresh
+session. At record time, each ref used by a step is resolved against the last
+snapshot to a **stable CSS selector** (`SnapshotElement.selector`). At replay
+time, `apply_ref_selectors` rewrites the recorded arguments back to CSS
+locators (`{"target":{"ref":"el_7"}}` → `{"target":{"selector":"..."}}`),
+including the flattened-alias and JSON-stringified target shapes the model
+uses. This is what makes a recorded click/fill resolve on a fresh page.
+
+## 5. Playback — `AgentRuntime::playback`
+
+`playback(recording_id, profile_override)`:
+
+1. Loads the recording; refuses `partial` recordings and unknown schemas.
+2. Loads the **source agent** definition (permission model, bound profile —
+   optionally redirected to another profile). The replay runs under the
+   agent's policy, never a new one.
+3. Spawns a worker (`RunContext::replay_and_finish`) through the same
+   running-map so the UI/task system polls completions identically.
+
+Inside `RunContext::playback_steps`, the recorded step stream replaces the
+model's brain:
+
+- **Same dispatch** — each step is a `NormalizedToolCall` routed through the
+  exact `invoke_tool` path (permission engine, workspace/tab handlers,
+  `run_automation`).
+- **Page mapping** — recorded page ids are ephemeral; `map_step_page` binds
+  recorded ids to live pages as tabs are created/moved, and
+  `translate_tab_args` rewrites `switch_tab`/`close_tab` targets.
+- **Ref replay** — `apply_ref_selectors` restores CSS targets (§4).
+- **Verification** — each live result is compared to the recorded result.
+  Result drift (timestamps, page ids, ad contents) is logged as a deviation,
+  never fatal. A step that *actually errors* aborts deterministically.
+- **Finish** — the recorded `finish` step yields the task verdict; running out
+  of steps ends the replay as completed.
+
+**Security:** replay runs the real permission engine. In replay mode an `Ask`
+decision **fails closed** (`replay_evaluation`) — there is no human in the loop
+of a scheduled replay, so the action is refused unless the policy already
+allows it. `Ask` never waits.
+
+## 6. Scheduler seam (Stage 24 ready)
+
+- `TaskDefinition.execution_target = Recording` + `recording_id` identify a
+  replay task (validated at create/edit).
+- `TaskManager::dispatch` routes such tasks to `TaskRunner::start_recording`.
+- The production `RecordingRunner` (wrapping `AgentServiceRunner`) implements
+  it via `AgentRuntime::playback`, persisting a normal `ExecutionRecord` so the
+  task system's completion polling is unchanged.
+- `schedule_id` stays reserved for the Stage 24 scheduler; the seam exists, the
+  scheduler does not.
+
+## 7. IPC
+
+- `recording_list`, `recording_get`, `recording_delete` (guarded), and
+  `recording_replay` (guarded, spawns a background playback worker).
+
+## 8. Testing
+
+- Unit: recording writer/finalize, store round-trip + ordering, ref
+  capture/rewrite (canonical, aliases, stringified), deviation detection.
+- Integration (`agent::live`, gated by `KERES_TEST_AGENT_LIVE=1`): a scripted
+  agent run compiles a recording over real Chromium; `playback` then
+  re-executes the same step stream LLM-free and the persisted execution is
+  `Completed`.
+- Real-world: the emailnator/Nairaland registration task was recorded; its
+  recording is replayable without any model.
+
+## 9. Storage & privacy
+
+- Location: `<data>/recordings/` (top-level, independent of the task system so
+  ad-hoc runs can be captured).
+- Recordings contain credentials by design — never committed, never logged,
+  never in traces. Versioned schema (AGENTS.md §42) with tested migration
+  seams.
