@@ -2253,3 +2253,127 @@ fn nairaland_login_smoke() {
         "no browser may survive"
     );
 }
+
+/// Repro: replay a real compiled recording over the installed stack and
+/// surface the exact backend error (gated like the real-agent smoke).
+#[test]
+fn recording_replay_over_installed_stack_repro() {
+    use crate::network::credential_store::KeyringCredentialStore;
+    use crate::sidecar::SidecarManager;
+
+    if std::env::var_os("KERES_TEST_REAL_AGENTS").is_none() {
+        eprintln!("skipping: set KERES_TEST_REAL_AGENTS=1 to reproduce the replay path");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+
+    let store = Arc::new(crate::agent::store::AgentStore::new(base.join("agents")));
+    let recordings = crate::agent::recording::RecordingStore::new(base.join("recordings"));
+    let all = recordings.list().expect("list recordings");
+    eprintln!("[repro] {} recording(s) present", all.len());
+    let Some(recording) = all.first() else {
+        eprintln!("[repro] no recordings to replay");
+        return;
+    };
+    eprintln!(
+        "[repro] replaying {} status={:?} agent={} steps={}",
+        recording.recording_id,
+        recording.status,
+        recording.agent_id,
+        recording.steps.len()
+    );
+
+    let runtimes_dir = base.join("runtimes");
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    );
+    let sessions = SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    );
+    let automation = AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    );
+    let repository = ProfileRepository::new(base.join("profiles"));
+    repository.ensure_root().expect("profiles root");
+    let environment_runtime = Arc::clone(&runtime_manager);
+    use crate::fingerprint::manager::EnvironmentManager;
+    use crate::fingerprint::repository::EnvironmentRepository;
+    use crate::network::events::NetworkEventBus as NetworkEvents;
+    use crate::network::manager::NetworkManager;
+    let profiles = Arc::new(ProfileManager::new(
+        repository,
+        Arc::new(ProfileEventBus::new()),
+        Arc::clone(&runtime_manager),
+        Arc::new(ChromiumSelector),
+        Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(base.join("profiles")),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        )),
+        Arc::new(NetworkManager::new(
+            Arc::new(KeyringCredentialStore),
+            Arc::new(NetworkEvents::new()),
+        )),
+    ));
+    let providers_manager = crate::agent::manager::AiProviderManager::new(
+        crate::agent::manager::production_adapters(),
+        Arc::new(KeyringCredentialStore),
+        crate::agent::store::AgentStore::new(base.join("agents")),
+    );
+    let sidecar = Arc::new(SidecarManager::new(runtimes_dir.join("keres-local")));
+    providers_manager.attach_sidecar(Arc::clone(&sidecar));
+
+    let runtime = crate::agent::runtime::AgentRuntime::new(
+        Arc::clone(&store),
+        Arc::new(providers_manager),
+        Arc::clone(&profiles),
+        Arc::clone(&runtime_manager),
+        Arc::clone(&sessions),
+        Arc::clone(&automation),
+        Arc::new(crate::agent::memory::MemoryStore::new(base.join("agents"))),
+        Arc::new(crate::agent::events::AgentEventBus::new()),
+    );
+
+    match runtime.playback(&recording.recording_id, None) {
+        Ok(descriptor) => {
+            eprintln!("[repro] playback accepted: exec={}", descriptor.execution_id);
+            let deadline = Instant::now() + Duration::from_secs(120);
+            loop {
+                let records = store.list_executions(&recording.agent_id).unwrap_or_default();
+                if records.iter().any(|r| r.execution_id == descriptor.execution_id) {
+                    let record = records
+                        .iter()
+                        .find(|r| r.execution_id == descriptor.execution_id)
+                        .unwrap();
+                    eprintln!("[repro] replay result: status={:?} steps={}", record.status, record.steps.len());
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "replay did not finish within 120 s"
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        Err(error) => eprintln!("[repro] playback REFUSED: code={} message={}", error.code, error.message),
+    }
+    runtime_manager.shutdown_all();
+}

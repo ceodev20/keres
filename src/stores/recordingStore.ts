@@ -9,11 +9,15 @@ interface RecordingStore {
   loading: boolean;
   busyId: string | null;
   error: string | null;
+  /** Replay executions we launched (executionId -> recordingId) so the UI can
+   *  show live status and toast the terminal outcome. */
+  activeReplays: Record<string, string>;
 
   load: () => Promise<void>;
   remove: (recordingId: string) => Promise<boolean>;
   /** Starts an LLM-free replay; returns the live execution id or null. */
   replay: (recordingId: string) => Promise<string | null>;
+  clearReplay: (executionId: string) => void;
   clearError: () => void;
 }
 
@@ -22,6 +26,7 @@ export const useRecordingStore = create<RecordingStore>((set) => ({
   loading: false,
   busyId: null,
   error: null,
+  activeReplays: {},
 
   load: async () => {
     set({ loading: true, error: null });
@@ -52,13 +57,26 @@ export const useRecordingStore = create<RecordingStore>((set) => ({
     set({ busyId: recordingId, error: null });
     try {
       const descriptor = await api.replayRecording(recordingId);
-      set({ busyId: null });
+      set((state) => ({
+        busyId: null,
+        activeReplays: {
+          ...state.activeReplays,
+          [descriptor.executionId]: recordingId,
+        },
+      }));
       return descriptor.executionId;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busyId: null });
       return null;
     }
   },
+
+  clearReplay: (executionId) =>
+    set((state) => {
+      const activeReplays = { ...state.activeReplays };
+      delete activeReplays[executionId];
+      return { activeReplays };
+    }),
 
   clearError: () => set({ error: null }),
 }));

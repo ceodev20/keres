@@ -57,9 +57,11 @@ const state = {
   loading: false,
   busyId: null as string | null,
   error: null as string | null,
+  activeReplays: {} as Record<string, string>,
   load: vi.fn(),
   remove: vi.fn(),
   replay: vi.fn(async () => "exec_replay"),
+  clearReplay: vi.fn(),
   clearError: vi.fn(),
 };
 
@@ -69,13 +71,26 @@ vi.mock("../stores/recordingStore", () => {
   return { useRecordingStore: hook, refreshRecordings: vi.fn() };
 });
 
+vi.mock("../services/agent", () => ({
+  subscribeAgentEvents: vi.fn(async () => () => undefined),
+}));
+
 describe("RecordingsPanel", () => {
   beforeEach(() => {
     state.recordings = [];
     state.busyId = null;
+    state.activeReplays = {};
     state.load.mockClear();
     state.remove.mockClear();
     state.replay.mockClear();
+  });
+
+  it("shows a replaying badge while a replay is live", async () => {
+    state.recordings = [recording({ recordingId: "rec_4" })];
+    state.activeReplays = { exec_replay: "rec_4" };
+    render(<RecordingsPanel agents={[agent]} />);
+    expect(screen.getByTestId("recording-replaying-rec_4")).toBeInTheDocument();
+    expect(screen.getByTestId("recording-replay-rec_4")).toBeDisabled();
   });
 
   it("loads and shows the empty state when nothing is compiled", async () => {

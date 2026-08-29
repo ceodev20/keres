@@ -1,8 +1,17 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleCheck, CircleX, Play, Trash2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  CircleX,
+  Loader2,
+  Play,
+  Trash2,
+} from "lucide-react";
 
 import { Badge, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
+import { subscribeAgentEvents } from "../services/agent";
 import { useRecordingStore } from "../stores/recordingStore";
 import type { AgentSummary, RecordingStatus, TaskRecording } from "../types";
 
@@ -39,12 +48,37 @@ export function RecordingsPanel({
   /** When set, show only recordings for this automation. */
   filterAgentId?: string | null;
 }) {
-  const { recordings, loading, load } = useRecordingStore();
+  const { recordings, loading, load, error, activeReplays } = useRecordingStore();
   const [deleteTarget, setDeleteTarget] = useState<TaskRecording | null>(null);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Watch for the terminal outcome of replays we started and toast it — a
+  // replay runs in a background worker with no browser window, so without
+  // this the user would see "nothing happen".
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void subscribeAgentEvents((event) => {
+      if (event.type !== "EXECUTION_FINISHED") return;
+      const recordingId = useRecordingStore.getState().activeReplays[event.executionId];
+      if (!recordingId) return;
+      useRecordingStore.getState().clearReplay(event.executionId);
+      if (event.status === "completed") {
+        toast("success", "Replay finished successfully.");
+      } else {
+        const detail = event.errorCode ? `: ${event.errorCode}` : "";
+        toast("error", `Replay failed (${event.status.replace("_", " ")}${detail}).`);
+      }
+      void useRecordingStore.getState().load();
+    }).then((unsub) => {
+      unlisten = unsub;
+    });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   const visible = useMemo(
     () => (filterAgentId ? recordings.filter((r) => r.agentId === filterAgentId) : recordings),
@@ -59,6 +93,12 @@ export function RecordingsPanel({
 
   return (
     <div className="space-y-4" data-testid="recordings-panel">
+      {error ? (
+        <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger-strong dark:text-danger">
+          {error}
+        </p>
+      ) : null}
+
       {visible.length === 0 ? (
         <EmptyState
           icon={<Play size={20} aria-hidden="true" />}
@@ -76,6 +116,7 @@ export function RecordingsPanel({
               key={recording.recordingId}
               recording={recording}
               agentName={agentName(recording.agentId)}
+              replaying={Object.values(activeReplays).includes(recording.recordingId)}
               onDelete={() => setDeleteTarget(recording)}
             />
           ))}
@@ -104,10 +145,12 @@ export function RecordingsPanel({
 function RecordingRow({
   recording,
   agentName,
+  replaying,
   onDelete,
 }: {
   recording: TaskRecording;
   agentName: string;
+  replaying: boolean;
   onDelete: () => void;
 }) {
   const busy = useRecordingStore((state) => state.busyId) === recording.recordingId;
@@ -128,6 +171,11 @@ function RecordingRow({
                 >
                   {STATUS_LABELS[recording.status]}
                 </Badge>
+                {replaying ? (
+                  <Badge tone="info" testId={`recording-replaying-${recording.recordingId}`}>
+                    Replaying…
+                  </Badge>
+                ) : null}
                 <p className="truncate text-sm font-medium text-text">
                   {recording.goal || "Untitled task"}
                 </p>
@@ -145,17 +193,28 @@ function RecordingRow({
               <IconAction
                 label="Replay without the AI"
                 onClick={() => {
-                  const executionId = useRecordingStore.getState().replay(recording.recordingId);
-                  void executionId.then((id) => {
+                  void (async () => {
+                    const id = await useRecordingStore.getState().replay(recording.recordingId);
                     if (id) {
-                      toast("success", "Replay started — the compiled task is running now.");
+                      toast("success", "Replay started — running in the background.");
+                    } else {
+                      toast(
+                        "error",
+                        `Could not start replay: ${
+                          useRecordingStore.getState().error ?? "unknown error"
+                        }`,
+                      );
                     }
-                  });
+                  })();
                 }}
-                disabled={busy}
+                disabled={busy || replaying}
                 testId={`recording-replay-${recording.recordingId}`}
               >
-                <Play size={14} aria-hidden="true" />
+                {replaying ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play size={14} aria-hidden="true" />
+                )}
               </IconAction>
               <IconAction label="Delete compiled task" onClick={onDelete} disabled={busy}>
                 <Trash2 size={14} aria-hidden="true" />
