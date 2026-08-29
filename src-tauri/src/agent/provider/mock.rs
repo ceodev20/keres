@@ -10,14 +10,36 @@ use super::{
 };
 use crate::errors::KeresError;
 
+/// A closure-driven responder: `scripted` is the static special case; dynamic
+/// tests read the request (e.g. an earlier tool result) the way a real model
+/// would.
+pub type MockResponder = dyn Fn(&ChatRequest) -> Result<ChatResponse, KeresError> + Send + Sync;
+
 pub struct MockAdapter {
-    script: std::sync::Mutex<Vec<ChatResponse>>,
+    respond: Box<MockResponder>,
 }
 
 impl MockAdapter {
     pub fn scripted(responses: Vec<ChatResponse>) -> Self {
+        let script = std::sync::Mutex::new(responses);
+        Self::with_response(move |_request| {
+            let mut script = script.lock().expect("mock script lock");
+            if script.is_empty() {
+                return Err(super::invalid_response(
+                    "mock provider script exhausted; tests must enqueue enough turns",
+                ));
+            }
+            Ok(script.remove(0))
+        })
+    }
+
+    /// A closure-driven mock: the response can depend on the request (e.g.
+    /// reading an earlier tool result exactly the way a real model would).
+    pub fn with_response(
+        respond: impl Fn(&ChatRequest) -> Result<ChatResponse, KeresError> + Send + Sync + 'static,
+    ) -> Self {
         Self {
-            script: std::sync::Mutex::new(responses),
+            respond: Box::new(respond),
         }
     }
 
@@ -58,15 +80,9 @@ impl ProviderAdapter for MockAdapter {
     fn complete(
         &self,
         _connection: &ProviderConnection,
-        _request: ChatRequest,
+        request: ChatRequest,
     ) -> Result<ChatResponse, KeresError> {
-        let mut script = self.script.lock().expect("mock script lock");
-        if script.is_empty() {
-            return Err(super::invalid_response(
-                "mock provider script exhausted; tests must enqueue enough turns",
-            ));
-        }
-        Ok(script.remove(0))
+        (self.respond)(&request)
     }
 }
 

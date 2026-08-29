@@ -39,6 +39,8 @@ pub struct AppState {
     pub tasks: Arc<crate::tasks::TaskManager>,
     /// Compiled task recordings (recording/playback stage).
     pub recordings: Arc<crate::agent::recording::RecordingStore>,
+    /// Compiled-artifact store (replay compiler IR).
+    pub compiled: Arc<crate::agent::compiler::CompiledStore>,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
     pub started_at: Instant,

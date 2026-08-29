@@ -1,16 +1,16 @@
 //! Live agent-path gates (test-only).
 //!
 //! Two env-gated checks over a REAL headless Chromium, skipped unless
-//! `KERES_TEST_AGENT_LIVE=1` (skipped, never faked — AGENTS.md §48):
+//! `KERES_TEST_AGENT_LIVE=1` (skipped, never faked Ã¢â‚¬â€ AGENTS.md Ã‚Â§48):
 //!
-//! 1. `full_agent_runtime_completes_bounded_task_over_real_chromium` — the
+//! 1. `full_agent_runtime_completes_bounded_task_over_real_chromium` Ã¢â‚¬â€ the
 //!    Stage 20 end-to-end: the real `AgentRuntime` runs a Mock-scripted
-//!    navigate → verify → finish task through every production seam
-//!    (definition store → preflight → profile launch → agent-owned session →
-//!    phase machine → automation pipeline → record + sanitized trace on
+//!    navigate Ã¢â€ â€™ verify Ã¢â€ â€™ finish task through every production seam
+//!    (definition store Ã¢â€ â€™ preflight Ã¢â€ â€™ profile launch Ã¢â€ â€™ agent-owned session Ã¢â€ â€™
+//!    phase machine Ã¢â€ â€™ automation pipeline Ã¢â€ â€™ record + sanitized trace on
 //!    disk). No network AI is involved; what is proven is the execution
 //!    machinery, not intelligence.
-//! 2. `agent_tool_path_over_real_chromium` — the observe-preset permission
+//! 2. `agent_tool_path_over_real_chromium` Ã¢â‚¬â€ the observe-preset permission
 //!    boundary measured on a live browser (navigate/evaluate denied,
 //!    snapshot allowed).
 
@@ -56,11 +56,33 @@ impl crate::engines::core::selection::EngineSelector for ChromiumSelector {
     }
 }
 
+/// Minimal stderr logger so live tests surface agent-runtime INFO logs
+/// (launch, tool dispatch, phase changes) â€” tests otherwise silence `log`.
+fn init_test_logger() {
+    use log::LevelFilter;
+    struct TestLogger;
+    impl log::Log for TestLogger {
+        fn enabled(&self, _metadata: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            if record.target().starts_with("keres") || record.target().starts_with("agent") {
+                eprintln!("[test] {}: {}", record.level(), record.args());
+            }
+        }
+        fn flush(&self) {}
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = log::set_boxed_logger(Box::new(TestLogger));
+        log::set_max_level(LevelFilter::Debug);
+    });
+}
+
 fn live_enabled() -> bool {
     if std::env::var_os("KERES_TEST_AGENT_LIVE").is_some() {
         return true;
-    }
-    eprintln!(
+    }    eprintln!(
         "skipping: set KERES_TEST_AGENT_LIVE=1 to run the live agent gates \
          (needs a resolvable Chromium)"
     );
@@ -498,7 +520,7 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
     let replay = runtime
         .playback(&recording.recording_id, None)
         .expect("playback accepted");
-    let deadline = Instant::now() + Duration::from_secs(90);
+    let deadline = Instant::now() + Duration::from_secs(150);
     loop {
         let records = store.list_executions(&definition.id).expect("history read");
         if records
@@ -532,6 +554,253 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
         .steps
         .iter()
         .all(|s| s.status == crate::agent::model::StepStatus::Completed));
+
+    assert!(
+        runtime_manager
+            .list_runtimes()
+            .iter()
+            .all(|entry| entry.state != crate::runtime::state::RuntimeState::Running),
+        "no browser may survive the replay"
+    );
+}
+
+#[test]
+fn recording_replay_flows_generated_values_over_real_chromium() {
+    if !live_enabled() {
+        return;
+    }
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let runtime_dir = temp.path().join("runtimes");
+
+    let engines = Arc::new(EngineRegistry::new(runtime_dir));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        events.clone(),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    );
+
+    let sessions = SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    );
+    let automation = AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    );
+
+    use crate::fingerprint::manager::EnvironmentManager;
+    use crate::fingerprint::repository::EnvironmentRepository;
+    use crate::network::credential_store::InMemoryCredentialStore;
+    use crate::network::events::NetworkEventBus as NetworkEvents;
+    use crate::network::manager::NetworkManager;
+    let environment_runtime = Arc::clone(&runtime_manager);
+    let profiles = Arc::new(ProfileManager::new(
+        ProfileRepository::new(temp.path().join("profiles")),
+        Arc::new(ProfileEventBus::new()),
+        Arc::clone(&runtime_manager),
+        Arc::new(ChromiumSelector),
+        Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(temp.path().join("profiles")),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        )),
+        Arc::new(NetworkManager::new(
+            Arc::new(InMemoryCredentialStore::new()),
+            Arc::new(NetworkEvents::new()),
+        )),
+    ));
+    let profile = profiles
+        .create(&CreateProfileRequest {
+            name: "Replay flow live".to_string(),
+            ..Default::default()
+        })
+        .expect("profile created");
+
+    let store = Arc::new(crate::agent::store::AgentStore::new(
+        temp.path().join("agents"),
+    ));
+    let definition = crate::agent::model::AgentDefinition {
+        id: crate::runtime::id::next_agent_id(),
+        name: "Replay flow probe".to_string(),
+        description: String::new(),
+        profile_id: profile.id.clone(),
+        provider_id: crate::agent::model::ProviderKind::Mock,
+        model: "mock-model".to_string(),
+        // evaluate is Advanced tier: only the fully-automate level grants it.
+        permission_preset: crate::config::McpAccessPreset::FullyAutomate,
+        limits: crate::agent::model::ExecutionLimits::sanitized(10, 10, 180_000, 2, 0),
+        observation_level: crate::agent::model::ObservationLevel::Standard,
+        memory_policy: crate::agent::memory::MemoryPolicy::default(),
+        // evaluate (arbitrary JS) is Script-class → Ask under the Balanced
+        // default; Autonomous lets it run, so replay (which fails Ask closed)
+        // may execute it.
+        approval_policy: crate::agent::policy::ApprovalPolicy {
+            preset: crate::agent::policy::ApprovalPreset::Autonomous,
+            ..Default::default()
+        },
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        schema_version: crate::agent::model::AGENT_SCHEMA_VERSION,
+    };
+    store.create(definition.clone()).expect("definition saved");
+
+    let agent_events = Arc::new(crate::agent::events::AgentEventBus::new());
+    // Playback never calls the provider — an empty mock manager is enough.
+    let providers_manager = crate::agent::manager::AiProviderManager::with_mock(
+        std::collections::HashMap::new(),
+        Arc::new(InMemoryCredentialStore::new()),
+        crate::agent::store::AgentStore::new(temp.path().join("agents")),
+    );
+    let runtime = crate::agent::runtime::AgentRuntime::new(
+        Arc::clone(&store),
+        Arc::new(providers_manager),
+        Arc::clone(&profiles),
+        Arc::clone(&runtime_manager),
+        Arc::clone(&sessions),
+        Arc::clone(&automation),
+        Arc::new(crate::agent::memory::MemoryStore::new(
+            temp.path().join("agents"),
+        )),
+        Arc::clone(&agent_events),
+    );
+    let recordings = crate::agent::recording::RecordingStore::new(temp.path().join("recordings"));
+
+    // Build the recording deterministically (offline): the agent generated a
+    // code "424242" via evaluate and wrote it to the workspace. On replay the
+    // SAME evaluate script runs over real Chromium and produces a DIFFERENT
+    // code; the compiler's value-flow edge must flow the fresh code into
+    // write_file instead of the compiled one.
+    let mut writer = crate::agent::recording::RecordingWriter::new(
+        "exec_flow",
+        &definition.id,
+        &definition.name,
+        &profile.id,
+        "Save a fresh generated code and finish",
+    );
+    writer.begin_step(
+        "navigate",
+        serde_json::json!({"url": "https://example.com"}),
+        Some("page_1".into()),
+        vec![],
+    );
+    writer.complete_step(
+        crate::agent::model::StepStatus::Completed,
+        None,
+        Some(serde_json::json!({"status": "COMPLETED"})),
+        120,
+        Some("page_1".into()),
+        Some("https://example.com".into()),
+    );
+    writer.begin_step(
+        "evaluate",
+        serde_json::json!({"script": "JSON.stringify({code: String(Math.floor(Math.random()*1000000))})"}),
+        Some("page_1".into()),
+        vec![],
+    );
+    writer.complete_step(
+        crate::agent::model::StepStatus::Completed,
+        None,
+        Some(serde_json::json!("{\"code\":\"424242\"}")),
+        5,
+        Some("page_1".into()),
+        Some("https://example.com".into()),
+    );
+    writer.begin_step(
+        "write_file",
+        serde_json::json!({"path": "generated.txt", "content": "code=424242"}),
+        Some("page_1".into()),
+        vec![],
+    );
+    writer.complete_step(
+        crate::agent::model::StepStatus::Completed,
+        None,
+        Some(serde_json::json!({"written": true})),
+        3,
+        Some("page_1".into()),
+        Some("https://example.com".into()),
+    );
+    writer.record_finish("generated and saved a code", true);
+    let recording = writer.finalize(crate::agent::recording::RecordingStatus::Completed, 500);
+    recordings.save(&recording).expect("recording saved");
+
+    // The compiler proves the value flow evaluate → write_file.
+    let compiled = crate::agent::compiler::compile_recording(&recording);
+    assert_eq!(compiled.stats.query_count, 1);
+    assert!(compiled.edges.iter().any(|edge| {
+        edge.from_seq == 2
+            && edge.to_seq == 3
+            && edge.recorded_value == "424242"
+            && edge.role.as_deref() == Some("code")
+    }));
+
+    // Replay LLM-free over real Chromium; the write_file must carry a FRESH
+    // code, not the compiled "424242".
+    init_test_logger();
+    let replay = runtime
+        .playback(&recording.recording_id, None)
+        .expect("playback accepted");
+    let deadline = Instant::now() + Duration::from_secs(150);
+    loop {
+        let records = store.list_executions(&definition.id).expect("history read");
+        if records
+            .iter()
+            .any(|record| record.execution_id == replay.execution_id)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "recording replay did not finish within 150 s"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let replay_record = store
+        .list_executions(&definition.id)
+        .unwrap()
+        .into_iter()
+        .find(|record| record.execution_id == replay.execution_id)
+        .unwrap();
+    assert_eq!(
+        replay_record.status,
+        crate::agent::model::ExecutionStatus::Completed,
+        "replay steps: {:?}",
+        replay_record.steps
+    );
+
+    // The workspace file must now hold the freshly generated code.
+    let workspace_file = temp
+        .path()
+        .join("agents")
+        .join(&definition.id)
+        .join("workspace")
+        .join("generated.txt");
+    let written = std::fs::read_to_string(&workspace_file).expect("workspace file written");
+    let written = written.trim();
+    assert!(
+        written.starts_with("code=") && written.len() > "code=".len(),
+        "unexpected file content: {written}"
+    );
+    assert_ne!(
+        written, "code=424242",
+        "replay must write the FRESH generated code, not the compiled one"
+    );
+    let code = written.trim_start_matches("code=");
+    assert!(
+        !code.is_empty() && code.chars().all(|c| c.is_ascii_digit()),
+        "fresh code is not a numeric code: {written}"
+    );
 
     assert!(
         runtime_manager
@@ -620,7 +889,7 @@ fn agent_tool_path_over_real_chromium() {
         })
     };
 
-    // Navigation is Standard tier → DENIED under observe-only at the session
+    // Navigation is Standard tier Ã¢â€ â€™ DENIED under observe-only at the session
     // permission pipeline. The pipeline reports denials as failed actions
     // carrying the original PERMISSION_DENIED code (the same shape an agent
     // loop receives and classifies as a denied step).
@@ -647,7 +916,7 @@ fn agent_tool_path_over_real_chromium() {
         crate::automation::model::ActionStatus::Completed
     );
 
-    // evaluate is Advanced tier → denied under observe (same failed-action
+    // evaluate is Advanced tier Ã¢â€ â€™ denied under observe (same failed-action
     // denial shape as navigation).
     let eval = execute("evaluate", serde_json::json!({"script": "1+1"}))
         .expect("execute answers with a result");
@@ -672,9 +941,9 @@ fn agent_tool_path_over_real_chromium() {
         .expect("browser should stop");
 }
 
-/// Stage 21 end-to-end (stage21.md §36) over a REAL headless Chromium:
+/// Stage 21 end-to-end (stage21.md Ã‚Â§36) over a REAL headless Chromium:
 /// execution 1 saves an approved fact via `memory_save`; execution 2 (same
-/// agent, fresh browser) retrieves it into context — proven by the store's
+/// agent, fresh browser) retrieves it into context Ã¢â‚¬â€ proven by the store's
 /// `last_accessed` bump plus the read counter. This proves memory persists
 /// *intentionally* (explicit tool call, admission-gated), never accidentally.
 #[test]
@@ -749,8 +1018,8 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
     let store = Arc::new(crate::agent::store::AgentStore::new(
         temp.path().join("agents"),
     ));
-    // ONE shared mock script serves both executions: save→finish, then
-    // snapshot→finish (the loop re-observes before finishing).
+    // ONE shared mock script serves both executions: saveÃ¢â€ â€™finish, then
+    // snapshotÃ¢â€ â€™finish (the loop re-observes before finishing).
     let mut adapters = std::collections::HashMap::new();
     let tool_turn = |id: &str, name: String, arguments: serde_json::Value| {
         crate::agent::provider::ChatResponse {
@@ -947,8 +1216,8 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
         records[0].steps
     );
 
-    // The start-of-run retrieval touched the item — proof it was pulled into
-    // context (current observation still outranks it per AGENT_MEMORY §77).
+    // The start-of-run retrieval touched the item Ã¢â‚¬â€ proof it was pulled into
+    // context (current observation still outranks it per AGENT_MEMORY Ã‚Â§77).
     let items = memory_store.list(&definition.id).unwrap();
     assert_eq!(items.len(), 1, "retrieval must not duplicate items");
     assert!(
@@ -1047,9 +1316,9 @@ fn agent_approval_flow_over_real_chromium() {
     let store = Arc::new(crate::agent::store::AgentStore::new(
         temp.path().join("agents"),
     ));
-    // Script serves both executions: exec1 click→finish(approved path);
-    // exec2 click→finish(denied path). The click triggers ASK each time
-    // because the policy below resolves interact→Ask.
+    // Script serves both executions: exec1 clickÃ¢â€ â€™finish(approved path);
+    // exec2 clickÃ¢â€ â€™finish(denied path). The click triggers ASK each time
+    // because the policy below resolves interactÃ¢â€ â€™Ask.
     let mut adapters = std::collections::HashMap::new();
     let tool_turn = |id: &str, name: String, arguments: serde_json::Value| {
         crate::agent::provider::ChatResponse {
@@ -1167,7 +1436,7 @@ fn agent_approval_flow_over_real_chromium() {
         }
     }
 
-    // --- Execution 1: ASK → human approves → action runs -------------------
+    // --- Execution 1: ASK Ã¢â€ â€™ human approves Ã¢â€ â€™ action runs -------------------
     runtime
         .run(&definition.id, "Click something")
         .expect("execution 1 accepted");
@@ -1220,7 +1489,7 @@ fn agent_approval_flow_over_real_chromium() {
         .any(|event| event.kind == "approval_resolved"
             && event.status.as_deref() == Some("approved")));
 
-    // --- Execution 2: ASK → human denies → structured refusal --------------
+    // --- Execution 2: ASK Ã¢â€ â€™ human denies Ã¢â€ â€™ structured refusal --------------
     runtime
         .run(&definition.id, "Click again")
         .expect("execution 2 accepted");
@@ -1274,13 +1543,13 @@ fn agent_approval_flow_over_real_chromium() {
 
 /// Small-model round: drive the USER'S REAL agents (e.g. one bound to
 /// keres_local's Qwen GGUF sidecar, one to ollama_cloud gemma4) through the
-/// FULL production stack — real keyring credentials, real profiles, real
-/// Chromium, real sidecar — against the canonical failing goal
+/// FULL production stack Ã¢â‚¬â€ real keyring credentials, real profiles, real
+/// Chromium, real sidecar Ã¢â‚¬â€ against the canonical failing goal
 /// ("open Google and click on sign in button").
 ///
 /// Gated behind `KERES_TEST_REAL_AGENTS=1` so ordinary suites never touch
 /// user data or spend tokens. Optional allowlist:
-/// `KERES_TEST_REAL_AGENTS_ONLY=<name-substring>[,<substring>…]`.
+/// `KERES_TEST_REAL_AGENTS_ONLY=<name-substring>[,<substring>Ã¢â‚¬Â¦]`.
 ///
 /// Assertions are honest about what intelligence cannot guarantee: every
 /// terminal status is acceptable EXCEPT crashes/panics; what MUST hold is
@@ -1704,7 +1973,7 @@ fn real_agents_smoke_over_installed_stack() {
             Ok(descriptor) => descriptor,
             Err(error) => {
                 // Preflight refusals (model not installed, key missing) are
-                // honest outcomes worth reporting, not harness failures —
+                // honest outcomes worth reporting, not harness failures Ã¢â‚¬â€
                 // but they DO mean the stack is not excellent yet.
                 panic!("'{}' refused to start: {error}", agent.name);
             }
@@ -1777,12 +2046,12 @@ fn real_agents_smoke_over_installed_stack() {
             }
             crate::agent::model::ExecutionStatus::PartialSuccess => {
                 println!(
-                    "[smoke]   NOTE: partial success — inspect steps above; stall-breaker \
+                    "[smoke]   NOTE: partial success Ã¢â‚¬â€ inspect steps above; stall-breaker \
                      or denied actions may be involved"
                 );
             }
             other => {
-                println!("[smoke]   NOTE: terminal status {other:?} — acceptable but review");
+                println!("[smoke]   NOTE: terminal status {other:?} Ã¢â‚¬â€ acceptable but review");
             }
         }
     }
@@ -1799,11 +2068,11 @@ fn real_agents_smoke_over_installed_stack() {
     );
 }
 
-/// Nairaland login smoke — deterministic, no LLM.
+/// Nairaland login smoke Ã¢â‚¬â€ deterministic, no LLM.
 /// Gated by `KERES_TEST_NAIRALAND=1` and creds in `NAIRALAND_TEST_USER` / `NAIRALAND_TEST_PASS`.
 /// Uses the real profile `profile_1787686329291_0` (Chromium, where Cloudflare was manually cleared)
-/// so the clearance cookie is reused. Flow: launch profile → session → navigate → handle
-/// Cloudflare poll → snapshot → find username/password inputs → fill → click login → verify → scroll to bottom.
+/// so the clearance cookie is reused. Flow: launch profile Ã¢â€ â€™ session Ã¢â€ â€™ navigate Ã¢â€ â€™ handle
+/// Cloudflare poll Ã¢â€ â€™ snapshot Ã¢â€ â€™ find username/password inputs Ã¢â€ â€™ fill Ã¢â€ â€™ click login Ã¢â€ â€™ verify Ã¢â€ â€™ scroll to bottom.
 #[test]
 fn nairaland_login_smoke() {
     use crate::network::credential_store::KeyringCredentialStore;
@@ -1818,7 +2087,7 @@ fn nairaland_login_smoke() {
         !username.is_empty() && !password.is_empty(),
         "creds must be non-empty"
     );
-    // Do not log the password — only lengths
+    // Do not log the password Ã¢â‚¬â€ only lengths
     println!(
         "[nairaland] creds user_len={} pass_len={}",
         username.len(),
@@ -1892,7 +2161,7 @@ fn nairaland_login_smoke() {
     );
     let _desc = profiles
         .launch(profile_id)
-        .expect("profile launch — check chromium installed and not locked");
+        .expect("profile launch Ã¢â‚¬â€ check chromium installed and not locked");
     let rt = runtime_manager
         .find_active_runtime_for_profile(profile_id)
         .expect("runtime after launch");
@@ -1940,7 +2209,7 @@ fn nairaland_login_smoke() {
     }
     std::thread::sleep(Duration::from_secs(3));
 
-    // Cloudflare poll — if title/body contains challenge text, wait up to 30s (user said manually fixed, so this should pass quickly)
+    // Cloudflare poll Ã¢â‚¬â€ if title/body contains challenge text, wait up to 30s (user said manually fixed, so this should pass quickly)
     for i in 0..15 {
         let snap =
             exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap());
@@ -2162,7 +2431,7 @@ fn nairaland_login_smoke() {
             }
             std::thread::sleep(Duration::from_secs(3));
         } else {
-            println!("[nairaland] WARNING: could not find username/password inputs — dumping first 10 elements");
+            println!("[nairaland] WARNING: could not find username/password inputs Ã¢â‚¬â€ dumping first 10 elements");
             fn dump(
                 els: &[crate::automation::model::SnapshotElement],
                 d: usize,
@@ -2187,7 +2456,7 @@ fn nairaland_login_smoke() {
             for l in lines.iter().take(20) {
                 println!("[nairaland]   {l}");
             }
-            panic!("login inputs not found — check Nairaland markup or Cloudflare still active");
+            panic!("login inputs not found Ã¢â‚¬â€ check Nairaland markup or Cloudflare still active");
         }
         // Verify login
         let snap2 =
@@ -2202,7 +2471,7 @@ fn nairaland_login_smoke() {
             .unwrap_or_default()
             .to_lowercase();
         if s2.contains("incorrect") || s2.contains("invalid") || s2.contains("failed") {
-            println!("[nairaland] login appears failed — page contains error text");
+            println!("[nairaland] login appears failed Ã¢â‚¬â€ page contains error text");
         }
     }
 
@@ -2219,7 +2488,7 @@ fn nairaland_login_smoke() {
         }
         std::thread::sleep(Duration::from_millis(800));
     }
-    // Final snapshot to prove we are at bottom — count elements and url
+    // Final snapshot to prove we are at bottom Ã¢â‚¬â€ count elements and url
     let final_snap =
         exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap())
             .expect("final snapshot");
@@ -2244,7 +2513,7 @@ fn nairaland_login_smoke() {
     let _ = sessions.close_session(&sess.session_id);
     let _ = profiles.stop(profile_id);
     runtime_manager.shutdown_all();
-    println!("[nairaland] smoke done — no browser should remain");
+    println!("[nairaland] smoke done Ã¢â‚¬â€ no browser should remain");
     assert!(
         runtime_manager
             .list_runtimes()

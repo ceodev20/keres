@@ -6,6 +6,7 @@
 //! automation software — agents are a capability (AGENTS.md §4).
 
 pub mod approvals;
+pub mod compiler;
 pub mod events;
 pub mod interpreter;
 #[cfg(test)]

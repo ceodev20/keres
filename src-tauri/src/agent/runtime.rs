@@ -48,6 +48,9 @@ use crate::agent::policy::{self as permission, Decision, Evaluation};
 use crate::agent::provider::{
     ChatMessage, ChatRequest, ChatResponse, ChatRole, NormalizedToolCall, ToolSpec,
 };
+use crate::agent::compiler::{
+    live_paths_of, resolve_step_substitutions, CompiledStore, CompiledTask,
+};
 use crate::agent::recording::{
     apply_ref_selectors, capture_ref_selectors, deviation_between, differing_string_pairs,
     merge_substitutions, substitute_dynamic_values, RecordingStatus, RecordingStep,
@@ -163,6 +166,14 @@ struct StopReport {
     in_flight_cancelled: bool,
 }
 
+/// A recording + its compiled IR, handed to the replay worker. The compiled
+/// form is what the interpreter reads; the recording stays the authoritative
+/// step source.
+struct PlaybackPlan {
+    recording: TaskRecording,
+    compiled: CompiledTask,
+}
+
 pub struct AgentRuntime {
     store: Arc<AgentStore>,
     providers: Arc<AiProviderManager>,
@@ -178,6 +189,8 @@ pub struct AgentRuntime {
     audit: Arc<dyn PermissionAudit>,
     /// Versioned task-recording store (recording/playback stage).
     recordings: Arc<RecordingStore>,
+    /// Compiled-artifact store: the declarative IR replay interprets.
+    compiled: Arc<CompiledStore>,
     running: Mutex<HashMap<String, Arc<RunningExecution>>>,
 }
 
@@ -223,7 +236,8 @@ impl AgentRuntime {
             memory,
             events,
             Arc::new(crate::agent::approvals::NoopAudit),
-            Arc::new(RecordingStore::new(recordings_dir)),
+            Arc::new(RecordingStore::new(recordings_dir.clone())),
+            Arc::new(CompiledStore::new(recordings_dir)),
         )
     }
 
@@ -240,6 +254,7 @@ impl AgentRuntime {
         events: Arc<AgentEventBus>,
         audit: Arc<dyn PermissionAudit>,
         recordings: Arc<RecordingStore>,
+        compiled: Arc<CompiledStore>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -253,6 +268,7 @@ impl AgentRuntime {
             approvals: Arc::new(ApprovalRegistry::new()),
             audit,
             recordings,
+            compiled,
             running: Mutex::new(HashMap::new()),
         })
     }
@@ -393,6 +409,17 @@ impl AgentRuntime {
                 ),
             ));
         }
+        // Compile (or load) the declarative IR the replay interprets: value-flow
+        // edges and semantic locators that let a fresh run regenerate the same
+        // values and targets the agent's brain produced.
+        let compiled = self.compiled.compile_or_load(&recording)?;
+        log::info!(
+            "recording {} compiled: {} query node(s), {} value-flow edge(s), {} locator(s)",
+            recording.recording_id,
+            compiled.stats.query_count,
+            compiled.stats.edge_count,
+            compiled.stats.locator_count
+        );
         // Replay borrows the source agent's permission model + bound profile
         // (optionally redirected to another profile).
         let definition = self.store.load(&recording.agent_id)?;
@@ -400,7 +427,10 @@ impl AgentRuntime {
         if let Some(profile_id) = profile_override {
             definition.profile_id = profile_id.to_string();
         }
-        self.spawn_worker(definition, recording.goal.clone(), Some(recording))
+        self.spawn_worker(definition, recording.goal.clone(), Some(PlaybackPlan {
+            recording,
+            compiled,
+        }))
     }
 
     /// Builds the running-map entry + owned worker context and spawns the
@@ -410,7 +440,7 @@ impl AgentRuntime {
         &self,
         definition: crate::agent::model::AgentDefinition,
         goal: String,
-        playback: Option<TaskRecording>,
+        playback: Option<PlaybackPlan>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         self.sweep_finished();
         let mut running = self.running.lock().expect("running executions lock");
@@ -510,8 +540,8 @@ impl AgentRuntime {
                 format!("agent-exec-{execution_id}")
             })
             .spawn(move || {
-                if let Some(recording) = playback {
-                    RunContext::replay_and_finish(context, recording);
+                if let Some(plan) = playback {
+                    RunContext::replay_and_finish(context, plan);
                 } else {
                     RunContext::execute_and_finish(context);
                 }
@@ -1110,14 +1140,15 @@ impl RunContext {
 
     /// Re-executes a compiled recording through the SAME tool dispatch the
     /// agent used — the recorded step stream replaces the model's brain.
-    fn execute_playback(&mut self, recording: &TaskRecording) -> ExecutionRecord {
+    fn execute_playback(&mut self, plan: &PlaybackPlan) -> ExecutionRecord {
+        let recording = &plan.recording;
         let mut record =
             ExecutionRecord::running(&self.execution_id, &self.definition, &recording.goal);
         record.execution_id = self.execution_id.clone();
         let limits = self.definition.limits.clone();
         let deadline = Instant::now() + Duration::from_millis(limits.max_runtime_ms);
 
-        match self.run_playback_loop(&mut record, &limits, deadline, recording) {
+        match self.run_playback_loop(&mut record, &limits, deadline, recording, &plan.compiled) {
             Ok(outcome) => match outcome {
                 LoopOutcome::FinishedWithSummary { summary, success } => {
                     let any_completed = record
@@ -1170,8 +1201,8 @@ impl RunContext {
 
     /// The detached replay worker: launch → replay → persist → signal done
     /// (mirrors [`RunContext::execute_and_finish`]).
-    fn replay_and_finish(mut ctx: RunContext, recording: TaskRecording) {
-        let mut record = ctx.execute_playback(&recording);
+    fn replay_and_finish(mut ctx: RunContext, plan: PlaybackPlan) {
+        let mut record = ctx.execute_playback(&plan);
         record.finished_at_ms = crate::runtime::model::now_millis();
         let error_code = record
             .failure
@@ -1199,6 +1230,7 @@ impl RunContext {
         _limits: &ExecutionLimits,
         deadline: Instant,
         recording: &TaskRecording,
+        compiled: &CompiledTask,
     ) -> Result<LoopOutcome, KeresError> {
         crate::runtime::metrics::global().record_agent_started();
         self.emit(&AgentEvent::ExecutionStarted {
@@ -1207,7 +1239,7 @@ impl RunContext {
             profile_id: self.definition.profile_id.clone(),
         });
         let runtime_id = self.open_session()?;
-        let outcome = self.playback_steps(record, deadline, recording);
+        let outcome = self.playback_steps(record, deadline, recording, compiled);
         self.close_session(&runtime_id);
         outcome
     }
@@ -1220,15 +1252,21 @@ impl RunContext {
         record: &mut ExecutionRecord,
         deadline: Instant,
         recording: &TaskRecording,
+        compiled: &CompiledTask,
     ) -> Result<LoopOutcome, KeresError> {
         let max_tier = crate::mcp::preset::max_tool_tier(self.definition.permission_preset);
         // recorded page_id -> live page_id (ephemeral ids never survive).
         let mut page_map: HashMap<String, String> = HashMap::new();
-        // recorded dynamic value -> live value, learned from each step's result
-        // diff and applied to every later step that embedded the recorded value
-        // (temp emails, confirmation links, generated codes — the "flow", not
-        // just the literal steps).
+        // recorded dynamic value -> live value, resolved two ways and applied
+        // to every later step that embedded the recorded value:
+        //   1. compiler edges (path-addressed, transform-aware) — the precise
+        //      reconstruction of the agent's value flow;
+        //   2. positional result diffs — the universal fallback when the
+        //      compiler could not prove a flow edge.
         let mut substitutions: Vec<(String, String)> = Vec::new();
+        // query step seq -> (path -> live string) from the live result of a
+        // re-run query; feeds edge resolution.
+        let mut live_paths: HashMap<u32, HashMap<String, String>> = HashMap::new();
         let mut deviations = 0usize;
 
         for step in &recording.steps {
@@ -1264,11 +1302,12 @@ impl RunContext {
                 tool: step.tool.clone(),
             });
             let started = Instant::now();
+            // Replay the FLOW, not the literal recording. First resolve the
+            // compiled value-flow edges that terminate at this step (freshly
+            // generated values from earlier queries), then fall back to the
+            // positional result diff.
+            resolve_step_substitutions(&mut substitutions, compiled, step.seq, &live_paths);
             let mut arguments = step.arguments.clone();
-            // Replay the FLOW, not the literal recording: substitute values this
-            // run generated (from earlier result diffs) into the step's args so
-            // e.g. a fresh temp email flows through every later step that used
-            // the compiled one.
             let before_substitution = arguments.clone();
             substitute_dynamic_values(&mut arguments, &substitutions);
             if arguments != before_substitution {
@@ -1283,18 +1322,62 @@ impl RunContext {
             }
             apply_ref_selectors(&mut arguments, &step.ref_selectors);
             self.translate_tab_args(&mut arguments, &page_map);
-            let call = NormalizedToolCall {
-                id: format!("replay-{}", step.seq),
-                name: step.tool.clone(),
-                arguments,
-            };
-            let result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
 
-            // Dynamic capture: diff this step's recorded result against the live
-            // result and learn how the compiled values map onto this run's
-            // values (positional pairing — the script shape is identical, only
-            // the generated payload differs).
+            // Invoke, with one semantic re-derivation retry: a stale positional
+            // selector on a drifted page is re-derived from the recorded
+            // element identity (tag/text/name/role) against a fresh snapshot —
+            // the agent's way of finding it — then the step is retried once.
+            let mut attempts = 0u8;
+            let result = loop {
+                let call = NormalizedToolCall {
+                    id: format!("replay-{}-{}", step.seq, attempts),
+                    name: step.tool.clone(),
+                    arguments: arguments.clone(),
+                };
+                let attempt_result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
+                if attempts == 0 && is_element_not_found(&attempt_result) {
+                    let mut regenerated = false;
+                    for selector in &step.ref_selectors {
+                        if selector.tag.is_none() || selector.selector.is_empty() {
+                            continue;
+                        }
+                        if !arguments.to_string().contains(&selector.selector) {
+                            continue;
+                        }
+                        if let Some(live_selector) = self.regenerate_locator(selector) {
+                            if live_selector == selector.selector {
+                                continue;
+                            }
+                            substitute_dynamic_values(
+                                &mut arguments,
+                                &[(selector.selector.clone(), live_selector.clone())],
+                            );
+                            let located = format!(
+                                "recording replay {} step {} ({}): re-derived target by identity to '{live_selector}'",
+                                self.execution_id, step.seq, step.tool
+                            );
+                            log::info!("{located}");
+                            if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                                eprintln!("[replay-dbg] {located}");
+                            }
+                            regenerated = true;
+                        }
+                    }
+                    if regenerated {
+                        attempts += 1;
+                        continue;
+                    }
+                }
+                break attempt_result;
+            };
+
+            // Dynamic capture: record this re-run query's live values (path-
+            // addressed, for edge resolution) and learn the positional diff
+            // pairs (universal fallback). Both feed later substitutions.
             if let Ok(live_text) = &result {
+                if crate::agent::compiler::query_kind(&step.tool).is_some() {
+                    live_paths.insert(step.seq, live_paths_of(live_text));
+                }
                 if let (Some(recorded_result), Ok(live_value)) = (
                     step.result.as_ref(),
                     serde_json::from_str::<serde_json::Value>(live_text),
@@ -1411,6 +1494,31 @@ impl RunContext {
                 }
             }
         }
+    }
+
+    /// Re-derives a drifted target by its recorded semantic identity: snapshots
+    /// the live page and returns the selector of the element matching the
+    /// recorded tag/text/name/role — the agent's way of finding it.
+    fn regenerate_locator(&self, identity: &crate::agent::recording::RefSelector) -> Option<String> {
+        let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
+            return None;
+        };
+        let request = AutomationRequest {
+            session_id: session_id.clone(),
+            action_id: Some(format!("replay-relocate-{}", self.execution_id)),
+            operation: AutomationOperation::Snapshot {
+                page_id: page_id.clone(),
+                limits: None,
+            },
+        };
+        let result = self.automation.execute(request).ok()?;
+        if result.status != ActionStatus::Completed {
+            return None;
+        }
+        let value = result.data?;
+        let snapshot_value = value.get("snapshot").cloned().unwrap_or(value);
+        let snapshot: PageSnapshot = serde_json::from_value(snapshot_value).ok()?;
+        crate::agent::recording::find_element_by_identity(&snapshot.elements, identity)
     }
 
     fn run_loop(
@@ -2964,6 +3072,15 @@ fn is_permission_denial(code: &str) -> bool {
         || code.contains("CAPABILITY")
         || code.starts_with("AGENT_POLICY_")
         || code.starts_with("AGENT_APPROVAL_")
+}
+
+/// True when a replay step's action failed because the target element could
+/// not be located on the (possibly drifted) live page — the trigger for
+/// semantic locator regeneration.
+fn is_element_not_found(result: &Result<String, KeresError>) -> bool {
+    result.as_ref().is_err_and(|error| {
+        error.code == "BROWSER_ACTION_FAILED" && error.message.contains("ELEMENT_NOT_FOUND")
+    })
 }
 
 fn classify_failure(error: &KeresError) -> FailureInfo {

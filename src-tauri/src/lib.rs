@@ -194,6 +194,9 @@ fn build_agents(
     let recordings = Arc::new(agent::recording::RecordingStore::new(
         storage.recordings_dir.clone(),
     ));
+    let compiled = Arc::new(agent::compiler::CompiledStore::new(
+        storage.recordings_dir.clone(),
+    ));
     let agent_runtime = AgentRuntime::with_audit(
         Arc::clone(&store),
         Arc::clone(&providers),
@@ -207,6 +210,7 @@ fn build_agents(
             enterprise: Arc::clone(enterprise),
         }),
         recordings,
+        compiled,
     );
     // Stage 21 housekeeping: deterministic expiry pass at startup.
     agent_runtime.sweep_memory_at_startup();
@@ -466,6 +470,9 @@ pub fn run() {
             let recordings = Arc::new(agent::recording::RecordingStore::new(
                 storage.recordings_dir.clone(),
             ));
+            let compiled = Arc::new(agent::compiler::CompiledStore::new(
+                storage.recordings_dir.clone(),
+            ));
             let tasks = build_tasks(
                 app.handle(),
                 storage.tasks_dir.clone(),
@@ -491,6 +498,7 @@ pub fn run() {
                 agents,
                 tasks,
                 recordings,
+                compiled,
                 updates,
                 sidecar,
                 started_at: Instant::now(),

@@ -1,7 +1,7 @@
 //! Task recording + LLM-free playback (recording/playback stage).
 //!
 //! A recording is a versioned, structured capture of every tool call an
-//! agent made during one execution — the exact arguments the model sent and
+//! agent made during one execution â€” the exact arguments the model sent and
 //! the exact result the tool returned. That full-fidelity stream is the
 //! "compiled program" for a task: it can be re-executed deterministically
 //! without any model, and later fed to the scheduler as a runnable unit.
@@ -9,14 +9,14 @@
 //! ```text
 //! Agent run (LLM)                        Playback run (LLM-free)
 //!   RunContext::invoke_tool                  PlaybackRunner
-//!        │  ┌───────────────────┐                 │
-//!        ├──┤ RecordingWriter   ├──► recordings/  │
-//!        │  └───────────────────┘     <id>.json   │
-//!        └────────────────────────────────────────┴──► shared tool dispatch
+//!        â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”                 â”‚
+//!        â”œâ”€â”€â”¤ RecordingWriter   â”œâ”€â”€â–º recordings/  â”‚
+//!        â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜     <id>.json   â”‚
+//!        â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â–º shared tool dispatch
 //! ```
 //!
-//! SECURITY (AGENTS.md §22): recordings contain the full arguments and
-//! results — including generated credentials, cookies, and page payloads.
+//! SECURITY (AGENTS.md Â§22): recordings contain the full arguments and
+//! results â€” including generated credentials, cookies, and page payloads.
 //! They are an opt-in local artifact stored beside profile data and must
 //! never be committed, logged, or surfaced in traces.
 
@@ -32,7 +32,7 @@ use crate::errors::KeresError;
 use crate::storage::atomic_write;
 
 /// The recording format version. Bump + migrate on structural change
-/// (AGENTS.md §42 — versioned, testable migrations).
+/// (AGENTS.md Â§42 â€” versioned, testable migrations).
 pub const RECORDING_SCHEMA_VERSION: u32 = 1;
 
 /// Whether a recording reached a replayable state. Only `Completed`
@@ -77,12 +77,38 @@ pub struct RecordingStep {
     pub ref_selectors: Vec<RefSelector>,
 }
 
-/// A snapshot ref id resolved to its stable selector at record time.
+/// A snapshot ref id resolved at record time: its stable CSS selector plus the
+/// snapshot element's semantic identity (tag/role/name/text). The semantic
+/// identity powers locator regeneration on replay â€” when the recorded selector
+/// no longer matches a drifted page, replay re-derives the element by identity,
+/// the same way the agent's brain finds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefSelector {
     pub ref_id: String,
     pub selector: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl RefSelector {
+    #[cfg(test)]
+    pub fn new(ref_id: impl Into<String>, selector: impl Into<String>) -> Self {
+        Self {
+            ref_id: ref_id.into(),
+            selector: selector.into(),
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+        }
+    }
 }
 
 /// The compiled task: provenance + the ordered step stream.
@@ -314,6 +340,15 @@ impl RecordingStore {
             if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
                 continue;
             }
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.ends_with(".compiled.json"))
+            {
+                // Compiled-artifact files live beside recordings and are not
+                // themselves recordings.
+                continue;
+            }
             match std::fs::read(&path)
                 .map_err(|error| {
                     KeresError::storage("unable to read recording").with_context(error.to_string())
@@ -391,20 +426,22 @@ fn collect_into(value: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 
-fn find_element_selector(element: &SnapshotElement, ref_id: &str) -> Option<String> {
+fn find_element<'a>(element: &'a SnapshotElement, ref_id: &str) -> Option<&'a SnapshotElement> {
     if element.ref_id == ref_id {
-        return element.selector.clone();
+        return Some(element);
     }
     for child in &element.children {
-        if let Some(selector) = find_element_selector(child, ref_id) {
-            return Some(selector);
+        if let Some(found) = find_element(child, ref_id) {
+            return Some(found);
         }
     }
     None
 }
 
 /// Resolves every snapshot ref the arguments used against the last snapshot,
-/// producing the stable selectors needed for a fresh-session replay.
+/// producing the stable selectors needed for a fresh-session replay. Each
+/// selector carries the element's semantic identity (tag/role/name/text) so
+/// replay can re-derive a drifted target the way the agent would.
 pub(crate) fn capture_ref_selectors(
     arguments: &serde_json::Value,
     snapshot: Option<&PageSnapshot>,
@@ -415,15 +452,21 @@ pub(crate) fn capture_ref_selectors(
     let mut out = Vec::new();
     for ref_id in collect_ref_candidates(arguments) {
         for element in &snapshot.elements {
-            if let Some(selector) = find_element_selector(element, &ref_id) {
-                out.push(RefSelector { ref_id, selector });
+            if let Some(found) = find_element(element, &ref_id) {
+                out.push(RefSelector {
+                    ref_id,
+                    selector: found.selector.clone().unwrap_or_default(),
+                    tag: Some(found.tag.clone()),
+                    role: found.role.clone(),
+                    name: found.name.clone(),
+                    text: found.text.clone(),
+                });
                 break;
             }
         }
     }
     out
 }
-
 /// Rewrites recorded arguments for replay: every snapshot ref the step used
 /// becomes its recorded stable CSS selector, so the action resolves on a
 /// fresh page where the ephemeral ref ids no longer exist.
@@ -433,6 +476,59 @@ pub(crate) fn apply_ref_selectors(arguments: &mut serde_json::Value, selectors: 
         .map(|rs| (rs.ref_id.as_str(), rs.selector.as_str()))
         .collect();
     rewrite_into(arguments, &map);
+}
+
+/// Re-derives an element on a live (possibly drifted) page from a recorded
+/// semantic identity — tag plus any of text/name/role — returning its current
+/// selector. This is how replay "finds" a target the way the agent's brain
+/// would, instead of dying on a stale positional CSS selector.
+pub(crate) fn find_element_by_identity(
+    elements: &[crate::automation::model::SnapshotElement],
+    identity: &RefSelector,
+) -> Option<String> {
+    for element in elements {
+        if let Some(found) = find_matching(element, identity) {
+            return found.selector.clone();
+        }
+    }
+    None
+}
+
+fn find_matching<'a>(
+    element: &'a crate::automation::model::SnapshotElement,
+    identity: &RefSelector,
+) -> Option<&'a crate::automation::model::SnapshotElement> {
+    let tag_ok = match &identity.tag {
+        Some(wanted) => element.tag.eq_ignore_ascii_case(wanted),
+        None => true,
+    };
+    let text_ok = match (&identity.text, &element.text) {
+        (Some(wanted), Some(have)) => {
+            let wanted = wanted.trim();
+            !wanted.is_empty() && have.contains(wanted)
+        }
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    let name_ok = match (&identity.name, &element.name) {
+        (Some(wanted), Some(have)) => have == wanted,
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    let role_ok = match (&identity.role, &element.role) {
+        (Some(wanted), Some(have)) => have == wanted,
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    if tag_ok && text_ok && name_ok && role_ok {
+        return Some(element);
+    }
+    for child in &element.children {
+        if let Some(found) = find_matching(child, identity) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 fn rewrite_into(value: &mut serde_json::Value, map: &HashMap<&str, &str>) {
@@ -484,7 +580,7 @@ fn rewrite_into(value: &mut serde_json::Value, map: &HashMap<&str, &str>) {
 /// returns the pairs that differ. A recorded evaluate result and its live
 /// counterpart are structurally identical (same script, same shape) but carry
 /// different generated values (temp emails, confirmation codes, timestamps).
-/// These pairs are the recorded→live substitutions replay must apply to every
+/// These pairs are the recordedâ†’live substitutions replay must apply to every
 /// later step that embedded the recorded value.
 pub(crate) fn differing_string_pairs(
     recorded: &serde_json::Value,
@@ -555,7 +651,7 @@ pub(crate) fn substitute_dynamic_values(
         return;
     }
     let mut ordered: Vec<&(String, String)> = substitutions.iter().collect();
-    ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    ordered.sort_by_key(|(old, _)| std::cmp::Reverse(old.len()));
     substitute_into(value, &ordered);
 }
 
@@ -606,7 +702,7 @@ pub(crate) fn merge_substitutions(
 }
 
 /// Compares a replayed step's live result against the recorded one. A
-/// difference is a deviation, never a hard failure — ephemeral payloads
+/// difference is a deviation, never a hard failure â€” ephemeral payloads
 /// (timestamps, page ids, ad contents) legitimately drift between runs.
 /// `None` means the live result matches the recording.
 pub(crate) fn deviation_between(
@@ -629,7 +725,7 @@ pub(crate) fn deviation_between(
 fn summarize(value: &serde_json::Value) -> String {
     let text = value.to_string();
     if text.len() > 140 {
-        format!("{}…", &text[..137])
+        format!("{}â€¦", &text[..137])
     } else {
         text
     }
@@ -682,13 +778,12 @@ mod tests {
             serde_json::json!({"element_id": "el_1"}),
         ] {
             let selectors = capture_ref_selectors(&args, Some(&snapshot));
-            assert_eq!(
-                selectors,
-                vec![RefSelector {
-                    ref_id: "el_1".into(),
-                    selector: "#submit".into()
-                }]
-            );
+            assert_eq!(selectors.len(), 1);
+            assert_eq!(selectors[0].ref_id, "el_1");
+            assert_eq!(selectors[0].selector, "#submit");
+            assert_eq!(selectors[0].tag.as_deref(), Some("button"));
+            assert_eq!(selectors[0].role.as_deref(), Some("button"));
+            assert_eq!(selectors[0].text.as_deref(), Some("Go"));
         }
     }
 
@@ -714,10 +809,7 @@ mod tests {
         let mut args = serde_json::json!({"target": {"ref": "el_7"}, "value": "x"});
         apply_ref_selectors(
             &mut args,
-            &[RefSelector {
-                ref_id: "el_7".into(),
-                selector: "button.go".into(),
-            }],
+            &[RefSelector::new("el_7", "button.go")],
         );
         assert_eq!(
             args,
@@ -730,20 +822,14 @@ mod tests {
         let mut args = serde_json::json!({"ref": "el_7"});
         apply_ref_selectors(
             &mut args,
-            &[RefSelector {
-                ref_id: "el_7".into(),
-                selector: "button.go".into(),
-            }],
+            &[RefSelector::new("el_7", "button.go")],
         );
         assert_eq!(args, serde_json::json!({"selector": "button.go"}));
 
         let mut args = serde_json::json!({"target": "{\"ref\":\"el_7\"}"});
         apply_ref_selectors(
             &mut args,
-            &[RefSelector {
-                ref_id: "el_7".into(),
-                selector: "button.go".into(),
-            }],
+            &[RefSelector::new("el_7", "button.go")],
         );
         assert_eq!(
             args,
@@ -756,15 +842,75 @@ mod tests {
         let mut args = serde_json::json!({"target": {"ref": "el_999"}, "script": "el_7"});
         apply_ref_selectors(
             &mut args,
-            &[RefSelector {
-                ref_id: "el_7".into(),
-                selector: "button.go".into(),
-            }],
+            &[RefSelector::new("el_7", "button.go")],
         );
         assert_eq!(
             args,
             serde_json::json!({"target": {"ref": "el_999"}, "script": "el_7"})
         );
+    }
+
+    #[test]
+    fn find_element_by_identity_re_derives_a_drifted_target() {
+        use crate::automation::model::SnapshotElement;
+        let snapshot = PageSnapshot {
+            page_id: "page_1".into(),
+            url: "https://example.test".into(),
+            title: "Example".into(),
+            truncated: false,
+            elements: vec![
+                SnapshotElement {
+                    ref_id: "el_live_1".into(),
+                    tag: "a".into(),
+                    role: Some("link".into()),
+                    name: None,
+                    text: Some("Recent topics".into()),
+                    value: None,
+                    states: Default::default(),
+                    attributes: Default::default(),
+                    selector: Some("a.topic-link".into()),
+                    children: vec![],
+                },
+                SnapshotElement {
+                    ref_id: "el_live_2".into(),
+                    tag: "button".into(),
+                    role: Some("button".into()),
+                    name: Some("join".into()),
+                    text: Some("Join Nairaland!".into()),
+                    value: None,
+                    states: Default::default(),
+                    attributes: Default::default(),
+                    selector: Some("form .join-btn".into()),
+                    children: vec![],
+                },
+            ],
+        };
+        // The recorded selector was a deep positional path; on the drifted page
+        // the element still carries its semantic identity.
+        let identity = RefSelector {
+            ref_id: "el_9".into(),
+            selector: "#nairaland > div > form > .btn[4]".into(),
+            tag: Some("button".into()),
+            role: Some("button".into()),
+            name: Some("join".into()),
+            text: Some("Join Nairaland!".into()),
+        };
+        let found = find_element_by_identity(&snapshot.elements, &identity);
+        assert_eq!(found.as_deref(), Some("form .join-btn"));
+    }
+
+    #[test]
+    fn find_element_by_identity_requires_semantic_match() {
+        let snapshot = snapshot_with("el_1", "#submit");
+        let identity = RefSelector {
+            ref_id: "el_1".into(),
+            selector: "#stale".into(),
+            tag: Some("button".into()),
+            role: None,
+            name: None,
+            text: Some("Different text".into()),
+        };
+        assert_eq!(find_element_by_identity(&snapshot.elements, &identity), None);
     }
 
     #[test]

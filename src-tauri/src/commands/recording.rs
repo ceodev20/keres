@@ -33,6 +33,7 @@ pub fn recording_delete(
     recording_id: String,
 ) -> Result<bool, KeresErrorDto> {
     let recordings = state.recordings.clone();
+    let compiled = state.compiled.clone();
     let enterprise = state.enterprise.clone();
     // Authorize against the SOURCE agent (a registered resource). Recordings
     // themselves are never registered in the enterprise resource registry, so
@@ -44,7 +45,8 @@ pub fn recording_delete(
             Some((&ResourceKind::Agent, &recording.agent_id)),
         )
         .map_err(KeresErrorDto::from)?;
-    recordings.delete(&recording_id).map_err(Into::into)
+    recordings.delete(&recording_id).map_err(KeresErrorDto::from)?;
+    compiled.delete(&recording_id).map_err(KeresErrorDto::from)
 }
 
 /// Replays a compiled recording LLM-free in a background worker.
