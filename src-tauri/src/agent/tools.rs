@@ -661,6 +661,23 @@ fn parse_target(
                 if trimmed.starts_with("el_") {
                     return Ok(ElementTarget::Ref { ref_id: trimmed.to_string() });
                 }
+                // Models sometimes JSON-stringify the whole target object
+                // ({"target": "{\"ref\": \"el_1\"}"}); unquote it so the same
+                // shape rules apply.
+                if trimmed.starts_with('{') {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                        if let Some(obj) = value.as_object() {
+                            if let Some(reference) = ref_string(obj, REF_ALIAS_KEYS) {
+                                return Ok(ElementTarget::Ref { ref_id: reference });
+                            }
+                            if let Some(selector) = ref_string(obj, SELECTOR_ALIAS_KEYS) {
+                                return Ok(ElementTarget::Locator {
+                                    locator: Locator::Css { selector },
+                                });
+                            }
+                        }
+                    }
+                }
                 return Ok(ElementTarget::Locator { locator: Locator::Css { selector: trimmed.to_string() } });
             }
         }
@@ -1013,6 +1030,25 @@ mod tests {
                     }
                 ),
                 "{args} should be a Locator"
+            );
+        }
+        // Stringified JSON targets (a model quoting the whole object) unquote.
+        for args in [
+            serde_json::json!({"target": "{\"ref\": \"el_1787992353041_4442\"}"}),
+            serde_json::json!({"target": "{\"selector\": \"input[placeholder=\\\"Paste your custom email here\\\"]\"}"}),
+        ] {
+            let click = build_operation("click", "p", &args)
+                .unwrap_or_else(|error| panic!("{args} failed to build: {error}"));
+            assert!(
+                matches!(
+                    click,
+                    AutomationOperation::Click {
+                        target: ElementTarget::Ref { .. }
+                            | ElementTarget::Locator { .. },
+                        ..
+                    }
+                ),
+                "{args} should unquote to a real target"
             );
         }
         // Empty / missing targets still fail loudly.
