@@ -174,12 +174,14 @@ pub enum OutputPolicy {
 
 /// Where the work may execute (stage23.md §11). Only AUTO/DESKTOP resolve
 /// today; the portable definition survives future environments unchanged.
+/// `Recording` routes dispatch to the LLM-free playback runner.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionTarget {
     #[default]
     Auto,
     Desktop,
+    Recording,
 }
 
 /// The persistent task configuration (schema v1). References agents by id —
@@ -214,6 +216,11 @@ pub struct TaskDefinition {
     /// existence/cycles, never used to gate execution in this stage.
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// Optional compiled task-recording reference: when set with
+    /// `execution_target = Recording`, dispatch replays the recording
+    /// LLM-free instead of starting an agent (recording/playback stage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording_id: Option<String>,
     /// Reserved for the Stage 24 scheduler; must stay empty until then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule_id: Option<String>,
@@ -270,6 +277,23 @@ impl TaskDefinition {
         if self.instructions.len() > MAX_TASK_TEXT_CHARS {
             return Err(crate::errors::KeresError::task_invalid(
                 "the task instructions are too long",
+            ));
+        }
+        if self.execution_target == ExecutionTarget::Recording
+            && self
+                .recording_id
+                .as_deref()
+                .map(str::trim)
+                .unwrap_or("")
+                .is_empty()
+        {
+            return Err(crate::errors::KeresError::task_invalid(
+                "a Recording task needs a recording_id to replay",
+            ));
+        }
+        if self.execution_target != ExecutionTarget::Recording && self.recording_id.is_some() {
+            return Err(crate::errors::KeresError::task_invalid(
+                "recording_id is only valid on a Recording task",
             ));
         }
         Ok(())
@@ -393,6 +417,7 @@ mod tests {
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
+            recording_id: None,
             schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,

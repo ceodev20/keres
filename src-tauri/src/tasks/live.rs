@@ -264,6 +264,7 @@ fn real_task_lifecycle_over_installed_stack() {
             constraints: TaskConstraints::sanitized(Some(attempt_timeout_secs * 1000), None),
             retry: TaskRetryPolicy::sanitized(2, 2_000),
             depends_on: Vec::new(),
+            recording_id: None,
             schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,

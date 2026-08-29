@@ -202,6 +202,7 @@ mod tests {
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
+            recording_id: None,
             schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,

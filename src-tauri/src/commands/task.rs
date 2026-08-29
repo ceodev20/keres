@@ -44,6 +44,10 @@ pub struct CreateTaskRequest {
     /// Data-model-only dependency references (validated, non-gating).
     #[serde(default)]
     pub depends_on: Vec<String>,
+    /// Compiled task-recording id for `execution_target = Recording`
+    /// (LLM-free replay).
+    #[serde(default)]
+    pub recording_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -94,6 +98,7 @@ impl From<CreateTaskRequest> for TaskDefinition {
                 TaskRetryPolicy::sanitized(r.max_attempts, r.backoff_ms)
             }),
             depends_on: request.depends_on,
+            recording_id: request.recording_id,
             schedule_id: None,
             status: crate::tasks::model::TaskStatus::Draft,
             version: 1,

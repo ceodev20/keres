@@ -22,8 +22,8 @@ use crate::agent::model::{ExecutionStatus, FailureCategory, FailureInfo};
 use crate::errors::KeresError;
 use crate::tasks::events::{TaskEvent, TaskEventBus};
 use crate::tasks::model::{
-    AttemptRecord, AttemptStatus, TaskConstraints, TaskDefinition, TaskPriority, TaskRetryPolicy,
-    TaskStatus, TASK_SCHEMA_VERSION,
+    AttemptRecord, AttemptStatus, ExecutionTarget, TaskConstraints, TaskDefinition, TaskPriority,
+    TaskRetryPolicy, TaskStatus, TASK_SCHEMA_VERSION,
 };
 use crate::tasks::runner::TaskRunner;
 use crate::tasks::state::can_transition;
@@ -409,6 +409,7 @@ impl TaskManager {
             constraints: existing.constraints.clone(),
             retry: existing.retry.clone(),
             depends_on: existing.depends_on.clone(),
+            recording_id: existing.recording_id.clone(),
             schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
@@ -539,7 +540,15 @@ impl TaskManager {
         let now = crate::runtime::model::now_millis();
         let prompt = definition.compose_prompt();
         let timeout_ms = definition.constraints.timeout_ms;
-        match self.runner.start(&definition.agent_id, &prompt) {
+        // Recording tasks replay a compiled recording LLM-free; everything else
+        // runs the agent as before (Stage 24 scheduler routes recordings here).
+        let started = if definition.execution_target == ExecutionTarget::Recording {
+            let recording_id = definition.recording_id.as_deref().unwrap_or("").to_string();
+            self.runner.start_recording(&recording_id, None)
+        } else {
+            self.runner.start(&definition.agent_id, &prompt)
+        };
+        match started {
             Ok(descriptor) => {
                 let record = AttemptRecord {
                     attempt_id: crate::runtime::id::next_attempt_id(),
@@ -1231,6 +1240,7 @@ mod tests {
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
+            recording_id: None,
             schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,

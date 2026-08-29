@@ -37,6 +37,8 @@ pub struct AppState {
     pub agents: Arc<AgentService>,
     /// Task system (Stage 23): durable tasks, queue, dispatcher.
     pub tasks: Arc<crate::tasks::TaskManager>,
+    /// Compiled task recordings (recording/playback stage).
+    pub recordings: Arc<crate::agent::recording::RecordingStore>,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
     pub started_at: Instant,

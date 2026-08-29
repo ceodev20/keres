@@ -191,6 +191,9 @@ fn build_agents(
         AgentStore::new(storage.agents_dir.clone()),
     ));
     providers.attach_sidecar(Arc::clone(sidecar));
+    let recordings = Arc::new(agent::recording::RecordingStore::new(
+        storage.recordings_dir.clone(),
+    ));
     let agent_runtime = AgentRuntime::with_audit(
         Arc::clone(&store),
         Arc::clone(&providers),
@@ -203,6 +206,7 @@ fn build_agents(
         Arc::new(EnterprisePermissionAudit {
             enterprise: Arc::clone(enterprise),
         }),
+        recordings,
     );
     // Stage 21 housekeeping: deterministic expiry pass at startup.
     agent_runtime.sweep_memory_at_startup();
@@ -259,8 +263,9 @@ fn build_tasks(
     tasks_dir: std::path::PathBuf,
     agents: &Arc<agent::AgentService>,
     profiles: &Arc<ProfileManager>,
+    recordings: Arc<agent::recording::RecordingStore>,
 ) -> Result<Arc<tasks::TaskManager>, KeresErrorBox> {
-    use tasks::runner::AgentServiceRunner;
+    use tasks::runner::RecordingRunner;
 
     let events = Arc::new(tasks::events::TaskEventBus::new());
     let emitter = app.clone();
@@ -271,9 +276,10 @@ fn build_tasks(
 
     let manager = tasks::TaskManager::new(
         tasks_dir,
-        Arc::new(AgentServiceRunner::new(
+        Arc::new(RecordingRunner::new(
             Arc::clone(agents),
             Arc::clone(profiles),
+            recordings,
         )),
         events,
     );
@@ -456,8 +462,17 @@ pub fn run() {
             )?;
 
             // Task system (Stage 23): durable tasks + queue + dispatcher over
-            // the agent service seam.
-            let tasks = build_tasks(app.handle(), storage.tasks_dir.clone(), &agents, &profiles)?;
+            // the agent service seam; the runner also replays recordings.
+            let recordings = Arc::new(agent::recording::RecordingStore::new(
+                storage.recordings_dir.clone(),
+            ));
+            let tasks = build_tasks(
+                app.handle(),
+                storage.tasks_dir.clone(),
+                &agents,
+                &profiles,
+                Arc::clone(&recordings),
+            )?;
 
             app.manage(AppState {
                 storage,
@@ -475,6 +490,7 @@ pub fn run() {
                 enterprise,
                 agents,
                 tasks,
+                recordings,
                 updates,
                 sidecar,
                 started_at: Instant::now(),
@@ -539,6 +555,10 @@ pub fn run() {
             commands::task::task_duplicate,
             commands::task::task_attempts,
             commands::task::task_attempt_get,
+            commands::recording::recording_list,
+            commands::recording::recording_get,
+            commands::recording::recording_delete,
+            commands::recording::recording_replay,
             commands::engine::engine_status,
             commands::engine::engine_install,
             commands::engine::engine_discover,

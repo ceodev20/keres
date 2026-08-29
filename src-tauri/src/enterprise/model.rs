@@ -209,6 +209,8 @@ pub enum ResourceKind {
     Schedule,
     #[allow(dead_code)]
     Connector,
+    #[allow(dead_code)]
+    Recording,
 }
 
 impl ResourceKind {
@@ -219,6 +221,7 @@ impl ResourceKind {
             ResourceKind::Task => "task",
             ResourceKind::Schedule => "schedule",
             ResourceKind::Connector => "connector",
+            ResourceKind::Recording => "recording",
         }
     }
 
@@ -232,6 +235,7 @@ impl ResourceKind {
             "task" => Some(ResourceKind::Task),
             "schedule" => Some(ResourceKind::Schedule),
             "connector" => Some(ResourceKind::Connector),
+            "recording" => Some(ResourceKind::Recording),
             _ => None,
         }
     }
