@@ -478,6 +478,133 @@ fn rewrite_into(value: &mut serde_json::Value, map: &HashMap<&str, &str>) {
     }
 }
 
+// --- dynamic value capture (recorded value -> live value on replay) ---------
+
+/// Positionally pairs the string leaves of two same-shaped JSON values and
+/// returns the pairs that differ. A recorded evaluate result and its live
+/// counterpart are structurally identical (same script, same shape) but carry
+/// different generated values (temp emails, confirmation codes, timestamps).
+/// These pairs are the recorded→live substitutions replay must apply to every
+/// later step that embedded the recorded value.
+pub(crate) fn differing_string_pairs(
+    recorded: &serde_json::Value,
+    live: &serde_json::Value,
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    collect_string_pairs(recorded, live, &mut pairs);
+    pairs
+        .into_iter()
+        .filter(|(old, new)| old != new)
+        .collect()
+}
+
+fn collect_string_pairs(
+    recorded: &serde_json::Value,
+    live: &serde_json::Value,
+    out: &mut Vec<(String, String)>,
+) {
+    match (recorded, live) {
+        (serde_json::Value::String(old), serde_json::Value::String(new)) => {
+            // Evaluate results are often JSON-encoded strings (the script
+            // stringified its answer). Unquote one level when BOTH sides are
+            // structured blobs so nested generated values (emails, codes,
+            // passwords) pair leaf-by-leaf instead of as one opaque string.
+            let old_parsed = serde_json::from_str::<serde_json::Value>(old).ok();
+            let new_parsed = serde_json::from_str::<serde_json::Value>(new).ok();
+            let is_blob = |value: &Option<serde_json::Value>| {
+                matches!(
+                    value,
+                    Some(serde_json::Value::Object(_)) | Some(serde_json::Value::Array(_))
+                )
+            };
+            if is_blob(&old_parsed) && is_blob(&new_parsed) {
+                if let (Some(old_obj), Some(new_obj)) = (old_parsed, new_parsed) {
+                    collect_string_pairs(&old_obj, &new_obj, out);
+                    return;
+                }
+            }
+            out.push((old.clone(), new.clone()));
+        }
+        (serde_json::Value::Object(old_map), serde_json::Value::Object(live_map)) => {
+            for (key, old_value) in old_map {
+                if let Some(live_value) = live_map.get(key) {
+                    collect_string_pairs(old_value, live_value, out);
+                }
+            }
+        }
+        (serde_json::Value::Array(old_items), serde_json::Value::Array(live_items)) => {
+            for (old_item, live_item) in old_items.iter().zip(live_items.iter()) {
+                collect_string_pairs(old_item, live_item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Rewrites string leaves of `value`, replacing every occurrence of a recorded
+/// dynamic value with its live counterpart. Applied to a replay step's
+/// arguments BEFORE it runs, so a navigate/fill/evaluate that embedded the
+/// compiled email (or code, or link) targets the freshly generated one.
+/// Longer recorded values are applied first so full strings (emails, URLs)
+/// win over their own substrings.
+pub(crate) fn substitute_dynamic_values(
+    value: &mut serde_json::Value,
+    substitutions: &[(String, String)],
+) {
+    if substitutions.is_empty() {
+        return;
+    }
+    let mut ordered: Vec<&(String, String)> = substitutions.iter().collect();
+    ordered.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    substitute_into(value, &ordered);
+}
+
+fn substitute_into(value: &mut serde_json::Value, substitutions: &[&(String, String)]) {
+    match value {
+        serde_json::Value::String(text) => {
+            let mut replaced = text.clone();
+            for (old, new) in substitutions {
+                if old.is_empty() || !replaced.contains(old.as_str()) {
+                    continue;
+                }
+                replaced = replaced.replace(old.as_str(), new.as_str());
+            }
+            if replaced != *text {
+                *text = replaced;
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (_key, child) in map.iter_mut() {
+                substitute_into(child, substitutions);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                substitute_into(item, substitutions);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Merges newly learned pairs into the running substitution map, keeping the
+/// most recent live observation for each recorded value.
+pub(crate) fn merge_substitutions(
+    substitutions: &mut Vec<(String, String)>,
+    new_pairs: Vec<(String, String)>,
+) {
+    for (old, new) in new_pairs {
+        if old == new {
+            continue;
+        }
+        if let Some(existing) = substitutions.iter_mut().find(|(o, _)| o == &old) {
+            existing.1 = new;
+        } else {
+            substitutions.push((old, new));
+        }
+    }
+}
+
 /// Compares a replayed step's live result against the recorded one. A
 /// difference is a deviation, never a hard failure — ephemeral payloads
 /// (timestamps, page ids, ad contents) legitimately drift between runs.
@@ -726,5 +853,125 @@ mod tests {
             r#"{"status":"COMPLETED","url":"https://b.test"}"#
         )
         .is_some());
+    }
+
+    #[test]
+    fn differing_string_pairs_finds_only_changed_leaves() {
+        let recorded = serde_json::json!({
+            "email": "hes.hu.l.ala@googlemail.com",
+            "links": ["https://nairaland.com/register?email=hes.hu.l.ala@googlemail.com&validcode=ABC"],
+            "status": "ok",
+        });
+        let live = serde_json::json!({
+            "email": "new.random@googlemail.com",
+            "links": ["https://nairaland.com/register?email=new.random@googlemail.com&validcode=XYZ"],
+            "status": "ok",
+        });
+        let pairs = differing_string_pairs(&recorded, &live);
+        assert_eq!(pairs.len(), 2); // the email + the confirmation link
+        assert!(pairs.contains(&("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())));
+        assert!(pairs.contains(&(
+            "https://nairaland.com/register?email=hes.hu.l.ala@googlemail.com&validcode=ABC".into(),
+            "https://nairaland.com/register?email=new.random@googlemail.com&validcode=XYZ".into()
+        )));
+        // Unchanged strings produce no pair.
+        assert!(!pairs.iter().any(|(old, _)| old == "ok"));
+    }
+
+    #[test]
+    fn differing_string_pairs_handles_mismatched_shapes() {
+        let recorded = serde_json::json!({"a": "x", "b": ["1", "2"]});
+        let live = serde_json::json!({"a": "y", "b": ["1"]});
+        let pairs = differing_string_pairs(&recorded, &live);
+        assert!(pairs.contains(&("x".into(), "y".into())));
+        assert_eq!(pairs.len(), 1); // zip truncates at the shorter array
+    }
+
+    #[test]
+    fn differing_string_pairs_unquotes_stringified_json_results() {
+        // The agent's evaluate scripts stringify their answers; the recorded
+        // and live results are JSON blobs inside JSON strings. The diff must
+        // unquote and pair the nested generated values (email/password), not
+        // treat the whole blob as one opaque string.
+        let recorded = serde_json::json!(
+            "{\"name\":\"TempaUser7281\",\"pass\":\"Qz7!vR4$mN9@xL2p\",\"email\":\"hes.hu.l.ala@googlemail.com\"}"
+        );
+        let live = serde_json::json!(
+            "{\"name\":\"NewUser99\",\"pass\":\"A1!b2@C3#\",\"email\":\"new.random@googlemail.com\"}"
+        );
+        let pairs = differing_string_pairs(&recorded, &live);
+        assert!(pairs.contains(&("TempaUser7281".into(), "NewUser99".into())));
+        assert!(pairs.contains(&("Qz7!vR4$mN9@xL2p".into(), "A1!b2@C3#".into())));
+        assert!(pairs.contains(&(
+            "hes.hu.l.ala@googlemail.com".into(),
+            "new.random@googlemail.com".into()
+        )));
+    }
+
+    #[test]
+    fn differing_string_pairs_keeps_plain_strings_as_leaves() {
+        let recorded = serde_json::json!("hes.hu.l.ala@googlemail.com");
+        let live = serde_json::json!("new.random@googlemail.com");
+        let pairs = differing_string_pairs(&recorded, &live);
+        assert_eq!(
+            pairs,
+            vec![("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())]
+        );
+    }
+
+    #[test]
+    fn substitute_dynamic_values_rewrites_embedded_values() {
+        let mut args = serde_json::json!({
+            "url": "https://emailnator.com/inbox#hes.hu.l.ala@googlemail.com",
+            "value": "Register with hes.hu.l.ala@googlemail.com",
+            "target": {"selector": "#email"},
+            "n": 42,
+        });
+        substitute_dynamic_values(
+            &mut args,
+            &[("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())],
+        );
+        assert_eq!(args["url"], "https://emailnator.com/inbox#new.random@googlemail.com");
+        assert_eq!(args["value"], "Register with new.random@googlemail.com");
+        assert_eq!(args["target"]["selector"], "#email");
+        assert_eq!(args["n"], 42);
+    }
+
+    #[test]
+    fn substitute_prefers_longest_recorded_value() {
+        let mut args = serde_json::json!({
+            "url": "https://nairaland.com/register?email=hes.hu.l.ala@googlemail.com&validcode=ABC",
+        });
+        // Shorter "hes.hu.l.ala" first in the list would partially match; the
+        // full email must win.
+        substitute_dynamic_values(
+            &mut args,
+            &[
+                ("hes.hu.l.ala".into(), "SHORT".into()),
+                ("hes.hu.l.ala@googlemail.com".into(), "full@googlemail.com".into()),
+            ],
+        );
+        assert_eq!(
+            args["url"],
+            "https://nairaland.com/register?email=full@googlemail.com&validcode=ABC"
+        );
+    }
+
+    #[test]
+    fn merge_substitutions_keeps_latest_observation() {
+        let mut subs: Vec<(String, String)> = Vec::new();
+        merge_substitutions(
+            &mut subs,
+            vec![("hes.hu.l.ala@googlemail.com".into(), "first@googlemail.com".into())],
+        );
+        merge_substitutions(
+            &mut subs,
+            vec![("hes.hu.l.ala@googlemail.com".into(), "second@googlemail.com".into())],
+        );
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].1, "second@googlemail.com");
+        // Unchanged pairs are dropped.
+        merge_substitutions(&mut subs, vec![("same".into(), "same".into())]);
+        assert_eq!(subs.len(), 1);
     }
 }

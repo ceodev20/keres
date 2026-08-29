@@ -49,7 +49,8 @@ use crate::agent::provider::{
     ChatMessage, ChatRequest, ChatResponse, ChatRole, NormalizedToolCall, ToolSpec,
 };
 use crate::agent::recording::{
-    apply_ref_selectors, capture_ref_selectors, deviation_between, RecordingStatus, RecordingStep,
+    apply_ref_selectors, capture_ref_selectors, deviation_between, differing_string_pairs,
+    merge_substitutions, substitute_dynamic_values, RecordingStatus, RecordingStep,
     RecordingStore, RecordingWriter, TaskRecording,
 };
 use crate::agent::state::{can_transition, ExecutionPhase};
@@ -1223,6 +1224,11 @@ impl RunContext {
         let max_tier = crate::mcp::preset::max_tool_tier(self.definition.permission_preset);
         // recorded page_id -> live page_id (ephemeral ids never survive).
         let mut page_map: HashMap<String, String> = HashMap::new();
+        // recorded dynamic value -> live value, learned from each step's result
+        // diff and applied to every later step that embedded the recorded value
+        // (temp emails, confirmation links, generated codes — the "flow", not
+        // just the literal steps).
+        let mut substitutions: Vec<(String, String)> = Vec::new();
         let mut deviations = 0usize;
 
         for step in &recording.steps {
@@ -1259,6 +1265,22 @@ impl RunContext {
             });
             let started = Instant::now();
             let mut arguments = step.arguments.clone();
+            // Replay the FLOW, not the literal recording: substitute values this
+            // run generated (from earlier result diffs) into the step's args so
+            // e.g. a fresh temp email flows through every later step that used
+            // the compiled one.
+            let before_substitution = arguments.clone();
+            substitute_dynamic_values(&mut arguments, &substitutions);
+            if arguments != before_substitution {
+                let changed = format!(
+                    "recording replay {} step {} ({}): applied dynamic value substitution(s)",
+                    self.execution_id, step.seq, step.tool
+                );
+                log::info!("{changed}");
+                if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                    eprintln!("[replay-dbg] {changed}");
+                }
+            }
             apply_ref_selectors(&mut arguments, &step.ref_selectors);
             self.translate_tab_args(&mut arguments, &page_map);
             let call = NormalizedToolCall {
@@ -1267,6 +1289,22 @@ impl RunContext {
                 arguments,
             };
             let result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
+
+            // Dynamic capture: diff this step's recorded result against the live
+            // result and learn how the compiled values map onto this run's
+            // values (positional pairing — the script shape is identical, only
+            // the generated payload differs).
+            if let Ok(live_text) = &result {
+                if let (Some(recorded_result), Ok(live_value)) = (
+                    step.result.as_ref(),
+                    serde_json::from_str::<serde_json::Value>(live_text),
+                ) {
+                    merge_substitutions(
+                        &mut substitutions,
+                        differing_string_pairs(recorded_result, &live_value),
+                    );
+                }
+            }
 
             // Tab-creating/moving steps: the live page produced is now the
             // active page — record its twin for later switch_tab/close_tab.
