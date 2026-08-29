@@ -48,6 +48,10 @@ use crate::agent::policy::{self as permission, Decision, Evaluation};
 use crate::agent::provider::{
     ChatMessage, ChatRequest, ChatResponse, ChatRole, NormalizedToolCall, ToolSpec,
 };
+use crate::agent::recording::{
+    apply_ref_selectors, capture_ref_selectors, deviation_between, RecordingStatus, RecordingStep,
+    RecordingStore, RecordingWriter, TaskRecording,
+};
 use crate::agent::state::{can_transition, ExecutionPhase};
 use crate::agent::store::AgentStore;
 use crate::agent::tools;
@@ -171,6 +175,8 @@ pub struct AgentRuntime {
     approvals: Arc<ApprovalRegistry>,
     /// Permission/approval audit sink into the enterprise store (D5).
     audit: Arc<dyn PermissionAudit>,
+    /// Versioned task-recording store (recording/playback stage).
+    recordings: Arc<RecordingStore>,
     running: Mutex<HashMap<String, Arc<RunningExecution>>>,
 }
 
@@ -199,6 +205,13 @@ impl AgentRuntime {
         memory: Arc<MemoryStore>,
         events: Arc<AgentEventBus>,
     ) -> Arc<Self> {
+        // Test constructor: derive the recordings dir from the agent store's
+        // parent (the shared data dir) so the no-op audit tests keep running.
+        let recordings_dir = store
+            .agents_dir()
+            .parent()
+            .map(|parent| parent.join("recordings"))
+            .unwrap_or_else(|| std::path::PathBuf::from("recordings"));
         Self::with_audit(
             store,
             providers,
@@ -209,6 +222,7 @@ impl AgentRuntime {
             memory,
             events,
             Arc::new(crate::agent::approvals::NoopAudit),
+            Arc::new(RecordingStore::new(recordings_dir)),
         )
     }
 
@@ -224,6 +238,7 @@ impl AgentRuntime {
         memory: Arc<MemoryStore>,
         events: Arc<AgentEventBus>,
         audit: Arc<dyn PermissionAudit>,
+        recordings: Arc<RecordingStore>,
     ) -> Arc<Self> {
         Arc::new(Self {
             store,
@@ -236,6 +251,7 @@ impl AgentRuntime {
             events,
             approvals: Arc::new(ApprovalRegistry::new()),
             audit,
+            recordings,
             running: Mutex::new(HashMap::new()),
         })
     }
@@ -338,23 +354,80 @@ impl AgentRuntime {
         self.sweep_finished();
         let definition = self.store.load(agent_id)?;
         self.preflight(&definition)?;
+        self.spawn_worker(definition, goal.to_string(), None)
+    }
 
+    /// Replays a completed task recording without any model: same tool
+    /// dispatch, same permission engine, same step/result pipeline — only the
+    /// "brain" is replaced by the recorded step stream. LLM-free by design.
+    pub fn playback(
+        &self,
+        recording_id: &str,
+        profile_override: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        let recording = self.recordings.load(recording_id)?;
+        if !recording.finished_cleanly() {
+            log::warn!(
+                "recording {} did not end with an explicit finish; replaying the {} recorded step(s) only",
+                recording.recording_id,
+                recording.steps.len()
+            );
+        }
+        if recording.status != RecordingStatus::Completed {
+            return Err(KeresError::new(
+                "RECORDING_NOT_REPLAYABLE",
+                crate::errors::ErrorCategory::Agent,
+                "only completed recordings can be replayed — run the agent to finish the task first",
+            ));
+        }
+        if recording.schema_version != crate::agent::recording::RECORDING_SCHEMA_VERSION {
+            return Err(KeresError::new(
+                "RECORDING_SCHEMA_MISMATCH",
+                crate::errors::ErrorCategory::Agent,
+                format!(
+                    "recording {} uses schema v{} (expected v{})",
+                    recording.recording_id,
+                    recording.schema_version,
+                    crate::agent::recording::RECORDING_SCHEMA_VERSION
+                ),
+            ));
+        }
+        // Replay borrows the source agent's permission model + bound profile
+        // (optionally redirected to another profile).
+        let definition = self.store.load(&recording.agent_id)?;
+        let mut definition = definition;
+        if let Some(profile_id) = profile_override {
+            definition.profile_id = profile_id.to_string();
+        }
+        self.spawn_worker(definition, recording.goal.clone(), Some(recording))
+    }
+
+    /// Builds the running-map entry + owned worker context and spawns the
+    /// detached thread. `playback` = Some(recording) runs the LLM-free
+    /// replayer; None runs a normal model execution (which records itself).
+    fn spawn_worker(
+        &self,
+        definition: crate::agent::model::AgentDefinition,
+        goal: String,
+        playback: Option<TaskRecording>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        self.sweep_finished();
         let mut running = self.running.lock().expect("running executions lock");
         if running
             .values()
-            .any(|execution| execution.record.agent_id == agent_id)
+            .any(|execution| execution.record.agent_id == definition.id)
         {
-            return Err(KeresError::agent_already_running(agent_id));
+            return Err(KeresError::agent_already_running(&definition.id));
         }
         if let Some(error) = concurrency_error(running.len()) {
             return Err(error);
         }
 
         let execution_id = crate::runtime::id::next_execution_id();
-        let record = ExecutionRecord::running(&execution_id, &definition, goal);
+        let record = ExecutionRecord::running(&execution_id, &definition, &goal);
         let descriptor = ExecutionDescriptor {
             execution_id: execution_id.clone(),
-            agent_id: agent_id.to_string(),
+            agent_id: definition.id.clone(),
             status: "running".to_string(),
             phase: ExecutionPhase::Initializing.as_str().to_string(),
         };
@@ -378,10 +451,24 @@ impl AgentRuntime {
         );
         drop(running);
 
+        // Playback never re-records: the recording being replayed is already
+        // compiled, and a loop must not accumulate recordings of recordings.
+        let recording_writer = if playback.is_none() {
+            Some(RecordingWriter::new(
+                &execution_id,
+                &definition.id,
+                &definition.name,
+                &definition.profile_id,
+                &goal,
+            ))
+        } else {
+            None
+        };
+
         let context = RunContext {
             execution_id: execution_id.clone(),
             definition,
-            goal: goal.to_string(),
+            goal,
             store: Arc::clone(&self.store),
             providers: Arc::clone(&self.providers),
             profiles: Arc::clone(&self.profiles),
@@ -392,6 +479,9 @@ impl AgentRuntime {
             events: Arc::clone(&self.events),
             approvals: Arc::clone(&self.approvals),
             audit: Arc::clone(&self.audit),
+            recordings: Arc::clone(&self.recordings),
+            recording: recording_writer,
+            replay_mode: playback.is_some(),
             cancel,
             done,
             phase,
@@ -413,8 +503,18 @@ impl AgentRuntime {
         };
 
         std::thread::Builder::new()
-            .name(format!("agent-exec-{execution_id}"))
-            .spawn(move || RunContext::execute_and_finish(context))
+            .name(if playback.is_some() {
+                format!("agent-replay-{execution_id}")
+            } else {
+                format!("agent-exec-{execution_id}")
+            })
+            .spawn(move || {
+                if let Some(recording) = playback {
+                    RunContext::replay_and_finish(context, recording);
+                } else {
+                    RunContext::execute_and_finish(context);
+                }
+            })
             .map_err(|error| {
                 KeresError::internal(format!("unable to start agent worker: {error}"))
             })?;
@@ -657,6 +757,12 @@ struct RunContext {
     /// Pending-approval registry shared with IPC (Stage 22).
     approvals: Arc<ApprovalRegistry>,
     audit: Arc<dyn PermissionAudit>,
+    recordings: Arc<RecordingStore>,
+    /// Optional task-recording capture for this execution (always on).
+    recording: Option<RecordingWriter>,
+    /// Playback mode: Ask decisions fail closed (no human in a scheduled
+    /// replay) instead of waiting on an approval funnel.
+    replay_mode: bool,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     done: Arc<std::sync::atomic::AtomicBool>,
     /// Shared live phase (read by `list_running` without joining the worker).
@@ -879,6 +985,7 @@ impl RunContext {
 
         let mut record = ctx.execute();
         record.finished_at_ms = crate::runtime::model::now_millis();
+        ctx.finalize_recording(&record);
         let error_code = record
             .failure
             .as_ref()
@@ -898,6 +1005,42 @@ impl RunContext {
         });
         // Completion signal LAST so shutdown_all waits for persistence too.
         ctx.done.store(true, Ordering::SeqCst);
+    }
+
+    /// Freezes and persists this execution's task recording. Best-effort:
+    /// a recording failure never fails the run (observability first).
+    fn finalize_recording(&self, record: &ExecutionRecord) {
+        let Some(writer) = self.recording.as_ref() else {
+            return;
+        };
+        let status = if matches!(
+            record.status,
+            ExecutionStatus::Completed | ExecutionStatus::PartialSuccess
+        ) {
+            RecordingStatus::Completed
+        } else {
+            RecordingStatus::Partial
+        };
+        let step_count = writer.steps_len();
+        let mut recording = writer.clone().finalize(status, record.finished_at_ms);
+        recording.engine = self
+            .profiles
+            .get(&self.definition.profile_id)
+            .ok()
+            .map(|descriptor| descriptor.engine.to_string());
+        if let Err(error) = self.recordings.save(&recording) {
+            log::warn!(
+                "agent execution {}: unable to persist recording: {error}",
+                self.execution_id
+            );
+        } else {
+            log::info!(
+                "agent execution {}: recorded {} step(s) as {}",
+                self.execution_id,
+                step_count,
+                recording.recording_id
+            );
+        }
     }
 
     fn execute(&mut self) -> ExecutionRecord {
@@ -962,6 +1105,276 @@ impl RunContext {
         record
     }
 
+    // --- Recording playback (LLM-free re-execution) --------------------------
+
+    /// Re-executes a compiled recording through the SAME tool dispatch the
+    /// agent used — the recorded step stream replaces the model's brain.
+    fn execute_playback(&mut self, recording: &TaskRecording) -> ExecutionRecord {
+        let mut record =
+            ExecutionRecord::running(&self.execution_id, &self.definition, &recording.goal);
+        record.execution_id = self.execution_id.clone();
+        let limits = self.definition.limits.clone();
+        let deadline = Instant::now() + Duration::from_millis(limits.max_runtime_ms);
+
+        match self.run_playback_loop(&mut record, &limits, deadline, recording) {
+            Ok(outcome) => match outcome {
+                LoopOutcome::FinishedWithSummary { summary, success } => {
+                    let any_completed = record
+                        .steps
+                        .iter()
+                        .any(|step| step.status == StepStatus::Completed);
+                    let any_blocked = record
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step.status, StepStatus::Failed | StepStatus::Denied));
+                    let validated = success && (any_completed || !any_blocked);
+                    record.status = if validated {
+                        ExecutionStatus::Completed
+                    } else {
+                        ExecutionStatus::PartialSuccess
+                    };
+                    record.result_summary = Some(summary);
+                }
+                LoopOutcome::FinalText(text) => {
+                    record.status = ExecutionStatus::PartialSuccess;
+                    record.result_summary = Some(text);
+                }
+                LoopOutcome::Cancelled => {
+                    record.status = ExecutionStatus::Cancelled;
+                    record.failure = Some(FailureInfo {
+                        category: FailureCategory::Cancelled,
+                        code: None,
+                        message: "cancelled by the user".to_string(),
+                    });
+                }
+                LoopOutcome::TimedOut => {
+                    record.status = ExecutionStatus::TimedOut;
+                    record.limit_hit = Some("runtime".to_string());
+                }
+                LoopOutcome::LimitReached(limit) => {
+                    record.status = ExecutionStatus::LimitReached;
+                    record.limit_hit = Some(limit.to_string());
+                }
+                LoopOutcome::Finished => {
+                    record.status = ExecutionStatus::Completed;
+                }
+            },
+            Err(error) => {
+                record.status = ExecutionStatus::Failed;
+                record.failure = Some(classify_failure(&error));
+            }
+        }
+        record
+    }
+
+    /// The detached replay worker: launch → replay → persist → signal done
+    /// (mirrors [`RunContext::execute_and_finish`]).
+    fn replay_and_finish(mut ctx: RunContext, recording: TaskRecording) {
+        let mut record = ctx.execute_playback(&recording);
+        record.finished_at_ms = crate::runtime::model::now_millis();
+        let error_code = record
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.code.clone());
+        crate::runtime::metrics::global().record_agent_finished(record.status);
+        if let Err(error) = ctx.store.save_execution(&record) {
+            log::error!(
+                "recording replay {}: unable to persist result: {error}",
+                ctx.execution_id
+            );
+        }
+        ctx.emit(&AgentEvent::ExecutionFinished {
+            execution_id: record.execution_id.clone(),
+            agent_id: record.agent_id.clone(),
+            status: record.status,
+            error_code,
+        });
+        ctx.done.store(true, Ordering::SeqCst);
+    }
+
+    fn run_playback_loop(
+        &mut self,
+        record: &mut ExecutionRecord,
+        _limits: &ExecutionLimits,
+        deadline: Instant,
+        recording: &TaskRecording,
+    ) -> Result<LoopOutcome, KeresError> {
+        crate::runtime::metrics::global().record_agent_started();
+        self.emit(&AgentEvent::ExecutionStarted {
+            execution_id: self.execution_id.clone(),
+            agent_id: self.definition.id.clone(),
+            profile_id: self.definition.profile_id.clone(),
+        });
+        let runtime_id = self.open_session()?;
+        let outcome = self.playback_steps(record, deadline, recording);
+        self.close_session(&runtime_id);
+        outcome
+    }
+
+    /// Executes the recorded step stream, verifying each result against the
+    /// recorded one. Result drift is logged (never fatal); a step that
+    /// actually errors aborts deterministically — later steps depend on it.
+    fn playback_steps(
+        &mut self,
+        record: &mut ExecutionRecord,
+        deadline: Instant,
+        recording: &TaskRecording,
+    ) -> Result<LoopOutcome, KeresError> {
+        let max_tier = crate::mcp::preset::max_tool_tier(self.definition.permission_preset);
+        // recorded page_id -> live page_id (ephemeral ids never survive).
+        let mut page_map: HashMap<String, String> = HashMap::new();
+        let mut deviations = 0usize;
+
+        for step in &recording.steps {
+            if Instant::now() >= deadline {
+                return Ok(LoopOutcome::TimedOut);
+            }
+            if step.tool == "finish" {
+                let summary = step
+                    .arguments
+                    .get("summary")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let success = step
+                    .arguments
+                    .get("success")
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(true);
+                return Ok(LoopOutcome::FinishedWithSummary { summary, success });
+            }
+
+            // Align the active page with the recorded context first
+            // (open_tab produces its own new page, so it is mapped after).
+            if step.tool != "open_tab" {
+                self.map_step_page(step, &mut page_map);
+            }
+
+            self.enter_phase(ExecutionPhase::ExecutingTool);
+            self.emit(&AgentEvent::ToolRequested {
+                execution_id: self.execution_id.clone(),
+                seq: step.seq,
+                tool: step.tool.clone(),
+            });
+            let started = Instant::now();
+            let mut arguments = step.arguments.clone();
+            apply_ref_selectors(&mut arguments, &step.ref_selectors);
+            self.translate_tab_args(&mut arguments, &page_map);
+            let call = NormalizedToolCall {
+                id: format!("replay-{}", step.seq),
+                name: step.tool.clone(),
+                arguments,
+            };
+            let result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
+
+            // Tab-creating/moving steps: the live page produced is now the
+            // active page — record its twin for later switch_tab/close_tab.
+            if matches!(step.tool.as_str(), "open_tab" | "switch_tab" | "close_tab") {
+                if let (Some(recorded), Some(live)) = (&step.page_id, &self.page_id) {
+                    page_map.insert(recorded.clone(), live.clone());
+                }
+            }
+
+            self.enter_phase(ExecutionPhase::ProcessingResult);
+            let duration_ms = started.elapsed().as_millis() as u64;
+            let step_index = record.steps.len() as u32 + 1;
+            let (status, error_code) = match &result {
+                Ok(_) => (StepStatus::Completed, None),
+                Err(error) if is_permission_denial(error.code) => {
+                    (StepStatus::Denied, Some(error.code.to_string()))
+                }
+                Err(error) => (StepStatus::Failed, Some(error.code.to_string())),
+            };
+            if status == StepStatus::Completed {
+                if let Some(detail) = deviation_between(
+                    step.result.as_ref(),
+                    result.as_ref().map(String::as_str).unwrap_or(""),
+                ) {
+                    deviations += 1;
+                    log::info!(
+                        "recording replay {} step {} ({}): {detail}",
+                        self.execution_id,
+                        step.seq,
+                        step.tool
+                    );
+                }
+            } else if status == StepStatus::Denied {
+                log::warn!(
+                    "recording replay {} step {} ({}): denied during replay",
+                    self.execution_id,
+                    step.seq,
+                    step.tool
+                );
+            }
+            record.steps.push(StepRecord {
+                seq: step_index,
+                tool: step.tool.clone(),
+                status,
+                error_code: error_code.clone(),
+                duration_ms,
+            });
+            self.emit(&AgentEvent::StepFinished {
+                execution_id: self.execution_id.clone(),
+                seq: step_index,
+                tool: step.tool.clone(),
+                status,
+                duration_ms,
+            });
+
+            // A genuinely failed step aborts the replay.
+            if let Err(error) = &result {
+                return Err(error.clone());
+            }
+        }
+
+        log::info!(
+            "recording replay {} finished with {deviations} deviation(s)",
+            self.execution_id
+        );
+        Ok(LoopOutcome::Finished)
+    }
+
+    /// Resolves a recorded page id into this fresh session: mapped twins are
+    /// aligned as the active page; a never-seen page id binds to the current
+    /// page (the session's first page in practice).
+    fn map_step_page(&mut self, step: &RecordingStep, page_map: &mut HashMap<String, String>) {
+        let Some(recorded) = &step.page_id else {
+            return;
+        };
+        if let Some(live) = page_map.get(recorded).cloned() {
+            if self.page_id.as_deref() != Some(live.as_str()) {
+                if let Some(session_id) = self.session_id.clone() {
+                    let exists = self
+                        .sessions
+                        .list_pages(&session_id)
+                        .map(|pages| pages.iter().any(|page| page.page_id == live))
+                        .unwrap_or(false);
+                    if exists {
+                        self.page_id = Some(live.clone());
+                    }
+                }
+            }
+        } else if let Some(current) = &self.page_id {
+            page_map.insert(recorded.clone(), current.clone());
+        }
+    }
+
+    /// Rewrites tab-tool `pageId` arguments (recorded ids → live twins).
+    fn translate_tab_args(
+        &self,
+        arguments: &mut serde_json::Value,
+        page_map: &HashMap<String, String>,
+    ) {
+        if let Some(page_id_value) = arguments.get_mut("pageId") {
+            if let Some(recorded) = page_id_value.as_str() {
+                if let Some(live) = page_map.get(recorded) {
+                    *page_id_value = serde_json::Value::String(live.clone());
+                }
+            }
+        }
+    }
+
     fn run_loop(
         &mut self,
         record: &mut ExecutionRecord,
@@ -978,6 +1391,15 @@ impl RunContext {
         self.store
             .prune_traces(&self.definition.id, TRACE_KEEP_PER_AGENT);
 
+        let runtime_id = self.open_session()?;
+        let outcome = run_agent_loop(self, record, limits, deadline);
+        self.close_session(&runtime_id);
+        outcome
+    }
+
+    /// Launch-through-policy + agent-owned session + first page, shared by
+    /// live runs and LLM-free replays (AGENTS.md §44 ownership rules).
+    fn open_session(&mut self) -> Result<String, KeresError> {
         // 1. Launch through the normal policy-gated path (Stage 18 gate
         //    included). A busy profile is an honest refusal, never adoption.
         let launched = self
@@ -1003,36 +1425,28 @@ impl RunContext {
         //    user-authorized policy, same as MCP).
         let permissions =
             crate::agent::permissions::session_permissions(self.definition.permission_preset);
-        let session_result = self.sessions.create_session_with_permissions(
+        let session = self.sessions.create_session_with_permissions(
             &runtime_id,
             SessionOwner::Agent {
                 id: self.definition.id.clone(),
             },
             permissions,
-        );
+        )?;
+        self.session_id = Some(session.session_id.clone());
+        let page_id = ensure_page(&self.sessions, &session.session_id)?;
+        self.page_id = Some(page_id);
+        Ok(runtime_id)
+    }
 
-        let outcome = match session_result {
-            Ok(session) => {
-                self.session_id = Some(session.session_id.clone());
-                match ensure_page(&self.sessions, &session.session_id) {
-                    Ok(page_id) => {
-                        self.page_id = Some(page_id);
-                        run_agent_loop(self, record, limits, deadline)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            Err(error) => Err(error),
-        };
-
-        // 3. Cleanup on EVERY path: we own this ephemeral launch.
+    /// Cleans up the session + launched browser on every path — we own this
+    /// ephemeral launch.
+    fn close_session(&mut self, runtime_id: &str) {
         if let Some(session_id) = &self.session_id {
             let _ = self.sessions.close_session(session_id);
         }
         self.session_id = None;
         self.page_id = None;
-        let _ = self.runtime.stop_runtime(&runtime_id);
-        outcome
+        let _ = self.runtime.stop_runtime(runtime_id);
     }
 
     // --- Stage 21: memory control-plane tool handlers (ADR-021 D4) ----------
@@ -1220,7 +1634,8 @@ impl RunContext {
                 "unclassified local action requires human review",
             )
         })?;
-        let evaluation = self.definition.approval_policy.evaluate(&profile, None);
+        let evaluation =
+            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -1295,7 +1710,8 @@ impl RunContext {
                 "unclassified tab action requires human review",
             )
         })?;
-        let evaluation = self.definition.approval_policy.evaluate(&profile, None);
+        let evaluation =
+            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -1374,8 +1790,7 @@ impl RunContext {
             "list_tabs" => {
                 let pages = self.sessions.list_pages(&session_id)?;
                 let tabs: Vec<serde_json::Value> = pages.iter().map(tab_json).collect();
-                Ok(serde_json::to_string(&tabs)
-                    .unwrap_or_else(|_| "[]".to_string()))
+                Ok(serde_json::to_string(&tabs).unwrap_or_else(|_| "[]".to_string()))
             }
             "open_tab" => {
                 let page = self.sessions.create_page(&session_id)?;
@@ -1504,6 +1919,40 @@ impl RunContext {
     fn next_action_id(&mut self) -> String {
         self.next_action_seq = self.next_action_seq.saturating_add(1);
         format!("agent-{}-{}", self.execution_id, self.next_action_seq)
+    }
+
+    /// Best-effort (current page_id, page url) after a dispatch — used to
+    /// annotate recording steps. Never fails the run when the session is gone.
+    fn current_page_context(&self) -> (Option<String>, Option<String>) {
+        let Some(session_id) = &self.session_id else {
+            return (self.page_id.clone(), None);
+        };
+        let Some(page_id) = &self.page_id else {
+            return (None, None);
+        };
+        let url = self.sessions.list_pages(session_id).ok().and_then(|pages| {
+            pages
+                .iter()
+                .find(|page| &page.page_id == page_id)
+                .map(|page| page.url.clone())
+        });
+        (Some(page_id.clone()), url)
+    }
+
+    /// Playback has no human in the loop: an ASK decision fails closed
+    /// instead of waiting on the approval funnel (AGENTS.md §51 — never
+    /// weaken protections to make a feature easier).
+    fn replay_evaluation(&self, evaluation: Evaluation) -> Evaluation {
+        if self.replay_mode && evaluation.decision == Decision::Ask {
+            Evaluation {
+                decision: Decision::Deny,
+                reason:
+                    "this action was not pre-authorized for replay; approve the recording in an agent session instead"
+                        .to_string(),
+            }
+        } else {
+            evaluation
+        }
     }
 
     /// Best-effort wait-for-load after a navigation (small-model round).
@@ -1826,6 +2275,9 @@ trait LoopIo {
     /// Records that a deterministic click on `ref_id` completed (prevents
     /// repeat clicks on the same target).
     fn note_auto_action(&mut self, _ref_id: &str) {}
+    /// Recording/playback: append the terminal `finish` call to any active
+    /// task recording. Default no-op so hermetic fakes stay unchanged.
+    fn note_finish(&mut self, _summary: &str, _success: bool) {}
     fn execution_id(&self) -> String;
     fn goal(&self) -> String;
 
@@ -2092,11 +2544,13 @@ fn run_agent_loop(
                     .and_then(|target| target.get("ref"))
                     .and_then(|value| value.as_str())
                 {
+                    let summary = format!(
+                        "Opened the target page and clicked the requested element \
+                         (ref {ref_id}); task complete."
+                    );
+                    io.note_finish(&summary, true);
                     return Ok(LoopOutcome::FinishedWithSummary {
-                        summary: format!(
-                            "Opened the target page and clicked the requested element \
-                             (ref {ref_id}); task complete."
-                        ),
+                        summary,
                         success: true,
                     });
                 }
@@ -2196,7 +2650,13 @@ fn run_agent_loop(
         if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
             eprintln!(
                 "[agent-dbg] model turn: text={:?} calls={:?}",
-                response.text.as_deref().unwrap_or("").chars().take(220).collect::<String>(),
+                response
+                    .text
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .take(220)
+                    .collect::<String>(),
                 response
                     .tool_calls
                     .iter()
@@ -2240,6 +2700,7 @@ fn run_agent_loop(
                     .get("success")
                     .and_then(|value| value.as_bool())
                     .unwrap_or(true);
+                io.note_finish(&summary, success);
                 return Ok(LoopOutcome::FinishedWithSummary { summary, success });
             }
 
@@ -2646,6 +3107,185 @@ const FINISH: &str = tools::FINISH_TOOL;
 
 // --- production LoopIo -------------------------------------------------------
 
+impl RunContext {
+    /// The unrecorded dispatch body (memory/workspace/tab/browser + Permission
+    /// Engine). Kept separate so the recording wrapper is a single funnel.
+    fn invoke_tool_inner(
+        &mut self,
+        call: &NormalizedToolCall,
+        max_tier: crate::mcp::preset::ToolTier,
+        remaining_ms: u64,
+    ) -> Result<String, KeresError> {
+        // Memory tools are control-plane: they need no live browser and run
+        // even when the session is gone (Stage 21; same family as `finish`).
+        if call.name == crate::agent::memory::MEMORY_SEARCH_TOOL {
+            return self.handle_memory_search(call, max_tier);
+        }
+        if call.name == crate::agent::memory::MEMORY_SAVE_TOOL {
+            return self.handle_memory_save(call, max_tier);
+        }
+        // Workspace tools run on the host beside the loop — but they are
+        // RISKY, so unlike memory they pass through the Permission Engine
+        // first, with the same ASK funnel as browser actions.
+        if tools::is_workspace_tool(&call.name) {
+            return self.handle_workspace_tool(call, max_tier, remaining_ms);
+        }
+        // Tab tools are session-level: they create/close pages and move the
+        // active page, which the automation pipeline cannot express. Same
+        // Permission Engine funnel as every other action.
+        if tools::is_tab_tool(&call.name) {
+            return self.handle_tab_tool(call, max_tier, remaining_ms);
+        }
+        let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
+            return Err(KeresError::new(
+                "SESSION_INTERRUPTED",
+                crate::errors::ErrorCategory::Session,
+                "the agent's browser session is no longer active",
+            ));
+        };
+        let tool = tools::find(&call.name).ok_or_else(|| {
+            KeresError::new(
+                "AGENT_INVALID",
+                crate::errors::ErrorCategory::Agent,
+                format!("unknown tool '{}'", call.name),
+            )
+        })?;
+        // Ceiling gate first (unchanged Stage 19 semantics): the access
+        // preset bounds what can be authorized at all.
+        if tool.tier > max_tier {
+            return Err(KeresError::new(
+                "PERMISSION_DENIED",
+                crate::errors::ErrorCategory::Agent,
+                format!(
+                    "'{}' requires a permission level not granted to this agent",
+                    call.name
+                ),
+            ));
+        }
+        let mut operation = match tools::build_operation(&call.name, page_id, &call.arguments) {
+            Ok(operation) => operation,
+            Err(error) => {
+                // Live-gate diagnostics: echo the exact args a real model sent
+                // when building the operation failed, so target-shape problems
+                // are visible (env-gated, never in ordinary logs).
+                if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                    eprintln!(
+                        "[smoke-dbg] tool '{}' build failed: {error}\n[smoke-dbg]   raw args: {}",
+                        call.name, call.arguments
+                    );
+                }
+                return Err(error);
+            }
+        };
+        // Live-gate diagnostics: echo the exact args a real model sent when a
+        // smoke run fails, so URL-shape problems are visible (env-gated, not
+        // user data beyond the smoke goal's own targets).
+        if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() && call.name == "navigate" {
+            eprintln!("[smoke-dbg] navigate arguments: {}", call.arguments);
+        }
+        // Bound unbounded waits by the remaining wall clock (ADR-020 D3).
+        if let AutomationOperation::WaitForLoadState { timeout_ms, .. } = &mut operation {
+            if timeout_ms.is_none() {
+                *timeout_ms = Some(remaining_ms.min(TOOL_WAIT_CEILING_MS));
+            }
+        }
+
+        // --- Permission Engine (Stage 22, ADR-022 D2/D4) --------------------
+        // Every browser action resolves ALLOW / DENY / ASK here — centralized
+        // in the single funnel, never per-tool branches in the loop.
+        // Classification is tool-level (+ domain rules on navigate);
+        // unclassified actions fail closed to human review.
+        let profile_view = permission::classify(&call.name);
+        let url_host = match &operation {
+            AutomationOperation::Navigate { url, .. } => permission::url_host(url),
+            _ => None,
+        };
+        let evaluation: Evaluation = match profile_view {
+            Some(profile) => self
+                .definition
+                .approval_policy
+                .evaluate(&profile, url_host.as_deref()),
+            None => Evaluation {
+                decision: Decision::Ask,
+                reason: "unclassified action requires human review".to_string(),
+            },
+        };
+        let evaluation = self.replay_evaluation(evaluation);
+
+        let session_id = session_id.clone();
+        let page_id = page_id.to_string();
+        let action_id = self.next_action_id();
+        match evaluation.decision {
+            Decision::Deny => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_denied",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "deny".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                Err(KeresError::agent_policy_denied(
+                    call.name.as_str(),
+                    evaluation.reason,
+                ))
+            }
+            Decision::Allow => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_allowed",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "allow".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                let tool_name = call.name.clone();
+                let result = self.run_automation(&session_id, action_id, &call.name, operation);
+                let result = match result {
+                    Ok(data) => Ok(data),
+                    Err(mut error)
+                        if error.code.contains("ELEMENT")
+                            || error.code.contains("REF")
+                            || error.message.to_lowercase().contains("ref")
+                            || error.message.to_lowercase().contains("stale") =>
+                    {
+                        if let Some(snapshot) = &self.last_snapshot {
+                            let digest = ref_digest(snapshot);
+                            error.message = format!(
+                                "{} — check the ref exists. {}\nHint: use exactly one ref from the latest snapshot, e.g. {{\"target\":{{\"ref\":\"el_1\"}}}}. Do not invent refs.",
+                                error.message, digest
+                            );
+                        }
+                        Err(error)
+                    }
+                    Err(error) => Err(error),
+                }?;
+                // navigate settles the page itself (small-model round): one
+                // less model decision, no load-churn snapshots afterwards.
+                if tool_name == "navigate" {
+                    self.settle_after_navigate(&session_id, &page_id, remaining_ms);
+                }
+                Ok(result)
+            }
+            Decision::Ask => {
+                let result = self.request_approval(
+                    session_id.clone(),
+                    action_id,
+                    call,
+                    operation,
+                    profile_view,
+                    url_host,
+                    remaining_ms,
+                    evaluation.reason,
+                )?;
+                if call.name == "navigate" {
+                    self.settle_after_navigate(&session_id, &page_id, remaining_ms);
+                }
+                Ok(result)
+            }
+        }
+    }
+}
 impl LoopIo for RunContext {
     fn cancelled(&self) -> bool {
         RunContext::cancelled(self)
@@ -2868,179 +3508,60 @@ impl LoopIo for RunContext {
 
     fn note_auto_action(&mut self, ref_id: &str) {
         self.last_auto_clicked_ref = Some(ref_id.to_string());
-    }    fn invoke_tool(
+    }
+
+    fn note_finish(&mut self, summary: &str, success: bool) {
+        if let Some(recording) = self.recording.as_mut() {
+            recording.record_finish(summary, success);
+        }
+    }
+
+    fn invoke_tool(
         &mut self,
         call: &NormalizedToolCall,
         max_tier: crate::mcp::preset::ToolTier,
         remaining_ms: u64,
     ) -> Result<String, KeresError> {
-        // Memory tools are control-plane: they need no live browser and run
-        // even when the session is gone (Stage 21; same family as `finish`).
-        if call.name == crate::agent::memory::MEMORY_SEARCH_TOOL {
-            return self.handle_memory_search(call, max_tier);
+        // Recording/playback capture: open a step for EVERY tool call —
+        // browser, workspace, tab, and control-plane alike — so the compiled
+        // task is a faithful stream of what actually ran.
+        let started = Instant::now();
+        if let Some(recording) = self.recording.as_mut() {
+            let ref_selectors = capture_ref_selectors(&call.arguments, self.last_snapshot.as_ref());
+            recording.begin_step(
+                &call.name,
+                call.arguments.clone(),
+                self.page_id.clone(),
+                ref_selectors,
+            );
         }
-        if call.name == crate::agent::memory::MEMORY_SAVE_TOOL {
-            return self.handle_memory_save(call, max_tier);
-        }
-        // Workspace tools run on the host beside the loop — but they are
-        // RISKY, so unlike memory they pass through the Permission Engine
-        // first, with the same ASK funnel as browser actions.
-        if tools::is_workspace_tool(&call.name) {
-            return self.handle_workspace_tool(call, max_tier, remaining_ms);
-        }
-        // Tab tools are session-level: they create/close pages and move the
-        // active page, which the automation pipeline cannot express. Same
-        // Permission Engine funnel as every other action.
-        if tools::is_tab_tool(&call.name) {
-            return self.handle_tab_tool(call, max_tier, remaining_ms);
-        }
-        let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
-            return Err(KeresError::new(
-                "SESSION_INTERRUPTED",
-                crate::errors::ErrorCategory::Session,
-                "the agent's browser session is no longer active",
-            ));
+        let result = self.invoke_tool_inner(call, max_tier, remaining_ms);
+        // Capture the outcome + post-dispatch page (tab-creating steps point
+        // at the page they produced). The page context is read before taking
+        // the recording's mutable borrow.
+        let (status, error_code) = match &result {
+            Ok(_) => (StepStatus::Completed, None),
+            Err(error) if is_permission_denial(error.code) => {
+                (StepStatus::Denied, Some(error.code.to_string()))
+            }
+            Err(error) => (StepStatus::Failed, Some(error.code.to_string())),
         };
-        let tool = tools::find(&call.name).ok_or_else(|| {
-            KeresError::new(
-                "AGENT_INVALID",
-                crate::errors::ErrorCategory::Agent,
-                format!("unknown tool '{}'", call.name),
-            )
-        })?;
-        // Ceiling gate first (unchanged Stage 19 semantics): the access
-        // preset bounds what can be authorized at all.
-        if tool.tier > max_tier {
-            return Err(KeresError::new(
-                "PERMISSION_DENIED",
-                crate::errors::ErrorCategory::Agent,
-                format!(
-                    "'{}' requires a permission level not granted to this agent",
-                    call.name
-                ),
-            ));
+        let result_value = result.as_ref().ok().map(|text| {
+            serde_json::from_str(text)
+                .unwrap_or_else(|_| serde_json::Value::String(text.to_string()))
+        });
+        let (page_id, page_url) = self.current_page_context();
+        if let Some(recording) = self.recording.as_mut() {
+            recording.complete_step(
+                status,
+                error_code,
+                result_value,
+                started.elapsed().as_millis() as u64,
+                page_id,
+                page_url,
+            );
         }
-        let mut operation = match tools::build_operation(&call.name, page_id, &call.arguments) {
-            Ok(operation) => operation,
-            Err(error) => {
-                // Live-gate diagnostics: echo the exact args a real model sent
-                // when building the operation failed, so target-shape problems
-                // are visible (env-gated, never in ordinary logs).
-                if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
-                    eprintln!(
-                        "[smoke-dbg] tool '{}' build failed: {error}\n[smoke-dbg]   raw args: {}",
-                        call.name, call.arguments
-                    );
-                }
-                return Err(error);
-            }
-        };
-        // Live-gate diagnostics: echo the exact args a real model sent when a
-        // smoke run fails, so URL-shape problems are visible (env-gated, not
-        // user data beyond the smoke goal's own targets).
-        if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() && call.name == "navigate" {
-            eprintln!("[smoke-dbg] navigate arguments: {}", call.arguments);
-        }
-        // Bound unbounded waits by the remaining wall clock (ADR-020 D3).
-        if let AutomationOperation::WaitForLoadState { timeout_ms, .. } = &mut operation {
-            if timeout_ms.is_none() {
-                *timeout_ms = Some(remaining_ms.min(TOOL_WAIT_CEILING_MS));
-            }
-        }
-
-        // --- Permission Engine (Stage 22, ADR-022 D2/D4) --------------------
-        // Every browser action resolves ALLOW / DENY / ASK here — centralized
-        // in the single funnel, never per-tool branches in the loop.
-        // Classification is tool-level (+ domain rules on navigate);
-        // unclassified actions fail closed to human review.
-        let profile_view = permission::classify(&call.name);
-        let url_host = match &operation {
-            AutomationOperation::Navigate { url, .. } => permission::url_host(url),
-            _ => None,
-        };
-        let evaluation: Evaluation = match profile_view {
-            Some(profile) => self
-                .definition
-                .approval_policy
-                .evaluate(&profile, url_host.as_deref()),
-            None => Evaluation {
-                decision: Decision::Ask,
-                reason: "unclassified action requires human review".to_string(),
-            },
-        };
-
-        let session_id = session_id.clone();
-        let page_id = page_id.to_string();
-        let action_id = self.next_action_id();
-        match evaluation.decision {
-            Decision::Deny => {
-                self.audit.record(PermissionAuditEvent {
-                    action: "agent.permission_denied",
-                    agent_id: self.definition.id.clone(),
-                    execution_id: self.execution_id.clone(),
-                    outcome: "deny".to_string(),
-                    tool: Some(call.name.clone()),
-                    approval_id: None,
-                });
-                Err(KeresError::agent_policy_denied(
-                    call.name.as_str(),
-                    evaluation.reason,
-                ))
-            }
-            Decision::Allow => {
-                self.audit.record(PermissionAuditEvent {
-                    action: "agent.permission_allowed",
-                    agent_id: self.definition.id.clone(),
-                    execution_id: self.execution_id.clone(),
-                    outcome: "allow".to_string(),
-                    tool: Some(call.name.clone()),
-                    approval_id: None,
-                });
-                let tool_name = call.name.clone();
-                let result = self.run_automation(&session_id, action_id, &call.name, operation);
-                let result = match result {
-                    Ok(data) => Ok(data),
-                    Err(mut error)
-                        if error.code.contains("ELEMENT")
-                            || error.code.contains("REF")
-                            || error.message.to_lowercase().contains("ref")
-                            || error.message.to_lowercase().contains("stale") =>
-                    {
-                        if let Some(snapshot) = &self.last_snapshot {
-                            let digest = ref_digest(snapshot);
-                            error.message = format!(
-                                "{} — check the ref exists. {}\nHint: use exactly one ref from the latest snapshot, e.g. {{\"target\":{{\"ref\":\"el_1\"}}}}. Do not invent refs.",
-                                error.message, digest
-                            );
-                        }
-                        Err(error)
-                    }
-                    Err(error) => Err(error),
-                }?;
-                // navigate settles the page itself (small-model round): one
-                // less model decision, no load-churn snapshots afterwards.
-                if tool_name == "navigate" {
-                    self.settle_after_navigate(&session_id, &page_id, remaining_ms);
-                }
-                Ok(result)
-            }
-            Decision::Ask => {
-                let result = self.request_approval(
-                    session_id.clone(),
-                    action_id,
-                    call,
-                    operation,
-                    profile_view,
-                    url_host,
-                    remaining_ms,
-                    evaluation.reason,
-                )?;
-                if call.name == "navigate" {
-                    self.settle_after_navigate(&session_id, &page_id, remaining_ms);
-                }
-                Ok(result)
-            }
-        }
+        result
     }
 
     fn reconnect(&mut self) -> Result<(), KeresError> {
@@ -4367,7 +4888,8 @@ mod tests {
             ErrorCategory::Ipc,
             "bad target",
         )));
-        io.invocations.push_back(Ok("{\"status\":\"ok\"}".to_string()));
+        io.invocations
+            .push_back(Ok("{\"status\":\"ok\"}".to_string()));
         let outcome = run(&mut io, &ok_limits()).unwrap();
         assert!(matches!(
             outcome,
@@ -4459,7 +4981,9 @@ mod tests {
     fn terminal_click_goal_only_fires_for_simple_single_click_goals() {
         // Simple single-click goals still auto-complete.
         assert!(is_terminal_click_goal("click on sign in button"));
-        assert!(is_terminal_click_goal("open Google and click on sign in button"));
+        assert!(is_terminal_click_goal(
+            "open Google and click on sign in button"
+        ));
         assert!(is_terminal_click_goal("Click the Generate New button"));
         // Multi-line or structured goals never auto-complete: one auto-click
         // is an intermediate step, not the whole task.
@@ -4736,10 +5260,7 @@ mod tests {
                     if next.role == ChatRole::ToolResult {
                         assert_eq!(
                             next.tool_call_id.as_deref(),
-                            history[idx]
-                                .tool_calls
-                                .first()
-                                .map(|call| call.id.as_str()),
+                            history[idx].tool_calls.first().map(|call| call.id.as_str()),
                             "tool result must pair with the assistant's tool call"
                         );
                         idx += 1;

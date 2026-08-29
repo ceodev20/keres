@@ -312,6 +312,237 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
 }
 
 #[test]
+fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
+    if !live_enabled() {
+        return;
+    }
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let runtime_dir = temp.path().join("runtimes");
+
+    let engines = Arc::new(EngineRegistry::new(runtime_dir));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        events.clone(),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    );
+
+    let sessions = SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    );
+    let automation = AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    );
+
+    use crate::fingerprint::manager::EnvironmentManager;
+    use crate::fingerprint::repository::EnvironmentRepository;
+    use crate::network::credential_store::{CredentialStore, InMemoryCredentialStore};
+    use crate::network::events::NetworkEventBus as NetworkEvents;
+    use crate::network::manager::NetworkManager;
+    let environment_runtime = Arc::clone(&runtime_manager);
+    let profiles = Arc::new(ProfileManager::new(
+        ProfileRepository::new(temp.path().join("profiles")),
+        Arc::new(ProfileEventBus::new()),
+        Arc::clone(&runtime_manager),
+        Arc::new(ChromiumSelector),
+        Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(temp.path().join("profiles")),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        )),
+        Arc::new(NetworkManager::new(
+            Arc::new(InMemoryCredentialStore::new()),
+            Arc::new(NetworkEvents::new()),
+        )),
+    ));
+    let profile = profiles
+        .create(&CreateProfileRequest {
+            name: "Replay live".to_string(),
+            ..Default::default()
+        })
+        .expect("profile created");
+
+    let store = Arc::new(crate::agent::store::AgentStore::new(
+        temp.path().join("agents"),
+    ));
+    let mut adapters = std::collections::HashMap::new();
+    adapters.insert(
+        crate::agent::model::ProviderKind::Mock,
+        Arc::new(crate::agent::provider::mock::MockAdapter::scripted(vec![
+            crate::agent::provider::ChatResponse {
+                text: None,
+                tool_calls: vec![crate::agent::provider::NormalizedToolCall {
+                    id: "replay_nav".to_string(),
+                    name: "navigate".to_string(),
+                    arguments: serde_json::json!({"url": "https://example.com"}),
+                }],
+                input_tokens: None,
+                output_tokens: None,
+            },
+            crate::agent::provider::ChatResponse {
+                text: None,
+                tool_calls: vec![crate::agent::provider::NormalizedToolCall {
+                    id: "replay_finish".to_string(),
+                    name: tools::FINISH_TOOL.to_string(),
+                    arguments: serde_json::json!({
+                        "summary": "reached the blank page",
+                        "success": true
+                    }),
+                }],
+                input_tokens: None,
+                output_tokens: None,
+            },
+        ])) as Arc<dyn crate::agent::provider::ProviderAdapter>,
+    );
+    let credentials = Arc::new(InMemoryCredentialStore::new());
+    credentials
+        .set(
+            &crate::agent::manager::credential_id(crate::agent::model::ProviderKind::Mock),
+            "",
+            "live-gate-key",
+        )
+        .expect("seed mock credential");
+    let providers_manager = crate::agent::manager::AiProviderManager::with_mock(
+        adapters,
+        credentials,
+        crate::agent::store::AgentStore::new(temp.path().join("agents")),
+    );
+
+    let definition = crate::agent::model::AgentDefinition {
+        id: crate::runtime::id::next_agent_id(),
+        name: "Replay probe".to_string(),
+        description: String::new(),
+        profile_id: profile.id.clone(),
+        provider_id: crate::agent::model::ProviderKind::Mock,
+        model: "mock-model".to_string(),
+        permission_preset: McpAccessPreset::BrowseAndInteract,
+        limits: crate::agent::model::ExecutionLimits::sanitized(10, 10, 120_000, 2, 0),
+        observation_level: crate::agent::model::ObservationLevel::Standard,
+        memory_policy: crate::agent::memory::MemoryPolicy::default(),
+        approval_policy: crate::agent::policy::ApprovalPolicy::default(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        schema_version: crate::agent::model::AGENT_SCHEMA_VERSION,
+    };
+    store.create(definition.clone()).expect("definition saved");
+
+    let agent_events = Arc::new(crate::agent::events::AgentEventBus::new());
+    let runtime = crate::agent::runtime::AgentRuntime::new(
+        Arc::clone(&store),
+        Arc::new(providers_manager),
+        Arc::clone(&profiles),
+        Arc::clone(&runtime_manager),
+        Arc::clone(&sessions),
+        Arc::clone(&automation),
+        Arc::new(crate::agent::memory::MemoryStore::new(
+            temp.path().join("agents"),
+        )),
+        Arc::clone(&agent_events),
+    );
+    // The test constructor derives the recordings dir from the agents dir.
+    let recordings = crate::agent::recording::RecordingStore::new(temp.path().join("recordings"));
+
+    // 1. Live run compiles a recording (2 steps + finish). The goal avoids
+    // "open/visit/go to" so the deterministic auto-navigate planner cannot
+    // inject a spurious step; example.com is a reliable navigation target.
+    let descriptor = runtime
+        .run(&definition.id, "Load example.com and finish")
+        .expect("execution accepted");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let records = store.list_executions(&definition.id).expect("history read");
+        if !records.is_empty() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agent execution did not finish within 90 s"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        store.list_executions(&definition.id).unwrap()[0].status,
+        crate::agent::model::ExecutionStatus::Completed,
+        "live steps: {:?}",
+        store.list_executions(&definition.id).unwrap()[0].steps,
+    );
+
+    // The recording persisted automatically with the full step stream.
+    let recorded_list = recordings.list().expect("recordings listed");
+    assert_eq!(recorded_list.len(), 1);
+    let recording = &recorded_list[0];
+    assert_eq!(recording.source_execution_id, descriptor.execution_id);
+    assert_eq!(
+        recording.status,
+        crate::agent::recording::RecordingStatus::Completed
+    );
+    assert_eq!(recording.steps.len(), 2); // navigate + finish
+    assert_eq!(recording.steps[0].tool, "navigate");
+    assert_eq!(recording.steps[1].tool, "finish");
+    assert!(recording.finished_cleanly());
+
+    // 2. Replay the compiled task LLM-free and confirm the same steps ran.
+    let replay = runtime
+        .playback(&recording.recording_id, None)
+        .expect("playback accepted");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        let records = store.list_executions(&definition.id).expect("history read");
+        if records
+            .iter()
+            .any(|r| r.execution_id == replay.execution_id)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "recording replay did not finish within 90 s"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let replay_record = store
+        .list_executions(&definition.id)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.execution_id == replay.execution_id)
+        .unwrap();
+    assert_eq!(
+        replay_record.status,
+        crate::agent::model::ExecutionStatus::Completed,
+        "replay steps: {:?}",
+        replay_record.steps
+    );
+    // The replayed step stream mirrors the recording (minus the finish step,
+    // which is consumed as the terminal verdict, not re-executed).
+    assert!(replay_record.steps.iter().any(|s| s.tool == "navigate"));
+    assert!(replay_record
+        .steps
+        .iter()
+        .all(|s| s.status == crate::agent::model::StepStatus::Completed));
+
+    assert!(
+        runtime_manager
+            .list_runtimes()
+            .iter()
+            .all(|entry| entry.state != crate::runtime::state::RuntimeState::Running),
+        "no browser may survive the replay"
+    );
+}
+
+#[test]
 fn agent_tool_path_over_real_chromium() {
     if !live_enabled() {
         return;
@@ -1583,9 +1814,16 @@ fn nairaland_login_smoke() {
     }
     let username = std::env::var("NAIRALAND_TEST_USER").expect("NAIRALAND_TEST_USER must be set");
     let password = std::env::var("NAIRALAND_TEST_PASS").expect("NAIRALAND_TEST_PASS must be set");
-    assert!(!username.is_empty() && !password.is_empty(), "creds must be non-empty");
+    assert!(
+        !username.is_empty() && !password.is_empty(),
+        "creds must be non-empty"
+    );
     // Do not log the password — only lengths
-    println!("[nairaland] creds user_len={} pass_len={}", username.len(), password.len());
+    println!(
+        "[nairaland] creds user_len={} pass_len={}",
+        username.len(),
+        password.len()
+    );
 
     let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
         panic!("APPDATA must exist");
@@ -1600,10 +1838,26 @@ fn nairaland_login_smoke() {
     engines.register_into(&providers);
     let registry = Arc::new(RuntimeRegistry::new());
     let events = Arc::new(crate::runtime::EventBus::new());
-    let health = Arc::new(HealthMonitor::new(Arc::clone(&registry), Arc::clone(&events), Duration::from_secs(5)));
-    let runtime_manager = RuntimeManager::new(Arc::clone(&registry), providers, events, health, ResourceLimits::default());
-    let sessions = SessionManager::new(Arc::clone(&runtime_manager), Arc::new(crate::session::events::SessionEventBus::new()));
-    let automation = AutomationManager::new(Arc::clone(&sessions), Arc::new(crate::automation::events::AutomationEventBus::new()));
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    );
+    let sessions = SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    );
+    let automation = AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    );
     let repository = ProfileRepository::new(base.join("profiles"));
     repository.ensure_root().expect("profiles root");
     let env_runtime = Arc::clone(&runtime_manager);
@@ -1621,7 +1875,10 @@ fn nairaland_login_smoke() {
         Arc::clone(&runtime_manager),
         Arc::new(ChromiumSelector),
         environments,
-        Arc::new(NetworkManager::new(Arc::new(KeyringCredentialStore), Arc::new(NetworkEvents::new()))),
+        Arc::new(NetworkManager::new(
+            Arc::new(KeyringCredentialStore),
+            Arc::new(NetworkEvents::new()),
+        )),
     ));
 
     // Ensure no stale runtime for this profile
@@ -1630,26 +1887,53 @@ fn nairaland_login_smoke() {
         std::thread::sleep(Duration::from_secs(1));
     }
 
-    println!("[nairaland] launching profile {profile_id} (Chromium, Cloudflare-cleared data dir)...");
-    let _desc = profiles.launch(profile_id).expect("profile launch — check chromium installed and not locked");
-    let rt = runtime_manager.find_active_runtime_for_profile(profile_id).expect("runtime after launch");
+    println!(
+        "[nairaland] launching profile {profile_id} (Chromium, Cloudflare-cleared data dir)..."
+    );
+    let _desc = profiles
+        .launch(profile_id)
+        .expect("profile launch — check chromium installed and not locked");
+    let rt = runtime_manager
+        .find_active_runtime_for_profile(profile_id)
+        .expect("runtime after launch");
     println!("[nairaland] runtime {} started", rt.runtime_id);
 
     // Session with fully_automate perms (same as gemma4 agent)
     let perms = crate::agent::permissions::session_permissions(McpAccessPreset::FullyAutomate);
-    let sess = sessions.create_session_with_permissions(&rt.runtime_id, SessionOwner::Agent { id: "nairaland_smoke".into() }, perms).expect("session");
-    let page_id = sessions.list_pages(&sess.session_id).expect("pages")[0].page_id.clone();
+    let sess = sessions
+        .create_session_with_permissions(
+            &rt.runtime_id,
+            SessionOwner::Agent {
+                id: "nairaland_smoke".into(),
+            },
+            perms,
+        )
+        .expect("session");
+    let page_id = sessions.list_pages(&sess.session_id).expect("pages")[0]
+        .page_id
+        .clone();
     println!("[nairaland] session {} page {page_id}", sess.session_id);
 
     // Helper: execute with error context
     let exec = |op: crate::automation::model::AutomationOperation| {
-        automation.execute(crate::automation::model::AutomationRequest { session_id: sess.session_id.clone(), action_id: None, operation: op })
+        automation.execute(crate::automation::model::AutomationRequest {
+            session_id: sess.session_id.clone(),
+            action_id: None,
+            operation: op,
+        })
     };
 
     // 1. Navigate to login
     let login_url = "https://www.nairaland.com/login";
     println!("[nairaland] navigating to {login_url}...");
-    let nav = exec(tools::build_operation("navigate", &page_id, &serde_json::json!({ "url": login_url })).unwrap());
+    let nav = exec(
+        tools::build_operation(
+            "navigate",
+            &page_id,
+            &serde_json::json!({ "url": login_url }),
+        )
+        .unwrap(),
+    );
     match &nav {
         Ok(r) => println!("[nairaland] navigate -> {:?} err={:?}", r.status, r.error),
         Err(e) => println!("[nairaland] navigate error {e}"),
@@ -1658,19 +1942,31 @@ fn nairaland_login_smoke() {
 
     // Cloudflare poll — if title/body contains challenge text, wait up to 30s (user said manually fixed, so this should pass quickly)
     for i in 0..15 {
-        let snap = exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap());
+        let snap =
+            exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap());
         if let Ok(r) = &snap {
             if let Some(data) = &r.data {
                 let raw = data.get("snapshot").cloned().unwrap_or(data.clone());
-                if let Ok(ps) = serde_json::from_value::<crate::automation::model::PageSnapshot>(raw.clone()) {
+                if let Ok(ps) =
+                    serde_json::from_value::<crate::automation::model::PageSnapshot>(raw.clone())
+                {
                     let title_lower = ps.title.to_lowercase();
-                    let body_has_cf = format!("{:?}", ps.elements).to_lowercase().contains("just a moment") || title_lower.contains("just a moment");
+                    let body_has_cf = format!("{:?}", ps.elements)
+                        .to_lowercase()
+                        .contains("just a moment")
+                        || title_lower.contains("just a moment");
                     if body_has_cf {
-                        println!("[nairaland] Cloudflare challenge detected (attempt {i}), waiting...");
+                        println!(
+                            "[nairaland] Cloudflare challenge detected (attempt {i}), waiting..."
+                        );
                         std::thread::sleep(Duration::from_secs(2));
                         continue;
                     } else {
-                        println!("[nairaland] page title: {} elements={}", ps.title, ps.elements.len());
+                        println!(
+                            "[nairaland] page title: {} elements={}",
+                            ps.title,
+                            ps.elements.len()
+                        );
                         break;
                     }
                 }
@@ -1680,30 +1976,69 @@ fn nairaland_login_smoke() {
     }
 
     // Snapshot after nav
-    let snap_res = exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap()).expect("snapshot");
+    let snap_res =
+        exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap())
+            .expect("snapshot");
     let raw = snap_res.data.clone().unwrap_or(serde_json::Value::Null);
     let val = raw.get("snapshot").cloned().unwrap_or(raw);
-    let ps = serde_json::from_value::<crate::automation::model::PageSnapshot>(val).expect("parse snapshot");
-    println!("[nairaland] snapshot url={} title={} elements={}", ps.url, ps.title, ps.elements.len());
+    let ps = serde_json::from_value::<crate::automation::model::PageSnapshot>(val)
+        .expect("parse snapshot");
+    println!(
+        "[nairaland] snapshot url={} title={} elements={}",
+        ps.url,
+        ps.title,
+        ps.elements.len()
+    );
     // Check if already logged in
     let already_logged_in = {
-        let s = serde_json::to_string(&ps).unwrap_or_default().to_lowercase();
+        let s = serde_json::to_string(&ps)
+            .unwrap_or_default()
+            .to_lowercase();
         s.contains(&username.to_lowercase()) && (s.contains("logout") || s.contains("welcome"))
     };
     if already_logged_in {
-        println!("[nairaland] already appears logged in as {}, skipping login fill", &username[..2.min(username.len())]);
+        println!(
+            "[nairaland] already appears logged in as {}, skipping login fill",
+            &username[..2.min(username.len())]
+        );
     } else {
         // Find username and password inputs via snapshot attributes
         fn find_input(ps: &crate::automation::model::PageSnapshot, needle: &str) -> Option<String> {
             let mut out: Option<String> = None;
-            fn walk(els: &[crate::automation::model::SnapshotElement], needle: &str, out: &mut Option<String>) {
+            fn walk(
+                els: &[crate::automation::model::SnapshotElement],
+                needle: &str,
+                out: &mut Option<String>,
+            ) {
                 for el in els {
                     if el.tag == "input" {
-                        let name = el.attributes.get("name").map(|s| s.to_lowercase()).unwrap_or_default();
-                        let typ = el.attributes.get("type").map(|s| s.to_lowercase()).unwrap_or_default();
-                        let placeholder = el.attributes.get("placeholder").map(|s| s.to_lowercase()).unwrap_or_default();
-                        let hay = format!("{name} {typ} {placeholder} {}", el.role.clone().unwrap_or_default().to_lowercase());
-                        let is_match = if needle == "password" { typ == "password" } else { name.contains("name") || name.contains("user") || placeholder.contains("user") || hay.contains("username") };
+                        let name = el
+                            .attributes
+                            .get("name")
+                            .map(|s| s.to_lowercase())
+                            .unwrap_or_default();
+                        let typ = el
+                            .attributes
+                            .get("type")
+                            .map(|s| s.to_lowercase())
+                            .unwrap_or_default();
+                        let placeholder = el
+                            .attributes
+                            .get("placeholder")
+                            .map(|s| s.to_lowercase())
+                            .unwrap_or_default();
+                        let hay = format!(
+                            "{name} {typ} {placeholder} {}",
+                            el.role.clone().unwrap_or_default().to_lowercase()
+                        );
+                        let is_match = if needle == "password" {
+                            typ == "password"
+                        } else {
+                            name.contains("name")
+                                || name.contains("user")
+                                || placeholder.contains("user")
+                                || hay.contains("username")
+                        };
                         if is_match && out.is_none() {
                             *out = Some(el.ref_id.clone());
                         }
@@ -1714,9 +2049,17 @@ fn nairaland_login_smoke() {
             walk(&ps.elements, needle, &mut out);
             // fallback: first textbox for username
             if out.is_none() && needle == "username" {
-                fn walk2(els: &[crate::automation::model::SnapshotElement], out: &mut Option<String>) {
+                fn walk2(
+                    els: &[crate::automation::model::SnapshotElement],
+                    out: &mut Option<String>,
+                ) {
                     for el in els {
-                        if el.tag == "input" && el.role.as_deref() == Some("textbox") && out.is_none() { *out = Some(el.ref_id.clone()); }
+                        if el.tag == "input"
+                            && el.role.as_deref() == Some("textbox")
+                            && out.is_none()
+                        {
+                            *out = Some(el.ref_id.clone());
+                        }
                         walk2(&el.children, out);
                     }
                 }
@@ -1726,21 +2069,62 @@ fn nairaland_login_smoke() {
         }
         let user_ref = find_input(&ps, "username");
         let pass_ref = find_input(&ps, "password");
-        println!("[nairaland] found user_ref={:?} pass_ref={:?}", user_ref, pass_ref);
+        println!(
+            "[nairaland] found user_ref={:?} pass_ref={:?}",
+            user_ref, pass_ref
+        );
         if let (Some(u_ref), Some(p_ref)) = (user_ref, pass_ref) {
             // Fill username and password (values come from env, not logged)
-            let r1 = exec(tools::build_operation("fill", &page_id, &serde_json::json!({ "target": { "ref": u_ref }, "value": username })).unwrap());
-            println!("[nairaland] fill user -> {:?}", r1.as_ref().map(|r| &r.status));
-            let r2 = exec(tools::build_operation("fill", &page_id, &serde_json::json!({ "target": { "ref": p_ref }, "value": password })).unwrap());
-            println!("[nairaland] fill pass -> {:?}", r2.as_ref().map(|r| &r.status));
+            let r1 = exec(
+                tools::build_operation(
+                    "fill",
+                    &page_id,
+                    &serde_json::json!({ "target": { "ref": u_ref }, "value": username }),
+                )
+                .unwrap(),
+            );
+            println!(
+                "[nairaland] fill user -> {:?}",
+                r1.as_ref().map(|r| &r.status)
+            );
+            let r2 = exec(
+                tools::build_operation(
+                    "fill",
+                    &page_id,
+                    &serde_json::json!({ "target": { "ref": p_ref }, "value": password }),
+                )
+                .unwrap(),
+            );
+            println!(
+                "[nairaland] fill pass -> {:?}",
+                r2.as_ref().map(|r| &r.status)
+            );
             // Find submit button: look for button/input with type submit or text login
             let submit_ref = {
                 let mut out: Option<String> = None;
-                fn walk(els: &[crate::automation::model::SnapshotElement], out: &mut Option<String>) {
+                fn walk(
+                    els: &[crate::automation::model::SnapshotElement],
+                    out: &mut Option<String>,
+                ) {
                     for el in els {
-                        let txt = format!("{} {} {}", el.text.clone().unwrap_or_default(), el.name.clone().unwrap_or_default(), el.attributes.get("type").cloned().unwrap_or_default()).to_lowercase();
-                        let is_submit = (el.tag == "button" || el.tag == "input") && (txt.contains("login") || txt.contains("sign") || el.attributes.get("type").map(|t| t.to_lowercase() == "submit").unwrap_or(false));
-                        if is_submit && out.is_none() { *out = Some(el.ref_id.clone()); }
+                        let txt = format!(
+                            "{} {} {}",
+                            el.text.clone().unwrap_or_default(),
+                            el.name.clone().unwrap_or_default(),
+                            el.attributes.get("type").cloned().unwrap_or_default()
+                        )
+                        .to_lowercase();
+                        let is_submit = (el.tag == "button" || el.tag == "input")
+                            && (txt.contains("login")
+                                || txt.contains("sign")
+                                || el
+                                    .attributes
+                                    .get("type")
+                                    .map(|t| t.to_lowercase() == "submit")
+                                    .unwrap_or(false));
+                        if is_submit && out.is_none() {
+                            *out = Some(el.ref_id.clone());
+                        }
                         walk(&el.children, out);
                     }
                 }
@@ -1749,27 +2133,74 @@ fn nairaland_login_smoke() {
             };
             println!("[nairaland] submit_ref={:?}", submit_ref);
             if let Some(s_ref) = submit_ref {
-                let r3 = exec(tools::build_operation("click", &page_id, &serde_json::json!({ "target": { "ref": s_ref } })).unwrap());
-                println!("[nairaland] click submit -> {:?}", r3.as_ref().map(|r| &r.status));
+                let r3 = exec(
+                    tools::build_operation(
+                        "click",
+                        &page_id,
+                        &serde_json::json!({ "target": { "ref": s_ref } }),
+                    )
+                    .unwrap(),
+                );
+                println!(
+                    "[nairaland] click submit -> {:?}",
+                    r3.as_ref().map(|r| &r.status)
+                );
             } else {
                 // fallback: press Enter on password field
-                let r3 = exec(tools::build_operation("press", &page_id, &serde_json::json!({ "target": { "ref": p_ref }, "key": "Enter" })).unwrap());
-                println!("[nairaland] press Enter -> {:?}", r3.as_ref().map(|r| &r.status));
+                let r3 = exec(
+                    tools::build_operation(
+                        "press",
+                        &page_id,
+                        &serde_json::json!({ "target": { "ref": p_ref }, "key": "Enter" }),
+                    )
+                    .unwrap(),
+                );
+                println!(
+                    "[nairaland] press Enter -> {:?}",
+                    r3.as_ref().map(|r| &r.status)
+                );
             }
             std::thread::sleep(Duration::from_secs(3));
         } else {
             println!("[nairaland] WARNING: could not find username/password inputs — dumping first 10 elements");
-            fn dump(els: &[crate::automation::model::SnapshotElement], d: usize, out: &mut Vec<String>) { for el in els.iter().take(10) { out.push(format!("{}[{}] tag={} role={:?} name={:?} text={:?} attrs={:?}", "  ".repeat(d), el.ref_id, el.tag, el.role, el.name, el.text, el.attributes)); dump(&el.children, d+1, out); } }
-            let mut lines = Vec::new(); dump(&ps.elements, 0, &mut lines); for l in lines.iter().take(20) { println!("[nairaland]   {l}"); }
+            fn dump(
+                els: &[crate::automation::model::SnapshotElement],
+                d: usize,
+                out: &mut Vec<String>,
+            ) {
+                for el in els.iter().take(10) {
+                    out.push(format!(
+                        "{}[{}] tag={} role={:?} name={:?} text={:?} attrs={:?}",
+                        "  ".repeat(d),
+                        el.ref_id,
+                        el.tag,
+                        el.role,
+                        el.name,
+                        el.text,
+                        el.attributes
+                    ));
+                    dump(&el.children, d + 1, out);
+                }
+            }
+            let mut lines = Vec::new();
+            dump(&ps.elements, 0, &mut lines);
+            for l in lines.iter().take(20) {
+                println!("[nairaland]   {l}");
+            }
             panic!("login inputs not found — check Nairaland markup or Cloudflare still active");
         }
         // Verify login
-        let snap2 = exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap()).expect("post-login snapshot");
+        let snap2 =
+            exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap())
+                .expect("post-login snapshot");
         let raw2 = snap2.data.clone().unwrap_or(serde_json::Value::Null);
         let val2 = raw2.get("snapshot").cloned().unwrap_or(raw2);
-        let ps2 = serde_json::from_value::<crate::automation::model::PageSnapshot>(val2).expect("parse ps2");
+        let ps2 = serde_json::from_value::<crate::automation::model::PageSnapshot>(val2)
+            .expect("parse ps2");
         println!("[nairaland] post-login url={} title={}", ps2.url, ps2.title);
-        let s2 = serde_json::to_string(&ps2).unwrap_or_default().to_lowercase();
+        let s2 = serde_json::to_string(&ps2)
+            .unwrap_or_default()
+            .to_lowercase();
         if s2.contains("incorrect") || s2.contains("invalid") || s2.contains("failed") {
             println!("[nairaland] login appears failed — page contains error text");
         }
@@ -1780,24 +2211,45 @@ fn nairaland_login_smoke() {
     for i in 0..6 {
         let ev = exec(tools::build_operation("evaluate", &page_id, &serde_json::json!({ "script": "window.scrollTo(0, document.body.scrollHeight); document.body.scrollHeight" })).unwrap());
         match &ev {
-            Ok(r) => println!("[nairaland] scroll {i} -> status {:?} data {:?}", r.status, r.data),
+            Ok(r) => println!(
+                "[nairaland] scroll {i} -> status {:?} data {:?}",
+                r.status, r.data
+            ),
             Err(e) => println!("[nairaland] scroll {i} err {e}"),
         }
         std::thread::sleep(Duration::from_millis(800));
     }
     // Final snapshot to prove we are at bottom — count elements and url
-    let final_snap = exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap()).expect("final snapshot");
+    let final_snap =
+        exec(tools::build_operation("snapshot", &page_id, &serde_json::json!({})).unwrap())
+            .expect("final snapshot");
     let rawf = final_snap.data.clone().unwrap_or(serde_json::Value::Null);
     let valf = rawf.get("snapshot").cloned().unwrap_or(rawf);
-    let psf = serde_json::from_value::<crate::automation::model::PageSnapshot>(valf).expect("parse final");
-    println!("[nairaland] final url={} title={} elements={} truncated={}", psf.url, psf.title, psf.elements.len(), psf.truncated);
+    let psf = serde_json::from_value::<crate::automation::model::PageSnapshot>(valf)
+        .expect("parse final");
+    println!(
+        "[nairaland] final url={} title={} elements={} truncated={}",
+        psf.url,
+        psf.title,
+        psf.elements.len(),
+        psf.truncated
+    );
     let eval_bottom = exec(tools::build_operation("evaluate", &page_id, &serde_json::json!({ "script": "({ scrollY: window.scrollY, innerH: window.innerHeight, scrollH: document.body.scrollHeight })" })).unwrap());
-    println!("[nairaland] bottom metrics -> {:?}", eval_bottom.as_ref().map(|r| &r.data));
+    println!(
+        "[nairaland] bottom metrics -> {:?}",
+        eval_bottom.as_ref().map(|r| &r.data)
+    );
 
     // Cleanup
     let _ = sessions.close_session(&sess.session_id);
     let _ = profiles.stop(profile_id);
     runtime_manager.shutdown_all();
     println!("[nairaland] smoke done — no browser should remain");
-    assert!(runtime_manager.list_runtimes().iter().all(|e| e.state != crate::runtime::state::RuntimeState::Running), "no browser may survive");
+    assert!(
+        runtime_manager
+            .list_runtimes()
+            .iter()
+            .all(|e| e.state != crate::runtime::state::RuntimeState::Running),
+        "no browser may survive"
+    );
 }
