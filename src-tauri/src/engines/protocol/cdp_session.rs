@@ -324,6 +324,73 @@ impl CdpSession {
         Ok(())
     }
 
+    /// Dispatches a viewport-coordinate mouse click, recovering from overlay
+    /// interception. Ad banners, cookie bars and popovers routinely cover the
+    /// element at its center point; a raw coordinate click would silently hit
+    /// the overlay instead of the target. The recovery ladder: scroll into
+    /// view, re-check the point, then fall back to a DOM click (which bypasses
+    /// hit-testing entirely) when the target is still covered.
+    fn coordinate_click(
+        &self,
+        target_id: &str,
+        handle: &str,
+        double: bool,
+        count: u32,
+    ) -> Result<(), KeresError> {
+        let (x, y, width, height) = self.element_rect(target_id, handle)?;
+        // A zero-sized target has no hit area to dispatch to: a DOM click is
+        // the only reliable path for such elements.
+        if width <= 0.0 || height <= 0.0 {
+            log::warn!(
+                "click target has no box ({width:.0}x{height:.0}); falling back to DOM click"
+            );
+            return self.frame_click(target_id, handle, double);
+        }
+        let (x, y) = if self.element_covered(target_id, handle, x, y)? {
+            log::warn!("click target covered by overlay at ({x:.0},{y:.0}); scrolling into view");
+            self.scroll_into_view(target_id, handle)?;
+            let (nx, ny, nw, nh) = self.element_rect(target_id, handle)?;
+            if nw <= 0.0 || nh <= 0.0 || self.element_covered(target_id, handle, nx, ny)? {
+                log::warn!("click target still covered after scrolling; falling back to DOM click");
+                return self.frame_click(target_id, handle, double);
+            }
+            (nx, ny)
+        } else {
+            (x, y)
+        };
+        if double {
+            for click in [1u32, 2u32] {
+                self.dispatch_mouse(target_id, "mousePressed", x, y, "left", click)?;
+                self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", click)?;
+            }
+        } else {
+            self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
+            self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
+        }
+        Ok(())
+    }
+
+    /// True when the topmost painted element at (x, y) is not the target or one
+    /// of its descendants — i.e. an overlay would intercept a coordinate click.
+    fn element_covered(
+        &self,
+        target_id: &str,
+        handle: &str,
+        x: f64,
+        y: f64,
+    ) -> Result<bool, KeresError> {
+        let value = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::is_covered_expression(),
+            serde_json::json!([{ "value": x }, { "value": y }]),
+        )?;
+        Ok(value
+            .get("covered")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true))
+    }
+
     fn wait_for_load(&self, target_id: &str, wait: NavigationWaitUntil) -> Result<(), KeresError> {
         let deadline = crate::runtime::model::now_millis().saturating_add(30_000);
         loop {
@@ -844,23 +911,14 @@ impl AutomationBackend for CdpSession {
         if parse_element_handle(handle).0.is_some() {
             return self.frame_click(target_id, handle, false);
         }
-        let (x, y, _, _) = self.element_rect(target_id, handle)?;
-        let count = click_count.max(1);
-        self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
-        self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
-        Ok(())
+        self.coordinate_click(target_id, handle, false, click_count.max(1))
     }
 
     fn double_click(&self, target_id: &str, handle: &str) -> Result<(), KeresError> {
         if parse_element_handle(handle).0.is_some() {
             return self.frame_click(target_id, handle, true);
         }
-        let (x, y, _, _) = self.element_rect(target_id, handle)?;
-        for count in [1, 2] {
-            self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
-            self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
-        }
-        Ok(())
+        self.coordinate_click(target_id, handle, true, 1)
     }
 
     fn fill(&self, target_id: &str, handle: &str, value: &str) -> Result<(), KeresError> {

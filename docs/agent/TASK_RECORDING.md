@@ -136,14 +136,33 @@ interpreter (`playback_steps`) executes them.
   Each query's expression and produced string leaves are extracted (unquoting
   the stringified-JSON results evaluate scripts return); every produced value
   a later action embedded becomes a `FlowEdge` (exact, case-normalized with a
-  recorded `transform`, or containment). Replay re-runs the same query, reads
-  the live value at the recorded path, and flows it into the consuming action —
+  recorded `transform`, containment, or URL-encoded with `Transform::UrlEncode`).
+  `FlowEdge.recorded_value` is the value **exactly as the consumer embedded it**
+  (the substitution key) — this is what makes case- and URL-normalized consumers
+  actually resolve. Replay re-runs the same query, reads the live value at the
+  recorded path, applies the transform, and flows it into the consuming action —
   a freshly generated email, code, or password replaces the compiled one.
 - **Locator regeneration** — at record time every snapshot ref resolves to a
   stable CSS selector *and* its element's semantic identity (tag/role/name/
   text). When a replayed action fails with `ELEMENT_NOT_FOUND` on a drifted
-  page, the interpreter re-snapshots, finds the element by its recorded
-  identity (the agent's way of finding it), and retries once.
+  page, the interpreter re-snapshots (with generous element limits so ad-heavy
+  pages are not truncated), finds the element by its recorded identity (the
+  agent's way of finding it), and retries. Text matching tolerates drift: the
+  full recorded text is preferred, but the first-line sender/title
+  discriminator (which survives volatile relative timestamps) is the fallback.
+- **Failed steps are skipped** — replay (and the compiler) follow only steps
+  that completed during recording. Failed/denied steps belong to the agent's
+  recovery path and are not re-run.
+- **Wait-retry patience** — replay runs far ahead of the recording's pacing
+  (the agent paused 10–25 s reading pages / waiting for inbound email). A
+  missing target is retried with escalating poll intervals (~45 s total, 10
+  attempts) with re-derivation on each attempt; transient navigation aborts
+  (`net::ERR_ABORTED`) get a small bounded retry. On final failure the live
+  page URL + a body-text excerpt are logged for diagnosis.
+- **Overlay-obstructed clicks** — the CDP click path detects a covering overlay
+  (`elementFromPoint`), scrolls into view, re-checks, and falls back to a DOM
+  click when the target is still covered, so ad banners cannot silently steal
+  coordinate clicks.
 - **Fallback ladder** — per step: compiler edges (precise) → positional result
   diff (universal) → recorded literal + logged deviation.
 

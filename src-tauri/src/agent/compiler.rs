@@ -37,7 +37,9 @@ use crate::storage::atomic_write;
 
 /// The compiled-artifact format version. Bump + migrate on structural change
 /// (AGENTS.md §42).
-pub const COMPILED_SCHEMA_VERSION: u32 = 1;
+/// Bumped when the compiled-model semantics change so stale cached artifacts
+/// are regenerated rather than silently reused.
+pub const COMPILED_SCHEMA_VERSION: u32 = 2;
 
 /// The class of a re-runnable query step: an operation whose result is a
 /// function of the live page and which therefore regenerates its values on
@@ -69,20 +71,22 @@ pub struct QueryNode {
 }
 
 /// A normalization applied to a live value before substitution (covers the
-/// agent transforming a produced value before embedding it).
+/// agent transforming a produced value before embedding it, e.g. lowercasing
+/// a username or URL-encoding an email in a query string).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Transform {
     Lower,
     Upper,
     Trim,
+    UrlEncode,
 }
 
 /// A dataflow edge: the value at `from_path` of query step `from_seq`
-/// (`recorded_value`) was embedded in `to_arg_path` of action step `to_seq`.
-/// On replay the live value at `from_seq`/`from_path` replaces it (after
-/// `transform`), so the freshly generated value flows where the compiled one
-/// did.
+/// (`recorded_value`, in the exact shape the consuming arguments embedded) was
+/// embedded in `to_arg_path` of action step `to_seq`. On replay the live value
+/// at `from_seq`/`from_path` is transformed and substituted in place of it, so
+/// the freshly generated value flows where the compiled one did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlowEdge {
@@ -98,8 +102,8 @@ pub struct FlowEdge {
     pub role: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transform: Option<Transform>,
-    /// The recorded value (reference for fallback + diagnostics; live values
-    /// are never stored in the artifact).
+    /// The recorded value exactly as the consumer embedded it (the substitution
+    /// key; live values are never stored in the artifact).
     pub recorded_value: String,
 }
 
@@ -140,6 +144,13 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
     let mut role_count = 0usize;
 
     for step in &recording.steps {
+        // The compiled model follows the flow that worked: steps that failed
+        // (or were denied) during recording belong to the agent's recovery
+        // path and are not replayed, so they contribute neither queries,
+        // locators, nor edges.
+        if step.status != StepStatus::Completed {
+            continue;
+        }
         if let Some(kind) = query_kind(&step.tool) {
             let (leaves, roles) = produced_leaves(step);
             role_count += roles.len();
@@ -159,6 +170,9 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
     }
 
     for step in &recording.steps {
+        if step.status != StepStatus::Completed {
+            continue;
+        }
         if query_kind(&step.tool).is_some() || step.tool == "finish" {
             continue;
         }
@@ -170,10 +184,10 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
             // username + password + email). Exact/case matches always qualify;
             // containment requires a substantial produced value so short
             // common words never create spurious edges.
-            for (from_seq, from_path, produced, transform) in
+            for (from_seq, from_path, embedded, transform) in
                 matching_producers(&producers, step.seq, &arg_value)
             {
-                let role = infer_role(&from_path, &produced);
+                let role = infer_role(&from_path, &embedded);
                 edges.push(FlowEdge {
                     from_seq,
                     to_seq: step.seq,
@@ -181,7 +195,7 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
                     to_arg_path: arg_path.clone(),
                     role,
                     transform,
-                    recorded_value: produced,
+                    recorded_value: embedded,
                 });
             }
         }
@@ -301,8 +315,10 @@ fn join_path(prefix: &str, key: &str) -> String {
 
 /// Every produced value (with its producer step + path) that an argument
 /// value embeds, restricted to producers that ran earlier than the consumer.
-/// Exact and case-normalized matches always qualify; containment matches need
-/// a substantial produced value (≥6 chars) so short common words never create
+/// The matched `(embedded, transform)` describes the exact shape in the
+/// arguments and how the live value must be normalized to match it. Exact and
+/// case-normalized matches always qualify; containment matches need a
+/// substantial produced value (≥6 chars) so short common words never create
 /// spurious edges.
 fn matching_producers(
     producers: &[(u32, Vec<(String, String)>)],
@@ -315,37 +331,68 @@ fn matching_producers(
             continue;
         }
         for (path, produced) in leaves {
-            let (score, transform) = match_score(produced, arg_value);
+            let (score, embedded) = match_score(produced, arg_value);
             let qualifies = score == 3 || score == 2 || (score == 1 && produced.len() >= 6);
             if qualifies {
-                matches.push((*from_seq, path.clone(), produced.clone(), transform));
+                if let Some((embedded, transform)) = embedded {
+                    matches.push((*from_seq, path.clone(), embedded, transform));
+                }
             }
         }
     }
     matches
 }
 
-/// How strongly a produced leaf accounts for an argument value.
-/// `0` = no relationship; higher = stronger.
-fn match_score(produced: &str, arg_value: &str) -> (i32, Option<Transform>) {
+/// How strongly a produced leaf accounts for an argument value, returning the
+/// exact shape the arguments embedded (`embedded`) plus the transform mapping
+/// a live value onto that shape. `0` = no relationship; higher = stronger.
+fn match_score(produced: &str, arg_value: &str) -> (i32, Option<(String, Option<Transform>)>) {
     if produced == arg_value {
-        return (3, None);
+        return (3, Some((produced.to_string(), None)));
     }
     if produced.len() >= 3
         && arg_value.len() >= 3
         && produced.eq_ignore_ascii_case(arg_value)
     {
         let transform = if arg_value == produced.to_lowercase() {
-            Some(Transform::Lower)
+            Transform::Lower
         } else {
-            Some(Transform::Upper)
+            Transform::Upper
         };
-        return (2, transform);
+        return (2, Some((arg_value.to_string(), Some(transform))));
     }
     if produced.len() >= 4 && arg_value.contains(produced) {
-        return (1, None);
+        return (1, Some((produced.to_string(), None)));
+    }
+    if produced.len() >= 4 {
+        let encoded = url_encode(produced);
+        if arg_value.contains(&encoded) {
+            return (1, Some((encoded, Some(Transform::UrlEncode))));
+        }
     }
     (0, None)
+}
+
+/// Percent-encodes a value the way a URL query string would (RFC 3986
+/// unreserved characters pass through; everything else becomes `%XX`).
+fn url_encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z'
+            | b'a'..=b'z'
+            | b'0'..=b'9'
+            | b'-'
+            | b'_'
+            | b'.'
+            | b'~' => out.push(byte as char),
+            _ => {
+                out.push('%');
+                out.push_str(&format!("{byte:02X}"));
+            }
+        }
+    }
+    out
 }
 
 /// Conservative semantic role inference from the produced value's path and
@@ -390,6 +437,7 @@ pub(crate) fn apply_transform(value: &str, transform: Option<Transform>) -> Stri
         Some(Transform::Lower) => value.to_lowercase(),
         Some(Transform::Upper) => value.to_uppercase(),
         Some(Transform::Trim) => value.trim().to_string(),
+        Some(Transform::UrlEncode) => url_encode(value),
     }
 }
 
@@ -499,7 +547,14 @@ impl CompiledStore {
     /// Loads a previously compiled artifact, or compiles + persists it.
     pub fn compile_or_load(&self, recording: &TaskRecording) -> Result<CompiledTask, KeresError> {
         if let Some(existing) = self.load(&recording.recording_id)? {
-            return Ok(existing);
+            if existing.schema_version == COMPILED_SCHEMA_VERSION {
+                return Ok(existing);
+            }
+            log::info!(
+                "compiled task '{}' is from an older schema ({}); recompiling",
+                recording.recording_id,
+                existing.schema_version
+            );
         }
         let compiled = compile_recording(recording);
         self.save(&compiled)?;
@@ -671,6 +726,50 @@ mod tests {
     }
 
     #[test]
+    fn compile_ignores_steps_that_did_not_complete() {
+        // A failed step (e.g. a click the agent recovered from) captures no
+        // selector and must not be replayed: the compiled model skips it
+        // entirely so the replay follows the flow that actually worked.
+        let mut writer = RecordingWriter::new("exec_1", "agent_1", "A", "profile_1", "goal");
+        writer.begin_step("evaluate", serde_json::json!({"script": "return document.querySelector('#email').value;"}), Some("page_1".into()), vec![]);
+        writer.complete_step(
+            StepStatus::Completed,
+            None,
+            Some(serde_json::json!("hes.hu.l.ala@googlemail.com")),
+            1,
+            Some("page_1".into()),
+            Some("https://x.test".into()),
+        );
+        writer.begin_step("click", serde_json::json!({"target": {"ref": "el_1"}}), Some("page_1".into()), vec![]);
+        writer.complete_step(
+            StepStatus::Failed,
+            Some("ELEMENT_NOT_FOUND".into()),
+            None,
+            1,
+            Some("page_1".into()),
+            Some("https://x.test".into()),
+        );
+        writer.begin_step("fill", serde_json::json!({"target": {"selector": "#mail"}, "value": "hes.hu.l.ala@googlemail.com"}), Some("page_1".into()), vec![]);
+        writer.complete_step(
+            StepStatus::Completed,
+            None,
+            Some(serde_json::json!({"ok": true})),
+            1,
+            Some("page_1".into()),
+            Some("https://x.test".into()),
+        );
+        let recording = writer.finalize(RecordingStatus::Completed, 100);
+
+        let compiled = compile_recording(&recording);
+        assert_eq!(compiled.stats.source_steps, 3);
+        assert_eq!(compiled.nodes.len(), 1, "only the completed query is a node");
+        assert_eq!(compiled.locators.len(), 0, "failed steps contribute no locators");
+        assert_eq!(compiled.edges.len(), 1, "the fill still consumes the produced email");
+        assert_eq!(compiled.edges[0].from_seq, 1);
+        assert_eq!(compiled.edges[0].to_seq, 3);
+    }
+
+    #[test]
     fn live_paths_unquotes_and_addresses_leaves() {
         let paths = live_paths_of(
             r#"{"name":"NewUser99","pass":"A1!b2@C3#","email":"new@googlemail.com"}"#,
@@ -711,14 +810,53 @@ mod tests {
         live_paths.insert(1u32, live_paths_of(r#""LiveUser456""#));
 
         resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
-        // The consumer embedded a lowercased username, so the live value is
-        // lowercased to match the recorded shape exactly.
-        assert!(substitutions.contains(&("TempUser123".into(), "liveuser456".into())));
+        // The consumer embedded a lowercased username, so the substitution key
+        // is the exact shape the arguments hold and the live value is
+        // lowercased to replace it in place.
+        assert!(substitutions.contains(&("tempuser123".into(), "liveuser456".into())));
 
         // The producer has not re-run yet (live_paths empty) → no resolution.
         let mut substitutions = Vec::new();
         resolve_step_substitutions(&mut substitutions, &compiled, 2, &HashMap::new());
         assert!(substitutions.is_empty());
+    }
+
+    #[test]
+    fn resolve_step_substitutions_url_encodes_embedded_values() {
+        // A produced email is embedded URL-encoded in a query string (`@` →
+        // `%40`); the live email must be encoded the same way to substitute in
+        // place of the recorded encoded value.
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return 'hes.hu.l.ala@googlemail.com';"}),
+                Some(serde_json::json!("hes.hu.l.ala@googlemail.com")),
+            ),
+            (
+                2,
+                "open_tab".into(),
+                serde_json::json!({"url": "https://www.nairaland.com/register?email=hes.hu.l.ala%40googlemail.com&validcode=abc"}),
+                Some(serde_json::json!({"ok": true})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        let edge = compiled
+            .edges
+            .iter()
+            .find(|edge| edge.to_seq == 2)
+            .expect("open_tab must consume the produced email");
+        assert_eq!(edge.transform, Some(Transform::UrlEncode));
+        assert_eq!(edge.recorded_value, "hes.hu.l.ala%40googlemail.com");
+
+        let mut substitutions = Vec::new();
+        let mut live_paths = HashMap::new();
+        live_paths.insert(1u32, live_paths_of(r#""live.new@googlemail.com""#));
+        resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
+        assert!(substitutions.contains(&(
+            "hes.hu.l.ala%40googlemail.com".into(),
+            "live.new%40googlemail.com".into()
+        )));
     }
 
     #[test]

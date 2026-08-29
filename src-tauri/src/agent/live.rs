@@ -2632,7 +2632,18 @@ fn recording_replay_over_installed_stack_repro() {
                         .iter()
                         .find(|r| r.execution_id == descriptor.execution_id)
                         .unwrap();
-                    eprintln!("[repro] replay result: status={:?} steps={}", record.status, record.steps.len());
+                    eprintln!(
+                        "[repro] replay result: status={:?} steps={} failure={:?}",
+                        record.status,
+                        record.steps.len(),
+                        record.failure.as_ref().map(|f| (&f.code, &f.message))
+                    );
+                    for s in &record.steps {
+                        eprintln!(
+                            "[repro]   step {} {} {:?} {:?}",
+                            s.seq, s.tool, s.status, s.error_code
+                        );
+                    }
                     break;
                 }
                 assert!(

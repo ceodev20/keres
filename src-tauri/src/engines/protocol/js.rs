@@ -378,6 +378,26 @@ pub fn is_visible_expression() -> &'static str {
     r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && el.offsetParent !== null; })"#
 }
 
+/// Expression reporting whether an overlay/ad intercepts a coordinate click at
+/// a viewport point: `{ covered, reason }` where `covered` is true when the
+/// topmost painted element at (x, y) is neither the target nor one of its
+/// descendants. `reason` names the covering element for diagnostics.
+pub fn is_covered_expression() -> &'static str {
+    r##"(function(sel, x, y) {
+  const el = document.querySelector(sel);
+  if (!el) return { covered: false, reason: 'missing' };
+  const top = document.elementFromPoint(x, y);
+  if (!top) return { covered: true, reason: 'no element at point' };
+  if (top === el || el.contains(top)) return { covered: false, reason: 'ok' };
+  let info = top.tagName.toLowerCase();
+  if (top.id) info += '#' + top.id;
+  const cls = typeof top.className === 'string' ? top.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+  if (cls) info += '.' + cls;
+  const txt = (top.innerText || top.textContent || '').trim().slice(0, 40);
+  return { covered: true, reason: info + (txt ? ' ' + JSON.stringify(txt) : '') };
+})"##
+}
+
 pub fn is_enabled_expression() -> &'static str {
     r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return !el.disabled; })"#
 }
@@ -494,5 +514,17 @@ mod tests {
     fn check_expression_reflects_target_state() {
         assert!(check_expression(true).contains("if (!el.checked)"));
         assert!(check_expression(false).contains("if (el.checked)"));
+    }
+
+    #[test]
+    fn covered_expression_tests_hit_testing_semantics() {
+        let expression = is_covered_expression();
+        // Must consider a descendant of the target a clean hit.
+        assert!(expression.contains("el.contains(top)"), "{expression}");
+        // Must treat a sibling/overlay covering the point as covered.
+        assert!(expression.contains("top === el"), "{expression}");
+        assert!(expression.contains("elementFromPoint"), "{expression}");
+        // The reason string names the overlay for diagnostics.
+        assert!(expression.contains("reason"), "{expression}");
     }
 }

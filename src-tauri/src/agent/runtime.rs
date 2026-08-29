@@ -62,7 +62,7 @@ use crate::agent::tools;
 use crate::agent::trace::{TraceEvent, TraceWriter};
 use crate::automation::manager::AutomationManager;
 use crate::automation::model::{
-    ActionStatus, AutomationOperation, AutomationRequest, PageSnapshot,
+    ActionStatus, AutomationOperation, AutomationRequest, PageSnapshot, SnapshotLimits,
 };
 use crate::config::McpAccessPreset;
 use crate::errors::KeresError;
@@ -1273,6 +1273,19 @@ impl RunContext {
             if Instant::now() >= deadline {
                 return Ok(LoopOutcome::TimedOut);
             }
+            // Replay follows the flow that actually worked. A step that failed
+            // (or was denied) during recording was part of the agent's recovery
+            // path — it typically carries no captured selector and re-running
+            // it just reproduces the same failure.
+            if step.status != StepStatus::Completed {
+                log::info!(
+                    "recording replay {} step {} ({}): skipping a step that did not complete during recording",
+                    self.execution_id,
+                    step.seq,
+                    step.tool
+                );
+                continue;
+            }
             if step.tool == "finish" {
                 let summary = step
                     .arguments
@@ -1323,11 +1336,19 @@ impl RunContext {
             apply_ref_selectors(&mut arguments, &step.ref_selectors);
             self.translate_tab_args(&mut arguments, &page_map);
 
-            // Invoke, with one semantic re-derivation retry: a stale positional
-            // selector on a drifted page is re-derived from the recorded
-            // element identity (tag/text/name/role) against a fresh snapshot —
-            // the agent's way of finding it — then the step is retried once.
+            // Invoke, retrying a missing target the way the agent would. A
+            // fresh page may render a form late (SPA), a navigation may still
+            // be settling, and — most importantly — content the agent simply
+            // waited for (an inbound confirmation email, a generated message)
+            // needs time to arrive. The recorded clicks show the agent pausing
+            // 10-25 s for such content, and replay runs far ahead of that
+            // pacing. Escalating poll intervals (~45 s total) bridge the gap
+            // while fast-rendering pages resolve after the first second; the
+            // step then fails deterministically with the page context captured.
+            const MAX_ELEMENT_ATTEMPTS: u8 = 10;
+            const MAX_NAV_ATTEMPTS: u8 = 3;
             let mut attempts = 0u8;
+            let mut nav_attempts = 0u8;
             let result = loop {
                 let call = NormalizedToolCall {
                     id: format!("replay-{}-{}", step.seq, attempts),
@@ -1335,7 +1356,22 @@ impl RunContext {
                     arguments: arguments.clone(),
                 };
                 let attempt_result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
-                if attempts == 0 && is_element_not_found(&attempt_result) {
+                if nav_attempts + 1 < MAX_NAV_ATTEMPTS
+                    && is_transient_navigation_failure(&attempt_result)
+                {
+                    nav_attempts += 1;
+                    let waiting = format!(
+                        "recording replay {} step {} ({}): navigation aborted (transient); retrying (attempt {} of {MAX_NAV_ATTEMPTS})",
+                        self.execution_id, step.seq, step.tool, nav_attempts + 1
+                    );
+                    log::info!("{waiting}");
+                    if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                        eprintln!("[replay-dbg] {waiting}");
+                    }
+                    std::thread::sleep(Duration::from_millis(3_000));
+                    continue;
+                }
+                if attempts + 1 < MAX_ELEMENT_ATTEMPTS && is_element_not_found(&attempt_result) {
                     let mut regenerated = false;
                     for selector in &step.ref_selectors {
                         if selector.tag.is_none() || selector.selector.is_empty() {
@@ -1363,13 +1399,34 @@ impl RunContext {
                             regenerated = true;
                         }
                     }
-                    if regenerated {
-                        attempts += 1;
-                        continue;
+                    attempts += 1;
+                    let delay_ms = 1_000 * u64::from(attempts);
+                    let waiting = format!(
+                        "recording replay {} step {} ({}): target missing; {} (retry {} of {MAX_ELEMENT_ATTEMPTS}, waiting {delay_ms} ms)",
+                        self.execution_id,
+                        step.seq,
+                        step.tool,
+                        if regenerated {
+                            "retrying with a re-derived locator"
+                        } else {
+                            "waiting for the page to render"
+                        },
+                        attempts + 1
+                    );
+                    log::info!("{waiting}");
+                    if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                        eprintln!("[replay-dbg] {waiting}");
                     }
+                    // Poll interval: the target may only exist once dynamic
+                    // content (an inbound email, a slow form) has rendered.
+                    std::thread::sleep(Duration::from_millis(delay_ms));
+                    continue;
                 }
                 break attempt_result;
             };
+            if is_element_not_found(&result) {
+                self.log_page_context(step);
+            }
 
             // Dynamic capture: record this re-run query's live values (path-
             // addressed, for edge resolution) and learn the positional diff
@@ -1508,7 +1565,15 @@ impl RunContext {
             action_id: Some(format!("replay-relocate-{}", self.execution_id)),
             operation: AutomationOperation::Snapshot {
                 page_id: page_id.clone(),
-                limits: None,
+                // Ad-heavy pages exceed the default 200-element snapshot cap
+                // before reaching deep targets; re-derivation must see the
+                // whole page to re-locate the recorded element by identity.
+                limits: Some(SnapshotLimits {
+                    max_elements: 2000,
+                    max_text_length: 500,
+                    interactive_only: false,
+                    visible_only: false,
+                }),
             },
         };
         let result = self.automation.execute(request).ok()?;
@@ -1518,7 +1583,70 @@ impl RunContext {
         let value = result.data?;
         let snapshot_value = value.get("snapshot").cloned().unwrap_or(value);
         let snapshot: PageSnapshot = serde_json::from_value(snapshot_value).ok()?;
-        crate::agent::recording::find_element_by_identity(&snapshot.elements, identity)
+        let found = crate::agent::recording::find_element_by_identity(&snapshot.elements, identity);
+        if found.is_none() {
+            log::info!(
+                "recording replay {}: no identity match for ref '{}' (tag={:?}); live snapshot: {} elements, truncated={}",
+                self.execution_id,
+                identity.ref_id,
+                identity.tag,
+                snapshot.elements.len(),
+                snapshot.truncated
+            );
+        }
+        found
+    }
+
+    /// Logs a short excerpt of the live page when a replay step gives up on a
+    /// missing target — so the user (and a repro) can see what the page
+    /// actually showed instead of guessing at the locator failure. The excerpt
+    /// is bounded and diagnostic-only.
+    fn log_page_context(&self, step: &crate::agent::recording::RecordingStep) {
+        let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
+            return;
+        };
+        let request = AutomationRequest {
+            session_id: session_id.clone(),
+            action_id: Some(format!("replay-context-{}", self.execution_id)),
+            operation: AutomationOperation::Evaluate {
+                page_id: page_id.clone(),
+                script: r##"(() => {
+  const t = document.body.innerText || '';
+  const i = t.search(/nairaland/i);
+  return {
+    url: location.href,
+    text: t.slice(0, 800),
+    nairalandAt: i,
+    nairalandContext: i >= 0 ? t.slice(Math.max(0, i - 120), i + 220) : ''
+  };
+})()"##
+                    .to_string(),
+            },
+        };
+        let Ok(result) = self.automation.execute(request) else {
+            return;
+        };
+        if result.status != ActionStatus::Completed {
+            return;
+        }
+        let Some(value) = result.data else {
+            return;
+        };
+        let url = value.get("url").and_then(|v| v.as_str()).unwrap_or("?");
+        let text = value.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        let nairaland = value.get("nairalandAt").and_then(|v| v.as_i64());
+        let context = value
+            .get("nairalandContext")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let excerpt = format!(
+            "recording replay {} step {} ({}): target not found; live page url={url} nairaland_at={nairaland:?} text={text} context={context}",
+            self.execution_id, step.seq, step.tool
+        );
+        log::info!("{excerpt}");
+        if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+            eprintln!("[replay-dbg] {excerpt}");
+        }
     }
 
     fn run_loop(
@@ -3081,6 +3209,16 @@ fn is_element_not_found(result: &Result<String, KeresError>) -> bool {
     result.as_ref().is_err_and(|error| {
         error.code == "BROWSER_ACTION_FAILED" && error.message.contains("ELEMENT_NOT_FOUND")
     })
+}
+
+/// A navigation aborted by a transient browser/network-service glitch
+/// (`net::ERR_ABORTED`); on a memory-constrained host the network service can
+/// crash mid-navigation and restart. Retrying a navigation usually succeeds on
+/// the next attempt.
+fn is_transient_navigation_failure(result: &Result<String, KeresError>) -> bool {
+    result
+        .as_ref()
+        .is_err_and(|error| error.message.contains("NAVIGATION_FAILED") && error.message.contains("ERR_ABORTED"))
 }
 
 fn classify_failure(error: &KeresError) -> FailureInfo {

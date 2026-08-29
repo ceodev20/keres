@@ -22,6 +22,19 @@ pub const CHROMIUM_LAUNCH_ARGS: &[&str] = &[
     "--no-service-autorun",
     "--no-pings",
     "--disable-default-apps",
+    // `--disable-gpu` forces software rendering. On machines with no usable GPU
+    // (VMs, remote/headless hosts, basic display adapters) the GPU process
+    // crashes at startup or when a heavy page loads, which takes down the whole
+    // browser mid-automation. Software compositing (SwiftShader) is reliable
+    // everywhere and is what mature automation runners pass by default.
+    "--disable-gpu",
+    // Ad-heavy pages load many iframes, each defaulting to its own renderer
+    // process; on memory-constrained hosts that exhausts RAM and the browser's
+    // services start crashing mid-run. Capping renderer processes keeps memory
+    // bounded. Site isolation stays enabled (the cap bounds process COUNT, it
+    // does not disable isolation), so this is a documented memory tradeoff,
+    // not a security downgrade.
+    "--renderer-process-limit=2",
 ];
 
 pub struct LaunchSpec {
@@ -93,6 +106,8 @@ mod tests {
             "--no-default-browser-check",
             "--disable-background-networking",
             "--disable-component-update",
+            "--disable-gpu",
+            "--renderer-process-limit=2",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=9222",
             "--remote-allow-origins=http://127.0.0.1:9222",

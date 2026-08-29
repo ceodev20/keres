@@ -505,7 +505,12 @@ fn find_matching<'a>(
     let text_ok = match (&identity.text, &element.text) {
         (Some(wanted), Some(have)) => {
             let wanted = wanted.trim();
-            !wanted.is_empty() && have.contains(wanted)
+            let discriminator = text_discriminator(wanted);
+            // The full recorded text is the precise match; the first-line
+            // discriminator (sender/title) is the drift-tolerant fallback for
+            // dynamic list rows whose timestamps ("1 mins ago") never replay.
+            !wanted.is_empty()
+                && (have.contains(wanted) || (!discriminator.is_empty() && have.contains(discriminator)))
         }
         (Some(_), None) => false,
         (None, _) => true,
@@ -529,6 +534,19 @@ fn find_matching<'a>(
         }
     }
     None
+}
+
+/// The stable fragment used to match an element by its recorded text. The
+/// first line of a dynamic list row is its sender/title — the part that
+/// survives page drift — while later lines carry volatile details (relative
+/// timestamps). Empty or trivial single-char lines are not discriminators.
+fn text_discriminator(text: &str) -> &str {
+    let first = text.lines().next().map(str::trim).unwrap_or("").trim();
+    if first.chars().count() >= 4 {
+        first
+    } else {
+        ""
+    }
 }
 
 fn rewrite_into(value: &mut serde_json::Value, map: &HashMap<&str, &str>) {
@@ -911,6 +929,44 @@ mod tests {
             text: Some("Different text".into()),
         };
         assert_eq!(find_element_by_identity(&snapshot.elements, &identity), None);
+    }
+
+    #[test]
+    fn find_element_by_identity_tolerates_drifted_timestamps() {
+        // A dynamic list row's recorded text embeds a volatile relative
+        // timestamp; the first-line sender/title must still locate it.
+        use crate::automation::model::SnapshotElement;
+        let snapshot = PageSnapshot {
+            page_id: "page_1".into(),
+            url: "https://emailnator.test".into(),
+            title: "Inbox".into(),
+            truncated: false,
+            elements: vec![SnapshotElement {
+                ref_id: "el_live_1".into(),
+                tag: "a".into(),
+                role: Some("link".into()),
+                name: None,
+                text: Some("Nairaland Forum <noreply@nairaland.com>\nNairaland - Email Confirmation\nJust now".into()),
+                value: None,
+                states: Default::default(),
+                attributes: Default::default(),
+                selector: Some("a.inbox-row".into()),
+                children: vec![],
+            }],
+        };
+        let identity = RefSelector {
+            ref_id: "el_1".into(),
+            selector: "body > main > section > div > div > div:nth-of-type(3) > a".into(),
+            tag: Some("a".into()),
+            role: Some("link".into()),
+            name: None,
+            text: Some("Nairaland Forum <noreply@nairaland.com>\nNairaland - Email Confirmation\n1 mins ago".into()),
+        };
+        assert_eq!(
+            find_element_by_identity(&snapshot.elements, &identity).as_deref(),
+            Some("a.inbox-row"),
+            "the first-line discriminator must survive the timestamp drift"
+        );
     }
 
     #[test]

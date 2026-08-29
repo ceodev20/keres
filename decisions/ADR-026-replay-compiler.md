@@ -60,6 +60,44 @@ declarative IR (a `CompiledTask`), which the replay interpreter executes.**
   automatically, and the automatic tracing must never depend on model
   cooperation.
 
+## Replay robustness (2026-08)
+
+Production replay against ad-heavy sites on constrained hosts exposed several
+gaps that the interpreter now bridges:
+
+- **Failed/denied recording steps are skipped.** A step the agent failed (or
+  was denied) during recording belongs to its *recovery path*, not the
+  successful flow — it usually carries no captured selector, and re-running it
+  only reproduces the failure. Replay (and the compiled model) follows the
+  completed flow.
+- **Wait-retry with escalating patience.** The recording's inter-step pauses
+  (the LLM reading a page, waiting for an inbound email) are absent from replay,
+  so replay runs far ahead of the recording's pacing. A missing target is now
+  retried with escalating poll intervals (~45 s total, 10 attempts) with locator
+  re-derivation on each attempt, plus a small bounded retry for transient
+  navigation aborts (`net::ERR_ABORTED`). When a step finally gives up, the
+  live page URL + a body-text excerpt are logged so the failure is diagnosable.
+- **Drift-tolerant identity matching.** A dynamic list row's recorded text
+  embeds volatile details (relative timestamps like `1 mins ago`). Matching now
+  prefers the full recorded text but falls back to the first-line
+  sender/title discriminator, which survives page drift.
+- **Overlay-obstructed clicks (CDP).** Ad banners and cookie bars cover the
+  element at its center point; a coordinate click would silently hit the
+  overlay. The CDP click path detects obstruction via `elementFromPoint`,
+  scrolls into view, re-checks, and falls back to a DOM click (which bypasses
+  hit-testing) when still covered.
+- **URL-encoded and case-transformed value flow.** `FlowEdge.recorded_value` is
+  the value *exactly as the consumer embedded it* (the substitution key). This
+  fixes case-normalized consumers (the recorded lowercase username was never
+  found in the arguments because the stored key kept the original case) and
+  adds `Transform::UrlEncode` so a produced email embedded as
+  `user%40domain` in a query string is regenerated the same way.
+- **Engine launch flags for GPU-less hosts.** `--disable-gpu` forces software
+  rendering (the GPU process crashes on VMs/remote hosts with no usable GPU and
+  takes the browser down mid-run), and `--renderer-process-limit=2` bounds
+  renderer processes on ad-heavy pages that would otherwise exhaust memory on
+  constrained hosts (documented in the launcher; site isolation stays enabled).
+
 ## Consequences
 
 - Replays of tasks with dynamic values (temp emails, generated passwords,
@@ -73,3 +111,7 @@ declarative IR (a `CompiledTask`), which the replay interpreter executes.**
   are re-compilable; the raw recording remains the source of truth.
 - New recordings gain semantic locator data; existing recordings (schema v1)
   replay with value flow but without locator regeneration until re-recorded.
+- Replay on memory-constrained hosts is still subject to the host's resource
+  limits: a heavy ad page can starve the browser, and inbound-email timing
+  varies run to run. The interpreter retries and diagnoses, but it cannot
+  manufacture content the site never delivered.
