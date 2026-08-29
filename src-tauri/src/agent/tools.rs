@@ -465,8 +465,14 @@ pub fn build_operation(
         }
         "press_key" => AutomationOperation::Press {
             page_id: page,
-            target: ElementTarget::Ref {
-                ref_id: "__body__".to_string(),
+            // `__body__` is never a registered snapshot ref, so it always
+            // failed with ELEMENT_STALE. Press on the always-present `body`
+            // instead; the focus lands on whatever the user last interacted
+            // with, which is the standard Enter/Submit/Escape semantics.
+            target: ElementTarget::Locator {
+                locator: Locator::Css {
+                    selector: "body".to_string(),
+                },
             },
             key: get_str("key")?,
         },
@@ -683,6 +689,28 @@ mod tests {
                 tool.name
             );
         }
+    }
+
+    #[test]
+    fn press_key_targets_the_body_element_not_a_stale_ref() {
+        let operation =
+            build_operation("press_key", "p", &serde_json::json!({"key": "Enter"})).unwrap();
+        let AutomationOperation::Press { target, key, .. } = operation else {
+            panic!("expected a Press operation");
+        };
+        assert_eq!(key, "Enter");
+        // The old `__body__` ref was never registered with the session ref
+        // registry, so press_key always died with ELEMENT_STALE. It must now
+        // target the always-present body element instead.
+        assert!(
+            matches!(
+                target,
+                ElementTarget::Locator {
+                    locator: Locator::Css { .. }
+                }
+            ),
+            "press_key must target the body via a locator, got {target:?}"
+        );
     }
 
     /// Control-plane tools are intercepted by the loop before the automation

@@ -65,6 +65,7 @@ impl ProtocolStatus {
 /// Status-level contract each engine's protocol adapter implements.
 pub trait BrowserProtocol: Send + Sync {
     /// The engine this adapter serves. Contract metadata for the session stage.
+    #[allow(dead_code)]
     fn engine(&self) -> Engine;
 
     fn protocol(&self) -> &'static str;
@@ -96,6 +97,15 @@ pub fn adapter_for(engine: Engine) -> Arc<dyn BrowserProtocol> {
     }
 }
 
+/// The wire protocol an engine is served over (the family invariant the
+/// session layer asserts: Camoufox rides BiDi just like stock Gecko).
+pub fn protocol_for(engine: Engine) -> &'static str {
+    match engine {
+        Engine::Chromium => "cdp",
+        Engine::Gecko | Engine::Camoufox => "bidi",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -123,5 +133,20 @@ mod tests {
         assert_eq!(adapter_for(Engine::Chromium).protocol(), "cdp");
         assert_eq!(adapter_for(Engine::Gecko).protocol(), "bidi");
         assert_eq!(adapter_for(Engine::Camoufox).protocol(), "bidi");
+    }
+
+    #[test]
+    fn protocol_for_matches_the_adapter_family_for_every_engine() {
+        // The session layer asserts this invariant when it spawns an event
+        // forwarder; it must hold for every engine the registry can serve
+        // (Camoufox rides BiDi like stock Gecko — a session whose engine is
+        // Camoufox must NOT be treated as a Gecko mismatch).
+        for engine in [Engine::Chromium, Engine::Gecko, Engine::Camoufox] {
+            assert_eq!(
+                adapter_for(engine).protocol(),
+                protocol_for(engine),
+                "adapter family for {engine:?}"
+            );
+        }
     }
 }

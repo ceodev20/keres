@@ -289,13 +289,20 @@ pub fn element_rect_expression() -> &'static str {
 }
 
 /// Expression setting an input's value and dispatching input/change events
-/// (the standard fill semantics).
+/// (the standard fill semantics). Uses the native `value` setter so framework
+/// controlled inputs (React/Angular track the descriptor) actually see the
+/// change; plain property assignment is invisible to them and silent-fills
+/// with a stale empty value.
 pub fn fill_expression() -> &'static str {
     r#"(function(sel, value) {
   const el = document.querySelector(sel);
   if (!el) return null;
   el.focus();
-  el.value = value;
+  const proto = el instanceof HTMLTextAreaElement
+    ? HTMLTextAreaElement.prototype
+    : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value");
+  if (setter && setter.set) setter.set.call(el, value); else el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
   el.dispatchEvent(new Event("change", { bubbles: true }));
   return true;
@@ -444,6 +451,19 @@ mod tests {
         assert!(expression.contains("css"));
         assert!(expression.contains("#submit"));
         assert!(expression.contains("document.querySelector"));
+    }
+
+    #[test]
+    fn fill_expression_uses_the_native_value_setter() {
+        // Framework-controlled inputs (React/Angular) ignore plain `el.value`
+        // assignment; the fill path must go through the native setter so the
+        // value actually lands and the model sees a real change.
+        let expression = fill_expression();
+        assert!(expression.contains("getOwnPropertyDescriptor"), "{expression}");
+        assert!(expression.contains("HTMLInputElement.prototype"), "{expression}");
+        assert!(expression.contains("HTMLTextAreaElement"), "{expression}");
+        assert!(expression.contains(".set.call(el, value)"), "{expression}");
+        assert!(expression.contains(r#"new Event("input""#), "{expression}");
     }
 
     #[test]

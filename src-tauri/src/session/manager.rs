@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::engines::protocol::protocol_for;
 use crate::engines::protocol::session_for;
 use crate::engines::protocol::AutomationSession;
 use crate::errors::KeresError;
@@ -631,7 +632,9 @@ impl SessionManager {
     fn spawn_event_forwarder(&self, entry: Arc<SessionEntry>) {
         let events_rx = entry.browser.lock().unwrap().subscribe_events();
         let adapter = crate::engines::protocol::adapter_for(entry.engine);
-        debug_assert_eq!(adapter.engine(), entry.engine);
+        // Camoufox is a Gecko-family engine served by the same BiDi adapter,
+        // so the invariant is protocol-level, not exact-engine equality.
+        debug_assert_eq!(adapter.protocol(), protocol_for(entry.engine));
         let translator = adapter.event_translator();
         let bus = Arc::clone(&self.events);
         let session_id = entry.session_id.clone();
