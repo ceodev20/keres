@@ -118,26 +118,62 @@ allows it. `Ask` never waits.
 - `schedule_id` stays reserved for the Stage 24 scheduler; the seam exists, the
   scheduler does not.
 
-## 7. IPC
+## 7. The replay compiler (ADR-026)
 
-- `recording_list`, `recording_get`, `recording_delete` (guarded), and
-  `recording_replay` (guarded, spawns a background playback worker).
+Playback of a *literal* step stream replays the values the agent compiled —
+a recording that generated a fresh temp email, read it, and pasted it into a
+form would replay the **old** email. The compiler fixes this so replay behaves
+like the agent's brain: a loop of `(query the page → act on the page)`.
 
-## 8. Testing
+`agent::compiler::compile_recording` is a pure, offline pass over a completed
+recording producing a declarative `CompiledTask` at `recordings/<id>.compiled.json`
+(the raw recording stays authoritative; artifacts are re-compilable). JSON is
+**data, not code**: it describes conditions and value flow, and the Rust
+interpreter (`playback_steps`) executes them.
+
+- **Value flow** — steps are classified into re-runnable **queries**
+  (`evaluate`, `snapshot`, `read_table`, `read_file`, `list_tabs`) and actions.
+  Each query's expression and produced string leaves are extracted (unquoting
+  the stringified-JSON results evaluate scripts return); every produced value
+  a later action embedded becomes a `FlowEdge` (exact, case-normalized with a
+  recorded `transform`, or containment). Replay re-runs the same query, reads
+  the live value at the recorded path, and flows it into the consuming action —
+  a freshly generated email, code, or password replaces the compiled one.
+- **Locator regeneration** — at record time every snapshot ref resolves to a
+  stable CSS selector *and* its element's semantic identity (tag/role/name/
+  text). When a replayed action fails with `ELEMENT_NOT_FOUND` on a drifted
+  page, the interpreter re-snapshots, finds the element by its recorded
+  identity (the agent's way of finding it), and retries once.
+- **Fallback ladder** — per step: compiler edges (precise) → positional result
+  diff (universal) → recorded literal + logged deviation.
+
+## 8. IPC
+
+- `recording_list`, `recording_get`, `recording_delete` (guarded, also removes
+  the compiled artifact), and `recording_replay` (guarded, spawns a background
+  playback worker).
+
+## 9. Testing
 
 - Unit: recording writer/finalize, store round-trip + ordering, ref
-  capture/rewrite (canonical, aliases, stringified), deviation detection.
+  capture/rewrite (canonical, aliases, stringified), deviation detection,
+  dynamic-value diff/substitution.
+- Unit (`agent::compiler`): step classification, leaf extraction with
+  stringified-JSON unquoting, value-flow edge building (exact/case/containment,
+  transform detection, role inference), live-path resolution, compiled store
+  round-trip, semantic locator re-derivation.
 - Integration (`agent::live`, gated by `KERES_TEST_AGENT_LIVE=1`): a scripted
   agent run compiles a recording over real Chromium; `playback` then
   re-executes the same step stream LLM-free and the persisted execution is
-  `Completed`.
+  `Completed`; a generated-value flow proves the replay writes the FRESH value.
 - Real-world: the emailnator/Nairaland registration task was recorded; its
   recording is replayable without any model.
 
-## 9. Storage & privacy
+## 10. Storage & privacy
 
 - Location: `<data>/recordings/` (top-level, independent of the task system so
-  ad-hoc runs can be captured).
+  ad-hoc runs can be captured). Compiled artifacts share the directory as
+  `<id>.compiled.json`.
 - Recordings contain credentials by design — never committed, never logged,
   never in traces. Versioned schema (AGENTS.md §42) with tested migration
   seams.
