@@ -57,8 +57,25 @@ impl GoogleAdapter {
                 // system role inside `contents`.
                 ChatRole::System => {}
                 ChatRole::User => push("user", serde_json::json!({"text": message.text})),
-                // Assistant history replays as model text (see openai_compat).
-                ChatRole::Assistant => push("model", serde_json::json!({"text": message.text})),
+                // Assistant history replays as model text PLUS a `functionCall`
+                // part per requested call so each `functionResponse` has a
+                // matching request (Gemini rejects orphaned responses).
+                ChatRole::Assistant => {
+                    if !message.text.is_empty() {
+                        push("model", serde_json::json!({"text": message.text}));
+                    }
+                    for call in &message.tool_calls {
+                        push(
+                            "model",
+                            serde_json::json!({
+                                "functionCall": {
+                                    "name": call.name,
+                                    "args": call.arguments,
+                                },
+                            }),
+                        );
+                    }
+                }
                 ChatRole::ToolResult => push(
                     "user",
                     serde_json::json!({
@@ -212,7 +229,14 @@ mod tests {
             system: "You are a browser agent.".to_string(),
             messages: vec![
                 ChatMessage::user("Check the inbox."),
-                ChatMessage::assistant("Using snapshot."),
+                ChatMessage::assistant_with_tool_calls(
+                    "Using snapshot.",
+                    vec![super::super::NormalizedToolCall {
+                        id: "snapshot_0".to_string(),
+                        name: "snapshot".to_string(),
+                        arguments: serde_json::json!({"level": "standard"}),
+                    }],
+                ),
                 ChatMessage::tool_result("snapshot_0", "snapshot", "{\"title\":\"Inbox\"}"),
             ],
             tools: vec![super::super::ToolSpec {
@@ -232,6 +256,17 @@ mod tests {
         assert_eq!(payload["generationConfig"]["maxOutputTokens"], 512);
         let contents = payload["contents"].as_array().unwrap();
         assert_eq!(contents[0]["role"], "user");
+        // Assistant replays its functionCall so the functionResponse is paired.
+        assert_eq!(contents[1]["role"], "model");
+        assert_eq!(contents[1]["parts"][0]["text"], "Using snapshot.");
+        assert_eq!(
+            contents[1]["parts"][1]["functionCall"]["name"],
+            "snapshot"
+        );
+        assert_eq!(
+            contents[1]["parts"][1]["functionCall"]["args"]["level"],
+            "standard"
+        );
         assert_eq!(contents[2]["role"], "user");
         assert_eq!(
             contents[2]["parts"][0]["functionResponse"]["name"],

@@ -141,22 +141,23 @@ fn truncate(text: &str, max_bytes: usize) -> String {
 /// The system prompt that instructs the model to produce the fixed JSON
 /// contract. Kept explicit so small models are steered hard.
 fn interpreter_system() -> String {
-    format!(
-        "You translate a raw user prompt into a precise, unambiguous briefing for a \
-         browser-automation agent.\n\
-         Output ONLY JSON matching exactly this shape:\n\
-         {{\n\
-           \"goal\": \"one crisp actionable outcome\",\n\
-           \"rules\": [\"non-negotiable constraint\", ...],\n\
-           \"steps\": [\"ordered high-level step\", ...],\n\
-           \"expectedOutput\": \"what the final result must be\"\n\
-         }}\n\
-         Rules:\n\
-         - Preserve EVERY concrete detail (websites, selectors, formats, error messages to handle).\n\
-         - Keep step wording terse and unambiguous.\n\
-         - Never invent websites or requirements not present in the prompt.\n\
-         - JSON only, no prose, no markdown fences."
+    concat!(
+        "You translate a raw user prompt into a precise, unambiguous briefing for a ",
+        "browser-automation agent.\n",
+        "Output ONLY JSON matching exactly this shape:\n",
+        "{\n",
+        "\"goal\": \"one crisp actionable outcome\",\n",
+        "\"rules\": [\"non-negotiable constraint\", ...],\n",
+        "\"steps\": [\"ordered high-level step\", ...],\n",
+        "\"expectedOutput\": \"what the final result must be\"\n",
+        "}\n",
+        "Rules:\n",
+        "- Preserve EVERY concrete detail (websites, selectors, formats, error messages to handle).\n",
+        "- Keep step wording terse and unambiguous.\n",
+        "- Never invent websites or requirements not present in the prompt.\n",
+        "- JSON only, no prose, no markdown fences."
     )
+    .to_string()
 }
 
 /// Parses + validates an interpreter response, tolerating markdown fencing
@@ -286,7 +287,7 @@ mod tests {
         let verbose = InterpretedPrompt {
             goal: "  ".to_string(),
             rules: vec![
-                "x".repeat(10_000).into(),
+                "x".repeat(10_000),
                 "y".into(),
                 "z".into(),
             ],

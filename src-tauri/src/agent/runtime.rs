@@ -46,7 +46,7 @@ use crate::agent::model::{
 };
 use crate::agent::policy::{self as permission, Decision, Evaluation};
 use crate::agent::provider::{
-    ChatMessage, ChatRequest, ChatResponse, NormalizedToolCall, ToolSpec,
+    ChatMessage, ChatRequest, ChatResponse, ChatRole, NormalizedToolCall, ToolSpec,
 };
 use crate::agent::state::{can_transition, ExecutionPhase};
 use crate::agent::store::AgentStore;
@@ -1888,6 +1888,14 @@ fn run_agent_loop(
                 status,
                 duration_ms,
             });
+            // The deterministic action is a tool call the model never made, so
+            // synthesize the assistant `tool_calls` turn it must precede —
+            // strict OpenAI-compatible providers pair tool results with their
+            // preceding assistant call and reject an orphaned `tool` message.
+            history.push(ChatMessage::assistant_with_tool_calls(
+                "",
+                vec![auto_call.clone()],
+            ));
             history.push(ChatMessage::tool_result(
                 auto_call.id.clone(),
                 auto_call.name.clone(),
@@ -1995,7 +2003,17 @@ fn run_agent_loop(
         }
 
         io.enter_phase(ExecutionPhase::ProcessingResult);
-        if let Some(text) = response.text.as_deref().filter(|text| !text.is_empty()) {
+        if response.has_tool_calls() {
+            // Record the assistant turn WITH its tool calls: strict
+            // OpenAI-compatible providers (DeepSeek observed) require every
+            // `tool`-role result to reference a preceding assistant
+            // `tool_calls` entry. Reasoning models often return only calls
+            // with empty text, so the message is pushed regardless of text.
+            history.push(ChatMessage::assistant_with_tool_calls(
+                response.text.as_deref().unwrap_or(""),
+                response.tool_calls.clone(),
+            ));
+        } else if let Some(text) = response.text.as_deref().filter(|text| !text.is_empty()) {
             history.push(ChatMessage::assistant(text));
         }
 
@@ -2330,6 +2348,12 @@ fn enforce_history_budget(
             break;
         }
         cut = index;
+    }
+    // Never split a tool-call pair: if the first retained message is a tool
+    // result, its matching assistant `tool_calls` turn was just evicted, so
+    // skip it too (strict providers reject an orphaned `tool` message).
+    while cut < history.len() && history[cut].role == ChatRole::ToolResult {
+        cut += 1;
     }
     if cut <= 1 {
         return;
@@ -3901,6 +3925,35 @@ mod tests {
     }
 
     #[test]
+    fn auto_action_history_pairs_synthetic_assistant_with_tool_result() {
+        // A deterministic action (e.g. auto-navigate) executes without a model
+        // turn, so the loop synthesizes the assistant `tool_calls` message it
+        // must precede; the model's next turn must see the pair (strict
+        // OpenAI-compatible providers reject an unpaired tool message).
+        let mut io = FakeIo::new(vec![Ok(tool_response(vec![finish_call("done", true)]))]);
+        io.goal = "open example.com".to_string();
+        io.auto_action = Some(NormalizedToolCall {
+            id: "auto-navigate-e1".to_string(),
+            name: "navigate".to_string(),
+            arguments: serde_json::json!({ "url": "https://example.com" }),
+        });
+        io.invocations.push_back(Ok("{\"ok\":true}".to_string()));
+        let outcome = run(&mut io, &ok_limits()).unwrap();
+        assert!(matches!(outcome, LoopOutcome::FinishedWithSummary { .. }));
+        let first = &io.captured_histories[0];
+        let assistant = first
+            .iter()
+            .position(|message| message.role == ChatRole::Assistant)
+            .expect("synthetic assistant recorded");
+        assert_eq!(first[assistant].tool_calls[0].name, "navigate");
+        assert_eq!(first[assistant + 1].role, ChatRole::ToolResult);
+        assert_eq!(
+            first[assistant + 1].tool_call_id.as_deref(),
+            Some("auto-navigate-e1")
+        );
+    }
+
+    #[test]
     fn lite_observation_is_compact_and_keeps_refs() {
         let elements = (0..30)
             .map(|index| {
@@ -4322,6 +4375,89 @@ mod tests {
             history[1].text,
             "[earlier steps summarized]\nChecked example.test twice; found no results."
         );
+    }
+
+    #[test]
+    fn history_budget_trim_never_orphans_tool_results() {
+        // Evicted region ends right before a `tool` result whose assistant
+        // `tool_calls` turn was cut: the trim must skip the orphan so a strict
+        // provider (DeepSeek) never sees an unpaired tool message.
+        let big = "y".repeat(600);
+        let mut history = vec![ChatMessage::user("Goal: keep me")];
+        history.push(ChatMessage::assistant_with_tool_calls(
+            big.clone(),
+            vec![call("navigate", serde_json::json!({"url": "https://a"}))],
+        ));
+        history.push(ChatMessage::tool_result("call_navigate", "navigate", "ok"));
+        history.push(ChatMessage::assistant_with_tool_calls(
+            big.clone(),
+            vec![call("click", serde_json::json!({"target": "x"}))],
+        ));
+        history.push(ChatMessage::tool_result("call_click", "click", "ok"));
+        history.push(ChatMessage::assistant_with_tool_calls(
+            "",
+            vec![call("snapshot", serde_json::json!({}))],
+        ));
+        history.push(ChatMessage::tool_result("call_snapshot", "snapshot", "ok"));
+
+        let mut io = FakeIo::new(vec![]);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        enforce_history_budget(&mut io, &mut history, 1, deadline);
+
+        // Marker at index 1; nothing directly after it may be an orphaned tool
+        // result, and any surviving tool result keeps its assistant pairing.
+        let mut idx = 2;
+        while idx < history.len() {
+            assert_ne!(
+                history[idx].role,
+                ChatRole::ToolResult,
+                "tool result at {idx} lost its assistant tool_calls"
+            );
+            if history[idx].role == ChatRole::Assistant {
+                if let Some(next) = history.get(idx + 1) {
+                    if next.role == ChatRole::ToolResult {
+                        assert_eq!(
+                            next.tool_call_id.as_deref(),
+                            history[idx]
+                                .tool_calls
+                                .first()
+                                .map(|call| call.id.as_str()),
+                            "tool result must pair with the assistant's tool call"
+                        );
+                        idx += 1;
+                    }
+                }
+            }
+            idx += 1;
+        }
+    }
+
+    #[test]
+    fn history_pairs_assistant_tool_calls_with_tool_results() {
+        // The conversation sent to the model after executing a tool must replay
+        // the assistant turn WITH its tool_calls, or DeepSeek rejects the
+        // following `tool` message ("must be a response to a preceding message
+        // with 'tool_calls'").
+        let mut io = FakeIo::new(vec![
+            Ok(tool_response(vec![call(
+                "navigate",
+                serde_json::json!({"url": "https://x"}),
+            )])),
+            Ok(tool_response(vec![finish_call("done", true)])),
+        ]);
+        io.invocations.push_back(Ok("{\"ok\":true}".to_string()));
+        let outcome = run(&mut io, &ok_limits()).unwrap();
+        assert!(matches!(outcome, LoopOutcome::FinishedWithSummary { .. }));
+        let second = &io.captured_histories[1];
+        let assistant = second
+            .iter()
+            .position(|message| message.role == ChatRole::Assistant)
+            .expect("assistant turn must be recorded");
+        assert_eq!(second[assistant].tool_calls.len(), 1);
+        assert_eq!(second[assistant].tool_calls[0].name, "navigate");
+        let next = &second[assistant + 1];
+        assert_eq!(next.role, ChatRole::ToolResult);
+        assert_eq!(next.tool_call_id.as_deref(), Some("call_navigate"));
     }
 
     #[test]

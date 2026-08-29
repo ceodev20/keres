@@ -82,13 +82,37 @@ impl OpenAiCompatAdapter {
                     "role": "user",
                     "content": message.text,
                 })),
-                // Assistant history is replayed as plain text: enough context
-                // for reasoning without re-encoding provider-specific tool
-                // call envelopes (documented Stage 19 simplification).
-                ChatRole::Assistant => messages.push(serde_json::json!({
-                    "role": "assistant",
-                    "content": message.text,
-                })),
+                // Assistant history replays as plain text, PLUS its tool calls
+                // when it requested any: strict OpenAI-compatible endpoints
+                // (DeepSeek observed) reject a `tool`-role result that has no
+                // preceding assistant `tool_calls` entry.
+                ChatRole::Assistant => {
+                    if message.tool_calls.is_empty() {
+                        messages.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": message.text,
+                        }));
+                    } else {
+                        messages.push(serde_json::json!({
+                            "role": "assistant",
+                            "content": message.text,
+                            "tool_calls": message
+                                .tool_calls
+                                .iter()
+                                .map(|call| {
+                                    serde_json::json!({
+                                        "id": call.id,
+                                        "type": "function",
+                                        "function": {
+                                            "name": call.name,
+                                            "arguments": call.arguments.to_string(),
+                                        },
+                                    })
+                                })
+                                .collect::<Vec<_>>(),
+                        }));
+                    }
+                }
                 ChatRole::ToolResult => messages.push(serde_json::json!({
                     "role": "tool",
                     "tool_call_id": message.tool_call_id.clone().unwrap_or_default(),
@@ -283,6 +307,18 @@ impl ProviderAdapter for OpenAiCompatAdapter {
             outcome = http_post_json(&url, &header_refs, &payload, timeout)?;
         }
         if outcome.status != 200 {
+            // Diagnostic aid (live-smoke only): the provider's error body is
+            // not secret material (it names models/endpoints, never keys), and
+            // surfacing it is what lets a 400-class rejection be diagnosed.
+            if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                let detail = outcome.body.trim();
+                println!(
+                    "[provider-dbg] completion failed: status={} model={} body={}",
+                    outcome.status,
+                    request.model,
+                    &detail[..detail.len().min(600)]
+                );
+            }
             return Err(completion_error(
                 self.kind.display_name(),
                 outcome.status,
@@ -388,7 +424,14 @@ mod tests {
             system: "You are a browser agent.".to_string(),
             messages: vec![
                 ChatMessage::user("Check the page."),
-                ChatMessage::assistant("Calling navigate."),
+                ChatMessage::assistant_with_tool_calls(
+                    "Calling navigate.",
+                    vec![NormalizedToolCall {
+                        id: "call_1".to_string(),
+                        name: "navigate".to_string(),
+                        arguments: serde_json::json!({"url": "https://example.com"}),
+                    }],
+                ),
                 ChatMessage::tool_result("call_1", "navigate", "{\"ok\":true}"),
             ],
             tools: vec![super::super::ToolSpec {
@@ -405,6 +448,14 @@ mod tests {
         assert_eq!(payload["max_tokens"], 1024);
         let messages = payload["messages"].as_array().unwrap();
         assert_eq!(messages[0]["role"], "system");
+        // The assistant turn carries its tool call, so the tool result below
+        // is never orphaned (DeepSeek rejects orphaned tool messages).
+        assert_eq!(messages[2]["role"], "assistant");
+        assert_eq!(messages[2]["tool_calls"][0]["function"]["name"], "navigate");
+        assert_eq!(
+            messages[2]["tool_calls"][0]["function"]["arguments"],
+            "{\"url\":\"https://example.com\"}"
+        );
         assert_eq!(messages[3]["role"], "tool");
         assert_eq!(messages[3]["tool_call_id"], "call_1");
         let tools = payload["tools"].as_array().unwrap();

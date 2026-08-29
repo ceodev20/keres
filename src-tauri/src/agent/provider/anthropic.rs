@@ -46,10 +46,32 @@ impl AnthropicAdapter {
 
         for message in &request.messages {
             match message.role {
-                ChatRole::System | ChatRole::Assistant => push(
+                ChatRole::System => push(
                     "assistant",
                     serde_json::json!({"type": "text", "text": message.text}),
                 ),
+                // Assistant history replays as text blocks PLUS a `tool_use`
+                // block per requested call: Claude rejects a `tool_result`
+                // whose `tool_use_id` has no preceding `tool_use`.
+                ChatRole::Assistant => {
+                    if !message.text.is_empty() {
+                        push(
+                            "assistant",
+                            serde_json::json!({"type": "text", "text": message.text}),
+                        );
+                    }
+                    for call in &message.tool_calls {
+                        push(
+                            "assistant",
+                            serde_json::json!({
+                                "type": "tool_use",
+                                "id": call.id,
+                                "name": call.name,
+                                "input": call.arguments,
+                            }),
+                        );
+                    }
+                }
                 ChatRole::User => push(
                     "user",
                     serde_json::json!({"type": "text", "text": message.text}),
@@ -221,7 +243,14 @@ mod tests {
             system: "You are a browser agent.".to_string(),
             messages: vec![
                 ChatMessage::user("Look at the page."),
-                ChatMessage::assistant("Using snapshot."),
+                ChatMessage::assistant_with_tool_calls(
+                    "Using snapshot.",
+                    vec![super::super::NormalizedToolCall {
+                        id: "toolu_1".to_string(),
+                        name: "snapshot".to_string(),
+                        arguments: serde_json::json!({"level": "standard"}),
+                    }],
+                ),
                 ChatMessage::tool_result("toolu_1", "snapshot", "{\"url\":\"https://x\"}"),
             ],
             tools: vec![super::super::ToolSpec {
@@ -238,7 +267,12 @@ mod tests {
         assert_eq!(payload["max_tokens"], 1024);
         let messages = payload["messages"].as_array().unwrap();
         assert_eq!(messages[0]["role"], "user");
+        // Assistant replays its tool_use block so the tool_result is paired.
         assert_eq!(messages[1]["role"], "assistant");
+        assert_eq!(messages[1]["content"][0]["type"], "text");
+        assert_eq!(messages[1]["content"][1]["type"], "tool_use");
+        assert_eq!(messages[1]["content"][1]["id"], "toolu_1");
+        assert_eq!(messages[1]["content"][1]["name"], "snapshot");
         assert_eq!(messages[2]["role"], "user");
         assert_eq!(messages[2]["content"][0]["type"], "tool_result");
         assert_eq!(messages[2]["content"][0]["tool_use_id"], "toolu_1");

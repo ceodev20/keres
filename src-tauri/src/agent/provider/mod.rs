@@ -62,6 +62,10 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     /// Tool name for [`ChatRole::ToolResult`] entries (required by Gemini).
     pub tool_name: Option<String>,
+    /// Tool calls the ASSISTANT requested (replayed so a strict provider can
+    /// pair every `tool`/`tool_result` with its preceding call — OpenAI-style
+    /// 400 "tool message without preceding tool_calls" otherwise).
+    pub tool_calls: Vec<NormalizedToolCall>,
 }
 
 impl ChatMessage {
@@ -72,6 +76,7 @@ impl ChatMessage {
             text: text.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
         }
     }
 
@@ -81,6 +86,7 @@ impl ChatMessage {
             text: text.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
         }
     }
 
@@ -90,6 +96,20 @@ impl ChatMessage {
             text: text.into(),
             tool_call_id: None,
             tool_name: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    /// An assistant turn that requested tool calls. `text` may be empty
+    /// (reasoning models often return only tool calls); the calls are what
+    /// the subsequent `tool_result` messages respond to.
+    pub fn assistant_with_tool_calls(text: impl Into<String>, calls: Vec<NormalizedToolCall>) -> Self {
+        Self {
+            role: ChatRole::Assistant,
+            text: text.into(),
+            tool_call_id: None,
+            tool_name: None,
+            tool_calls: calls,
         }
     }
 
@@ -103,6 +123,7 @@ impl ChatMessage {
             text: text.into(),
             tool_call_id: Some(id.into()),
             tool_name: Some(name.into()),
+            tool_calls: Vec::new(),
         }
     }
 }

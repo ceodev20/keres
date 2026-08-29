@@ -1694,9 +1694,9 @@ fn nairaland_login_smoke() {
         println!("[nairaland] already appears logged in as {}, skipping login fill", &username[..2.min(username.len())]);
     } else {
         // Find username and password inputs via snapshot attributes
-        fn find_input<'a>(ps: &'a crate::automation::model::PageSnapshot, needle: &str) -> Option<String> {
+        fn find_input(ps: &crate::automation::model::PageSnapshot, needle: &str) -> Option<String> {
             let mut out: Option<String> = None;
-            fn walk<'a>(els: &'a [crate::automation::model::SnapshotElement], needle: &str, out: &mut Option<String>) {
+            fn walk(els: &[crate::automation::model::SnapshotElement], needle: &str, out: &mut Option<String>) {
                 for el in els {
                     if el.tag == "input" {
                         let name = el.attributes.get("name").map(|s| s.to_lowercase()).unwrap_or_default();
@@ -1714,7 +1714,7 @@ fn nairaland_login_smoke() {
             walk(&ps.elements, needle, &mut out);
             // fallback: first textbox for username
             if out.is_none() && needle == "username" {
-                fn walk2<'a>(els: &'a [crate::automation::model::SnapshotElement], out: &mut Option<String>) {
+                fn walk2(els: &[crate::automation::model::SnapshotElement], out: &mut Option<String>) {
                     for el in els {
                         if el.tag == "input" && el.role.as_deref() == Some("textbox") && out.is_none() { *out = Some(el.ref_id.clone()); }
                         walk2(&el.children, out);
