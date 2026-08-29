@@ -68,6 +68,41 @@ pub fn catalog() -> Vec<AgentTool> {
             tier: ToolTier::Standard,
         },
         AgentTool {
+            name: "open_tab",
+            description: "Open a new browser tab in this session (optionally at a URL) and make it the active page. Returns the new page id. Use this for multi-site workflows instead of window.open (popups are blocked).",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"url": {"type": "string", "description": "Optional http/https URL to load in the new tab"}},
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "switch_tab",
+            description: "Make an existing tab the active page. Subsequent actions target it. Get page ids from list_tabs.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"pageId": {"type": "string", "description": "Keres page id (from list_tabs)"}},
+                "required": ["pageId"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "list_tabs",
+            description: "List every open tab in this session: page id, url, title. Use before switch_tab/close_tab.",
+            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "close_tab",
+            description: "Close a tab by page id. If it is the active page, focus moves to the first remaining tab.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"pageId": {"type": "string", "description": "Keres page id (from list_tabs)"}},
+                "required": ["pageId"]
+            }),
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
             name: "click",
             description: "Click an element identified by a snapshot ref or CSS selector.",
             parameters: serde_json::json!({
@@ -356,6 +391,13 @@ pub fn is_workspace_tool(name: &str) -> bool {
     )
 }
 
+/// Tab-management tools are session-level (they create/close pages and move
+/// the active page), not browser-operation tools. The runtime routes them to
+/// the session manager before the automation pipeline.
+pub fn is_tab_tool(name: &str) -> bool {
+    matches!(name, "open_tab" | "switch_tab" | "list_tabs" | "close_tab")
+}
+
 /// Declared context windows at or below this threshold run in LITE mode:
 /// compressed tool specs, compact system prompt, short completions
 /// (small-model round; ADR-023 models qualify at 16384).
@@ -561,6 +603,11 @@ pub fn build_operation(
                 "'{unknown}' is a workspace tool, not a browser operation"
             )))
         }
+        unknown if is_tab_tool(unknown) => {
+            return Err(KeresError::invalid_argument(format!(
+                "'{unknown}' is a session-level tab tool, not a browser operation"
+            )))
+        }
         unknown => {
             return Err(KeresError::new(
                 "AGENT_INVALID",
@@ -575,7 +622,7 @@ pub fn build_operation(
 /// Tolerates schemeless URLs from small models ("google.com") by assuming
 /// https. Anything with a scheme, whitespace, or empty passes through to the
 /// URL policy untouched (which fails closed on genuinely bad input).
-fn normalize_navigate_url(raw: &str) -> String {
+pub fn normalize_navigate_url(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.contains("://") || trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return trimmed.to_string();
@@ -676,7 +723,7 @@ mod tests {
     #[test]
     fn every_catalog_tool_builds_an_operation_with_matching_tier() {
         for tool in catalog() {
-            if is_control_plane(tool.name) || is_workspace_tool(tool.name) {
+            if is_control_plane(tool.name) || is_workspace_tool(tool.name) || is_tab_tool(tool.name) {
                 continue;
             }
             let args = sample_arguments(tool.name);
@@ -742,6 +789,18 @@ mod tests {
             let error = build_operation(name, "page_1", &serde_json::json!({})).unwrap_err();
             assert_eq!(error.code, "IPC_INVALID_ARGUMENT", "{name}");
         }
+    }
+
+    #[test]
+    fn tab_tools_are_session_level_and_never_browser_operations() {
+        for name in ["open_tab", "switch_tab", "list_tabs", "close_tab"] {
+            assert!(is_tab_tool(name), "{name}");
+            let error = build_operation(name, "page_1", &serde_json::json!({})).unwrap_err();
+            assert_eq!(error.code, "IPC_INVALID_ARGUMENT", "{name}");
+            let tool = find(name).expect("tab tool in catalog");
+            assert_eq!(tool.tier, ToolTier::Standard, "{name}");
+        }
+        assert!(!is_tab_tool("navigate"));
     }
 
     #[test]

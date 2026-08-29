@@ -408,6 +408,7 @@ impl AgentRuntime {
             last_snapshot: None,
             last_render: None,
             last_auto_clicked_ref: None,
+            last_auto_clicked_phrase: None,
             last_auto_navigate_url: None,
         };
 
@@ -689,6 +690,11 @@ struct RunContext {
     /// Last element ref the deterministic click executor acted on (once-only
     /// guard).
     last_auto_clicked_ref: Option<String>,
+    /// Goal phrase the deterministic click executor already fired for. Snapshot
+    /// ref ids regenerate every observation, so a ref-only guard can NOT stop
+    /// the same button being auto-clicked again on the next re-observe; the
+    /// matched phrase is stable and is the real once-only key.
+    last_auto_clicked_phrase: Option<String>,
     /// Last URL the deterministic navigate executor planned (once-only guard).
     last_auto_navigate_url: Option<String>,
 }
@@ -1258,6 +1264,171 @@ impl RunContext {
         }
     }
 
+    /// Tab-management tools funnel through the same Permission Engine as every
+    /// other action, then act on the session's pages (create/close/switch).
+    fn handle_tab_tool(
+        &mut self,
+        call: &NormalizedToolCall,
+        max_tier: crate::mcp::preset::ToolTier,
+        remaining_ms: u64,
+    ) -> Result<String, KeresError> {
+        let tool = tools::find(&call.name).ok_or_else(|| {
+            KeresError::new(
+                "AGENT_INVALID",
+                crate::errors::ErrorCategory::Agent,
+                format!("unknown tool '{}'", call.name),
+            )
+        })?;
+        if tool.tier > max_tier {
+            return Err(KeresError::new(
+                "PERMISSION_DENIED",
+                crate::errors::ErrorCategory::Agent,
+                format!(
+                    "'{}' requires a permission level not granted to this agent",
+                    call.name
+                ),
+            ));
+        }
+        let profile = permission::classify(&call.name).ok_or_else(|| {
+            KeresError::agent_policy_denied(
+                call.name.as_str(),
+                "unclassified tab action requires human review",
+            )
+        })?;
+        let evaluation = self.definition.approval_policy.evaluate(&profile, None);
+        match evaluation.decision {
+            Decision::Deny => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_denied",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "deny".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                Err(KeresError::agent_policy_denied(
+                    call.name.as_str(),
+                    evaluation.reason,
+                ))
+            }
+            Decision::Allow => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_allowed",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "allow".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                self.execute_tab_tool(&call.name, &call.arguments, remaining_ms)
+            }
+            Decision::Ask => {
+                let hash = action_binding_hash(&call.name, &call.arguments);
+                self.await_approval(
+                    call,
+                    Some(profile),
+                    None,
+                    remaining_ms,
+                    evaluation.reason,
+                    hash,
+                    None,
+                )?;
+                self.execute_tab_tool(&call.name, &call.arguments, remaining_ms)
+            }
+        }
+    }
+
+    /// Executes one authorized tab operation against the session's page set.
+    fn execute_tab_tool(
+        &mut self,
+        name: &str,
+        arguments: &serde_json::Value,
+        remaining_ms: u64,
+    ) -> Result<String, KeresError> {
+        let Some(session_id) = self.session_id.clone() else {
+            return Err(KeresError::new(
+                "SESSION_INTERRUPTED",
+                crate::errors::ErrorCategory::Session,
+                "the agent's browser session is no longer active",
+            ));
+        };
+        let get_str = |key: &str| -> Result<String, KeresError> {
+            arguments
+                .get(key)
+                .and_then(|value| value.as_str())
+                .map(str::to_string)
+                .ok_or_else(|| {
+                    KeresError::invalid_argument(format!(
+                        "tool '{name}' needs a string argument '{key}'"
+                    ))
+                })
+        };
+        let tab_json = |page: &crate::session::model::PageModel| {
+            serde_json::json!({
+                "pageId": page.page_id,
+                "url": page.url,
+                "title": page.title,
+            })
+        };
+        match name {
+            "list_tabs" => {
+                let pages = self.sessions.list_pages(&session_id)?;
+                let tabs: Vec<serde_json::Value> = pages.iter().map(tab_json).collect();
+                Ok(serde_json::to_string(&tabs)
+                    .unwrap_or_else(|_| "[]".to_string()))
+            }
+            "open_tab" => {
+                let page = self.sessions.create_page(&session_id)?;
+                let page_id = page.page_id.clone();
+                self.page_id = Some(page_id.clone());
+                // With a URL, load it immediately so open_tab(url) is one step
+                // (the model must not fall back to popup window.open).
+                if let Some(raw) = arguments.get("url").and_then(|value| value.as_str()) {
+                    let url = tools::normalize_navigate_url(raw);
+                    let operation = tools::build_operation(
+                        "navigate",
+                        &page_id,
+                        &serde_json::json!({ "url": url }),
+                    )?;
+                    let action_id = self.next_action_id();
+                    self.run_automation(&session_id, action_id, "navigate", operation)?;
+                    self.settle_after_navigate(&session_id, &page_id, remaining_ms);
+                }
+                let pages = self.sessions.list_pages(&session_id)?;
+                let current = pages
+                    .iter()
+                    .find(|page| page.page_id == page_id)
+                    .map(tab_json)
+                    .unwrap_or_else(|| tab_json(&page));
+                Ok(current.to_string())
+            }
+            "switch_tab" => {
+                let target = get_str("pageId")?;
+                let pages = self.sessions.list_pages(&session_id)?;
+                let found = pages
+                    .iter()
+                    .find(|page| page.page_id == target)
+                    .ok_or_else(|| KeresError::page_not_found(&target))?;
+                self.page_id = Some(target.clone());
+                Ok(tab_json(found).to_string())
+            }
+            "close_tab" => {
+                let target = get_str("pageId")?;
+                self.sessions.close_page(&session_id, &target)?;
+                // Closing the active page moves focus to the first remaining
+                // tab; closing another tab leaves the active page untouched.
+                if self.page_id.as_deref() == Some(target.as_str()) {
+                    let pages = self.sessions.list_pages(&session_id)?;
+                    self.page_id = pages.first().map(|page| page.page_id.clone());
+                }
+                Ok(serde_json::json!({ "closed": target }).to_string())
+            }
+            _ => Err(KeresError::invalid_argument(format!(
+                "unknown tab tool '{name}'"
+            ))),
+        }
+    }
+
     /// Dispatches one authorized workspace tool against this agent's
     /// per-agent sandbox (or host clipboard/keyboard).
     fn execute_workspace_tool(
@@ -1388,6 +1559,8 @@ impl RunContext {
                         format!("'{tool}' was denied by the permission boundary"),
                     ));
                 }
+                // Surface the real failure detail in the message (e.g.
+                // "ELEMENT_NOT_FOUND: ...") so observations stay diagnosable.
                 return Err(KeresError::new(
                     "BROWSER_ACTION_FAILED",
                     crate::errors::ErrorCategory::Agent,
@@ -1907,8 +2080,12 @@ fn run_agent_loop(
             // Deterministic completion (Rust-as-hands): the goal's explicit
             // click request succeeded, so the task is done — finish properly
             // instead of letting a weak model end the run with garbled prose
-            // (observed partial_success runs).
-            if status == StepStatus::Completed {
+            // (observed partial_success runs). This ONLY fires for simple
+            // single-click goals: a multi-step task must not be declared
+            // complete because the auto-clicker pressed one intermediate
+            // button (observed live: an emailnator "Generate New" click ended
+            // a full nairaland registration run in 15 seconds).
+            if status == StepStatus::Completed && is_terminal_click_goal(&io.goal()) {
                 if let Some(ref_id) = auto_call
                     .arguments
                     .get("target")
@@ -2015,6 +2192,17 @@ fn run_agent_loop(
             ));
         } else if let Some(text) = response.text.as_deref().filter(|text| !text.is_empty()) {
             history.push(ChatMessage::assistant(text));
+        }
+        if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+            eprintln!(
+                "[agent-dbg] model turn: text={:?} calls={:?}",
+                response.text.as_deref().unwrap_or("").chars().take(220).collect::<String>(),
+                response
+                    .tool_calls
+                    .iter()
+                    .map(|call| format!("{} {:?}", call.name, call.arguments))
+                    .collect::<Vec<_>>(),
+            );
         }
 
         // No tool calls: prose answer terminates the run honestly.
@@ -2138,6 +2326,14 @@ fn run_agent_loop(
                 call.name.clone(),
                 truncate_chars(&observation_text, MAX_OBSERVATION_CHARS),
             ));
+            if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
+                eprintln!(
+                    "[agent-dbg] {status:?} {}({:?}): {}",
+                    call.name,
+                    call.arguments,
+                    observation_text.chars().take(220).collect::<String>(),
+                );
+            }
 
             enforce_history_budget(io, &mut history, context_budget, deadline);
         }
@@ -2624,14 +2820,19 @@ impl LoopIo for RunContext {
             }
             return None;
         };
-        let Some((element, _phrase)) = goal_click_target(goal, snapshot) else {
+        let Some((element, phrase)) = goal_click_target(goal, snapshot) else {
             if debug {
                 let count = snapshot.elements.len();
                 eprintln!("[auto-dbg] no unique goal target among {count} elements (goal={goal})");
             }
             return None;
         };
-        if self.last_auto_clicked_ref.as_deref() == Some(element.ref_id.as_str()) {
+        if !auto_click_eligible(
+            self.last_auto_clicked_ref.as_deref(),
+            self.last_auto_clicked_phrase.as_deref(),
+            element.ref_id.as_str(),
+            phrase.as_str(),
+        ) {
             if debug {
                 eprintln!("[auto-dbg] already auto-clicked {}", element.ref_id);
             }
@@ -2655,6 +2856,9 @@ impl LoopIo for RunContext {
         if debug {
             eprintln!("[auto-dbg] auto-click planned on {}", element.ref_id);
         }
+        // Claim the phrase now so the click is planned at most once even if the
+        // same goal target reappears on the next re-observe.
+        self.last_auto_clicked_phrase = Some(phrase);
         Some(NormalizedToolCall {
             id: format!("auto-click-{}", element.ref_id),
             name: "click".to_string(),
@@ -2664,9 +2868,7 @@ impl LoopIo for RunContext {
 
     fn note_auto_action(&mut self, ref_id: &str) {
         self.last_auto_clicked_ref = Some(ref_id.to_string());
-    }
-
-    fn invoke_tool(
+    }    fn invoke_tool(
         &mut self,
         call: &NormalizedToolCall,
         max_tier: crate::mcp::preset::ToolTier,
@@ -2685,6 +2887,12 @@ impl LoopIo for RunContext {
         // first, with the same ASK funnel as browser actions.
         if tools::is_workspace_tool(&call.name) {
             return self.handle_workspace_tool(call, max_tier, remaining_ms);
+        }
+        // Tab tools are session-level: they create/close pages and move the
+        // active page, which the automation pipeline cannot express. Same
+        // Permission Engine funnel as every other action.
+        if tools::is_tab_tool(&call.name) {
+            return self.handle_tab_tool(call, max_tier, remaining_ms);
         }
         let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
             return Err(KeresError::new(
@@ -3074,6 +3282,50 @@ const GENERIC_HOSTS: [&str; 8] = [
     "browser", "page", "website", "site", "web", "url", "search", "home",
 ];
 
+/// Verbs signalling a multi-step task where one auto-click is NEVER the
+/// completion. A goal that mentions any of these must keep running until the
+/// model finishes it (deterministic completion only fires for short, simple
+/// single-click goals — see `is_terminal_click_goal`).
+const MULTI_STEP_VERBS: [&str; 25] = [
+    "create",
+    "register",
+    "signup",
+    "sign up",
+    "fill",
+    "save",
+    "write",
+    "submit",
+    "login",
+    "log in",
+    "logout",
+    "log out",
+    "tab",
+    "after",
+    "then",
+    "upload",
+    "buy",
+    "order",
+    "book",
+    "configure",
+    "setup",
+    "search",
+    "wait",
+    "extract",
+    "check",
+];
+
+/// Whether a goal is a single-action "click X" request that a successful
+/// deterministic click fully satisfies. Multi-line, long, or multi-step goals
+/// return false so the run continues (a registration/save flow is NOT done
+/// because the auto-clicker pressed one button along the way).
+fn is_terminal_click_goal(goal: &str) -> bool {
+    if goal.contains('\n') || goal.chars().count() > 140 {
+        return false;
+    }
+    let lower = goal.to_lowercase();
+    !MULTI_STEP_VERBS.iter().any(|verb| lower.contains(verb))
+}
+
 /// Extracts actionable target phrases from a goal, e.g. "open Google and
 /// click on sign in button" -> ["google", "sign in"]. Deterministic, no ML.
 fn goal_target_phrases(goal: &str) -> Vec<String> {
@@ -3179,6 +3431,20 @@ fn goal_click_target<'a>(
         return None;
     }
     Some((element, phrase))
+}
+
+/// Whether the deterministic click executor should fire for `element_ref` /
+/// `phrase`. Snapshot ref ids regenerate on every observation, so an identical
+/// button looks like a NEW ref each re-observe — the matched goal phrase is
+/// the stable once-only key. Without this, the auto clicker re-clicks the same
+/// button forever (observed live on emailnator's "Generate New").
+fn auto_click_eligible(
+    last_clicked_ref: Option<&str>,
+    last_clicked_phrase: Option<&str>,
+    element_ref: &str,
+    phrase: &str,
+) -> bool {
+    last_clicked_ref != Some(element_ref) && last_clicked_phrase != Some(phrase)
 }
 
 fn goal_hint(goal: &str, snapshot: &PageSnapshot) -> Option<String> {
@@ -4187,6 +4453,58 @@ mod tests {
         assert!(goal_hint("click on sign in", &snapshot_tie).is_none());
         // Unrelated goal yields nothing.
         assert!(goal_hint("summarize this page", &snapshot).is_none());
+    }
+
+    #[test]
+    fn terminal_click_goal_only_fires_for_simple_single_click_goals() {
+        // Simple single-click goals still auto-complete.
+        assert!(is_terminal_click_goal("click on sign in button"));
+        assert!(is_terminal_click_goal("open Google and click on sign in button"));
+        assert!(is_terminal_click_goal("Click the Generate New button"));
+        // Multi-line or structured goals never auto-complete: one auto-click
+        // is an intermediate step, not the whole task.
+        assert!(!is_terminal_click_goal(
+            "click on sign in button\ncreate an account"
+        ));
+        assert!(!is_terminal_click_goal(
+            "click Generate New to create a nairaland account and save the credentials"
+        ));
+        assert!(!is_terminal_click_goal(
+            "use multiple tabs to create a nairaland account and save credentials"
+        ));
+        assert!(!is_terminal_click_goal(&format!(
+            "click the button then {}",
+            "x".repeat(160)
+        )));
+    }
+
+    #[test]
+    fn auto_click_eligible_uses_the_phrase_as_the_stable_once_only_key() {
+        // First sighting of a phrase is always eligible.
+        assert!(auto_click_eligible(None, None, "el_a", "generate new"));
+        // Same ref, same phrase -> already clicked.
+        assert!(!auto_click_eligible(
+            Some("el_a"),
+            Some("generate new"),
+            "el_a",
+            "generate new"
+        ));
+        // Snapshot ref ids regenerate each observation: a DIFFERENT ref id for
+        // the SAME button must still be blocked by the phrase key (this is the
+        // infinite-reclick bug observed live on emailnator).
+        assert!(!auto_click_eligible(
+            Some("el_1"),
+            Some("generate new"),
+            "el_2",
+            "generate new"
+        ));
+        // A genuinely new goal target remains clickable.
+        assert!(auto_click_eligible(
+            Some("el_1"),
+            Some("generate new"),
+            "el_3",
+            "custom email"
+        ));
     }
 
     #[test]
