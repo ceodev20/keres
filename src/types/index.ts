@@ -1272,6 +1272,48 @@ export interface ExecutionRecord {
   limitHit: string | null;
 }
 
+// --- Task recordings (recording/playback) ------------------------------------
+
+export type RecordingStatus = "completed" | "partial";
+
+/** A snapshot ref resolved to its stable CSS selector at record time. */
+export interface RecordingRefSelector {
+  refId: string;
+  selector: string;
+}
+
+/** One captured tool call: exact arguments, exact result, page context. */
+export interface RecordingStep {
+  seq: number;
+  tool: string;
+  arguments: unknown;
+  result: unknown;
+  status: StepStatus;
+  errorCode: string | null;
+  durationMs: number;
+  pageId: string | null;
+  pageUrl: string | null;
+  refSelectors: RecordingRefSelector[];
+}
+
+/** The compiled task: provenance + the ordered, replayable step stream. */
+export interface TaskRecording {
+  schemaVersion: number;
+  recordingId: string;
+  sourceExecutionId: string;
+  agentId: string;
+  agentName: string;
+  profileId: string;
+  engine: string | null;
+  goal: string;
+  status: RecordingStatus;
+  recordedAtMs: number;
+  startedAtMs: number;
+  finishedAtMs: number;
+  durationMs: number;
+  steps: RecordingStep[];
+}
+
 export interface ModelInfo {
   id: string;
   supportsTools: boolean;
@@ -1391,7 +1433,7 @@ export type AttemptStatus = "running" | "completed" | "failed" | "cancelled" | "
 
 export type TaskPriority = "low" | "normal" | "high" | "critical";
 export type OutputPolicy = "save_result";
-export type ExecutionTarget = "auto" | "desktop";
+export type ExecutionTarget = "auto" | "desktop" | "recording";
 
 export interface TaskRetryPolicy {
   maxAttempts: number;
@@ -1453,6 +1495,8 @@ export interface TaskCreateRequest {
   constraints?: { timeoutMs?: number | null; requiredEngine?: string | null } | null;
   retry?: { maxAttempts: number; backoffMs: number } | null;
   dependsOn?: string[] | null;
+  /** Compiled task-recording id for `executionTarget = "recording"` (LLM-free replay). */
+  recordingId?: string | null;
 }
 
 /** Task lifecycle events (`task://event`). Ids/statuses only — never goals,

@@ -90,6 +90,10 @@ vi.mock("../stores/taskStore", () => {
   return { useTaskStore: hook, resetTaskStore: vi.fn() };
 });
 
+vi.mock("../components/RecordingsPanel", () => ({
+  RecordingsPanel: () => <div data-testid="recordings" />,
+}));
+
 function renderPage() {
   return render(
     <MemoryRouter initialEntries={["/agents"]}>

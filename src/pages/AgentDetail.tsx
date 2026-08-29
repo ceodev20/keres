@@ -15,6 +15,7 @@ import { ApprovalsCard } from "../components/ApprovalsCard";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { MemoryCard } from "../components/MemoryCard";
+import { RecordingsPanel } from "../components/RecordingsPanel";
 import { TasksPanel } from "../components/TasksPanel";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
@@ -407,6 +408,16 @@ export function AgentDetail() {
             Every run becomes a job with retries and history — no separate task prompt to manage.
           </p>
           <TasksPanel agents={agents} filterAgentId={agent.id} compact />
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Compiled tasks"
+          description="Every run is captured as a recording. Replay one to re-run it without the AI — no tokens, deterministic."
+        />
+        <CardBody>
+          <RecordingsPanel agents={agents} filterAgentId={agent.id} />
         </CardBody>
       </Card>
 

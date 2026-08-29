@@ -114,6 +114,9 @@ vi.mock("../components/MemoryCard", () => ({
 vi.mock("../components/TasksPanel", () => ({
   TasksPanel: () => <div data-testid="tasks" />,
 }));
+vi.mock("../components/RecordingsPanel", () => ({
+  RecordingsPanel: () => <div data-testid="recordings" />,
+}));
 
 function renderPage() {
   return render(
