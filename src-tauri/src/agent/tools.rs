@@ -550,15 +550,25 @@ pub fn build_operation(
             actions: vec![
                 BatchAction {
                     action_id: None,
-                    operation: Box::new(AutomationOperation::MouseMove { page_id: page.clone(), x: 0.0, y: 0.0 }),
+                    operation: Box::new(AutomationOperation::MouseMove {
+                        page_id: page.clone(),
+                        x: 0.0,
+                        y: 0.0,
+                    }),
                 },
                 BatchAction {
                     action_id: None,
-                    operation: Box::new(AutomationOperation::MouseDown { page_id: page.clone() }),
+                    operation: Box::new(AutomationOperation::MouseDown {
+                        page_id: page.clone(),
+                    }),
                 },
                 BatchAction {
                     action_id: None,
-                    operation: Box::new(AutomationOperation::MouseMove { page_id: page.clone(), x: 0.0, y: 0.0 }),
+                    operation: Box::new(AutomationOperation::MouseMove {
+                        page_id: page.clone(),
+                        x: 0.0,
+                        y: 0.0,
+                    }),
                 },
                 BatchAction {
                     action_id: None,
@@ -631,7 +641,14 @@ pub fn normalize_navigate_url(raw: &str) -> String {
 }
 
 /// Keys a small model may use to mean "a snapshot ref id".
-const REF_ALIAS_KEYS: &[&str] = &["ref", "ref_id", "refId", "element_id", "elementId", "element"];
+pub(crate) const REF_ALIAS_KEYS: &[&str] = &[
+    "ref",
+    "ref_id",
+    "refId",
+    "element_id",
+    "elementId",
+    "element",
+];
 /// Keys a small model may use to mean "a CSS selector".
 const SELECTOR_ALIAS_KEYS: &[&str] = &["selector", "css", "css_selector"];
 
@@ -659,7 +676,9 @@ fn parse_target(
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 if trimmed.starts_with("el_") {
-                    return Ok(ElementTarget::Ref { ref_id: trimmed.to_string() });
+                    return Ok(ElementTarget::Ref {
+                        ref_id: trimmed.to_string(),
+                    });
                 }
                 // Models sometimes JSON-stringify the whole target object
                 // ({"target": "{\"ref\": \"el_1\"}"}); unquote it so the same
@@ -678,7 +697,11 @@ fn parse_target(
                         }
                     }
                 }
-                return Ok(ElementTarget::Locator { locator: Locator::Css { selector: trimmed.to_string() } });
+                return Ok(ElementTarget::Locator {
+                    locator: Locator::Css {
+                        selector: trimmed.to_string(),
+                    },
+                });
             }
         }
     }
@@ -699,10 +722,7 @@ fn parse_target(
 }
 
 /// Returns the first non-empty string value among `keys` in `obj`, trimmed.
-fn ref_string(
-    obj: &serde_json::Map<String, serde_json::Value>,
-    keys: &[&str],
-) -> Option<String> {
+fn ref_string(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Some(value) = obj.get(*key).and_then(|v| v.as_str()) {
             let trimmed = value.trim();
@@ -740,7 +760,8 @@ mod tests {
     #[test]
     fn every_catalog_tool_builds_an_operation_with_matching_tier() {
         for tool in catalog() {
-            if is_control_plane(tool.name) || is_workspace_tool(tool.name) || is_tab_tool(tool.name) {
+            if is_control_plane(tool.name) || is_workspace_tool(tool.name) || is_tab_tool(tool.name)
+            {
                 continue;
             }
             let args = sample_arguments(tool.name);
@@ -858,9 +879,7 @@ mod tests {
         let target = || serde_json::json!({"target": {"ref": "el_1"}});
         match name {
             "navigate" => serde_json::json!({"url": "https://example.com"}),
-            "click" | "hover" | "double_click" | "focus" | "blur" | "scroll_into_view" => {
-                target()
-            }
+            "click" | "hover" | "double_click" | "focus" | "blur" | "scroll_into_view" => target(),
             // Batch operations build coordinates; only the source/target refs
             // matter for construction, so refs satisfy the schema shape.
             "drag_and_drop" => serde_json::json!({
@@ -1043,8 +1062,7 @@ mod tests {
                 matches!(
                     click,
                     AutomationOperation::Click {
-                        target: ElementTarget::Ref { .. }
-                            | ElementTarget::Locator { .. },
+                        target: ElementTarget::Ref { .. } | ElementTarget::Locator { .. },
                         ..
                     }
                 ),

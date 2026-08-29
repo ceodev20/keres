@@ -14,6 +14,7 @@ static EXECUTION_COUNTER: AtomicU64 = AtomicU64::new(0);
 static MEMORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 static TASK_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
+static RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -106,6 +107,13 @@ pub fn next_attempt_id() -> String {
     format!("att_{}_{counter}", timestamp_millis())
 }
 
+/// Generates a unique task-recording id (recording/playback stage). One
+/// recording is one captured agent execution that can be replayed LLM-free.
+pub fn next_recording_id() -> String {
+    let counter = RECORDING_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("rec_{}_{counter}", timestamp_millis())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +190,13 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.starts_with("action_"));
         assert!(b.starts_with("action_"));
+    }
+
+    #[test]
+    fn recording_ids_are_unique_and_prefixed() {
+        let a = next_recording_id();
+        let b = next_recording_id();
+        assert_ne!(a, b);
+        assert!(a.starts_with("rec_"));
     }
 }
