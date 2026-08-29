@@ -34,11 +34,14 @@ pub fn recording_delete(
 ) -> Result<bool, KeresErrorDto> {
     let recordings = state.recordings.clone();
     let enterprise = state.enterprise.clone();
-    let id = recording_id.clone();
+    // Authorize against the SOURCE agent (a registered resource). Recordings
+    // themselves are never registered in the enterprise resource registry, so
+    // a Recording-scoped gate fails with UnknownResource ("does not exist").
+    let recording = recordings.load(&recording_id).map_err(KeresErrorDto::from)?;
     enterprise
         .enforce_local(
             Permission::AgentExecute,
-            Some((&ResourceKind::Recording, &id)),
+            Some((&ResourceKind::Agent, &recording.agent_id)),
         )
         .map_err(KeresErrorDto::from)?;
     recordings.delete(&recording_id).map_err(Into::into)
@@ -51,14 +54,33 @@ pub async fn recording_replay(
     recording_id: String,
 ) -> Result<ExecutionDescriptor, KeresErrorDto> {
     let service = state.agents.clone();
+    let recordings = state.recordings.clone();
     let enterprise = state.enterprise.clone();
-    let id = recording_id.clone();
+    log::info!("recording_replay requested for '{recording_id}'");
     tauri::async_runtime::spawn_blocking(move || {
+        // Authorize against the source agent (a registered resource): the
+        // replay executes under that agent's profile + permission model, so
+        // AgentExecute on that agent is the correct gate (mirrors agent_run).
+        let recording = recordings.load(&recording_id)?;
         enterprise.enforce_local(
             Permission::AgentExecute,
-            Some((&ResourceKind::Recording, &id)),
+            Some((&ResourceKind::Agent, &recording.agent_id)),
         )?;
-        service.runtime.playback(&recording_id, None)
+        let result = service.runtime.playback(&recording_id, None);
+        match &result {
+            Ok(descriptor) => log::info!(
+                "recording_replay accepted: exec={}",
+                descriptor.execution_id
+            ),
+            Err(error) => {
+                log::error!(
+                    "recording_replay refused: code={} message={}",
+                    error.code,
+                    error.message
+                )
+            }
+        }
+        result
     })
     .await
     .map_err(|error| {

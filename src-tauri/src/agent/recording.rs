@@ -278,6 +278,11 @@ impl RecordingStore {
     pub fn load(&self, recording_id: &str) -> Result<TaskRecording, KeresError> {
         let path = self.path(recording_id)?;
         let bytes = std::fs::read(&path).map_err(|error| {
+            log::warn!(
+                "recording load failed for '{recording_id}': path {} (exists={}) error={error}",
+                path.display(),
+                path.exists()
+            );
             if error.kind() == std::io::ErrorKind::NotFound {
                 KeresError::new(
                     "RECORDING_NOT_FOUND",
