@@ -97,6 +97,45 @@ fn target_for(step: &HumanStep) -> Option<ElementTarget> {
     locator_for(step).map(|locator| ElementTarget::Locator { locator })
 }
 
+/// Resolve which page a TabSwitch / TabClose targets. Priority:
+/// 1. exact tab name → the page registered by a TabOpen step;
+/// 2. exact URL recorded when the tab was picked (ignoring query strings);
+/// 3. substring match on URL/title/pageId.
+/// Never returns an arbitrary page — callers decide the fallback.
+fn resolve_tab_page(
+    tab_names: &HashMap<String, String>,
+    meta: &std::collections::BTreeMap<String, String>,
+    hint: &str,
+    vars: &HashMap<String, String>,
+    pages: &[crate::session::model::PageModel],
+) -> Option<String> {
+    let hint = substitute_vars(hint, vars, None);
+    let hint_low = hint.to_lowercase();
+    if let Some(pid) = tab_names.get(hint.as_str()) {
+        if pages.iter().any(|p| p.page_id == *pid) {
+            return Some(pid.clone());
+        }
+    }
+    if let Some(turl) = meta.get("targetUrl") {
+        let turl = substitute_vars(turl, vars, None);
+        let turl_base = turl.split('?').next().unwrap_or(&turl);
+        if let Some(p) = pages
+            .iter()
+            .find(|p| p.url == turl || p.url.split('?').next().unwrap_or(&p.url) == turl_base)
+        {
+            return Some(p.page_id.clone());
+        }
+    }
+    pages
+        .iter()
+        .find(|p| {
+            p.url.to_lowercase().contains(&hint_low)
+                || p.title.to_lowercase().contains(&hint_low)
+                || p.page_id.to_lowercase().contains(&hint_low)
+        })
+        .map(|p| p.page_id.clone())
+}
+
 fn eval_condition(
     automation: &AutomationManager,
     sessions: &SessionManager,
@@ -929,6 +968,10 @@ pub fn playback_recording_with_ai(
     ai_manager: Option<std::sync::Arc<crate::agent::manager::AiProviderManager>>,
 ) -> HumanPlaybackResult {
     let mut vars: HashMap<String, String> = HashMap::new();
+    // Tab name → page_id registry. TabOpen steps register the name they created so
+    // later TabSwitch / TabClose resolve by exact name instead of guessing via
+    // URL/title substring (which previously could switch to / close the wrong tab).
+    let mut tab_names: HashMap<String, String> = HashMap::new();
     let mut page_id = initial_page_id.to_string();
     let mut completed = 0usize;
     let mut failed_step: Option<u32> = None;
@@ -1068,6 +1111,10 @@ pub fn playback_recording_with_ai(
                 match sessions.create_page(session_id) {
                     Ok(new_page) => {
                         page_id = new_page.page_id.clone();
+                        // Register the tab's name so later TabSwitch/TabClose can resolve exactly.
+                        if let Some(tag) = step.meta.get("tag").or(step.value.as_ref()).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                            tab_names.insert(tag.to_string(), page_id.clone());
+                        }
                         if url != "about:blank" && !url.is_empty() {
                             let op = AutomationOperation::Navigate {
                                 page_id: page_id.clone(),
@@ -1099,14 +1146,8 @@ pub fn playback_recording_with_ai(
                         .or_else(|| step.meta.get("target"))
                         .or_else(|| step.meta.get("tag"));
                     if let Some(hint) = hint_opt {
-                        let hint = substitute_vars(hint, &vars, None);
-                        let hint_low = hint.to_lowercase();
-                        if let Some(matched) = pages.iter().find(|p| {
-                            p.url.to_lowercase().contains(&hint_low)
-                                || p.title.to_lowercase().contains(&hint_low)
-                                || p.page_id.to_lowercase().contains(&hint_low)
-                        }) {
-                            page_id = matched.page_id.clone();
+                        if let Some(pid) = resolve_tab_page(&tab_names, &step.meta, hint, &vars, &pages) {
+                            page_id = pid;
                         }
                     }
                 }
@@ -1121,21 +1162,13 @@ pub fn playback_recording_with_ai(
                     .or_else(|| step.meta.get("target"))
                     .or_else(|| step.meta.get("tag"));
                 let close_id = if let (Ok(pages), Some(hint)) = (sessions.list_pages(session_id), hint_opt) {
-                    let hint = substitute_vars(hint, &vars, None);
-                    let hint_low = hint.to_lowercase();
-                    pages
-                        .iter()
-                        .find(|p| {
-                            p.url.to_lowercase().contains(&hint_low)
-                                || p.title.to_lowercase().contains(&hint_low)
-                                || p.page_id.to_lowercase().contains(&hint_low)
-                        })
-                        .map(|p| p.page_id.clone())
-                        .unwrap_or_else(|| page_id.clone())
+                    resolve_tab_page(&tab_names, &step.meta, hint, &vars, &pages).unwrap_or_else(|| page_id.clone())
                 } else {
                     page_id.clone()
                 };
                 let _ = sessions.close_page(session_id, &close_id);
+                // Forget the name mapping if it pointed at the closed page.
+                tab_names.retain(|_, pid| *pid != close_id);
                 if let Ok(pages) = sessions.list_pages(session_id) {
                     // if we closed the active page, switch to first remaining
                     if pages.iter().any(|p| p.page_id == page_id) {
@@ -1225,5 +1258,87 @@ pub fn playback_recording_with_ai(
         failed_step,
         error,
         variables: vars,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::model::{PageModel, PageState};
+
+    fn page(id: &str, url: &str, title: &str) -> PageModel {
+        PageModel {
+            page_id: id.to_string(),
+            session_id: "s".to_string(),
+            native_id: "n".to_string(),
+            url: url.to_string(),
+            title: title.to_string(),
+            state: PageState::Ready,
+            created_at_ms: 0,
+        }
+    }
+
+    fn pages() -> Vec<PageModel> {
+        vec![
+            page("p1", "https://example.com/home", "Example"),
+            page("p2", "https://mail.example.com/inbox?id=99", "Inbox"),
+            page("p3", "https://shop.example.com/items/abc123", "Product"),
+        ]
+    }
+
+    fn meta(entries: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        entries.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn tab_resolution_prefers_registered_name() {
+        let names = [("tab2".to_string(), "p2".to_string())].into_iter().collect();
+        let got = resolve_tab_page(&names, &meta(&[]), "tab2", &HashMap::new(), &pages());
+        assert_eq!(got.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn tab_resolution_registered_name_wins_over_substring() {
+        // "tab1" substring-matches p1 (page id p1), but the registry must win for tab2.
+        let names = [("tab1".to_string(), "p3".to_string())].into_iter().collect();
+        let got = resolve_tab_page(&names, &meta(&[]), "tab1", &HashMap::new(), &pages());
+        assert_eq!(got.as_deref(), Some("p3"));
+    }
+
+    #[test]
+    fn tab_resolution_falls_back_to_target_url() {
+        let names = HashMap::new();
+        let got = resolve_tab_page(&names, &meta(&[("targetUrl", "https://mail.example.com/inbox?id=99")]), "Inbox", &HashMap::new(), &pages());
+        assert_eq!(got.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn tab_resolution_query_ignoring_url_match() {
+        let names = HashMap::new();
+        // targetUrl has a query, page url differs only by query — still matches.
+        let got = resolve_tab_page(&names, &meta(&[("targetUrl", "https://shop.example.com/items/abc123?v=1")]), "Product", &HashMap::new(), &pages());
+        assert_eq!(got.as_deref(), Some("p3"));
+    }
+
+    #[test]
+    fn tab_resolution_substring_fallback() {
+        let names = HashMap::new();
+        let got = resolve_tab_page(&names, &meta(&[]), "inbox", &HashMap::new(), &pages());
+        assert_eq!(got.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn tab_resolution_never_returns_arbitrary_page() {
+        let names = HashMap::new();
+        let got = resolve_tab_page(&names, &meta(&[]), "nowhere", &HashMap::new(), &pages());
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn tab_resolution_drops_registered_but_closed_page() {
+        let names = [("tab2".to_string(), "p9".to_string())].into_iter().collect();
+        // p9 was registered but no longer exists → falls to substring "tab2" → None.
+        let got = resolve_tab_page(&names, &meta(&[]), "tab2", &HashMap::new(), &pages());
+        assert_eq!(got, None);
     }
 }

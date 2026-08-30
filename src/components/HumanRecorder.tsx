@@ -211,6 +211,7 @@ export function HumanRecorder({
   const [showConfirmClear, setShowConfirmClear] = useState(false);
   const [showConfirmClose, setShowConfirmClose] = useState(false);
   const [showLoad, setShowLoad] = useState(false);
+  const [navConflict, setNavConflict] = useState<{ click: DraftStep; navigate: DraftStep } | null>(null);
   // draft is stable store object — intentional one-shot per profile
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (profileId) draft.setProfile(profileId); }, [profileId]);
@@ -243,6 +244,11 @@ export function HumanRecorder({
       const text = typeof raw === "string" ? raw : JSON.stringify(raw);
       let events: Array<Record<string, unknown>> = [];
       try { const parsed = JSON.parse(text); events = Array.isArray(parsed) ? parsed : []; } catch { return; }
+      const built: DraftStep[] = [];
+      // A click that also navigated is deferred to a manual resolution modal, so the
+      // user picks click / navigate / both — navigation URLs often carry dynamic ids.
+      let pendingClick: DraftStep | null = null;
+      let pendingNav: DraftStep | null = null;
       let lastClickHref: string | null = null; let lastClickTs: number | null = null;
       for (const ev of events) {
         const kind = String(ev["kind"] ?? "");
@@ -256,13 +262,6 @@ export function HumanRecorder({
         const key = (ev["key"] as string | null) ?? null;
         const href = (ev["href"] as string | null) ?? null;
         const ts = typeof ev["ts"] === "number" ? (ev["ts"] as number) : Date.now();
-        if (kind === "click" && href) { lastClickHref = href; lastClickTs = ts; }
-        if (kind === "navigate" && url) {
-          if (lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500) {
-            const norm = (u: string) => u.split("#")[0].split("?")[0];
-            if (norm(url) === norm(lastClickHref) || url === lastClickHref) continue;
-          }
-        }
         let step: DraftStep | null = null;
         if (kind === "click") step = newStep("click", { selector, tag, role, text: textVal, pageUrl, meta: href ? { href } : {} });
         else if (kind === "doubleClick") step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
@@ -271,17 +270,38 @@ export function HumanRecorder({
         else if (kind === "press") step = newStep("press", { selector, tag, key, pageUrl, value: key });
         else if (kind === "scroll") step = newStep("scroll", { value, pageUrl });
         else if (kind === "navigate" && url) step = newStep("navigate", { url, pageUrl: url });
-        if (step) addStepRaw(step);
+        if (!step) continue;
+        if (step.kind === "click" && step.meta["href"]) {
+          lastClickHref = step.meta["href"] as string;
+          lastClickTs = ts;
+          pendingClick = step;
+          continue;
+        }
+        if (step.kind === "navigate" && url && lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500) {
+          const norm = (u: string) => u.split("#")[0].split("?")[0];
+          if (norm(url) === norm(lastClickHref) || url === lastClickHref) {
+            pendingNav = step;
+            continue;
+          }
+        }
+        built.push(step);
       }
+      if (pendingClick && pendingNav) {
+        setNavConflict({ click: pendingClick, navigate: pendingNav });
+      } else {
+        if (pendingClick) built.push(pendingClick);
+        if (pendingNav) built.push(pendingNav);
+      }
+      for (const s of built) addStepRaw(s);
     } catch { /* ignore */ }
   }, [sessionId, activePageId, isPaused, addStepRaw]);
 
   useEffect(() => {
-    if (!isRecording || isPaused) { if (pollRef.current) window.clearInterval(pollRef.current); pollRef.current = null; return; }
+    if (!isRecording || isPaused || navConflict) { if (pollRef.current) window.clearInterval(pollRef.current); pollRef.current = null; return; }
     void injectCapture();
     pollRef.current = window.setInterval(() => void drainEvents(), 700);
     return () => { if (pollRef.current) window.clearInterval(pollRef.current); };
-  }, [isRecording, isPaused, injectCapture, drainEvents]);
+  }, [isRecording, isPaused, navConflict, injectCapture, drainEvents]);
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -428,6 +448,17 @@ export function HumanRecorder({
       {showWrite ? <WriteFileSheet onAdd={wrapAddStep} onClose={() => setShowWrite(false)} variables={variables} /> : null}
       {showAi ? <AiSheet onAdd={wrapAddStep} onClose={() => setShowAi(false)} variables={variables} varValues={draft.varValues} setVarValues={draft.setVarValues} /> : null}
       {showLogic ? <LogicSheet onAdd={wrapAddStep} onClose={() => setShowLogic(false)} sessionId={sessionId} pageId={activePageId} variables={variables} draft={draft} /> : null}
+      {navConflict ? (
+        <ResolveNavSheet
+          conflict={navConflict}
+          onResolve={(choice) => {
+            if (choice === "click") addStepRaw(navConflict.click);
+            else if (choice === "navigate") addStepRaw(navConflict.navigate);
+            else if (choice === "both") { addStepRaw(navConflict.click); addStepRaw(navConflict.navigate); }
+            setNavConflict(null);
+          }}
+        />
+      ) : null}
       {showExport ? <ExportSheet onClose={() => setShowExport(false)} sessionId={sessionId} pageId={activePageId} steps={steps} /> : null}
       {showConfirmClear ? (
         <Modal open onClose={() => setShowConfirmClear(false)} title="Clear recording?">
@@ -490,6 +521,33 @@ function LoadSheet({ onClose, onLoad }: { onClose: () => void; onLoad: (r: Human
   );
 }
 
+function ResolveNavSheet({ conflict, onResolve }: { conflict: { click: DraftStep; navigate: DraftStep }; onResolve: (choice: "click" | "navigate" | "both" | "skip") => void }) {
+  return (
+    <Modal open onClose={() => onResolve("skip")} title="Click or navigate?">
+      <div className="space-y-3">
+        <p className="text-xs text-muted">This click also navigated to a new URL. Navigation URLs often contain changing ids that break replays — clicking the element is usually safer.</p>
+        <div className="rounded-xl border border-line bg-surface2/50 p-3">
+          <p className="text-xs font-medium text-text">Click</p>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-muted">{conflict.click.selector}</p>
+          <p className="mt-1 truncate text-[11px] text-faint">{conflict.click.tag}{conflict.click.text ? ` — "${conflict.click.text.slice(0, 80)}"` : ""}</p>
+        </div>
+        <div className="rounded-xl border border-line bg-surface2/50 p-3">
+          <p className="text-xs font-medium text-text">Navigated to</p>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-muted">{conflict.navigate.url}</p>
+        </div>
+        <div className="space-y-2">
+          <Button variant="primary" className="w-full" onClick={() => onResolve("click")}>Use click only (recommended)</Button>
+          <Button variant="secondary" className="w-full" onClick={() => onResolve("navigate")}>Use navigate URL</Button>
+          <div className="flex gap-2">
+            <Button variant="ghost" className="flex-1" onClick={() => onResolve("both")}>Add both</Button>
+            <Button variant="ghost" className="flex-1" onClick={() => onResolve("skip")}>Skip</Button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, variables, draft }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; onPageIdChange: (id: string | null) => void; variables: string[]; draft: ReturnType<typeof useHumanRecorderDraft.getState> }) {
   // Reordered: most-used first: New tab
   const pickerKinds: HumanStepKind[] = ["tabOpen","tabSwitch","tabClose","setVariable","navigate","click","doubleClick","fill","type","press","select","scroll","hover","wait","clipboardCopy","clipboardPaste","upload","screenshot"];
@@ -514,7 +572,7 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
     return () => { cancelled = true; };
   }, [sessionId, kind, isTabKind]);
   const tabOptions = useMemo(() => {
-    const map = new Map<string, { value: string; label: string }>();
+    const map = new Map<string, { value: string; label: string; pageId: string; url: string }>();
     for (const [pid, nm] of Object.entries(draft.tabNames)) {
       const key = nm.toLowerCase();
       if (!map.has(key)) {
@@ -523,7 +581,7 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
         if (live) {
           try { const u = new URL(live.url); suffix = u.hostname; } catch { suffix = live.url.slice(0, 24); }
         }
-        map.set(key, { value: nm, label: `${nm} — ${suffix}` });
+        map.set(key, { value: nm, label: `${nm} — ${suffix}`, pageId: pid, url: live?.url ?? "" });
       }
     }
     liveTabs.forEach((t, idx) => {
@@ -533,16 +591,24 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
       if (!map.has(key)) {
         let suffix = "";
         try { const u = new URL(t.url); suffix = u.hostname; } catch { suffix = t.url.slice(0, 24); }
-        map.set(key, { value: nm, label: `${nm} — ${suffix}` });
+        map.set(key, { value: nm, label: `${nm} — ${suffix}`, pageId: t.pageId, url: t.url });
       }
     });
     const syn = Array.from(new Set(draft.steps.filter((s) => s.kind === "tabOpen").map((s) => (s.meta["tag"] ?? s.value) as string | null).filter(Boolean) as string[]));
     syn.forEach((nm) => {
       const key = nm.toLowerCase();
-      if (!map.has(key)) map.set(key, { value: nm, label: nm });
+      if (!map.has(key)) map.set(key, { value: nm, label: nm, pageId: "", url: "" });
     });
     return Array.from(map.values());
   }, [draft.tabNames, draft.steps, liveTabs]);
+  // Resolve a picked tab name to its live page id — exact draft name first, then live tab match. No arbitrary fallback.
+  const resolveTabPageId = useCallback((hint: string): string | null => {
+    const lower = hint.toLowerCase();
+    const entry = Object.entries(draft.tabNames).find(([, nm]) => nm.toLowerCase() === lower);
+    if (entry) return entry[0];
+    const live = liveTabs.find((t) => t.title.toLowerCase().includes(lower) || t.url.toLowerCase().includes(lower) || t.pageId.toLowerCase().includes(lower));
+    return live ? live.pageId : null;
+  }, [draft.tabNames, liveTabs]);
   const handlePick = async () => {
     if (!sessionId || !pageId) { toast("error", "Start the browser to pick"); return; }
     setPicking(true); const r = await pickOnPage(sessionId, pageId); setPicking(false);
@@ -651,22 +717,23 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                   } else if (kind === "tabSwitch") {
                     try {
                       const pages = await listPages(sessionId);
-                      const hint = value.trim().toLowerCase();
-                      // try match by draft name, then title/url/pageId
-                      const found = pages.find((p) => (draft.tabNames[p.pageId]?.toLowerCase() === hint)) ?? pages.find((p) => p.url.toLowerCase().includes(hint) || p.pageId.includes(hint) || p.title.toLowerCase().includes(hint)) ?? pages[0];
+                      const pid = resolveTabPageId(value.trim());
+                      const found = pid ? (pages.find((p) => p.pageId === pid) ?? null) : null;
                       if (found) {
                         onPageIdChange(found.pageId);
                         // inject capture on new page
                         try { const s = await getCaptureScript(); await runAutomation(sessionId, { type: "evaluate", pageId: found.pageId, script: s }); } catch { void 0; }
                         toast("success", `Switched to ${draft.tabNames[found.pageId] ?? found.title ?? found.pageId}`);
+                      } else {
+                        toast("error", `Could not find tab "${value.trim()}"`);
                       }
                     } catch { void 0; }
                   } else if (kind === "tabClose") {
                     try {
-                      // find page by name hint
+                      // find page by exact name/URL — never fall back to closing the current page
                       const pages = await listPages(sessionId);
-                      const hint = value.trim().toLowerCase();
-                      const target = pages.find((p) => draft.tabNames[p.pageId]?.toLowerCase() === hint) ?? pages.find((p) => p.url.toLowerCase().includes(hint)) ?? (pageId ? pages.find((p) => p.pageId===pageId) : pages[0]);
+                      const pid = resolveTabPageId(value.trim());
+                      const target = pid ? (pages.find((p) => p.pageId === pid) ?? null) : null;
                       if (target) {
                         await closePage(sessionId, target.pageId);
                         // remove from draft mapping
@@ -676,9 +743,11 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                         // hack: set via direct store
                         useHumanRecorderDraft.setState({ tabNames: rest } as unknown as never);
                         try { localStorage.setItem("keres-human-recorder-draft", JSON.stringify({ ...JSON.parse(localStorage.getItem("keres-human-recorder-draft") ?? "{}"), tabNames: rest })); } catch { void 0; }
+                        const fresh = await listPages(sessionId);
+                        onPageIdChange(fresh[0]?.pageId ?? null);
+                      } else {
+                        toast("error", `Could not find tab "${value.trim()}" to close`);
                       }
-                      const fresh = await listPages(sessionId);
-                      onPageIdChange(fresh[0]?.pageId ?? null);
                     } catch { void 0; }
                   } else if (kind === "navigate" && pageId && url.trim()) {
                     try { await runAutomation(sessionId, { type: "navigate", pageId, url: url.trim() }); } catch (e) { toast("error", `Navigate live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
@@ -693,7 +762,7 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                   tag: pick?.tag || null,
                   text: pick?.text || null,
                   name: pick?.name || null,
-                  meta: kind === "tabOpen" ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` } : kind === "setVariable" ? { variable: selectedVar || "" } : pick?.href ? { href: pick.href } : kind==="tabSwitch" || kind==="tabClose" ? { target: value } : {},
+                  meta: kind === "tabOpen" ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` } : kind === "setVariable" ? { variable: selectedVar || "" } : pick?.href ? { href: pick.href } : kind==="tabSwitch" || kind==="tabClose" ? { target: value, ...(tabOptions.find((o) => o.value === value)?.url ? { targetUrl: tabOptions.find((o) => o.value === value)!.url } : {}) } : {},
                 });
                 onAdd(step);
                 toast("success", canLive && isTabKind ? `${KIND_LABEL[kind]} added and mirrored live.` : `${KIND_LABEL[kind]} step added.`);
