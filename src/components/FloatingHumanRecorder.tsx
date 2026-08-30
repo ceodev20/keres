@@ -108,11 +108,11 @@ export function FloatingHumanRecorder() {
           </button>
         </div>
 
-        {!minimized ? (
-          <div className="max-h-[64vh] overflow-y-auto p-4">
-            <FloatingRecorderBody profileId={activeProfileId} runtimes={activeRuntimes} onClose={close} />
-          </div>
-        ) : (
+        {/* keep recorder mounted so steps/draft survive minimize */}
+        <div className={minimized ? "hidden" : "max-h-[64vh] overflow-y-auto p-4"}>
+          <FloatingRecorderBody profileId={activeProfileId} runtimes={activeRuntimes} onClose={close} />
+        </div>
+        {minimized ? (
           <div className="flex items-center gap-2 px-3 py-2">
             <span className="h-2 w-2 animate-pulse rounded-full bg-danger" />
             <span className="text-xs text-muted">Recorder minimized — click expand to continue</span>
@@ -120,7 +120,7 @@ export function FloatingHumanRecorder() {
               <GripVertical size={12} /> Expand
             </Button>
           </div>
-        )}
+        ) : null}
       </div>
       {minimized ? null : (
         <p className="mt-2 text-center text-[11px] text-faint">

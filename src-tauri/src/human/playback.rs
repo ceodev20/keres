@@ -5,6 +5,8 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use calamine::Reader;
+
 use crate::automation::manager::AutomationManager;
 use crate::automation::model::{AutomationOperation, ElementTarget, Locator};
 use crate::errors::KeresError;
@@ -259,6 +261,13 @@ pub fn execute_step(
         }),
         HumanStepKind::Extract => {
             let var_name = step.variable.clone().unwrap_or_else(|| "value".to_string());
+            // Whole-page extract (meta scope == "page") — no selector, read page innerText
+            if step.meta.get("scope").map(|s| s.as_str()) == Some("page") && target_for(step).is_none() {
+                let script = r#"(() => (document.body.innerText || document.documentElement.innerText || "").slice(0,15000))()"#.to_string();
+                let res = automation.execute(crate::automation::model::AutomationRequest { session_id: session_id.to_string(), action_id: None, operation: AutomationOperation::Evaluate { page_id: page_id.to_string(), script } });
+                if let Ok(r) = res { if r.status == crate::automation::model::ActionStatus::Completed { let txt = r.data.as_ref().and_then(|v| v.as_str()).unwrap_or("").to_string(); vars.insert(var_name, txt); } }
+                return Ok(());
+            }
             let target = target_for(step);
             let attr = step.attribute.as_deref().unwrap_or("text");
             if let Some(target) = target {
@@ -334,14 +343,161 @@ pub fn execute_step(
             return Ok(());
         }
         HumanStepKind::Read => {
-            // Read whole page (no selector) or specific element / selection highlight?
-            // selector == "__selection__" means read current text selection
-            // selector == None/empty means whole page innerText
+            // File-source read takes priority — maps file content/columns/keys to variables
+            if step.meta.get("source").map(|s| s.as_str()) == Some("file") {
+                let file_path = step.meta.get("filePath").or_else(|| step.meta.get("path")).or_else(|| step.meta.get("fileName")).cloned().unwrap_or_default();
+                let format = step.meta.get("format").map(|s| s.to_lowercase()).unwrap_or_else(|| "txt".to_string());
+                let mode = step.meta.get("mode").map(|s| s.as_str()).unwrap_or("whole");
+                let line_no: usize = step.meta.get("line").and_then(|s| s.parse().ok()).unwrap_or(1);
+                // Resolve path — if relative, try temp/extracts and data dir fallbacks, else as-is
+                let resolved_path = if std::path::Path::new(&file_path).is_absolute() { file_path.clone() } else {
+                    // For HTML-input fallback where only file name is known, try temp dir first
+                    let tmp = std::env::temp_dir().join("keres-extracts").join(&file_path);
+                    if tmp.exists() { tmp.to_string_lossy().to_string() } else { file_path.clone() }
+                };
+                // Read file bytes (ignore errors as empty)
+                let content = std::fs::read_to_string(&resolved_path).unwrap_or_else(|_| {
+                    // Try alternative locations: data/extracts
+                    let alt = std::path::PathBuf::from(&resolved_path);
+                    if let Ok(s) = std::fs::read_to_string(&alt) { s } else { String::new() }
+                });
+                if format == "txt" {
+                    let lines: Vec<&str> = content.lines().collect();
+                    let value = match mode {
+                        "first" => lines.first().map(|s| s.to_string()).unwrap_or_default(),
+                        "last" => lines.iter().rev().find(|s| !s.trim().is_empty()).map(|s| s.to_string()).unwrap_or_default(),
+                        "nth" => lines.get(line_no.saturating_sub(1)).map(|s| s.to_string()).unwrap_or_default(),
+                        "incremental" => {
+                            let safe_key = file_path.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' {c} else {'_'}).collect::<String>();
+                            let cursor_dir = std::env::temp_dir().join("keres-human-cursors");
+                            let _ = std::fs::create_dir_all(&cursor_dir);
+                            let cursor_path = cursor_dir.join(format!("{safe_key}.cursor"));
+                            let idx: usize = std::fs::read_to_string(&cursor_path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+                            let val = lines.get(idx).map(|s| s.to_string()).unwrap_or_default();
+                            let next = (idx + 1) % lines.len().max(1);
+                            let _ = std::fs::write(&cursor_path, next.to_string());
+                            val
+                        },
+                        _ => content.clone(),
+                    };
+                    let var_name = step.variable.clone().or_else(|| step.meta.get("variable").cloned()).unwrap_or_else(|| "content".to_string());
+                    vars.insert(var_name, value);
+                    return Ok(());
+                } else if format == "csv" || format == "xlsx" {
+                    // Parse CSV (xlsx via calamine fallback to csv text if bytes not xlsx)
+                    let column_map: std::collections::HashMap<String,String> = step.meta.get("columnMap").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+                    let mut rows: Vec<Vec<String>> = Vec::new();
+                    let mut headers: Vec<String> = Vec::new();
+                    if format == "xlsx" && (resolved_path.ends_with(".xlsx") || resolved_path.ends_with(".xls")) {
+                        // Try calamine
+                        if let Ok(mut workbook) = calamine::open_workbook_auto(std::path::Path::new(&resolved_path)) {
+                            if let Some(Ok(range)) = workbook.worksheet_range_at(0) {
+                                for row in range.rows() {
+                                    let vals: Vec<String> = row.iter().map(|c| c.to_string()).collect();
+                                    rows.push(vals);
+                                }
+                                if !rows.is_empty() { headers = rows[0].clone(); rows.remove(0); }
+                            }
+                        }
+                    }
+                    if rows.is_empty() {
+                        let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(content.as_bytes());
+                        for rec in rdr.records().flatten() { rows.push(rec.iter().map(|s| s.to_string()).collect()); }
+                        if !rows.is_empty() { headers = rows[0].clone(); rows.remove(0); }
+                        if headers.is_empty() { headers = column_map.keys().cloned().collect(); }
+                    }
+                    if headers.is_empty() && !column_map.is_empty() { headers = column_map.keys().cloned().collect(); }
+                    let target_row: Option<Vec<String>> = match mode {
+                        "first" => rows.first().cloned(),
+                        "last" => rows.last().cloned(),
+                        "nth" => rows.get(line_no.saturating_sub(1)).cloned(),
+                        "incremental" => {
+                            let safe_key = file_path.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' {c} else {'_'}).collect::<String>();
+                            let cursor_dir = std::env::temp_dir().join("keres-human-cursors");
+                            let _ = std::fs::create_dir_all(&cursor_dir);
+                            let cursor_path = cursor_dir.join(format!("{safe_key}.csv.cursor"));
+                            let idx: usize = std::fs::read_to_string(&cursor_path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+                            let val = rows.get(idx).cloned();
+                            if !rows.is_empty() { let next = (idx+1)%rows.len(); let _ = std::fs::write(&cursor_path, next.to_string()); }
+                            val
+                        },
+                        _ => rows.first().cloned(),
+                    };
+                    if let Some(row) = target_row {
+                        for (idx, header) in headers.iter().enumerate() {
+                            if let Some(var) = column_map.get(header) {
+                                if !var.is_empty() {
+                                    let val = row.get(idx).cloned().unwrap_or_default();
+                                    vars.insert(var.clone(), val);
+                                }
+                            }
+                        }
+                        // also set primary var if mapped
+                        if let Some(primary) = step.variable.clone() { if !vars.contains_key(&primary) { if let Some(first) = row.first() { vars.insert(primary, first.clone()); } } }
+                    } else {
+                        // whole as JSON dump for fallback
+                        let dump = serde_json::to_string(&rows).unwrap_or(content.clone());
+                        let var_name = step.variable.clone().unwrap_or_else(|| "content".to_string());
+                        vars.insert(var_name, dump);
+                    }
+                    return Ok(());
+                } else if format == "json" {
+                    let json_map: std::collections::HashMap<String,String> = step.meta.get("jsonMap").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&content) {
+                        let target_val: serde_json::Value = match mode {
+                            "first" => if let Some(arr) = val.as_array() { arr.first().cloned().unwrap_or(serde_json::Value::Null) } else { val.clone() },
+                            "last" => if let Some(arr) = val.as_array() { arr.last().cloned().unwrap_or(serde_json::Value::Null) } else { val.clone() },
+                            "nth" => if let Some(arr) = val.as_array() { arr.get(line_no.saturating_sub(1)).cloned().unwrap_or(serde_json::Value::Null) } else { val.clone() },
+                            "incremental" => {
+                                if let Some(arr) = val.as_array() {
+                                    let safe_key = file_path.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' {c} else {'_'}).collect::<String>();
+                                    let cursor_dir = std::env::temp_dir().join("keres-human-cursors");
+                                    let _ = std::fs::create_dir_all(&cursor_dir);
+                                    let cursor_path = cursor_dir.join(format!("{safe_key}.json.cursor"));
+                                    let idx: usize = std::fs::read_to_string(&cursor_path).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+                                    let v = arr.get(idx).cloned().unwrap_or(serde_json::Value::Null);
+                                    if !arr.is_empty() { let next=(idx+1)%arr.len(); let _= std::fs::write(&cursor_path, next.to_string()); }
+                                    v
+                                } else { val.clone() }
+                            },
+                            _ => val.clone(),
+                        };
+                        for (json_path, var) in &json_map {
+                            if var.is_empty() { continue; }
+                            let mut cur: &serde_json::Value = &target_val;
+                            let mut found: Option<&serde_json::Value> = None;
+                            // dot-notation walk
+                            let parts: Vec<&str> = json_path.split('.').collect();
+                            let mut tmp_cur = cur;
+                            for (i, part) in parts.iter().enumerate() {
+                                if let Some(idx) = part.parse::<usize>().ok() {
+                                    if let Some(arr) = tmp_cur.as_array() { tmp_cur = arr.get(idx).unwrap_or(&serde_json::Value::Null); if i==parts.len()-1 { found = Some(tmp_cur);} } else { found=None; break; }
+                                } else if let Some(obj) = tmp_cur.as_object() { if let Some(v) = obj.get(*part) { tmp_cur = v; if i==parts.len()-1 { found=Some(tmp_cur);} } else { found=None; break; } } else { found=None; break; }
+                                cur = tmp_cur;
+                            }
+                            if found.is_none() { // fallback direct key
+                                if let Some(obj) = target_val.as_object() { found = obj.get(json_path); }
+                            }
+                            let str_val = found.map(|v| if v.is_string() { v.as_str().unwrap_or("").to_string()} else { v.to_string().trim_matches('"').to_string() }).unwrap_or_default();
+                            vars.insert(var.clone(), str_val);
+                        }
+                        // if single var whole target
+                        if json_map.is_empty() {
+                            if let Some(var) = &step.variable { vars.insert(var.clone(), target_val.to_string()); }
+                        }
+                    }
+                    return Ok(());
+                }
+                // fallback txt
+                let var_name = step.variable.clone().unwrap_or_else(|| "content".to_string());
+                vars.insert(var_name, content);
+                return Ok(());
+            }
+            // Fallthrough to page-source read
             let var_name = step.variable.clone().unwrap_or_else(|| "content".to_string());
             let scope = step.meta.get("scope").map(|s| s.as_str()).unwrap_or("auto");
             let selector = step.selector.as_deref().unwrap_or("");
             let value = if scope == "selection" || selector == "__selection__" {
-                // Try selection script
                 let script = crate::human::capture::selection_text_script();
                 let res = automation.execute(crate::automation::model::AutomationRequest {
                     session_id: session_id.to_string(),
@@ -360,7 +516,6 @@ pub fn execute_step(
                     } else { String::new() }
                 } else { String::new() }
             } else if selector.is_empty() {
-                // Whole page
                 let script = r#"(() => (document.body.innerText || document.documentElement.innerText || "").slice(0,15000))()"#.to_string();
                 let res = automation.execute(crate::automation::model::AutomationRequest {
                     session_id: session_id.to_string(),
@@ -395,64 +550,142 @@ pub fn execute_step(
                     } else { String::new() }
                 } else { String::new() }
             };
-            // Store (trim but keep content)
             vars.insert(var_name, value);
             return Ok(());
         }
         HumanStepKind::Write => {
-            // Write a variable's content to a file with format choice
-            // meta: path (may contain {{var}}), format (json/csv/xlsx/txt), variable source via value or variable field
-            let path_raw = step.meta.get("path").cloned().or_else(|| step.value.clone()).unwrap_or_default();
-            let path_resolved = substitute_vars(&path_raw, vars, clipboard_text.as_deref());
-            let format = step.meta.get("format").map(|s| s.to_lowercase()).unwrap_or_else(|| "txt".to_string());
-            // Content source: if variable set, use that var's value, else value field, else meta content
-            let content_raw = if let Some(var) = &step.variable {
-                vars.get(var).cloned().unwrap_or_default()
-            } else if let Some(v) = step.value.as_ref() {
-                substitute_vars(v, vars, clipboard_text.as_deref())
+            // Enhanced write: supports txt/csv/xlsx/json with columnMap / json template / writeMode append
+            let path_raw = step.meta.get("path").cloned().or_else(|| step.meta.get("fileName").cloned()).or_else(|| step.value.clone()).unwrap_or_default();
+            // Prefer explicit dir + fileName if provided (write sheet)
+            let dir_hint = step.meta.get("dir").or_else(|| step.meta.get("directory")).cloned().unwrap_or_default();
+            let file_name_hint = step.meta.get("fileName").cloned().unwrap_or_default();
+            let path_resolved = if !dir_hint.is_empty() && !file_name_hint.is_empty() {
+                let fmt = step.meta.get("format").map(|s| s.to_lowercase()).unwrap_or_else(|| "txt".to_string());
+                let ext = match fmt.as_str() { "json" => "json", "csv" => "csv", "xlsx" | "excel" => "xlsx", _ => "txt" };
+                let base = file_name_hint.trim_end_matches(&format!(".{ext}"));
+                format!("{}/{}", dir_hint.trim_end_matches('/'), format!("{base}.{ext}"))
             } else {
-                vars.values().next().cloned().unwrap_or_default()
+                substitute_vars(&path_raw, vars, clipboard_text.as_deref())
             };
-            let content = content_raw;
+            let path_resolved = substitute_vars(&path_resolved, vars, clipboard_text.as_deref());
+            let format = step.meta.get("format").map(|s| s.to_lowercase()).unwrap_or_else(|| "txt".to_string());
+            let write_mode = step.meta.get("writeMode").map(|s| s.as_str()).unwrap_or("write");
             if path_resolved.trim().is_empty() {
                 return Err(KeresError::invalid_argument("write step has no path"));
             }
-            let ext = match format.as_str() { "json" => "json", "csv" => "csv", "xlsx" | "excel" => "xlsx", _ => "txt" };
-            let safe_base = path_resolved.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' {c} else {'_' }).collect::<String>();
-            let safe_base = safe_base.chars().take(48).collect::<String>();
-            let stamp = crate::runtime::model::now_millis();
-            let filename = if safe_base.is_empty() { format!("keres-write_{stamp}.{ext}") } else { format!("{safe_base}_{stamp}.{ext}") };
-            let dir = std::env::temp_dir().join("keres-extracts");
-            let out_dir = dir;
-            let _ = std::fs::create_dir_all(&out_dir);
-            let out_path = out_dir.join(filename);
-            let bytes: Vec<u8> = if ext == "xlsx" {
-                let mut workbook = rust_xlsxwriter::Workbook::new();
-                let sheet = workbook.add_worksheet();
-                let mut row: u32 = 0;
-                let mut csv_ok = false;
-                if content.contains(',') || content.contains('\n') {
-                    let mut rdr = csv::ReaderBuilder::new().has_headers(false).flexible(true).from_reader(content.as_bytes());
-                    for rec in rdr.records().flatten() {
-                        for (col, field) in rec.iter().enumerate() { let _ = sheet.write_string(row, col as u16, field); }
-                        row += 1; csv_ok = true; if row>5000 { break; }
+            // Determine out_path: if absolute use as-is (ensure parent exists), else temp dir with safe base
+            let out_path = if std::path::Path::new(&path_resolved).is_absolute() {
+                let p = std::path::PathBuf::from(&path_resolved);
+                if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
+                p
+            } else {
+                let ext = match format.as_str() { "json" => "json", "csv" => "csv", "xlsx" | "excel" => "xlsx", _ => "txt" };
+                let safe_base = path_resolved.chars().map(|c| if c.is_ascii_alphanumeric() || c=='-'||c=='_' {c} else {'_'}).collect::<String>();
+                let safe_base = safe_base.chars().take(48).collect::<String>();
+                let stamp = if write_mode == "append" { String::new() } else { format!("_{}", crate::runtime::model::now_millis()) };
+                let filename = if safe_base.is_empty() { format!("keres-write{stamp}.{ext}") } else { format!("{safe_base}{stamp}.{ext}") };
+                let dir = std::env::temp_dir().join("keres-extracts");
+                let _ = std::fs::create_dir_all(&dir);
+                dir.join(filename)
+            };
+            // Build content based on format
+            if format == "csv" || format == "xlsx" {
+                let column_map: std::collections::HashMap<String,String> = step.meta.get("columnMap").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+                let headers: Vec<String> = if !column_map.is_empty() { column_map.keys().cloned().collect() } else { vec!["value".to_string()] };
+                let row_vals: Vec<String> = headers.iter().map(|h| {
+                    let var = column_map.get(h).map(|s| s.as_str()).unwrap_or("");
+                    if !var.is_empty() { vars.get(var).cloned().unwrap_or_default() } else { String::new() }
+                }).collect();
+                if format == "csv" {
+                    let exists = out_path.exists();
+                    let needs_header = !exists || write_mode != "append";
+                    let file = if write_mode == "append" && exists {
+                        std::fs::OpenOptions::new().append(true).open(&out_path).or_else(|_| std::fs::File::create(&out_path))
+                    } else { std::fs::File::create(&out_path) };
+                    if let Ok(f) = file {
+                        let mut wtr = csv::WriterBuilder::new().has_headers(false).from_writer(f);
+                        if needs_header { let _ = wtr.write_record(&headers); }
+                        let _ = wtr.write_record(&row_vals);
+                        let _ = wtr.flush();
                     }
+                } else {
+                    // xlsx — simple: if append and file exists, read previous rows via calamine and rewrite
+                    let mut rows: Vec<Vec<String>> = Vec::new();
+                    if write_mode == "append" && out_path.exists() {
+                        if let Ok(mut wb) = calamine::open_workbook_auto(std::path::Path::new(&out_path)) {
+                            if let Some(Ok(range)) = wb.worksheet_range_at(0) {
+                                for r in range.rows() { rows.push(r.iter().map(|c| c.to_string()).collect()); }
+                            }
+                        }
+                    }
+                    if rows.is_empty() { rows.push(headers.clone()); }
+                    rows.push(row_vals.clone());
+                    let mut workbook = rust_xlsxwriter::Workbook::new();
+                    let sheet = workbook.add_worksheet();
+                    for (r_idx, row) in rows.iter().enumerate().take(5000) {
+                        for (c_idx, val) in row.iter().enumerate() { let _ = sheet.write_string(r_idx as u32, c_idx as u16, val); }
+                    }
+                    let _ = workbook.save(&out_path);
                 }
-                if !csv_ok {
-                    for (i, line) in content.lines().enumerate().take(5000) { let _ = sheet.write_string(i as u32, 0, line); }
+                if let Some(var) = &step.variable { vars.insert(format!("{var}_path"), out_path.to_string_lossy().to_string()); }
+                return Ok(());
+            } else if format == "json" {
+                let template = step.meta.get("template").cloned().unwrap_or_default();
+                let json_map: std::collections::HashMap<String,String> = step.meta.get("jsonMap").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+                let content = if !template.trim().is_empty() {
+                    substitute_vars(&template, vars, clipboard_text.as_deref())
+                } else if !json_map.is_empty() {
+                    let mut obj = serde_json::Map::new();
+                    for (k, var) in &json_map {
+                        if var.is_empty() { continue; }
+                        let val = vars.get(var).cloned().unwrap_or_default();
+                        // try parse as json value else string
+                        let v: serde_json::Value = serde_json::from_str(&val).unwrap_or(serde_json::Value::String(val));
+                        // support dot-notation nested
+                        if k.contains('.') {
+                            // simple shallow: keep flat
+                            obj.insert(k.clone(), v);
+                        } else { obj.insert(k.clone(), v); }
+                    }
+                    serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap_or_else(|_| "{}".to_string())
+                } else if let Some(var) = &step.variable {
+                    vars.get(var).cloned().unwrap_or_default()
+                } else if let Some(v) = step.value.as_ref() { substitute_vars(v, vars, clipboard_text.as_deref()) } else { String::new() };
+
+                // Validate preview is valid JSON — if not, wrap
+                let final_content = if serde_json::from_str::<serde_json::Value>(&content).is_ok() { content } else { serde_json::to_string_pretty(&serde_json::Value::String(content.clone())).unwrap_or(content) };
+                if write_mode == "append" && out_path.exists() {
+                    // Append to JSON array if file already contains array or object
+                    let existing = std::fs::read_to_string(&out_path).unwrap_or_default();
+                    if let Ok(existing_val) = serde_json::from_str::<serde_json::Value>(&existing) {
+                        let new_val: serde_json::Value = serde_json::from_str(&final_content).unwrap_or(serde_json::Value::String(final_content.clone()));
+                        let merged = match existing_val {
+                            serde_json::Value::Array(mut arr) => { arr.push(new_val); serde_json::Value::Array(arr) },
+                            other => serde_json::Value::Array(vec![other, new_val]),
+                        };
+                        if let Ok(pretty) = serde_json::to_string_pretty(&merged) { let _ = std::fs::write(&out_path, pretty); }
+                        else { let _ = std::fs::write(&out_path, final_content); }
+                    } else {
+                        let _ = std::fs::write(&out_path, final_content);
+                    }
+                } else {
+                    let _ = std::fs::write(&out_path, final_content);
                 }
-                match workbook.save(&out_path) {
-                    Ok(_) => { let _ = std::fs::read(&out_path); return Ok(()); }
-                    Err(_) => content.into_bytes(),
-                }
-            } else { content.into_bytes() };
-            if !out_path.exists() {
-                let _ = std::fs::write(&out_path, &bytes);
+                if let Some(var) = &step.variable { vars.insert(format!("{var}_path"), out_path.to_string_lossy().to_string()); }
+                return Ok(());
             }
-            // Also store path for later vars if variable is set as output?
-            if let Some(var) = &step.variable {
-                vars.insert(format!("{var}_path"), out_path.to_string_lossy().to_string());
+            // txt fallback (original logic but with dir handling)
+            let content_raw = if let Some(var) = &step.variable { vars.get(var).cloned().unwrap_or_default() } else if let Some(v) = step.value.as_ref() { substitute_vars(v, vars, clipboard_text.as_deref()) } else { vars.values().next().cloned().unwrap_or_default() };
+            let content = content_raw;
+            if write_mode == "append" && out_path.exists() {
+                let mut existing = std::fs::read_to_string(&out_path).unwrap_or_default();
+                if !existing.is_empty() && !existing.ends_with('\n') { existing.push('\n'); }
+                existing.push_str(&content);
+                let _ = std::fs::write(&out_path, existing);
+            } else {
+                let _ = std::fs::write(&out_path, content.as_bytes());
             }
+            if let Some(var) = &step.variable { vars.insert(format!("{var}_path"), out_path.to_string_lossy().to_string()); }
             return Ok(());
         },
         HumanStepKind::ClipboardCopy => {
@@ -808,9 +1041,20 @@ pub fn playback_recording_with_ai(
             }
             HumanStepKind::TabSwitch => {
                 if let Ok(pages) = sessions.list_pages(session_id) {
-                    if let Some(hint) = step.value.as_ref().or(step.url.as_ref()) {
+                    let hint_opt = step
+                        .value
+                        .as_ref()
+                        .or(step.url.as_ref())
+                        .or_else(|| step.meta.get("target"))
+                        .or_else(|| step.meta.get("tag"));
+                    if let Some(hint) = hint_opt {
                         let hint = substitute_vars(hint, &vars, None);
-                        if let Some(matched) = pages.iter().find(|p| p.url.contains(&hint)) {
+                        let hint_low = hint.to_lowercase();
+                        if let Some(matched) = pages.iter().find(|p| {
+                            p.url.to_lowercase().contains(&hint_low)
+                                || p.title.to_lowercase().contains(&hint_low)
+                                || p.page_id.to_lowercase().contains(&hint_low)
+                        }) {
                             page_id = matched.page_id.clone();
                         }
                     }
@@ -819,9 +1063,33 @@ pub fn playback_recording_with_ai(
                 continue;
             }
             HumanStepKind::TabClose => {
-                let _ = sessions.close_page(session_id, &page_id);
+                let hint_opt = step
+                    .value
+                    .as_ref()
+                    .or(step.url.as_ref())
+                    .or_else(|| step.meta.get("target"))
+                    .or_else(|| step.meta.get("tag"));
+                let close_id = if let (Ok(pages), Some(hint)) = (sessions.list_pages(session_id), hint_opt) {
+                    let hint = substitute_vars(hint, &vars, None);
+                    let hint_low = hint.to_lowercase();
+                    pages
+                        .iter()
+                        .find(|p| {
+                            p.url.to_lowercase().contains(&hint_low)
+                                || p.title.to_lowercase().contains(&hint_low)
+                                || p.page_id.to_lowercase().contains(&hint_low)
+                        })
+                        .map(|p| p.page_id.clone())
+                        .unwrap_or_else(|| page_id.clone())
+                } else {
+                    page_id.clone()
+                };
+                let _ = sessions.close_page(session_id, &close_id);
                 if let Ok(pages) = sessions.list_pages(session_id) {
-                    if let Some(first) = pages.first() {
+                    // if we closed the active page, switch to first remaining
+                    if pages.iter().any(|p| p.page_id == page_id) {
+                        // still valid
+                    } else if let Some(first) = pages.first() {
                         page_id = first.page_id.clone();
                     }
                 }

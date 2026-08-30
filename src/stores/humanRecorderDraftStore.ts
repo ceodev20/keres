@@ -1,0 +1,162 @@
+import { create } from "zustand";
+
+import type { HumanStep } from "../types";
+
+type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
+
+interface DraftState {
+  profileId: string | null;
+  name: string;
+  steps: DraftStep[];
+  tabNames: Record<string, string>; // pageId -> tag/tabName
+  nextTabIndex: number; // for auto tab1/tab2
+  fileCursors: Record<string, number>; // cursorKey -> index for incremental reads
+  setProfile: (id: string | null) => void;
+  setName: (n: string) => void;
+  setSteps: (steps: DraftStep[] | ((prev: DraftStep[]) => DraftStep[])) => void;
+  addStep: (s: DraftStep) => void;
+  removeStep: (seq: number) => void;
+  clear: () => void;
+  registerTab: (pageId: string, tag?: string | null) => string; // returns name
+  getTabName: (pageId: string) => string | undefined;
+  setTabName: (pageId: string, name: string) => void;
+  getCursor: (key: string) => number;
+  setCursor: (key: string, idx: number) => void;
+  incCursor: (key: string) => number;
+}
+
+const STORAGE_KEY = "keres-human-recorder-draft";
+
+function loadInitial(): Pick<DraftState, "profileId" | "name" | "steps" | "tabNames" | "nextTabIndex" | "fileCursors"> {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<DraftState>;
+      return {
+        profileId: (parsed.profileId as string | null) ?? null,
+        name: (parsed.name as string) ?? "",
+        steps: (parsed.steps as DraftStep[]) ?? [],
+        tabNames: (parsed.tabNames as Record<string, string>) ?? {},
+        nextTabIndex: (parsed.nextTabIndex as number) ?? 1,
+        fileCursors: (parsed.fileCursors as Record<string, number>) ?? {},
+      };
+    }
+  } catch { /* ignore */ }
+  return { profileId: null, name: "", steps: [], tabNames: {}, nextTabIndex: 1, fileCursors: {} };
+}
+
+function persist(state: DraftState) {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        profileId: state.profileId,
+        name: state.name,
+        steps: state.steps,
+        tabNames: state.tabNames,
+        nextTabIndex: state.nextTabIndex,
+        fileCursors: state.fileCursors,
+      }),
+    );
+  } catch { /* ignore */ }
+}
+
+export const useHumanRecorderDraft = create<DraftState>((set, get) => {
+  const initial = typeof window !== "undefined" ? loadInitial() : { profileId: null, name: "", steps: [] as DraftStep[], tabNames: {} as Record<string, string>, nextTabIndex: 1, fileCursors: {} as Record<string, number> };
+  return {
+    ...initial,
+    setProfile: (profileId) =>
+      set((s) => {
+        const ns = { ...s, profileId };
+        // if switching profile, clear steps? Keep but scope per profile? For now reset if different
+        if (s.profileId !== profileId) {
+          // keep steps but tabNames scoped? simplest: reset steps on profile switch if previous had steps for other profile
+          // we keep steps only if same profile; else clear previous draft to avoid leaking
+          if (s.profileId !== null && profileId !== null && s.profileId !== profileId && s.steps.length > 0) {
+            ns.steps = [];
+            ns.name = "";
+            ns.tabNames = {};
+            ns.nextTabIndex = 1;
+          }
+        }
+        persist(ns as DraftState);
+        return ns;
+      }),
+    setName: (name) =>
+      set((s) => {
+        const ns = { ...s, name };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    setSteps: (updater) =>
+      set((s) => {
+        const next = typeof updater === "function" ? (updater as (prev: DraftStep[]) => DraftStep[])(s.steps) : updater;
+        const ns = { ...s, steps: next };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    addStep: (step) =>
+      set((s) => {
+        const ns = { ...s, steps: [...s.steps, step] };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    removeStep: (seq) =>
+      set((s) => {
+        const ns = { ...s, steps: s.steps.filter((x) => x.seq !== seq) };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    clear: () =>
+      set((s) => {
+        const ns = { ...s, steps: [], name: "", tabNames: {}, nextTabIndex: 1 };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    registerTab: (pageId, tag) => {
+      const s = get();
+      const existing = s.tabNames[pageId];
+      if (existing) return existing;
+      let name = tag?.trim() || "";
+      if (!name) {
+        name = `tab${s.nextTabIndex}`;
+        set((prev) => {
+          const ns = { ...prev, tabNames: { ...prev.tabNames, [pageId]: name }, nextTabIndex: prev.nextTabIndex + 1 };
+          persist(ns as DraftState);
+          return ns;
+        });
+      } else {
+        set((prev) => {
+          const ns = { ...prev, tabNames: { ...prev.tabNames, [pageId]: name } };
+          persist(ns as DraftState);
+          return ns;
+        });
+      }
+      return name;
+    },
+    getTabName: (pageId) => get().tabNames[pageId],
+    setTabName: (pageId, name) =>
+      set((s) => {
+        const ns = { ...s, tabNames: { ...s.tabNames, [pageId]: name } };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    getCursor: (key) => get().fileCursors[key] ?? 0,
+    setCursor: (key, idx) =>
+      set((s) => {
+        const ns = { ...s, fileCursors: { ...s.fileCursors, [key]: idx } };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    incCursor: (key) => {
+      const cur = get().fileCursors[key] ?? 0;
+      const next = cur + 1;
+      set((s) => {
+        const ns = { ...s, fileCursors: { ...s.fileCursors, [key]: next } };
+        persist(ns as DraftState);
+        return ns;
+      });
+      return cur;
+    },
+  };
+});
