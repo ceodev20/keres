@@ -10,13 +10,16 @@ import {
   Search,
   Settings2,
   TerminalSquare,
+  Video,
 } from "lucide-react";
 
 import { useAppBootstrap } from "../hooks/useAppBootstrap";
 import { useAppStore } from "../stores/appStore";
 import { initActivityFeed } from "../stores/activityStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
+import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { CommandBar } from "./CommandBar";
+import { FloatingHumanRecorder } from "./FloatingHumanRecorder";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { VersionBadge } from "./VersionBadge";
 import { Toaster } from "./ui";
@@ -42,6 +45,7 @@ export function AppShell() {
   );
   const [commandOpen, setCommandOpen] = useState(false);
   const [developerOpen, setDeveloperOpen] = useState(true);
+  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
 
   useEffect(() => {
     initRuntimeEvents();
@@ -166,6 +170,15 @@ export function AppShell() {
             </kbd>
           </button>
           <div className="ml-auto flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => openRecorder(null)}
+              data-testid="global-record-button"
+              className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-500/15 dark:text-brand-300"
+              title="Open human recorder — drag anywhere, capture clicks in the live browser"
+            >
+              <Video size={12} /> Record
+            </button>
             {runningCount > 0 ? (
               <button
                 type="button"
@@ -192,6 +205,7 @@ export function AppShell() {
       </div>
 
       <CommandBar open={commandOpen} onClose={() => setCommandOpen(false)} />
+      <FloatingHumanRecorder />
       <Toaster />
     </div>
   );

@@ -10,11 +10,13 @@ import {
   ShieldAlert,
   Square,
   Trash2,
+  Video,
 } from "lucide-react";
 
 import { EnvironmentCard } from "../components/EnvironmentCard";
 import { NetworkCard } from "../components/NetworkCard";
 import { ProfileWizard } from "../components/ProfileWizard";
+import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { ENGINE_LABELS } from "../lib/engines";
 import { initNetworkEvents, useNetworkStore } from "../stores/networkStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
@@ -199,6 +201,7 @@ function ProfileCard({
   onDelete: () => void;
 }) {
   const navigate = useNavigate();
+  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
   const running = profile.status === "RUNNING";
   const transition = profile.status === "STARTING" || profile.status === "STOPPING";
 
@@ -318,17 +321,28 @@ function ProfileCard({
           >
             {STATE_LABELS[profile.status]}
           </span>
-          {running ? (
-            <Button variant="secondary" size="sm" disabled={busy} onClick={onStop}>
-              <Square size={12} aria-hidden="true" />
-              {busy ? "Stopping..." : "Stop"}
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => openRecorder(profile.id)}
+              data-testid={`record-${profile.id}`}
+              title="Record a flow — floating panel, drag anywhere"
+            >
+              <Video size={12} /> Record
             </Button>
-          ) : (
-            <Button size="sm" disabled={busy || transition} onClick={onLaunch}>
-              <Play size={12} aria-hidden="true" />
-              {busy ? "Starting..." : "Launch"}
-            </Button>
-          )}
+            {running ? (
+              <Button variant="secondary" size="sm" disabled={busy} onClick={onStop}>
+                <Square size={12} aria-hidden="true" />
+                {busy ? "Stopping..." : "Stop"}
+              </Button>
+            ) : (
+              <Button size="sm" disabled={busy || transition} onClick={onLaunch}>
+                <Play size={12} aria-hidden="true" />
+                {busy ? "Starting..." : "Launch"}
+              </Button>
+            )}
+          </div>
         </div>
         {profile.error ? (
           <p

@@ -1,0 +1,258 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { GripVertical, Maximize2, Minimize2, Move, Video, X } from "lucide-react";
+
+import { HumanRecorder } from "./HumanRecorder";
+import { Button } from "./ui";
+import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
+import { useProfileStore } from "../stores/profileStore";
+import { useRuntimeStore } from "../stores/runtimeStore";
+
+export function FloatingHumanRecorder() {
+  const { open, profileId, minimized, position, close, toggleMinimize, setPosition } = useHumanRecorderOverlay();
+  const [dragging, setDragging] = useState(false);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const ref = useRef<HTMLDivElement | null>(null);
+  const profiles = useProfileStore((s) => s.profiles);
+  const runtimes = useRuntimeStore((s) => s.runtimes);
+
+  // Resolve current profile & runtimes for the recorder
+  const activeProfileId = profileId ?? profiles.find((p) => p.status === "RUNNING")?.id ?? profiles[0]?.id ?? null;
+  const activeRuntimes = activeProfileId
+    ? runtimes.filter((r) => {
+        const prof = profiles.find((p) => p.id === activeProfileId);
+        return prof?.runtimeId ? r.runtimeId === prof.runtimeId : false;
+      })
+    : runtimes;
+
+  // Drag handlers — position is left/top
+  const handlePointerDown = (e: React.PointerEvent) => {
+    setDragging(true);
+    setDragOffset({ x: e.clientX - position.x, y: e.clientY - position.y });
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  useEffect(() => {
+    if (!dragging) return;
+    const onMove = (e: PointerEvent) => {
+      const nx = Math.max(8, Math.min(window.innerWidth - 360, e.clientX - dragOffset.x));
+      const ny = Math.max(8, Math.min(window.innerHeight - 120, e.clientY - dragOffset.y));
+      setPosition({ x: nx, y: ny });
+    };
+    const onUp = () => setDragging(false);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [dragging, dragOffset, setPosition]);
+
+  if (!open) return null;
+  if (typeof document === "undefined") return null;
+
+  const style: React.CSSProperties = {
+    position: "fixed",
+    left: position.x,
+    top: position.y,
+    zIndex: 60,
+    width: minimized ? 320 : 480,
+    maxHeight: minimized ? undefined : "min(85vh, 720px)",
+  };
+
+  return createPortal(
+    <div ref={ref} style={style} data-testid="floating-human-recorder" className="flex flex-col">
+      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-2xl backdrop-blur">
+        {/* Header — drag handle */}
+        <div
+          onPointerDown={handlePointerDown}
+          className={`flex cursor-grab items-center gap-2 border-b border-line bg-surface2/60 px-3 py-2 select-none ${dragging ? "cursor-grabbing bg-surface2" : ""}`}
+        >
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-gradient text-white">
+            <Video size={14} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-text">Human Recorder</p>
+            <p className="truncate text-[11px] text-faint">
+              {minimized ? "Minimized — drag to move" : "Drag to move anywhere • Works while browsing"}
+            </p>
+          </div>
+          <span className="hidden sm:flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-faint">
+            <Move size={10} /> Drag
+          </span>
+          <button
+            type="button"
+            onClick={toggleMinimize}
+            className="rounded-lg p-1.5 text-faint hover:bg-surface hover:text-text"
+            aria-label={minimized ? "Expand" : "Minimize"}
+          >
+            {minimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
+          </button>
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-lg p-1.5 text-faint hover:bg-surface hover:text-danger"
+            aria-label="Close recorder"
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        {!minimized ? (
+          <div className="max-h-[64vh] overflow-y-auto p-4">
+            <FloatingRecorderBody profileId={activeProfileId} runtimes={activeRuntimes} onClose={close} />
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 px-3 py-2">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-danger" />
+            <span className="text-xs text-muted">Recorder minimized — click expand to continue</span>
+            <Button size="sm" variant="ghost" onClick={toggleMinimize} className="ml-auto">
+              <GripVertical size={12} /> Expand
+            </Button>
+          </div>
+        )}
+      </div>
+      {minimized ? null : (
+        <p className="mt-2 text-center text-[11px] text-faint">
+          Tip: Keep Keres beside your browser (split window) — the recorder captures clicks in the live browser page.
+        </p>
+      )}
+    </div>,
+    document.body,
+  );
+}
+
+function FloatingRecorderBody({
+  profileId,
+  runtimes,
+  onClose,
+}: {
+  profileId: string | null;
+  runtimes: import("../types").RuntimeDescriptor[];
+  onClose: () => void;
+}) {
+  const profiles = useProfileStore((s) => s.profiles);
+  const [chosenProfileId, setChosenProfileId] = useState<string | null>(profileId);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [pageId, setPageId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  const chosenProfile = profiles.find((p) => p.id === chosenProfileId) ?? null;
+
+  useEffect(() => {
+    if (!chosenProfileId) return;
+    setSessionId(null);
+    setPageId(null);
+    let cancelled = false;
+    async function init() {
+      setLoading(true);
+      const { listSessions, createSession, listPages, createPage } = await import("../services/session");
+      try {
+        // Find runtime for chosen profile
+        const prof = profiles.find((p) => p.id === chosenProfileId);
+        const runtimeId = prof?.runtimeId ?? runtimes[0]?.runtimeId ?? null;
+        if (!runtimeId) {
+          setLoading(false);
+          return;
+        }
+        const sessions = await listSessions();
+        let sid = sessions.find((s) => s.runtimeId === runtimeId)?.sessionId ?? null;
+        if (!sid) {
+          const desc = await createSession({ runtimeId, owner: { type: "user", id: null } });
+          sid = desc.sessionId;
+        }
+        if (cancelled || !sid) {
+          setLoading(false);
+          return;
+        }
+        setSessionId(sid);
+        const pages = await listPages(sid);
+        if (pages.length > 0) setPageId(pages[0].pageId);
+        else {
+          const p = await createPage(sid);
+          setPageId(p.pageId);
+        }
+      } catch {
+        // No session
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void init();
+    return () => {
+      cancelled = true;
+    };
+  }, [chosenProfileId, runtimes, profiles]);
+
+  // Keep chosen in sync when global profileId changes
+  useEffect(() => {
+    if (profileId) setChosenProfileId(profileId);
+  }, [profileId]);
+
+  const runningProfiles = profiles.filter((p) => p.status === "RUNNING");
+
+  return (
+    <div className="space-y-3">
+      {profiles.length > 0 && !chosenProfileId ? (
+        <div className="rounded-xl border border-line bg-surface2 px-3 py-2">
+          <p className="text-xs font-medium text-text">Choose a profile to record</p>
+          <select
+            value={""}
+            onChange={(e) => setChosenProfileId(e.target.value || null)}
+            className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+          >
+            <option value="">Select a profile…</option>
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name} — {p.status.toLowerCase()} {p.status === "RUNNING" ? "●" : ""}
+              </option>
+            ))}
+          </select>
+          {runningProfiles.length === 0 ? (
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Launch a profile first — recording captures real clicks in the live browser page.</p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {chosenProfileId ? (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="text-faint">Recording for</span>
+          <select
+            value={chosenProfileId}
+            onChange={(e) => setChosenProfileId(e.target.value || null)}
+            className="rounded-lg border border-line bg-surface px-2 py-1 text-xs font-medium"
+          >
+            {profiles.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <button type="button" onClick={() => setChosenProfileId(null)} className="ml-auto text-faint hover:text-text">
+            Change
+          </button>
+        </div>
+      ) : null}
+
+      {chosenProfileId && !chosenProfile?.runtimeId ? (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          This profile is not running. Launch it first — then hit Record and use the browser normally.
+        </p>
+      ) : null}
+
+      {loading ? (
+        <p className="text-sm text-muted">Preparing recorder…</p>
+      ) : chosenProfileId ? (
+        <HumanRecorder
+          profileId={chosenProfileId}
+          sessionId={sessionId}
+          pageId={pageId}
+          onSaved={() => {
+            // Keep open so user can see saved or replay, but toast is enough
+          }}
+          onClose={onClose}
+        />
+      ) : null}
+    </div>
+  );
+}
