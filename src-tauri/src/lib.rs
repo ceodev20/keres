@@ -1,5 +1,6 @@
 mod agent;
 mod automation;
+mod human;
 mod commands;
 mod config;
 mod engines;
@@ -473,6 +474,9 @@ pub fn run() {
             let compiled = Arc::new(agent::compiler::CompiledStore::new(
                 storage.recordings_dir.clone(),
             ));
+            let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
+                storage.human_recordings_dir.clone(),
+            ));
             let tasks = build_tasks(
                 app.handle(),
                 storage.tasks_dir.clone(),
@@ -499,6 +503,7 @@ pub fn run() {
                 tasks,
                 recordings,
                 compiled,
+                human_recordings,
                 updates,
                 sidecar,
                 started_at: Instant::now(),
@@ -567,6 +572,15 @@ pub fn run() {
             commands::recording::recording_get,
             commands::recording::recording_delete,
             commands::recording::recording_replay,
+            commands::human::human_recording_list,
+            commands::human::human_recording_get,
+            commands::human::human_recording_save,
+            commands::human::human_recording_delete,
+            commands::human::human_recording_capture_script,
+            commands::human::human_recording_drain_script,
+            commands::human::human_recording_extract_preview_script,
+            commands::human::human_recording_highlight_script,
+            commands::human::human_recording_replay,
             commands::engine::engine_status,
             commands::engine::engine_install,
             commands::engine::engine_discover,

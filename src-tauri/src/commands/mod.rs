@@ -20,3 +20,4 @@ pub mod agent;
 pub mod task;
 // Recording/playback stage module.
 pub mod recording;
+pub mod human;

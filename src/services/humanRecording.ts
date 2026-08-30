@@ -1,0 +1,42 @@
+import { invoke } from "@tauri-apps/api/core";
+
+import type { HumanPlaybackResult, HumanRecording } from "../types";
+
+export function listHumanRecordings(): Promise<HumanRecording[]> {
+  return invoke("human_recording_list");
+}
+
+export function getHumanRecording(recordingId: string): Promise<HumanRecording> {
+  return invoke("human_recording_get", { recordingId });
+}
+
+export function saveHumanRecording(recording: HumanRecording): Promise<HumanRecording> {
+  return invoke("human_recording_save", { recording });
+}
+
+export function deleteHumanRecording(recordingId: string): Promise<boolean> {
+  return invoke("human_recording_delete", { recordingId });
+}
+
+export function replayHumanRecording(
+  recordingId: string,
+  profileId?: string | null,
+): Promise<HumanPlaybackResult> {
+  return invoke("human_recording_replay", { recordingId, profileId });
+}
+
+export function getCaptureScript(): Promise<string> {
+  return invoke("human_recording_capture_script");
+}
+
+export function getDrainScript(): Promise<string> {
+  return invoke("human_recording_drain_script");
+}
+
+export function getExtractPreviewScript(selector: string, attribute: string): Promise<string> {
+  return invoke("human_recording_extract_preview_script", { selector, attribute });
+}
+
+export function getHighlightScript(selector: string): Promise<string> {
+  return invoke("human_recording_highlight_script", { selector });
+}

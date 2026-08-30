@@ -1272,6 +1272,92 @@ export interface ExecutionRecord {
   limitHit: string | null;
 }
 
+// --- Human interactive recordings ----------------------------------------
+
+export type HumanStepKind =
+  | "navigate"
+  | "click"
+  | "doubleClick"
+  | "fill"
+  | "type"
+  | "press"
+  | "select"
+  | "scroll"
+  | "hover"
+  | "extract"
+  | "wait"
+  | "if"
+  | "tabOpen"
+  | "tabSwitch"
+  | "tabClose"
+  | "clipboardCopy"
+  | "clipboardPaste"
+  | "upload"
+  | "screenshot";
+
+export type ConditionSource = "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
+export type ConditionOperator =
+  | "contains"
+  | "equals"
+  | "notContains"
+  | "notEquals"
+  | "exists"
+  | "notExists"
+  | "visible"
+  | "hidden";
+
+export interface HumanCondition {
+  source: ConditionSource;
+  selector?: string | null;
+  locator?: Locator | null;
+  attribute?: string | null;
+  operator: ConditionOperator;
+  expected: string;
+  timeoutMs: number;
+  elseAction?: string | null;
+}
+
+export interface HumanStep {
+  seq: number;
+  kind: HumanStepKind;
+  label?: string | null;
+  selector?: string | null;
+  locator?: Locator | null;
+  tag?: string | null;
+  role?: string | null;
+  name?: string | null;
+  text?: string | null;
+  value?: string | null;
+  url?: string | null;
+  variable?: string | null;
+  attribute?: string | null;
+  key?: string | null;
+  condition?: HumanCondition | null;
+  pageUrl?: string | null;
+  meta: Record<string, string>;
+}
+
+export interface HumanRecording {
+  schemaVersion: number;
+  recordingId: string;
+  name: string;
+  profileId: string;
+  engine: string | null;
+  status: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+  durationMs: number;
+  steps: HumanStep[];
+}
+
+export interface HumanPlaybackResult {
+  completed: number;
+  total: number;
+  failedStep: number | null;
+  error: string | null;
+  variables: Record<string, string>;
+}
+
 // --- Task recordings (recording/playback) ------------------------------------
 
 export type RecordingStatus = "completed" | "partial";

@@ -1,0 +1,423 @@
+//! Human interactive recording — the "human compiler" replacement for agent recordings.
+//!
+//! The human recorder captures what a person did in a Keres browser session
+//! (click/fill/navigate/extract + optional `If` waits) and replays it
+//! deterministically. No inference: variables are explicit `{{name}}` refs to
+//! prior Extract steps. JSON is data; the Rust interpreter evaluates conditions.
+//!
+//! ```text
+//! Human drives browser (real clicks / typing / highlight+PrintScreen)
+//!   → capture.rs injects JS, polls events → HumanStep[] (with locators + identity)
+//!   → HumanRecording at human_recordings/<id>.json (versioned, local-only)
+//!   → playback.rs interprets steps (variable substitution, condition waits, retries)
+//! ```
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::automation::model::Locator;
+use crate::errors::KeresError;
+use crate::storage::atomic_write;
+
+/// Human recording format version. Bump on structural change.
+pub const HUMAN_RECORDING_SCHEMA_VERSION: u32 = 1;
+
+/// Where an `If` condition reads its left value from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConditionSource {
+    /// Text/value of an element identified by a locator.
+    Element,
+    /// A previously extracted variable `{{name}}`.
+    Variable,
+    /// System clipboard content (live at replay time).
+    Clipboard,
+    /// Current page URL.
+    PageUrl,
+    /// Current page title.
+    PageTitle,
+    /// A literal constant string.
+    Constant,
+}
+
+/// How the left value is compared to the right value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConditionOperator {
+    Contains,
+    Equals,
+    NotContains,
+    NotEquals,
+    Exists,
+    NotExists,
+    Visible,
+    Hidden,
+}
+
+/// The `If` box: `If [source] [op] [expected] Then [action] Else [action]`
+/// In v1, `If` is a smart wait — it waits until the condition becomes true
+/// (polling) and optionally retries. Branching is "skip next step" at most.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanCondition {
+    pub source: ConditionSource,
+    /// For Element: the locator to read. For Variable: the variable name. For Constant: unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+    /// Locator JSON (when source is Element) — stable across selector rewrites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<Locator>,
+    /// Which attribute of the element to read: "text" (default), "value", or any attribute name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<String>,
+    pub operator: ConditionOperator,
+    /// Right-hand side: literal or `{{var}}` (resolved live).
+    pub expected: String,
+    /// How long to wait for the condition to become true (ms). 0 = check once.
+    #[serde(default)]
+    pub timeout_ms: u64,
+    /// What to do when the condition is NOT met within timeout: "wait" (retry), "skip_next", "fail".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub else_action: Option<String>,
+}
+
+/// One step in a human recording.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanStep {
+    pub seq: u32,
+    pub kind: HumanStepKind,
+    /// Human-readable label shown in the step strip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// CSS selector captured at record time (primary).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<String>,
+    /// Structured locator (role/text/testId) — fallback when CSS drifts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locator: Option<Locator>,
+    /// Semantic identity snapshot for regeneration (tag/role/name/text).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Value for fill/type/extract. May contain `{{var}}` placeholders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// URL for navigate steps. May contain `{{var}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Variable name for Extract steps (e.g., "Email").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variable: Option<String>,
+    /// Attribute to extract: "text" (default), "value", "href", etc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribute: Option<String>,
+    /// Key for press/keyboard steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Condition for If/wait steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<HumanCondition>,
+    /// Page URL at record time (diagnostics).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
+    /// Extra metadata (x/y for scroll, etc.). Stringly-typed to stay extensible.
+    #[serde(default)]
+    pub meta: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HumanStepKind {
+    Navigate,
+    Click,
+    DoubleClick,
+    Fill,
+    Type,
+    Press,
+    Select,
+    Scroll,
+    Hover,
+    Extract,
+    Wait,
+    If,
+    TabOpen,
+    TabSwitch,
+    TabClose,
+    ClipboardCopy,
+    ClipboardPaste,
+    Upload,
+    Screenshot,
+}
+
+/// The human recording — one captured human session that can be replayed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HumanRecording {
+    pub schema_version: u32,
+    pub recording_id: String,
+    pub name: String,
+    pub profile_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<String>,
+    pub status: String,
+    pub created_at_ms: u64,
+    pub updated_at_ms: u64,
+    pub duration_ms: u64,
+    pub steps: Vec<HumanStep>,
+}
+
+impl HumanRecording {
+    pub fn new(name: &str, profile_id: &str) -> Self {
+        let now = crate::runtime::model::now_millis();
+        let counter = crate::runtime::id::next_human_recording_id();
+        Self {
+            schema_version: HUMAN_RECORDING_SCHEMA_VERSION,
+            recording_id: counter,
+            name: name.to_string(),
+            profile_id: profile_id.to_string(),
+            engine: None,
+            status: "recording".to_string(),
+            created_at_ms: now,
+            updated_at_ms: now,
+            duration_ms: 0,
+            steps: Vec::new(),
+        }
+    }
+
+    pub fn with_steps(mut self, steps: Vec<HumanStep>) -> Self {
+        let mut seq = 1u32;
+        for step in &mut steps.clone() {
+            let _ = step;
+        }
+        // Re-sequence to be 1..N and ensure no gaps.
+        let mut out = steps;
+        for step in &mut out {
+            step.seq = seq;
+            seq += 1;
+        }
+        self.steps = out;
+        self
+    }
+
+    pub fn variable_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for step in &self.steps {
+            if step.kind == HumanStepKind::Extract {
+                if let Some(var) = &step.variable {
+                    if !names.contains(var) {
+                        names.push(var.clone());
+                    }
+                }
+            }
+        }
+        names
+    }
+}
+
+/// Versioned persistence for human recordings. Lives at `human_recordings/<id>.json`.
+pub struct HumanRecordingStore {
+    dir: PathBuf,
+}
+
+fn validate_id(id: &str) -> Result<(), KeresError> {
+    let valid = !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if valid {
+        Ok(())
+    } else {
+        Err(KeresError::invalid_argument("human recording id is not valid"))
+    }
+}
+
+impl HumanRecordingStore {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    fn path(&self, id: &str) -> Result<PathBuf, KeresError> {
+        validate_id(id)?;
+        Ok(self.dir.join(format!("{id}.json")))
+    }
+
+    pub fn save(&self, recording: &HumanRecording) -> Result<(), KeresError> {
+        let path = self.path(&recording.recording_id)?;
+        let bytes = serde_json::to_vec_pretty(recording).map_err(|e| {
+            KeresError::storage("unable to serialize human recording").with_context(e.to_string())
+        })?;
+        atomic_write(&path, &bytes)
+    }
+
+    pub fn load(&self, id: &str) -> Result<HumanRecording, KeresError> {
+        let path = self.path(id)?;
+        let bytes = std::fs::read(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                KeresError::new(
+                    "HUMAN_RECORDING_NOT_FOUND",
+                    crate::errors::ErrorCategory::Agent,
+                    format!("human recording '{id}' was not found"),
+                )
+            } else {
+                KeresError::storage("unable to read human recording").with_context(e.to_string())
+            }
+        })?;
+        serde_json::from_slice(&bytes).map_err(|e| {
+            KeresError::storage("human recording is unreadable").with_context(e.to_string())
+        })
+    }
+
+    pub fn list(&self) -> Result<Vec<HumanRecording>, KeresError> {
+        let mut out = Vec::new();
+        let entries = match std::fs::read_dir(&self.dir) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(out),
+            Err(e) => {
+                return Err(
+                    KeresError::storage("unable to read human recordings directory")
+                        .with_context(e.to_string()),
+                )
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                continue;
+            }
+            match std::fs::read(&path)
+                .map_err(|e| {
+                    KeresError::storage("unable to read human recording").with_context(e.to_string())
+                })
+                .and_then(|b| {
+                    serde_json::from_slice::<HumanRecording>(&b).map_err(|e| {
+                        KeresError::storage("human recording unreadable").with_context(e.to_string())
+                    })
+                }) {
+                Ok(r) => out.push(r),
+                Err(e) => log::warn!("skipping unreadable human recording: {e}"),
+            }
+        }
+        out.sort_by_key(|r| std::cmp::Reverse(r.created_at_ms));
+        Ok(out)
+    }
+
+    pub fn delete(&self, id: &str) -> Result<bool, KeresError> {
+        let path = self.path(id)?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(
+                KeresError::storage("unable to delete human recording").with_context(e.to_string()),
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_recording_has_expected_prefix() {
+        let r = HumanRecording::new("test", "profile_1");
+        assert!(r.recording_id.starts_with("hrec_"));
+        assert_eq!(r.schema_version, HUMAN_RECORDING_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn variable_names_collects_extracts() {
+        let r = HumanRecording {
+            schema_version: 1,
+            recording_id: "hrec_1".into(),
+            name: "t".into(),
+            profile_id: "p".into(),
+            engine: None,
+            status: "completed".into(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+            duration_ms: 0,
+            steps: vec![
+                HumanStep {
+                    seq: 1,
+                    kind: HumanStepKind::Extract,
+                    label: None,
+                    selector: Some("#email".into()),
+                    locator: None,
+                    tag: None,
+                    role: None,
+                    name: None,
+                    text: None,
+                    value: None,
+                    url: None,
+                    variable: Some("Email".into()),
+                    attribute: None,
+                    key: None,
+                    condition: None,
+                    page_url: None,
+                    meta: Default::default(),
+                },
+                HumanStep {
+                    seq: 2,
+                    kind: HumanStepKind::Fill,
+                    label: None,
+                    selector: Some("#to".into()),
+                    locator: None,
+                    tag: None,
+                    role: None,
+                    name: None,
+                    text: None,
+                    value: Some("{{Email}}".into()),
+                    url: None,
+                    variable: None,
+                    attribute: None,
+                    key: None,
+                    condition: None,
+                    page_url: None,
+                    meta: Default::default(),
+                },
+            ],
+        };
+        assert_eq!(r.variable_names(), vec!["Email"]);
+    }
+
+    #[test]
+    fn store_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = HumanRecordingStore::new(dir.path().join("human_recordings"));
+        let mut r = HumanRecording::new("my flow", "profile_1");
+        r.steps.push(HumanStep {
+            seq: 1,
+            kind: HumanStepKind::Navigate,
+            label: Some("Go to site".into()),
+            selector: None,
+            locator: None,
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+            value: None,
+            url: Some("https://example.test".into()),
+            variable: None,
+            attribute: None,
+            key: None,
+            condition: None,
+            page_url: None,
+            meta: Default::default(),
+        });
+        store.save(&r).unwrap();
+        let loaded = store.load(&r.recording_id).unwrap();
+        assert_eq!(loaded.recording_id, r.recording_id);
+        assert_eq!(loaded.steps.len(), 1);
+        assert!(store.delete(&r.recording_id).unwrap());
+        assert!(!store.delete(&r.recording_id).unwrap());
+    }
+}

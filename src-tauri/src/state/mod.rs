@@ -41,6 +41,8 @@ pub struct AppState {
     pub recordings: Arc<crate::agent::recording::RecordingStore>,
     /// Compiled-artifact store (replay compiler IR).
     pub compiled: Arc<crate::agent::compiler::CompiledStore>,
+    /// Human interactive recordings (human recorder).
+    pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
     pub started_at: Instant,

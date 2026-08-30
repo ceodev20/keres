@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, CircleCheck, Copy, Play, Trash2, Loader2 } from "lucide-react";
+
+import { Badge, Card, ConfirmDialog, toast } from "./ui";
+import { EmptyState } from "./EmptyState";
+import { useHumanRecordingStore } from "../stores/humanRecordingStore";
+import type { HumanRecording } from "../types";
+
+function formatDuration(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+}
+
+export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: string | null }) {
+  const { recordings, loading, load, error } = useHumanRecordingStore();
+  const [deleteTarget, setDeleteTarget] = useState<HumanRecording | null>(null);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const visible = filterProfileId ? recordings.filter((r) => r.profileId === filterProfileId) : recordings;
+
+  if (loading && visible.length === 0) {
+    return <p className="px-1 text-sm text-muted">Loading human recordings...</p>;
+  }
+
+  return (
+    <div className="space-y-4" data-testid="human-recordings-panel">
+      {error ? (
+        <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger-strong dark:text-danger">
+          {error}
+        </p>
+      ) : null}
+
+      {visible.length === 0 ? (
+        <EmptyState
+          icon={<Copy size={20} aria-hidden="true" />}
+          title="No human recordings yet"
+          description="Record a flow by using the browser — clicks, typing, and extracts are saved and replayable without the AI."
+        />
+      ) : (
+        <ul className="space-y-2">
+          {visible.map((recording) => (
+            <HumanRecordingRow key={recording.recordingId} recording={recording} onDelete={() => setDeleteTarget(recording)} />
+          ))}
+        </ul>
+      )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) void useHumanRecordingStore.getState().remove(deleteTarget.recordingId);
+          setDeleteTarget(null);
+        }}
+        title="Delete recording?"
+        confirmLabel="Delete"
+        message={<>The human recording and its steps will be removed.</>}
+      />
+    </div>
+  );
+}
+
+function HumanRecordingRow({
+  recording,
+  onDelete,
+}: {
+  recording: HumanRecording;
+  onDelete: () => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const busy = useHumanRecordingStore((s) => s.busyId) === recording.recordingId;
+  const [replayResult, setReplayResult] = useState<null | { completed: number; total: number; error: string | null }>(null);
+
+  const handleReplay = async () => {
+    setReplayResult(null);
+    const result = await useHumanRecordingStore.getState().replay(recording.recordingId);
+    if (!result) {
+      toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
+      return;
+    }
+    if (result.failedStep) {
+      toast("error", `Stopped at step ${result.failedStep}: ${result.error ?? "unknown"}`);
+      setReplayResult({ completed: result.completed, total: result.total, error: result.error });
+    } else {
+      toast("success", `Replay finished — ${result.completed}/${result.total} steps.`);
+      setReplayResult({ completed: result.completed, total: result.total, error: null });
+    }
+  };
+
+  return (
+    <li>
+      <Card data-testid={`human-recording-row-${recording.recordingId}`}>
+        <div className="px-4 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="brand">{recording.steps.length} steps</Badge>
+                <p className="truncate text-sm font-medium text-text">{recording.name}</p>
+              </div>
+              <p className="mt-1 truncate text-xs text-muted">
+                {recording.profileId} · {formatDuration(recording.durationMs)} · {new Date(recording.createdAtMs).toLocaleString()}
+              </p>
+              {replayResult ? (
+                <p className={`mt-1 text-xs ${replayResult.error ? "text-danger" : "text-success"}`}>
+                  {replayResult.completed}/{replayResult.total} — {replayResult.error ?? "completed"}
+                </p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => void handleReplay()}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
+                aria-label="Replay"
+                data-testid={`human-replay-${recording.recordingId}`}
+              >
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-danger disabled:opacity-40"
+                aria-label="Delete"
+              >
+                <Trash2 size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setExpanded((v) => !v)}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                aria-label={expanded ? "Hide steps" : "Show steps"}
+                data-testid={`human-steps-toggle-${recording.recordingId}`}
+              >
+                {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+              </button>
+            </div>
+          </div>
+          {expanded ? (
+            <div className="mt-3 space-y-1 border-t border-line pt-3" data-testid={`human-steps-${recording.recordingId}`}>
+              {recording.steps.map((step) => (
+                <div key={step.seq} className="flex items-start gap-2 text-xs">
+                  <CircleCheck size={13} className="mt-0.5 shrink-0 text-success" />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-text">
+                      {step.seq}. {step.kind}
+                      {step.variable ? <span className="ml-2 rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] text-brand-600">{"{{"}{step.variable}{"}}"}</span> : null}
+                    </p>
+                    <p className="mt-0.5 line-clamp-2 font-mono text-[11px] text-muted">
+                      {step.url ?? step.selector ?? step.value ?? step.key ?? (step.condition ? `If ${step.condition.expected}` : "")}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </Card>
+    </li>
+  );
+}

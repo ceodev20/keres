@@ -15,6 +15,7 @@ static MEMORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 static TASK_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
+static HUMAN_RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -112,6 +113,13 @@ pub fn next_attempt_id() -> String {
 pub fn next_recording_id() -> String {
     let counter = RECORDING_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("rec_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique human-recording id (human interactive recorder).
+#[allow(dead_code)]
+pub fn next_human_recording_id() -> String {
+    let counter = HUMAN_RECORDING_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("hrec_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]

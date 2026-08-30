@@ -4,6 +4,7 @@ import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
 
 import { AgentWizard } from "../components/AgentWizard";
 import { ConnectProviderModal } from "../components/ProviderConnect";
+import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { RecordingsPanel } from "../components/RecordingsPanel";
 import { TasksPanel } from "../components/TasksPanel";
 import { Badge, Button, Card, ConfirmDialog, SectionHeader, StatusDot } from "../components/ui";
@@ -219,6 +220,14 @@ export function Agents() {
           <RecordingsPanel agents={agents} />
         </section>
       ) : null}
+
+      <section className="space-y-3 pt-1">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">Human recordings</h2>
+        <p className="text-xs text-muted">
+          Flows you recorded by using a browser — Extract saves text as {"{{var}}"}, If waits for content, replay works without the AI.
+        </p>
+        <HumanRecordingsPanel />
+      </section>
 
       <section className="pt-2">
         <Card>

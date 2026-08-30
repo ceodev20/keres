@@ -3,6 +3,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Fingerprint, Globe2, Play, Square, TerminalSquare, Wifi } from "lucide-react";
 
 import { EnvironmentCard } from "../components/EnvironmentCard";
+import { HumanRecorder } from "../components/HumanRecorder";
+import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { NetworkCard } from "../components/NetworkCard";
 import { SessionSection } from "../components/SessionSection";
 import { ENGINE_LABELS } from "../lib/engines";
@@ -51,6 +53,7 @@ export function ProfileDetail() {
   const [editOpen, setEditOpen] = useState(
     new URLSearchParams(window.location.search).get("edit") === "1",
   );
+  const [recordOpen, setRecordOpen] = useState(false);
 
   useEffect(() => {
     initRuntimeEvents();
@@ -105,6 +108,9 @@ export function ProfileDetail() {
           <>
             <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
               Edit
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setRecordOpen(true)} data-testid="detail-record">
+              Record
             </Button>
             {running ? (
               <Button
@@ -208,6 +214,26 @@ export function ProfileDetail() {
                 </Card>
               ),
           },
+          {
+            id: "recordings",
+            label: "Human recordings",
+            content: (
+              <div className="space-y-4">
+                <Card>
+                  <CardBody>
+                    <p className="text-sm text-muted">
+                      Record a flow by using this browser — clicks and typing are captured. Save text as variables
+                      with <strong>Extract</strong>, add <strong>If</strong> to wait for content, then replay anytime.
+                    </p>
+                    <Button size="sm" variant="primary" onClick={() => setRecordOpen(true)} className="mt-3" data-testid="open-human-recorder">
+                      New recording
+                    </Button>
+                  </CardBody>
+                </Card>
+                <HumanRecordingsPanel filterProfileId={profile.id} />
+              </div>
+            ),
+          },
         ]}
       />
 
@@ -221,7 +247,80 @@ export function ProfileDetail() {
         }}
         onSave={(request) => void handleSave(request)}
       />
+
+      {recordOpen ? (
+        <HumanRecorderDrawer profileId={profile.id} runtimes={boundRuntimes} onClose={() => setRecordOpen(false)} />
+      ) : null}
     </div>
+  );
+}
+
+function HumanRecorderDrawer({
+  profileId,
+  runtimes,
+  onClose,
+}: {
+  profileId: string;
+  runtimes: import("../types").RuntimeDescriptor[];
+  onClose: () => void;
+}) {
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [pageId, setPageId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function init() {
+      // Reuse existing session or create one
+      const { listSessions, createSession, listPages, createPage } = await import("../services/session");
+      try {
+        const sessions = await listSessions();
+        let sid = sessions.find((s) => s.runtimeId === runtimes[0]?.runtimeId)?.sessionId ?? null;
+        if (!sid && runtimes[0]) {
+          const desc = await createSession({ runtimeId: runtimes[0].runtimeId, owner: { type: "user", id: null } });
+          sid = desc.sessionId;
+        }
+        if (cancelled || !sid) {
+          setLoading(false);
+          return;
+        }
+        setSessionId(sid);
+        const pages = await listPages(sid);
+        if (pages.length > 0) setPageId(pages[0].pageId);
+        else {
+          const p = await createPage(sid);
+          setPageId(p.pageId);
+        }
+      } catch {
+        // No session available yet
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    if (runtimes.length > 0) void init();
+    else setLoading(false);
+    return () => {
+      cancelled = true;
+    };
+  }, [runtimes]);
+
+  return (
+    <Drawer open onClose={onClose} title="Record a flow">
+      {loading ? (
+        <p className="text-sm text-muted">Preparing recorder…</p>
+      ) : (
+        <HumanRecorder
+          profileId={profileId}
+          sessionId={sessionId}
+          pageId={pageId}
+          onSaved={() => onClose()}
+          onClose={onClose}
+        />
+      )}
+      {runtimes.length === 0 ? (
+        <p className="mt-3 text-xs text-muted">Launch this profile first so the recorder can capture clicks in the live browser.</p>
+      ) : null}
+    </Drawer>
   );
 }
 
