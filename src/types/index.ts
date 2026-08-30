@@ -1293,7 +1293,10 @@ export type HumanStepKind =
   | "clipboardCopy"
   | "clipboardPaste"
   | "upload"
-  | "screenshot";
+  | "screenshot"
+  | "ai"
+  | "read"
+  | "write";
 
 export type ConditionSource = "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
 export type ConditionOperator =

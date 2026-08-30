@@ -22,7 +22,8 @@ use crate::errors::KeresError;
 use crate::storage::atomic_write;
 
 /// Human recording format version. Bump on structural change.
-pub const HUMAN_RECORDING_SCHEMA_VERSION: u32 = 1;
+/// 2 adds Ai/Read/Write kinds and picker-friendly metadata.
+pub const HUMAN_RECORDING_SCHEMA_VERSION: u32 = 2;
 
 /// Where an `If` condition reads its left value from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +156,12 @@ pub enum HumanStepKind {
     ClipboardPaste,
     Upload,
     Screenshot,
+    /// AI intercept — runs a model with the prompt and stores result in `variable`
+    Ai,
+    /// Read page or selected/highlighted area into a variable
+    Read,
+    /// Write a variable (or rendered value) to a file with format choice
+    Write,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -210,13 +217,19 @@ impl HumanRecording {
     pub fn variable_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         for step in &self.steps {
-            if step.kind == HumanStepKind::Extract {
+            if matches!(step.kind, HumanStepKind::Extract | HumanStepKind::Ai | HumanStepKind::Read) {
                 if let Some(var) = &step.variable {
-                    if !names.contains(var) {
-                        names.push(var.clone());
+                    // Support comma-separated multi-var (Ai can set several)
+                    for part in var.split(',') {
+                        let v = part.trim();
+                        if !v.is_empty() && !names.contains(&v.to_string()) {
+                            names.push(v.to_string());
+                        }
                     }
                 }
+                // Also include variables embedded in Ai prompt? Not needed
             }
+            // Write steps may also consume vars but not produce
         }
         names
     }

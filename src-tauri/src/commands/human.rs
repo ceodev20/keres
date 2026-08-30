@@ -4,7 +4,7 @@ use tauri::State;
 
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::human::capture::{capture_script, drain_script, extract_preview_script, highlight_script};
-use crate::human::playback::playback_recording;
+use crate::human::playback::{playback_recording, playback_recording_with_ai};
 use crate::human::recording::HumanRecording;
 use crate::state::AppState;
 
@@ -375,13 +375,15 @@ pub async fn human_recording_replay(
     let sessions_clone = sessions.clone();
     let session_id_clone = session.session_id.clone();
     let page_id_clone = page_id.clone();
+    let ai_manager = state.agents.providers();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        playback_recording(
+        playback_recording_with_ai(
             &recording_clone,
             &automation_clone,
             &sessions_clone,
             &session_id_clone,
             &page_id_clone,
+            Some(ai_manager),
         )
     })
     .await

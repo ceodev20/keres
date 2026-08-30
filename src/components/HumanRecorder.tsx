@@ -30,6 +30,9 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   clipboardPaste: Copy,
   upload: Eye,
   screenshot: Eye,
+  ai: Sparkles,
+  read: Eye,
+  write: Save,
 };
 
 const KIND_LABEL: Record<HumanStepKind, string> = {
@@ -52,6 +55,9 @@ const KIND_LABEL: Record<HumanStepKind, string> = {
   clipboardPaste: "Paste",
   upload: "Upload",
   screenshot: "Screenshot",
+  ai: "AI generate",
+  read: "Read page",
+  write: "Write file",
 };
 
 function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): DraftStep {
@@ -78,7 +84,10 @@ function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): Draft
 }
 
 function toDisplayValue(step: DraftStep): string {
-  if (step.kind === "extract" && step.variable) return `â†’ {{${step.variable}}} from ${step.selector ?? "element"}`;
+  if ((step.kind === "extract" || step.kind === "read") && step.variable) return `→ {{${step.variable}}} from ${step.selector ?? "page"}`;
+  if (step.kind === "ai" && step.variable) return `AI → {{${step.variable}}}: ${(step.value ?? "").slice(0, 60)}`;
+  if (step.kind === "write") return `${step.meta["path"] ?? step.value ?? "file"} (${step.meta["format"] ?? "txt"})`;
+  if (step.kind === "read" && !step.selector) return `Read whole page → {{${step.variable ?? ""}}}`;
   if (step.kind === "fill" || step.kind === "type") return `${step.selector ?? "field"} = ${step.value ?? ""}`;
   if (step.kind === "click") return step.selector ?? "element";
   if (step.kind === "navigate") return step.url ?? "";
@@ -86,6 +95,38 @@ function toDisplayValue(step: DraftStep): string {
   if (step.kind === "if" && step.condition) return `If ${step.condition.expected} (${step.condition.operator})`;
   if (step.kind === "press") return step.key ?? step.value ?? "";
   return step.value ?? step.selector ?? step.url ?? "";
+}
+
+const PICKER_ENTER = `(() => { if (window.__keresPickActive) return "already picking"; window.__keresPickActive = true; window.__keresPickResult = null; const style = document.createElement('style'); style.id = '__keres_pick_style'; style.textContent = '*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}'; document.head.appendChild(style); let last = null; function cssPath(el) { if (!el || el === document.documentElement) return "html"; const parts = []; let cur = el; let depth = 0; while (cur && cur !== document.documentElement && depth < 6) { let sel = cur.tagName.toLowerCase(); if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; } if (cur.classList && cur.classList.length > 0) { const cls = Array.from(cur.classList).slice(0,2).map(c => "."+CSS.escape(c)).join(""); sel += cls; } const parent = cur.parentElement; if (parent) { const siblings = Array.from(parent.children).filter(c => c.tagName === cur.tagName); if (siblings.length > 1) { const idx = siblings.indexOf(cur) + 1; sel += ":nth-of-type(" + idx + ")"; } } parts.unshift(sel); cur = cur.parentElement; depth++; } return parts.join(" > "); } function onMove(e) { const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return; if (last && last !== el) last.removeAttribute('data-keres-pick-hover'); last = el; el.setAttribute('data-keres-pick-hover','1'); } function cleanup() { document.removeEventListener('mousemove', onMove, true); document.removeEventListener('click', onClick, true); document.removeEventListener('keydown', onKey, true); if (last) last.removeAttribute('data-keres-pick-hover'); const s = document.getElementById('__keres_pick_style'); if (s) s.remove(); window.__keresPickActive = false; } function onClick(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); const el = document.elementFromPoint(e.clientX, e.clientY) || e.target; const selector = cssPath(el); const text = (el.innerText || el.textContent || "").trim().slice(0,300); const tag = el.tagName.toLowerCase(); const href = el.tagName === "A" ? (el.href || el.getAttribute("href") || null) : null; const anchor = el.closest ? el.closest('a[href]') : null; const finalHref = href || (anchor ? (anchor.href || anchor.getAttribute("href") || null) : null); window.__keresPickResult = { selector, tag, text, role: el.getAttribute("role"), name: el.getAttribute("aria-label") || el.getAttribute("name"), href: finalHref, pageUrl: location.href, pickedAt: Date.now() }; cleanup(); } function onKey(e) { if (e.key === "Escape") { window.__keresPickResult = { cancelled: true }; cleanup(); } } document.addEventListener('mousemove', onMove, true); document.addEventListener('click', onClick, true); document.addEventListener('keydown', onKey, true); return "picking"; })()`;
+const PICKER_POLL = `JSON.stringify(window.__keresPickResult || null)`;
+const PICKER_CANCEL = `(() => { window.__keresPickResult = { cancelled: true }; window.__keresPickActive = false; const s = document.getElementById('__keres_pick_style'); if (s) s.remove(); const h = document.querySelector('[data-keres-pick-hover]'); if (h) h.removeAttribute('data-keres-pick-hover'); return "cancelled"; })()`;
+
+type PickResult = { selector: string; tag: string; text: string; role?: string | null; name?: string | null; href?: string | null; pageUrl?: string; cancelled?: boolean };
+
+async function pickOnPage(sessionId: string, pageId: string): Promise<PickResult | null> {
+  try {
+    await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_ENTER });
+  } catch { return null; }
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 350));
+    try {
+      const res = await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_POLL });
+      const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "null");
+      let parsed: PickResult | null = null;
+      try {
+        const outer = JSON.parse(raw);
+        const inner = typeof outer === "string" ? JSON.parse(outer) : outer;
+        parsed = inner as PickResult | null;
+      } catch { /* ignore */ }
+      if (parsed && (parsed.selector || parsed.cancelled)) {
+        if (parsed.cancelled) return null;
+        return parsed;
+      }
+    } catch { /* poll failed */ }
+  }
+  try { await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_CANCEL }); } catch { /* ignore */ }
+  return null;
 }
 
 export function HumanRecorder({
@@ -109,6 +150,9 @@ export function HumanRecorder({
   const [showLogic, setShowLogic] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showRead, setShowRead] = useState(false);
+  const [showWrite, setShowWrite] = useState(false);
+  const [showAi, setShowAi] = useState(false);
   const pollRef = useRef<number | null>(null);
   // Active page mirrored from props so Add → tab actions can update it live
   const [activePageId, setActivePageId] = useState<string | null>(pageId);
@@ -152,6 +196,9 @@ export function HumanRecorder({
       } catch {
         return;
       }
+      // Dedup dynamic href navigations that are just anchor clicks with fixed URLs
+      let lastClickHref: string | null = null;
+      let lastClickTs: number | null = null;
       for (const ev of events) {
         const kind = String(ev["kind"] ?? "");
         const selector = (ev["selector"] as string | null) ?? null;
@@ -162,9 +209,27 @@ export function HumanRecorder({
         const value = (ev["value"] as string | null) ?? null;
         const url = (ev["url"] as string | null) ?? null;
         const key = (ev["key"] as string | null) ?? null;
+        const href = (ev["href"] as string | null) ?? null;
+        const ts = typeof ev["ts"] === "number" ? (ev["ts"] as number) : Date.now();
+
+        // Track href clicks to suppress following static navigate
+        if (kind === "click" && href) {
+          lastClickHref = href;
+          lastClickTs = ts;
+        }
+
+        if (kind === "navigate" && url) {
+          // If this navigate came right after a click on same href, keep only the click (dynamic)
+          if (lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500) {
+            const norm = (u: string) => u.split("#")[0].split("?")[0];
+            if (norm(url) === norm(lastClickHref) || url === lastClickHref) {
+              continue;
+            }
+          }
+        }
 
         let step: DraftStep | null = null;
-        if (kind === "click") step = newStep("click", { selector, tag, role, text: textVal, pageUrl });
+        if (kind === "click") step = newStep("click", { selector, tag, role, text: textVal, pageUrl, meta: href ? { href } : {} });
         else if (kind === "doubleClick") step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
         else if (kind === "fill") step = newStep("fill", { selector, tag, role, text: textVal, value, pageUrl });
         else if (kind === "select") step = newStep("select", { selector, tag, value, pageUrl });
@@ -280,18 +345,24 @@ export function HumanRecorder({
       <Card>
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
           <h3 className="text-sm font-medium text-text">Steps</h3>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <Button size="sm" variant="secondary" onClick={() => setShowExtract(true)} data-testid="human-add-extract">
-              <Copy size={12} /> Extract
+              <Copy size={12} /> Pick & save
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setShowRead(true)} data-testid="human-add-read">
+              <Eye size={12} /> Read
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setShowWrite(true)} data-testid="human-add-write">
+              <Save size={12} /> Write
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => setShowAi(true)} data-testid="human-add-ai">
+              <Sparkles size={12} /> AI
             </Button>
             <Button size="sm" variant="secondary" onClick={() => setShowLogic(true)} data-testid="human-add-logic">
               <Eye size={12} /> If
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setShowAdd(true)} data-testid="human-add-step">
               <Plus size={12} /> Add
-            </Button>
-            <Button size="sm" variant="primary" onClick={() => setShowExport(true)} data-testid="human-export-data">
-              <Download size={12} /> Export
             </Button>
           </div>
         </div>
@@ -347,7 +418,7 @@ export function HumanRecorder({
       </Card>
 
       <p className="text-xs text-faint">
-        Tip: highlight text on the page and click <strong>+ Extract</strong> â€” save it as {"{{Name}}"} then use it in a Fill step as {"{{Name}}"} to replay with fresh data. Keyboard (Enter, Tab, Ctrl+V) and clipboard are captured automatically.
+        Tip: Hit <strong>Record</strong> and use the browser — clicks are captured. For anything manual, click <strong>Pick on page</strong> (no selectors to type) and save as {"{{Name}}"} to reuse. AI can generate fresh <code className="rounded bg-surface2 px-1">{"{{username}}"}</code>/<code className="rounded bg-surface2 px-1">{"{{password}}"}</code> and talk to the recorder via variables.
       </p>
 
       {showAdd ? (
@@ -360,9 +431,18 @@ export function HumanRecorder({
         />
       ) : null}
       {showExtract ? (
-        <ExtractSheet onAdd={addStep} onClose={() => setShowExtract(false)} />
+        <ExtractSheet onAdd={addStep} onClose={() => setShowExtract(false)} sessionId={sessionId} pageId={activePageId} />
       ) : null}
-      {showLogic ? <LogicSheet onAdd={addStep} onClose={() => setShowLogic(false)} /> : null}
+      {showRead ? (
+        <ReadSheet onAdd={addStep} onClose={() => setShowRead(false)} sessionId={sessionId} pageId={activePageId} steps={steps} />
+      ) : null}
+      {showWrite ? (
+        <WriteSheet onAdd={addStep} onClose={() => setShowWrite(false)} steps={steps} />
+      ) : null}
+      {showAi ? (
+        <AiSheet onAdd={addStep} onClose={() => setShowAi(false)} steps={steps} />
+      ) : null}
+      {showLogic ? <LogicSheet onAdd={addStep} onClose={() => setShowLogic(false)} sessionId={sessionId} pageId={activePageId} /> : null}
       {showExport ? (
         <ExportSheet
           onClose={() => setShowExport(false)}
@@ -388,34 +468,67 @@ function AddStepSheet({
   pageId: string | null;
   onPageIdChange: (id: string | null) => void;
 }) {
-  const [kind, setKind] = useState<HumanStepKind>("navigate");
+  const pickerKinds: HumanStepKind[] = ["click", "doubleClick", "fill", "type", "press", "select", "scroll", "hover", "navigate", "tabOpen", "tabSwitch", "tabClose", "wait", "clipboardCopy", "clipboardPaste", "upload", "screenshot"];
+  const [kind, setKind] = useState<HumanStepKind>("click");
   const [url, setUrl] = useState("");
-  const [selector, setSelector] = useState("");
   const [value, setValue] = useState("");
   const [key, setKey] = useState("");
   const [tag, setTag] = useState("");
+  const [pick, setPick] = useState<PickResult | null>(null);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const isTabKind = kind === "tabOpen" || kind === "tabSwitch" || kind === "tabClose";
+  const needsPick = ["click", "doubleClick", "hover", "fill", "type", "select"].includes(kind);
   const canLive = Boolean(sessionId);
+
+  const handlePick = async () => {
+    if (!sessionId || !pageId) { toast("error", "Start the browser to pick"); return; }
+    setPicking(true);
+    const r = await pickOnPage(sessionId, pageId);
+    setPicking(false);
+    if (r) { setPick(r); toast("success", `Picked ${r.tag} — "${r.text.slice(0, 40)}"`); }
+    else toast("error", "Pick cancelled");
+  };
 
   return (
     <Modal open onClose={onClose} title="Add step">
       <div className="space-y-3">
         <label className="block text-xs font-medium text-text">
-          Kind
+          What to do
           <select
             value={kind}
-            onChange={(e) => setKind(e.target.value as HumanStepKind)}
+            onChange={(e) => { setKind(e.target.value as HumanStepKind); setPick(null); }}
             className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           >
-            {(Object.keys(KIND_LABEL) as HumanStepKind[]).map((k) => (
+            {pickerKinds.map((k) => (
               <option key={k} value={k}>
                 {KIND_LABEL[k]}
               </option>
             ))}
           </select>
         </label>
+
+        {needsPick ? (
+          <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
+            <p className="text-xs font-medium text-text">Pick what to {kind === "click" ? "click" : kind === "fill" ? "fill" : kind} on the page</p>
+            {!pick ? (
+              <Button variant="primary" size="sm" onClick={() => void handlePick()} disabled={picking || !canLive} className="w-full">
+                <MousePointer2 size={12} /> {picking ? "Move mouse & click on page…" : "Pick on page — hover then click"}
+              </Button>
+            ) : (
+              <div className="rounded-lg border border-line bg-surface px-3 py-2">
+                <p className="text-xs font-medium text-text">{pick.tag} — "{pick.text.slice(0, 60)}"</p>
+                <p className="truncate font-mono text-[11px] text-muted">{pick.selector}</p>
+                <div className="mt-2 flex gap-2">
+                  <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking}>Pick again</Button>
+                  <Button variant="ghost" size="sm" onClick={() => setPick(null)}>Clear</Button>
+                </div>
+              </div>
+            )}
+            <p className="text-[11px] text-faint">No selectors to type — just click the element in the live browser.</p>
+          </div>
+        ) : null}
 
         {kind === "navigate" ? (
           <Input placeholder="https://example.com  (supports {{var}})" value={url} onChange={(e) => setUrl(e.target.value)} />
@@ -440,20 +553,11 @@ function AddStepSheet({
           </>
         ) : null}
 
-        {kind !== "navigate" && kind !== "wait" && kind !== "if" && kind !== "extract" && !isTabKind ? (
-          <Input placeholder='CSS selector — e.g. #email or [data-testid="submit"]' value={selector} onChange={(e) => setSelector(e.target.value)} />
-        ) : null}
         {kind === "fill" || kind === "type" || kind === "select" ? (
-          <Input placeholder="Value — use {{Email}} to insert a saved extract" value={value} onChange={(e) => setValue(e.target.value)} />
+          <Input placeholder="Value — use {{Username}} to insert a variable" value={value} onChange={(e) => setValue(e.target.value)} />
         ) : null}
         {kind === "press" ? <Input placeholder="Key — e.g. Enter, Tab, Ctrl+V" value={key} onChange={(e) => setKey(e.target.value)} /> : null}
         {kind === "wait" ? <Input placeholder="Milliseconds — e.g. 2000" value={value} onChange={(e) => setValue(e.target.value)} /> : null}
-        {kind === "extract" ? (
-          <>
-            <Input placeholder='Selector to read — e.g. #email' value={selector} onChange={(e) => setSelector(e.target.value)} />
-            <Input placeholder='Variable name — e.g. Email' value={value} onChange={(e) => setValue(e.target.value)} />
-          </>
-        ) : null}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button
@@ -463,8 +567,7 @@ function AddStepSheet({
               (kind === "navigate" && !url.trim()) ||
               (kind === "tabOpen" && !url.trim()) ||
               (kind === "tabSwitch" && !value.trim()) ||
-              (kind === "extract" && (!selector.trim() || !value.trim())) ||
-              ((kind === "click" || kind === "fill") && !selector.trim())
+              (needsPick && !pick)
             }
             onClick={async () => {
               setBusy(true);
@@ -508,17 +611,16 @@ function AddStepSheet({
                 }
 
                 const step = newStep(kind, {
-                  selector: selector || null,
+                  selector: pick?.selector || null,
                   url: url || null,
                   value: kind === "press" ? key || value || null : (kind === "tabOpen" ? tag || value || null : value || null),
                   key: key || null,
-                  variable: kind === "extract" ? value || null : null,
-                  meta: kind === "tabOpen" && tag ? { tag } : {},
+                  variable: null,
+                  tag: pick?.tag || null,
+                  text: pick?.text || null,
+                  name: pick?.name || null,
+                  meta: kind === "tabOpen" && tag ? { tag } : pick?.href ? { href: pick.href } : {},
                 });
-                // For tabOpen keep tag in meta + value for replay hints
-                if (kind === "tabOpen" && tag) {
-                  step.meta = { tag };
-                }
                 onAdd(step);
                 toast("success", canLive && isTabKind ? `${KIND_LABEL[kind]} added and mirrored live in browser.` : `${KIND_LABEL[kind]} step added.`);
               } finally {
@@ -535,36 +637,57 @@ function AddStepSheet({
   );
 }
 
-function ExtractSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose: () => void }) {
-  const [selector, setSelector] = useState("");
+function ExtractSheet({ onAdd, onClose, sessionId, pageId }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null }) {
   const [variable, setVariable] = useState("");
   const [attribute, setAttribute] = useState("text");
-
+  const [pick, setPick] = useState<PickResult | null>(null);
+  const [picking, setPicking] = useState(false);
+  const canPick = Boolean(sessionId && pageId);
+  const handlePick = async () => {
+    if (!sessionId || !pageId) { toast("error", "Start the browser to pick"); return; }
+    setPicking(true);
+    const r = await pickOnPage(sessionId, pageId);
+    setPicking(false);
+    if (r) { setPick(r); toast("success", `Picked ${r.tag}`); }
+  };
   return (
-    <Modal open onClose={onClose} title="Save text as variable">
+    <Modal open onClose={onClose} title="Pick & save as variable">
       <div className="space-y-3">
         <p className="text-xs text-muted">
-          Pick an element on the page and save its text. Later steps can use <code className="rounded bg-surface2 px-1">{"{{"}{variable || "Name"}{"}}"}</code> to replay with the fresh value.
+          Click <strong>Pick on page</strong>, hover the element and click — we grab it for you. No code. Later steps can use <code className="rounded bg-surface2 px-1">{"{{"}{variable || "Name"}{"}}"}</code>.
         </p>
-        <Input placeholder='Selector â€” e.g. #email, .inbox-row, [data-testid="code"]' value={selector} onChange={(e) => setSelector(e.target.value)} />
+        {!pick ? (
+          <Button variant="primary" size="sm" onClick={() => void handlePick()} disabled={picking || !canPick} className="w-full">
+            <MousePointer2 size={12} /> {picking ? "On page — hover then click…" : "Pick on page"}
+          </Button>
+        ) : (
+          <div className="rounded-xl border border-line bg-surface2/50 p-3">
+            <p className="text-xs font-medium text-text">{pick.tag} — "{pick.text.slice(0, 80)}"</p>
+            <p className="truncate font-mono text-[11px] text-muted">{pick.selector}</p>
+            <div className="mt-2 flex gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking}>Pick again</Button>
+              <Button variant="ghost" size="sm" onClick={() => setPick(null)}>Clear</Button>
+            </div>
+          </div>
+        )}
         <div className="flex gap-2">
-          <Input placeholder='Variable name â€” e.g. Email, Code, Link' value={variable} onChange={(e) => setVariable(e.target.value)} className="flex-1" />
+          <Input placeholder='Variable name — e.g. Email, Code' value={variable} onChange={(e) => setVariable(e.target.value)} className="flex-1" />
           <select value={attribute} onChange={(e) => setAttribute(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
             <option value="text">Text</option>
             <option value="value">Value</option>
-            <option value="href">Link (href)</option>
+            <option value="href">Link</option>
           </select>
         </div>
-        <p className="text-xs text-faint">Tip: highlight the text on the page first â€” then click <strong>PrintScreen</strong> (or Extract button) to auto-fill the selector.</p>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
             onClick={() => {
-              onAdd(newStep("extract", { selector, variable, attribute, label: `Extract ${variable}` }));
+              if (!pick) return;
+              onAdd(newStep("extract", { selector: pick.selector, variable, attribute, tag: pick.tag, text: pick.text, name: pick.name, label: `Extract ${variable}` }));
               onClose();
             }}
-            disabled={!selector.trim() || !variable.trim()}
+            disabled={!pick || !variable.trim()}
           >
             Save extract
           </Button>
@@ -574,12 +697,21 @@ function ExtractSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClo
   );
 }
 
-function LogicSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose: () => void }) {
+function LogicSheet({ onAdd, onClose, sessionId, pageId }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null }) {
   const [preset, setPreset] = useState("waitForText");
   const [selector, setSelector] = useState("");
+  const [pick, setPick] = useState<PickResult | null>(null);
+  const [picking, setPicking] = useState(false);
   const [expected, setExpected] = useState("");
   const [timeout, setTimeout] = useState("20000");
   const [operator, setOperator] = useState<HumanCondition["operator"]>("contains");
+  const handlePick = async () => {
+    if (!sessionId || !pageId) { toast("error", "Start browser to pick"); return; }
+    setPicking(true);
+    const r = await pickOnPage(sessionId, pageId);
+    setPicking(false);
+    if (r) { setPick(r); setSelector(r.selector); toast("success", `Picked ${r.tag}`); }
+  };
 
   const apply = () => {
     let condition: HumanCondition;
@@ -633,7 +765,21 @@ function LogicSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose
             <option value="custom">Custom check</option>
           </select>
         </label>
-        <Input placeholder='Element selector â€” e.g. .inbox, #status' value={selector} onChange={(e) => setSelector(e.target.value)} />
+        {!pick ? (
+          <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking || !sessionId} className="w-full">
+            <MousePointer2 size={12} /> {picking ? "On page — hover then click…" : "Pick element to watch"}
+          </Button>
+        ) : (
+          <div className="rounded-xl border border-line bg-surface2/50 p-3">
+            <p className="text-xs font-medium text-text">{pick.tag} — "{pick.text.slice(0, 60)}"</p>
+            <p className="truncate font-mono text-[11px] text-muted">{pick.selector}</p>
+            <div className="mt-2 flex gap-2">
+              <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking}>Pick again</Button>
+              <Button variant="ghost" size="sm" onClick={() => { setPick(null); setSelector(""); }}>Clear</Button>
+            </div>
+          </div>
+        )}
+        {pick ? <p className="text-[11px] text-faint">Watching: {pick.selector}</p> : <p className="text-[11px] text-faint">{selector ? `Selected: ${selector}` : "Or pick on the live page — no typing needed."}</p>}
         {preset !== "ifExists" ? (
           <div className="flex gap-2">
             <select value={operator} onChange={(e) => setOperator(e.target.value as HumanCondition["operator"])} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
@@ -649,6 +795,159 @@ function LogicSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={apply} disabled={!selector.trim() || (preset !== "ifExists" && !expected.trim())}>
             Add If
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ReadSheet({ onAdd, onClose, sessionId, pageId, steps }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; steps: DraftStep[] }) {
+  const [mode, setMode] = useState<"whole" | "pick">("pick");
+  const [pick, setPick] = useState<PickResult | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [variable, setVariable] = useState("");
+  const existingVars = Array.from(new Set(steps.filter((s) => s.variable).map((s) => s.variable!)));
+  const handlePick = async () => {
+    if (!sessionId || !pageId) { toast("error", "Start browser to pick"); return; }
+    setPicking(true);
+    const r = await pickOnPage(sessionId, pageId);
+    setPicking(false);
+    if (r) setPick(r);
+  };
+  return (
+    <Modal open onClose={onClose} title="Read — page or highlighted area">
+      <div className="space-y-3">
+        <p className="text-xs text-muted">Read the <strong>whole page</strong> or <strong>pick an area</strong> (just click it) and save as <code className="rounded bg-surface2 px-1">{"{{var}}"}</code> for later steps or AI.</p>
+        <div className="flex gap-2">
+          <Button variant={mode === "whole" ? "primary" : "secondary"} size="sm" onClick={() => setMode("whole")}>Whole page</Button>
+          <Button variant={mode === "pick" ? "primary" : "secondary"} size="sm" onClick={() => setMode("pick")}>Pick area</Button>
+        </div>
+        {mode === "pick" ? (
+          !pick ? (
+            <Button variant="primary" size="sm" onClick={() => void handlePick()} disabled={picking || !sessionId} className="w-full">
+              <MousePointer2 size={12} /> {picking ? "On page — hover then click…" : "Pick area on page"}
+            </Button>
+          ) : (
+            <div className="rounded-xl border border-line bg-surface2/50 p-3">
+              <p className="text-xs font-medium text-text">{pick.tag} — "{pick.text.slice(0, 80)}"</p>
+              <p className="truncate font-mono text-[11px] text-muted">{pick.selector}</p>
+              <div className="mt-2 flex gap-2">
+                <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking}>Pick again</Button>
+                <Button variant="ghost" size="sm" onClick={() => setPick(null)}>Clear</Button>
+              </div>
+            </div>
+          )
+        ) : (
+          <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">Will read the entire visible page text (up to 15k chars) when this step runs.</p>
+        )}
+        <Input placeholder='Save as variable — e.g. pageContent, productList' value={variable} onChange={(e) => setVariable(e.target.value)} />
+        {existingVars.length ? <p className="text-[11px] text-faint">Existing: {existingVars.map((v) => `{{${v}}}`).join("  ")}</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={!variable.trim() || (mode === "pick" && !pick)}
+            onClick={() => {
+              const sel = mode === "whole" ? null : pick?.selector ?? null;
+              onAdd(newStep("read", { selector: sel, variable, attribute: "text", tag: pick?.tag ?? null, text: pick?.text ?? null, name: pick?.name ?? null, label: `Read → {{${variable}}}`, meta: { scope: mode } }));
+              toast("success", `Read step will save as {{${variable}}}`);
+              onClose();
+            }}
+          >
+            Add Read step
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function WriteSheet({ onAdd, onClose, steps }: { onAdd: (s: DraftStep) => void; onClose: () => void; steps: DraftStep[] }) {
+  const [path, setPath] = useState("");
+  const [format, setFormat] = useState("json");
+  const [sourceVar, setSourceVar] = useState("");
+  const vars = Array.from(new Set(steps.filter((s) => s.variable).map((s) => s.variable!)));
+  return (
+    <Modal open onClose={onClose} title="Write — save to file">
+      <div className="space-y-3">
+        <p className="text-xs text-muted">Save a variable (or rendered value) to a file. Choose the output format — saved under <code className="rounded bg-surface2 px-1">data/extracts</code> or temp during replay.</p>
+        <Input placeholder='File name / path — e.g. products' value={path} onChange={(e) => setPath(e.target.value)} />
+        <div className="flex gap-2">
+          <select value={format} onChange={(e) => setFormat(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+            <option value="json">JSON (.json)</option>
+            <option value="csv">CSV (.csv)</option>
+            <option value="xlsx">Excel (.xlsx)</option>
+            <option value="txt">Text (.txt)</option>
+          </select>
+          <select value={sourceVar} onChange={(e) => setSourceVar(e.target.value)} className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+            <option value="">Pick variable…</option>
+            {vars.map((v) => <option key={v} value={v}>{`{{${v}}}`}</option>)}
+          </select>
+        </div>
+        <p className="text-[11px] text-faint">Content will be the value of <strong>{sourceVar ? `{{${sourceVar}}}` : "the variable you pick"}</strong> formatted as {format}. Leave source empty only if you will let AI write via prompt.</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={!path.trim() || (!sourceVar && vars.length > 0)}
+            onClick={() => {
+              const v = sourceVar ? `{{${sourceVar}}}` : "";
+              onAdd(newStep("write", { value: v, variable: sourceVar || null, label: `Write ${path}.${format}`, meta: { path, format } }));
+              toast("success", `Write step → ${path}.${format} via {{${sourceVar}}}`);
+              onClose();
+            }}
+          >
+            Add Write step
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function AiSheet({ onAdd, onClose, steps }: { onAdd: (s: DraftStep) => void; onClose: () => void; steps: DraftStep[] }) {
+  const [prompt, setPrompt] = useState("");
+  const [outputVar, setOutputVar] = useState("");
+  const [provider, setProvider] = useState<string>("");
+  const [model, setModel] = useState<string>("");
+  // Pull providers lazily — will be empty until Agents page loads, so fallback to manual entry
+  const vars = Array.from(new Set(steps.filter((s) => s.variable).map((s) => s.variable!)));
+  return (
+    <Modal open onClose={onClose} title="AI — generate variable">
+      <div className="space-y-3">
+        <p className="text-xs text-muted">Intercept any step with AI. The prompt can use recorder variables like <code className="rounded bg-surface2 px-1">{"{{username}}"}</code>. AI's output is stored as <code className="rounded bg-surface2 px-1">{"{{var}}"}</code> so recorder and AI talk both ways.</p>
+        {vars.length ? <p className="text-[11px] text-faint">Available: {vars.map((v) => `{{${v}}}`).join("  ")}</p> : <p className="text-[11px] text-faint">Tip: add an Extract/Read first, then let AI fill {"{{username}}"} / {"{{password}}"} with this step.</p>}
+        <textarea
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          rows={3}
+          placeholder='Prompt — e.g. "Generate a random username (8-12 chars, lowercase) and a strong password (12 chars, mix). Return JSON {\"username\":\"...\",\"password\":\"...\"}." You can use {{pageContent}} from a Read step.'
+          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+        />
+        <div className="flex gap-2">
+          <Input placeholder='Output variable(s) — e.g. username or username, password' value={outputVar} onChange={(e) => setOutputVar(e.target.value)} className="flex-1" />
+        </div>
+        <div className="flex gap-2">
+          <Input placeholder='Provider — e.g. openai (or leave empty for first configured)' value={provider} onChange={(e) => setProvider(e.target.value)} className="flex-1" />
+          <Input placeholder='Model — e.g. gpt-4o-mini' value={model} onChange={(e) => setModel(e.target.value)} className="flex-1" />
+        </div>
+        <p className="text-[11px] text-faint">If provider/model left empty, the first configured AI is used. Set output to <code className="rounded bg-surface2 px-1">username, password</code> and AI should return JSON — both variables are set at once. Later steps use {"{{username}}"} / {"{{password}}"} normally.</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={!prompt.trim() || !outputVar.trim()}
+            onClick={() => {
+              const meta: Record<string, string> = {};
+              if (provider.trim()) meta["provider"] = provider.trim();
+              if (model.trim()) meta["model"] = model.trim();
+              onAdd(newStep("ai", { value: prompt, variable: outputVar, label: `AI → {{${outputVar}}}`, meta }));
+              toast("success", `AI step will set {{${outputVar}}}`);
+              onClose();
+            }}
+          >
+            Add AI step
           </Button>
         </div>
       </div>
