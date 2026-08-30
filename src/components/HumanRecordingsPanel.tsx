@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, CircleCheck, Copy, Play, Trash2, Loader2 } from "lucide-react";
 
-import { Badge, Card, ConfirmDialog, toast } from "./ui";
+import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
+import { useProfileStore } from "../stores/profileStore";
 import type { HumanRecording } from "../types";
 
 function formatDuration(ms: number): string {
@@ -71,6 +72,25 @@ function HumanRecordingRow({
   const [expanded, setExpanded] = useState(false);
   const busy = useHumanRecordingStore((s) => s.busyId) === recording.recordingId;
   const [replayResult, setReplayResult] = useState<null | { completed: number; total: number; error: string | null }>(null);
+  const [showCopy, setShowCopy] = useState(false);
+  const [copyTarget, setCopyTarget] = useState<string>("");
+  const profiles = useProfileStore((s) => s.profiles);
+
+  const handleCopy = async () => {
+    if (!copyTarget) { toast("error", "Pick a target profile first"); return; }
+    const now = Date.now();
+    const copy: HumanRecording = {
+      ...recording,
+      recordingId: `hrec_${now}_${Math.floor(Math.random() * 1000)}`,
+      profileId: copyTarget,
+      name: `${recording.name} (copy)`,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+    const saved = await useHumanRecordingStore.getState().save(copy);
+    if (saved) { toast("success", `Copied "${saved.name}" to ${copyTarget}`); setShowCopy(false); setCopyTarget(""); }
+    else toast("error", useHumanRecordingStore.getState().error ?? "Copy failed");
+  };
 
   const handleReplay = async () => {
     setReplayResult(null);
@@ -120,6 +140,16 @@ function HumanRecordingRow({
               </button>
               <button
                 type="button"
+                onClick={() => { setShowCopy((v) => !v); if (!showCopy) setCopyTarget(""); }}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
+                aria-label="Copy to profile"
+                data-testid={`human-copy-${recording.recordingId}`}
+              >
+                <Copy size={14} />
+              </button>
+              <button
+                type="button"
                 onClick={onDelete}
                 disabled={busy}
                 className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-danger disabled:opacity-40"
@@ -138,6 +168,18 @@ function HumanRecordingRow({
               </button>
             </div>
           </div>
+          {showCopy ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface2/50 p-3">
+              <span className="text-xs font-medium text-text">Copy workflow to profile</span>
+              <select value={copyTarget} onChange={(e) => setCopyTarget(e.target.value)} className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+                <option value="">Choose profile…</option>
+                {profiles.filter((p) => p.id !== recording.profileId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <Button size="sm" variant="primary" onClick={() => void handleCopy()} disabled={!copyTarget}>
+                Copy
+              </Button>
+            </div>
+          ) : null}
           {expanded ? (
             <div className="mt-3 space-y-1 border-t border-line pt-3" data-testid={`human-steps-${recording.recordingId}`}>
               {recording.steps.map((step) => (

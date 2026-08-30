@@ -45,6 +45,16 @@ export function aiClean(request: { rawText: string; prompt: string; format: stri
   return invoke("human_ai_clean", { request });
 }
 
+export function aiRun(request: {
+  prompt: string;
+  variables: Record<string, string>;
+  provider?: string | null;
+  model?: string | null;
+  outputVars?: string | null;
+}): Promise<{ output: string; vars: Record<string, string> }> {
+  return invoke("human_ai_run", { request });
+}
+
 export function saveExtractFile(request: { content: string; format: string; filename?: string | null }): Promise<{ path: string; bytes: number }> {
   return invoke("human_save_extract_file", { request });
 }

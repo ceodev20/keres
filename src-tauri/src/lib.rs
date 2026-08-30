@@ -582,6 +582,7 @@ pub fn run() {
             commands::human::human_recording_highlight_script,
             commands::human::human_recording_replay,
             commands::human::human_ai_clean,
+            commands::human::human_ai_run,
             commands::human::human_save_extract_file,
             commands::engine::engine_status,
             commands::engine::engine_install,

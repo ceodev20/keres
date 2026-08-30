@@ -300,6 +300,133 @@ pub fn human_save_extract_file(
     })
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct AiRunRequest {
+    pub prompt: String,
+    /// Variable name -> value, substituted into {{var}} placeholders.
+    #[serde(default)]
+    pub variables: std::collections::HashMap<String, String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    /// Comma-separated output variable names (for distribution hints).
+    pub output_vars: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiRunResponse {
+    pub output: String,
+    pub vars: std::collections::HashMap<String, String>,
+}
+
+/// Runs the AI once against a prompt (with recorder variables substituted) so
+/// the user can preview results before committing an AI step. Never writes.
+#[tauri::command]
+pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result<AiRunResponse, KeresErrorDto> {
+    let prompt_raw = request.prompt.trim().to_string();
+    if prompt_raw.is_empty() {
+        return Err(KeresError::invalid_argument("prompt is required").into());
+    }
+    // Substitute {{var}} placeholders with provided values
+    let mut prompt = prompt_raw.clone();
+    for (k, v) in &request.variables {
+        prompt = prompt.replace(&format!("{{{{{k}}}}}"), v);
+    }
+    let output_vars = request.output_vars.clone().unwrap_or_default();
+    let status = state.agents.providers().status();
+    let chosen = request
+        .provider
+        .as_ref()
+        .and_then(|id| status.iter().find(|s| s.provider_id.as_str() == id.as_str() && s.configured).cloned())
+        .or_else(|| status.iter().find(|s| s.configured).cloned());
+
+    let mut output: String = String::new();
+    let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+
+    if let Some(cfg) = chosen {
+        let model = request
+            .model
+            .clone()
+            .unwrap_or_else(|| cfg.models.first().map(|m| m.id.clone()).unwrap_or_else(|| "gpt-4o-mini".to_string()));
+        if let Ok(conn) = state.agents.providers().connection_for_run(cfg.provider_id, &model) {
+            if let Ok(adapter) = state.agents.providers().adapter(cfg.provider_id) {
+                let system = "You are a helper for Keres recorder. Respond ONLY with the requested value(s). If asked for multiple variables, return a JSON object mapping names to values. No markdown.";
+                let user = format!("Variables available: {}\nTask: {}\nIf multiple outputs requested ({}), return JSON like {{\"var1\":\"value1\"}}. Otherwise return just the value.",
+                    serde_json::to_string(&request.variables).unwrap_or_else(|_| "{}".to_string()),
+                    prompt,
+                    if output_vars.is_empty() { "one" } else { output_vars.as_str() });
+                let req = crate::agent::provider::ChatRequest {
+                    model: model.clone(),
+                    system: system.to_string(),
+                    messages: vec![crate::agent::provider::ChatMessage::user(user)],
+                    tools: Vec::new(),
+                    max_tokens: 2000,
+                    temperature: Some(0.7),
+                    timeout_secs: Some(45),
+                };
+                if let Ok(resp) = adapter.complete(&conn, req) {
+                    if let Some(text) = resp.text {
+                        let mut cleaned = text.trim().to_string();
+                        if cleaned.starts_with("```") {
+                            if let Some(start) = cleaned.find('\n') { cleaned = cleaned[start + 1..].to_string(); }
+                            if let Some(end) = cleaned.rfind("```") { cleaned = cleaned[..end].to_string(); }
+                            cleaned = cleaned.trim().to_string();
+                        }
+                        output = cleaned;
+                    }
+                }
+            }
+        }
+    }
+
+    if output.is_empty() {
+        // Heuristic fallback (no AI configured / failure) so preview still works
+        let lower = prompt.to_lowercase();
+        if lower.contains("username") && lower.contains("password") {
+            output = format!("{{\"username\":\"user_{}\",\"password\":\"P@ss{}\"}}", 1, 1001);
+        } else if lower.contains("username") {
+            output = "user_1001".to_string();
+        } else if lower.contains("password") {
+            output = "P@ss1001!".to_string();
+        } else {
+            output = prompt.clone();
+        }
+    }
+
+    // Distribute into vars
+    let trimmed = output.trim().to_string();
+    if output_vars.contains(',') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
+            if let Some(obj) = val.as_object() {
+                for name in output_vars.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                    if let Some(v) = obj.get(name) {
+                        let sv = if v.is_string() { v.as_str().unwrap_or("").to_string() } else { v.to_string().trim_matches('"').to_string() };
+                        vars.insert(name.to_string(), sv);
+                    }
+                }
+            }
+        }
+        if vars.is_empty() {
+            let parts: Vec<&str> = trimmed.split(',').collect();
+            for (i, name) in output_vars.split(',').map(|s| s.trim()).enumerate() {
+                if let Some(p) = parts.get(i) { vars.insert(name.to_string(), p.trim().trim_matches('"').to_string()); }
+            }
+        }
+    } else {
+        let name = output_vars.trim();
+        let value = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
+            if let Some(obj) = val.as_object() {
+                if let Some(v) = obj.get(name).and_then(|x| x.as_str()) { v.to_string() }
+                else if obj.len() == 1 { obj.values().next().and_then(|x| x.as_str()).unwrap_or(&trimmed).to_string() }
+                else { trimmed.clone() }
+            } else { trimmed.clone() }
+        } else { trimmed.clone() };
+        if !name.is_empty() { vars.insert(name.to_string(), value); }
+    }
+
+    Ok(AiRunResponse { output, vars })
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct HumanPlaybackRequest {
     pub recording_id: String,

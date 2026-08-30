@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Clock, Copy, Download, Eye, MousePointer2, Pause, Play, Plus, Save, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react";
+import { Clock, Copy, Download, Eye, FolderOpen, Loader2, MousePointer2, Pause, Play, Plus, Save, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react";
 
 import { Button, Card, Input, Modal, toast } from "./ui";
 import { runAutomation } from "../services/automation";
 import { closePage, createPage, listPages } from "../services/session";
-import { aiClean, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
+import { aiClean, aiRun, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
@@ -210,6 +210,7 @@ export function HumanRecorder({
   const activePageId = activePageIdState;
   const [showConfirmClear, setShowConfirmClear] = useState(false);
   const [showConfirmClose, setShowConfirmClose] = useState(false);
+  const [showLoad, setShowLoad] = useState(false);
   // draft is stable store object — intentional one-shot per profile
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { if (profileId) draft.setProfile(profileId); }, [profileId]);
@@ -218,7 +219,12 @@ export function HumanRecorder({
 
   const saveStore = useHumanRecordingStore((s) => s.save);
   const canSave = name.trim().length > 0 && steps.length > 0;
-  const addStep = useCallback((step: DraftStep) => { addStepRaw(step); }, [addStepRaw]);
+  const wrapAddStep = useCallback((step: DraftStep) => {
+    // capture live variable values so AI preview has real inputs
+    if (step.kind === "extract" && step.variable && step.text) draft.setVarValue(step.variable!, step.text);
+    if (step.kind === "setVariable" && step.variable && step.value) draft.setVarValue(step.variable!, step.value);
+    addStepRaw(step);
+  }, [addStepRaw, draft]);
 
   const injectCapture = useCallback(async () => {
     if (!sessionId || !activePageId) return;
@@ -331,6 +337,9 @@ export function HumanRecorder({
 
       <div className="flex items-center gap-2">
         <Input placeholder="Recording name — e.g. Check inbox and save email" value={name} onChange={(e) => setName(e.target.value)} className="flex-1" data-testid="human-record-name" />
+        <Button size="sm" variant="secondary" onClick={() => setShowLoad(true)} data-testid="human-record-load">
+          <FolderOpen size={12} /> Load
+        </Button>
         <Button size="sm" variant="primary" onClick={() => void handleSave()} disabled={!canSave} data-testid="human-record-save">
           <Save size={12} /> Save
         </Button>
@@ -403,12 +412,12 @@ export function HumanRecorder({
         Tip: <strong>Add → New tab</strong> first, then navigate/click. Pick elements (no selectors) and save as variables via dropdown. AI prompt is the only place to type {"{{var}}"}.
       </p>
 
-      {showAdd ? <AddStepSheet onAdd={addStep} onClose={() => setShowAdd(false)} sessionId={sessionId} pageId={activePageId} onPageIdChange={setActivePageId} variables={variables} draft={draft} /> : null}
-      {showExtract ? <ExtractSheet onAdd={addStep} onClose={() => setShowExtract(false)} sessionId={sessionId} pageId={activePageId} variables={variables} /> : null}
-      {showRead ? <ReadFileSheet onAdd={addStep} onClose={() => setShowRead(false)} variables={variables} draft={draft} /> : null}
-      {showWrite ? <WriteFileSheet onAdd={addStep} onClose={() => setShowWrite(false)} variables={variables} /> : null}
-      {showAi ? <AiSheet onAdd={addStep} onClose={() => setShowAi(false)} variables={variables} steps={steps} /> : null}
-      {showLogic ? <LogicSheet onAdd={addStep} onClose={() => setShowLogic(false)} sessionId={sessionId} pageId={activePageId} variables={variables} /> : null}
+      {showAdd ? <AddStepSheet onAdd={wrapAddStep} onClose={() => setShowAdd(false)} sessionId={sessionId} pageId={activePageId} onPageIdChange={setActivePageId} variables={variables} draft={draft} /> : null}
+      {showExtract ? <ExtractSheet onAdd={wrapAddStep} onClose={() => setShowExtract(false)} sessionId={sessionId} pageId={activePageId} variables={variables} draft={draft} /> : null}
+      {showRead ? <ReadFileSheet onAdd={wrapAddStep} onClose={() => setShowRead(false)} variables={variables} draft={draft} /> : null}
+      {showWrite ? <WriteFileSheet onAdd={wrapAddStep} onClose={() => setShowWrite(false)} variables={variables} /> : null}
+      {showAi ? <AiSheet onAdd={wrapAddStep} onClose={() => setShowAi(false)} variables={variables} varValues={draft.varValues} setVarValues={draft.setVarValues} /> : null}
+      {showLogic ? <LogicSheet onAdd={wrapAddStep} onClose={() => setShowLogic(false)} sessionId={sessionId} pageId={activePageId} variables={variables} draft={draft} /> : null}
       {showExport ? <ExportSheet onClose={() => setShowExport(false)} sessionId={sessionId} pageId={activePageId} steps={steps} /> : null}
       {showConfirmClear ? (
         <Modal open onClose={() => setShowConfirmClear(false)} title="Clear recording?">
@@ -433,7 +442,41 @@ export function HumanRecorder({
           </div>
         </Modal>
       ) : null}
+      {showLoad ? <LoadSheet onClose={() => setShowLoad(false)} onLoad={(rec) => { draft.setSteps(rec.steps as DraftStep[]); draft.setName(rec.name); setShowLoad(false); toast("success", `Loaded "${rec.name}" — continue editing.`); }} /> : null}
     </div>
+  );
+}
+
+function LoadSheet({ onClose, onLoad }: { onClose: () => void; onLoad: (r: HumanRecording) => void }) {
+  const { recordings, loading, load } = useHumanRecordingStore();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  useEffect(() => { void load(); }, [load]);
+  return (
+    <Modal open onClose={onClose} title="Load previous recording">
+      <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+        {loading && recordings.length === 0 ? <p className="text-sm text-muted">Loading recordings…</p> : null}
+        {recordings.length === 0 ? (
+          <p className="text-sm text-muted">No saved recordings yet.</p>
+        ) : (
+          recordings.map((r) => (
+            <button
+              key={r.recordingId}
+              type="button"
+              onClick={() => { if (busyId) return; setBusyId(r.recordingId); onLoad(r); }}
+              disabled={busyId !== null}
+              className="flex w-full items-center gap-3 rounded-xl border border-line bg-surface2/50 px-3 py-2 text-left hover:bg-surface2 disabled:opacity-50"
+            >
+              <FolderOpen size={14} className="shrink-0 text-faint" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-text">{r.name}</p>
+                <p className="truncate text-[11px] text-faint">{r.steps.length} steps · {new Date(r.createdAtMs).toLocaleString()}</p>
+              </div>
+            </button>
+          ))
+        )}
+      </div>
+      <div className="mt-3 flex justify-end"><Button variant="ghost" onClick={onClose}>Close</Button></div>
+    </Modal>
   );
 }
 
@@ -655,7 +698,7 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
   );
 }
 
-function ExtractSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; variables: string[] }) {
+function ExtractSheet({ onAdd, onClose, sessionId, pageId, variables, draft }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; variables: string[]; draft: ReturnType<typeof useHumanRecorderDraft.getState> }) {
   const [mode, setMode] = useState<"element" | "page">("element");
   const [variable, setVariable] = useState("");
   const [useExisting, setUseExisting] = useState("");
@@ -720,6 +763,7 @@ function ExtractSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd:
               const v = finalVar.trim(); if (!v) { toast("error", "Variable name required"); return; }
               const sel = mode === "page" ? null : pick!.selector;
               onAdd(newStep("extract", { selector: sel, variable: v, attribute, tag: pick?.tag ?? null, text: pick?.text ?? null, name: pick?.name ?? null, label: `Extract ${v}`, meta: { scope: mode } }));
+              if (mode === "element" && pick?.text) draft.setVarValue(v, pick.text);
               toast("success", `Extract → {{${v}}}`); onClose();
             }}
             disabled={(mode === "element" && !pick) || !finalVar.trim()}
@@ -732,28 +776,46 @@ function ExtractSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd:
   );
 }
 
-function LogicSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; variables: string[] }) {
+function LogicSheet({ onAdd, onClose, sessionId, pageId, variables, draft }: { onAdd: (s: DraftStep) => void; onClose: () => void; sessionId: string | null; pageId: string | null; variables: string[]; draft: ReturnType<typeof useHumanRecorderDraft.getState> }) {
   const [source, setSource] = useState<HumanCondition["source"]>("element");
   const [selector, setSelector] = useState("");
   const [pick, setPick] = useState<PickResult | null>(null);
   const [picking, setPicking] = useState(false);
+  const [checkVar, setCheckVar] = useState(""); // WHICH variable to check (source === "variable")
   const [expected, setExpected] = useState("");
   const [expectedVar, setExpectedVar] = useState("");
-  const [timeout, setTimeout] = useState("20000");
+  const [timeoutSec, setTimeoutSec] = useState("20");
   const [operator, setOperator] = useState<HumanCondition["operator"]>("contains");
   const [thenDoSteps, setThenDoSteps] = useState<DraftStep[]>([]);
-  // mini action builder
-  const actionKinds: HumanStepKind[] = ["click","doubleClick","fill","type","press","select","scroll","hover","navigate","wait","setVariable","clipboardCopy","clipboardPaste","screenshot"];
-  const [actKind, setActKind] = useState<HumanStepKind>("click");
+  // mini action builder — includes tab actions
+  const actionKinds: HumanStepKind[] = ["tabOpen","tabSwitch","tabClose","click","doubleClick","fill","type","press","select","scroll","hover","navigate","wait","setVariable","clipboardCopy","clipboardPaste","screenshot"];
+  const [actKind, setActKind] = useState<HumanStepKind>("tabOpen");
   const [actUrl, setActUrl] = useState("");
+  const [actTag, setActTag] = useState("");
+  const [actTabTarget, setActTabTarget] = useState("");
   const [actValue, setActValue] = useState("");
   const [actVar, setActVar] = useState("");
   const [actKey, setActKey] = useState("");
-  const [actMs, setActMs] = useState("2000");
+  const [actSec, setActSec] = useState("2");
   const [actPick, setActPick] = useState<PickResult | null>(null);
   const [actPicking, setActPicking] = useState(false);
   const actNeedsPick = ["click","doubleClick","hover","fill","type","select"].includes(actKind);
   const actNeedsValueVar = ["fill","type","select"].includes(actKind);
+  const tabOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const opts: Array<{ value: string; label: string }> = [];
+    for (const nm of Object.values(draft.tabNames)) {
+      const key = nm.toLowerCase();
+      if (!seen.has(key)) { seen.add(key); opts.push({ value: nm, label: nm }); }
+    }
+    for (const s of draft.steps) {
+      if (s.kind === "tabOpen") {
+        const nm = (s.meta["tag"] ?? s.value) as string | undefined;
+        if (nm) { const key = nm.toLowerCase(); if (!seen.has(key)) { seen.add(key); opts.push({ value: nm, label: nm }); } }
+      }
+    }
+    return opts;
+  }, [draft.tabNames, draft.steps]);
   const handlePick = async () => {
     if (!sessionId || !pageId) { toast("error", "Start browser to pick"); return; }
     setPicking(true); const r = await pickOnPage(sessionId, pageId); setPicking(false);
@@ -769,51 +831,76 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (
     const meta: Record<string, string> = {};
     if (actPick?.href) meta["href"] = actPick.href;
     if (actKind === "setVariable") meta["variable"] = actVar;
+    if (actKind === "tabOpen") { if (actTag.trim()) meta["tag"] = actTag.trim(); }
+    if (actKind === "tabSwitch" || actKind === "tabClose") meta["target"] = actTabTarget;
     const s: DraftStep = newStep(actKind, {
       selector: actNeedsPick ? (actPick?.selector ?? null) : null,
-      url: actKind === "navigate" ? (actUrl || null) : null,
-      value: actKind === "press" ? (actKey || actValue || null) : actKind === "wait" ? actMs : actKind === "setVariable" ? (actValue || null) : (actValueResolved || null),
+      url: actKind === "navigate" || actKind === "tabOpen" ? (actUrl || null) : null,
+      value: actKind === "press" ? (actKey || actValue || null)
+        : actKind === "wait" ? String(Number(actSec) * 1000 || 2000)
+        : actKind === "tabSwitch" || actKind === "tabClose" ? (actTabTarget || null)
+        : actKind === "tabOpen" ? (actTag || null)
+        : actKind === "setVariable" ? (actValue || null)
+        : (actValueResolved || null),
       key: actKind === "press" ? (actKey || null) : null,
       variable: actKind === "setVariable" ? (actVar || null) : null,
-      tag: actPick?.tag ?? null,
+      tag: actPick?.tag ?? (actKind === "tabOpen" ? actTag || null : null),
       text: actPick?.text ?? null,
       name: actPick?.name ?? null,
       meta,
     });
     setThenDoSteps((prev) => [...prev, s]);
-    setActPick(null); setActUrl(""); setActValue(""); setActVar(""); setActKey(""); setActMs("2000");
+    setActPick(null); setActUrl(""); setActTag(""); setActTabTarget(""); setActValue(""); setActVar(""); setActKey(""); setActSec("2");
   };
   const apply = () => {
     let condition: HumanCondition;
     const finalExpected = expectedVar ? `{{${expectedVar}}}` : expected;
+    const timeoutMs = Math.round((Number(timeoutSec) || 15) * 1000);
     const thenDoJson = thenDoSteps.length ? JSON.stringify(thenDoSteps.map((x, i) => ({ ...x, seq: i + 1 }))) : undefined;
     if (source === "element" && operator === "exists") {
-      condition = { source, selector: selector || null, locator: null, attribute: "text", operator: "exists", expected: "", timeoutMs: Number(timeout) || 5000, elseAction: "continue", thenDo: thenDoJson };
+      condition = { source, selector: selector || null, locator: null, attribute: "text", operator: "exists", expected: "", timeoutMs, elseAction: "continue", thenDo: thenDoJson };
     } else if (source === "element") {
-      condition = { source, selector: selector || null, locator: null, attribute: "text", operator, expected: finalExpected, timeoutMs: Number(timeout) || 15000, elseAction: "continue", thenDo: thenDoJson };
+      condition = { source, selector: selector || null, locator: null, attribute: "text", operator, expected: finalExpected, timeoutMs, elseAction: "continue", thenDo: thenDoJson };
+    } else if (source === "variable") {
+      condition = { source, selector: checkVar || null, locator: null, attribute: null, operator, expected: finalExpected, timeoutMs, elseAction: "continue", thenDo: thenDoJson };
     } else {
-      condition = { source, selector: source === "variable" ? (expectedVar || null) : selector || null, locator: null, attribute: null, operator, expected: finalExpected, timeoutMs: Number(timeout) || 10000, elseAction: "continue", thenDo: thenDoJson };
+      condition = { source, selector: selector || null, locator: null, attribute: null, operator, expected: finalExpected, timeoutMs, elseAction: "continue", thenDo: thenDoJson };
     }
-    onAdd(newStep("if", { condition, label: `If ${finalExpected || "element"} ${operator}${thenDoSteps.length ? ` → ${thenDoSteps.length} action(s)` : ""}` }));
+    onAdd(newStep("if", { condition, label: `If ${source === "variable" ? `{{${checkVar}}}` : finalExpected || "element"} ${operator}${thenDoSteps.length ? ` → ${thenDoSteps.length} action(s)` : ""}` }));
     onClose();
   };
   const isElementOp = operator === "exists" || operator === "visible" || operator === "hidden";
-  const needsExpected = !(source === "element" && isElementOp);
-  const canAddThen = !((actNeedsPick && !actPick) || (actKind === "navigate" && !actUrl.trim()) || (actKind === "setVariable" && !actVar) || (actNeedsValueVar && !actVar && !actValue.trim()));
+  const needsExpected = !(source === "element" && isElementOp) && source !== "constant";
+  const canAddThen = !((actNeedsPick && !actPick)
+    || (actKind === "navigate" && !actUrl.trim())
+    || (actKind === "tabOpen" && !actUrl.trim())
+    || ((actKind === "tabSwitch" || actKind === "tabClose") && !actTabTarget.trim())
+    || (actKind === "setVariable" && !actVar)
+    || (actNeedsValueVar && !actVar && !actValue.trim()));
+  const canApply = !((source === "element" && operator !== "exists" && !selector.trim())
+    || (needsExpected && !expected.trim() && !expectedVar)
+    || (source === "variable" && !checkVar));
   return (
     <Modal open onClose={onClose} title="If — smart condition">
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">If the check is true, the recorder runs your chosen actions. Pick elements — no typing.</p>
         <label className="block text-xs font-medium text-text">Check
-          <select value={source} onChange={(e) => setSource(e.target.value as HumanCondition["source"])} className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+          <select value={source} onChange={(e) => { setSource(e.target.value as HumanCondition["source"]); setCheckVar(""); }} className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm">
             <option value="element">Element on page</option>
             <option value="variable">Variable value</option>
             <option value="pageUrl">Page URL</option>
             <option value="pageTitle">Page title</option>
             <option value="clipboard">Clipboard</option>
-            <option value="constant">Always true (constant)</option>
+            <option value="constant">Always true</option>
           </select>
         </label>
+        {source === "variable" ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">Which variable to check</p>
+            <VariableSelect value={checkVar} onChange={setCheckVar} variables={variables} placeholder="Choose variable to read" />
+            {checkVar ? <p className="text-[11px] text-faint">Reads the value of <code className="rounded bg-surface2 px-1">{"{{"}{checkVar}{"}}"}</code> at replay.</p> : null}
+          </div>
+        ) : null}
         {source === "element" ? (
           !pick ? (
             <Button variant="secondary" size="sm" onClick={() => void handlePick()} disabled={picking || !sessionId} className="w-full">
@@ -850,8 +937,11 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (
             ) : null}
           </div>
         </div>
-        {expectedVar ? <p className="text-[11px] text-faint">Using <code className="rounded bg-surface2 px-1">{"{{"}{expectedVar}{"}}"}</code> — checked live at replay.</p> : null}
-        <Input placeholder="Wait up to (ms) — e.g. 20000" value={timeout} onChange={(e) => setTimeout(e.target.value)} />
+        {expectedVar ? <p className="text-[11px] text-faint">Comparing against <code className="rounded bg-surface2 px-1">{"{{"}{expectedVar}{"}}"}</code> live.</p> : null}
+        <div className="flex items-center gap-2">
+          <Input placeholder="Wait timeout" value={timeoutSec} onChange={(e) => setTimeoutSec(e.target.value.replace(/[^\d.]/g, ""))} className="w-28" />
+          <span className="text-xs text-muted">seconds</span>
+        </div>
 
         <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
           <p className="text-xs font-medium text-text">Then do — when true, run these actions</p>
@@ -877,8 +967,20 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (
             ) : null}
           </div>
           {actNeedsPick && actPick ? <p className="truncate font-mono text-[11px] text-faint">{actPick.tag} — "{actPick.text.slice(0, 40)}"</p> : null}
-          {actKind === "navigate" ? <Input placeholder="https://example.com" value={actUrl} onChange={(e) => setActUrl(e.target.value)} /> : null}
-          {actKind === "wait" ? <Input placeholder="Milliseconds" value={actMs} onChange={(e) => setActMs(e.target.value.replace(/\D/g, ""))} /> : null}
+          {actKind === "navigate" || actKind === "tabOpen" ? <Input placeholder={actKind === "tabOpen" ? "https://example.com  (new tab URL)" : "https://example.com"} value={actUrl} onChange={(e) => setActUrl(e.target.value)} /> : null}
+          {actKind === "tabOpen" ? <Input placeholder="Tab name — e.g. inbox (auto tab1/tab2)" value={actTag} onChange={(e) => setActTag(e.target.value)} /> : null}
+          {actKind === "tabSwitch" || actKind === "tabClose" ? (
+            <select value={actTabTarget} onChange={(e) => setActTabTarget(e.target.value)} className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+              <option value="">{actKind === "tabSwitch" ? "Switch to tab…" : "Close tab…"}</option>
+              {tabOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          ) : null}
+          {actKind === "wait" ? (
+            <div className="flex items-center gap-2">
+              <Input placeholder="Seconds" value={actSec} onChange={(e) => setActSec(e.target.value.replace(/[^\d.]/g, ""))} className="w-28" />
+              <span className="text-xs text-muted">seconds</span>
+            </div>
+          ) : null}
           {actKind === "press" ? <Input placeholder="Key — e.g. Enter" value={actKey} onChange={(e) => setActKey(e.target.value)} /> : null}
           {actKind === "setVariable" ? <VariableSelect value={actVar} onChange={setActVar} variables={variables} placeholder="Variable to set" /> : null}
           {actNeedsValueVar || actKind === "setVariable" ? (
@@ -890,7 +992,7 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables }: { onAdd: (
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={apply} disabled={needsExpected && !expected.trim() && !expectedVar}>
+          <Button variant="primary" onClick={apply} disabled={!canApply}>
             Add If{thenDoSteps.length ? ` (${thenDoSteps.length} action${thenDoSteps.length > 1 ? "s" : ""})` : ""}
           </Button>
         </div>
@@ -1070,6 +1172,16 @@ function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftS
               // For csv/json the variable is derived from map values; we store first mapped var as primary if single
               const primaryVar = format === "txt" ? variable : format==="csv" ? Object.values(csvMap).find(Boolean) ?? "" : format==="json" ? Object.values(jsonMap).find(Boolean) ?? "" : "";
               onAdd(newStep("read", { variable: primaryVar || variable || "content", label: `Read ${fileName || "file"} → ${primaryVar || variable || "var"}`, meta }));
+              // seed test values for AI preview from the loaded preview text
+              if (format === "txt" && variable && preview) draft.setVarValue(variable, preview.slice(0, 1000));
+              else if (format === "csv" || format === "xlsx") {
+                const vals: Record<string,string> = {};
+                for (const h of csvHeaders) {
+                  const mapVar = csvMap[h];
+                  if (mapVar) vals[mapVar] = preview.slice(0, 200);
+                }
+                if (Object.keys(vals).length) draft.setVarValues(vals);
+              }
               toast("success", `Read file step added for ${fileName || filePath}`); onClose();
             }}
           >
@@ -1201,8 +1313,7 @@ function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) =
   );
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: DraftStep) => void; onClose: () => void; variables: string[]; steps: DraftStep[] }) {
+function AiSheet({ onAdd, onClose, variables, varValues, setVarValues }: { onAdd: (s: DraftStep) => void; onClose: () => void; variables: string[]; varValues: Record<string, string>; setVarValues: (m: Record<string, string>) => void }) {
   const [prompt, setPrompt] = useState("");
   const [outputVars, setOutputVars] = useState<string[]>([]);
   const [newVar, setNewVar] = useState("");
@@ -1210,6 +1321,20 @@ function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: Draf
   const [model, setModel] = useState<string>("");
   const [providers, setProviders] = useState<AdapterStatus[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
+  const [inputValues, setInputValues] = useState<Record<string, string>>(varValues);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<null | { output: string; vars: Record<string, string> }>(null);
+  const [error, setError] = useState<string | null>(null);
+  // token suggestions parsed from prompt (input vars already-known excluded)
+  const promptTokens = useMemo(() => {
+    const tokens = new Set<string>();
+    const re = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(prompt)) !== null) tokens.add(m[1]);
+    return Array.from(tokens);
+  }, [prompt]);
+  const suggestedOutputs = useMemo(() => promptTokens.filter((t) => !variables.includes(t)), [promptTokens, variables]);
+  const suggestedInputs = useMemo(() => promptTokens.filter((t) => variables.includes(t)), [promptTokens, variables]);
   useEffect(() => {
     let cancelled = false;
     setLoadingProviders(true);
@@ -1222,7 +1347,6 @@ function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: Draf
     const found = providers.find((p) => String(p.providerId) === provider);
     return found?.models ?? [];
   }, [provider, providers]);
-  // auto-select first configured
   useEffect(() => { if (!provider && configured.length === 1) setProvider(String(configured[0].providerId)); }, [configured, provider]);
   useEffect(() => { if (provider && modelsForProvider.length && !model) setModel(modelsForProvider[0].id); }, [provider, modelsForProvider, model]);
   const addOutputVar = () => {
@@ -1231,21 +1355,65 @@ function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: Draf
     setOutputVars((prev) => [...prev, v]); setNewVar("");
   };
   const primaryOutput = outputVars.join(", ");
+  const runPreview = async () => {
+    if (!prompt.trim()) { toast("error", "Write a prompt first"); return; }
+    setRunning(true); setResult(null); setError(null);
+    try {
+      const res = await aiRun({ prompt, variables: inputValues, provider, model, outputVars: primaryOutput });
+      setResult(res);
+      // update draft varValues so subsequent previews / steps use them
+      if (Object.keys(res.vars).length) setVarValues(res.vars);
+    } catch (e) {
+      setError(String((e as Error)?.message ?? e).slice(0, 300));
+    } finally { setRunning(false); }
+  };
   return (
     <Modal open onClose={onClose} title="AI — generate variables">
-      <div className="space-y-3">
-        <p className="text-xs text-muted">The only place to type {"{{var}}"} is the prompt — AI's output is routed to recorder variables you pick (e.g. username, password). Recorder and AI talk through those variables.</p>
-        {variables.length ? <p className="text-[11px] text-faint">Available variables: {variables.map((v) => `{{${v}}}`).join("  ")}</p> : <p className="text-[11px] text-faint">Tip: add an Extract/Read first, then let AI fill them.</p>}
-        <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={4} placeholder='Prompt — use {{variable}} if needed, e.g. "Create a username and password, return JSON {\"username\":\"...\",\"password\":\"...\"}"' className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm" />
+      <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+        <p className="text-xs text-muted">Type your prompt — use <code className="rounded bg-surface2 px-1">{"{{inputVar}}"}</code> from the recorder and say what to output (e.g. "output as {"{{username}}"}, {"{{password}}"}"). Run it first to see results, then add the step.</p>
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-text">Prompt</p>
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={4} placeholder='e.g. "Generate a username and password, output as {{username}} and {{password}}"' className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm" />
+          {suggestedInputs.length ? <p className="text-[11px] text-faint">Inputs from recorder: {suggestedInputs.map((v) => `{{${v}}}`).join("  ")}</p> : null}
+          {suggestedOutputs.length ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-faint">Output tokens found:</span>
+              {suggestedOutputs.map((t) => (
+                <button key={t} type="button" onClick={() => { if (!outputVars.includes(t)) setOutputVars((prev) => [...prev, t]); }} className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${outputVars.includes(t) ? "bg-brand-500/20 text-brand-600 dark:text-brand-300" : "bg-surface2 text-muted hover:bg-surface"}`}>{"{{"}{t}{"}}"} {outputVars.includes(t) ? "✓" : "+"}</button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-text">Input variable values (test values for the run)</p>
+          {variables.length ? (
+            <div className="space-y-1">
+              {variables.map((v) => (
+                <div key={v} className="flex items-center gap-2">
+                  <code className="w-28 shrink-0 truncate rounded bg-surface2 px-2 py-1 text-[11px] text-text">{"{{"}{v}{"}}"}</code>
+                  <Input value={inputValues[v] ?? ""} onChange={(e) => setInputValues((prev) => ({ ...prev, [v]: e.target.value }))} placeholder="value" className="flex-1" />
+                </div>
+              ))}
+            </div>
+          ) : <p className="text-[11px] text-faint">No recorder variables yet — extract/set one first, or the run will just use the prompt.</p>}
+        </div>
+
         <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
           <p className="text-xs font-medium text-text">Output variables (AI will fill these)</p>
           <div className="flex flex-wrap gap-1.5">
-            {outputVars.map((v) => <span key={v} className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-1 text-xs font-medium text-brand-600 dark:text-brand-300">{"{{"}{v}{"}}"}<button type="button" onClick={()=> setOutputVars((prev)=> prev.filter((x)=> x!==v))} className="ml-1 rounded-full p-0.5 hover:bg-surface">×</button></span>)}
-            {outputVars.length===0 ? <span className="text-xs text-faint">No output yet — add below</span> : null}
+            {outputVars.map((v) => (
+              <span key={v} className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-1 text-xs font-medium text-brand-600 dark:text-brand-300">
+                {"{{"}{v}{"}}"}
+                {result?.vars[v] != null ? <button type="button" onClick={() => { toast("info", `${v}: ${result.vars[v]}`); }} className="ml-1 rounded-full bg-surface px-1.5 text-[10px] text-text hover:bg-surface2">view</button> : null}
+                <button type="button" onClick={()=> setOutputVars((prev)=> prev.filter((x)=> x!==v))} className="ml-1 rounded-full p-0.5 hover:bg-surface">×</button>
+              </span>
+            ))}
+            {outputVars.length===0 ? <span className="text-xs text-faint">No outputs yet</span> : null}
           </div>
           <div className="flex gap-2">
-            <select value={newVar} onChange={(e)=> setNewVar(e.target.value)} className="hidden" />
-            <Input placeholder="New output var — e.g. username" value={newVar} onChange={(e)=> setNewVar(e.target.value.replace(/[^A-Za-z0-9_]/g,""))} className="flex-1" />
+            <Input placeholder="New output var — e.g. states" value={newVar} onChange={(e)=> setNewVar(e.target.value.replace(/[^A-Za-z0-9_]/g,""))} className="flex-1" />
             <Button size="sm" variant="secondary" onClick={addOutputVar} disabled={!newVar.trim()}>Add</Button>
           </div>
           {variables.length ? (
@@ -1254,8 +1422,8 @@ function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: Draf
               {variables.map((v)=> <option key={v} value={v}>{`{{${v}}}`}</option>)}
             </select>
           ) : null}
-          <p className="text-[11px] text-faint">AI should return exactly these keys (if multiple, JSON object). Only the prompt uses {"{{var}}"}; these pickers feed the agent tool that catches AI result.</p>
         </div>
+
         <div className="grid grid-cols-2 gap-2">
           <label className="block text-xs font-medium text-text">Provider
             <select value={provider} onChange={(e)=> { setProvider(e.target.value); setModel(""); }} className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm">
@@ -1270,10 +1438,31 @@ function AiSheet({ onAdd, onClose, variables, steps: _steps }: { onAdd: (s: Draf
             </select>
           </label>
         </div>
-        {configured.length===0 ? <p className="text-xs text-amber-600">No configured AI — set up a provider under Agents first (OpenAI/DeepSeek/etc).</p> : null}
+        {configured.length===0 ? <p className="text-xs text-amber-600">No configured AI — set up a provider under Agents first. Runs fall back to a generated sample so you can still preview.</p> : null}
+
+        <Button variant="secondary" size="sm" onClick={() => void runPreview()} disabled={running || !prompt.trim()} className="w-full">
+          {running ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />} {running ? "Running…" : "Run & preview result"}
+        </Button>
+        {error ? <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</p> : null}
+        {result ? (
+          <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
+            <p className="text-xs font-medium text-text">Result — click {"{{var}}"} to view value</p>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface px-3 py-2 font-mono text-[11px] text-muted">{result.output}</pre>
+            {Object.keys(result.vars).length ? (
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(result.vars).map(([k, v]) => (
+                  <button key={k} type="button" onClick={() => toast("info", `${k} = ${v}`)} className="rounded-full bg-brand-500/10 px-2 py-1 text-[11px] font-medium text-brand-600 dark:text-brand-300" title={v}>
+                    {"{{"}{k}{"}}"} = {v.slice(0, 24)}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!prompt.trim() || outputVars.length===0} onClick={() => { const meta: Record<string,string> = {}; if (provider) meta["provider"]=provider; if (model) meta["model"]=model; onAdd(newStep("ai", { value: prompt, variable: primaryOutput, label: `AI → {{${primaryOutput}}}`, meta })); toast("success", `AI step will set {{${primaryOutput}}}`); onClose(); }}>Add AI step</Button>
+          <Button variant="primary" disabled={!prompt.trim() || outputVars.length===0} onClick={() => { const meta: Record<string,string> = {}; if (provider) meta["provider"]=provider; if (model) meta["model"]=model; if (result?.output) meta["preview"] = result.output.slice(0, 200); onAdd(newStep("ai", { value: prompt, variable: primaryOutput, label: `AI → {{${primaryOutput}}}`, meta })); toast("success", `AI step will set {{${primaryOutput}}}`); onClose(); }}>Add AI step</Button>
         </div>
       </div>
     </Modal>
