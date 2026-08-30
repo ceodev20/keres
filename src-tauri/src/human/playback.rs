@@ -327,6 +327,13 @@ pub fn execute_step(
         HumanStepKind::If => return Ok(()),
         HumanStepKind::TabOpen => return Ok(()),
         HumanStepKind::TabSwitch | HumanStepKind::TabClose => return Ok(()),
+        HumanStepKind::SetVariable => {
+            // Set variable to a resolved value (may reference other variables)
+            let var_name = step.variable.clone().or_else(|| step.meta.get("variable").cloned()).unwrap_or_else(|| "value".to_string());
+            let value = resolve(step.value.as_ref()).unwrap_or_default();
+            vars.insert(var_name, value);
+            return Ok(());
+        }
         HumanStepKind::Ai => {
             // AI steps are handled in playback_recording (needs provider manager)
             // Fallback: just copy prompt into variable so replay never hard-fails without AI
@@ -464,16 +471,14 @@ pub fn execute_step(
                         };
                         for (json_path, var) in &json_map {
                             if var.is_empty() { continue; }
-                            let mut cur: &serde_json::Value = &target_val;
                             let mut found: Option<&serde_json::Value> = None;
                             // dot-notation walk
                             let parts: Vec<&str> = json_path.split('.').collect();
-                            let mut tmp_cur = cur;
+                            let mut tmp_cur: &serde_json::Value = &target_val;
                             for (i, part) in parts.iter().enumerate() {
                                 if let Some(idx) = part.parse::<usize>().ok() {
                                     if let Some(arr) = tmp_cur.as_array() { tmp_cur = arr.get(idx).unwrap_or(&serde_json::Value::Null); if i==parts.len()-1 { found = Some(tmp_cur);} } else { found=None; break; }
                                 } else if let Some(obj) = tmp_cur.as_object() { if let Some(v) = obj.get(*part) { tmp_cur = v; if i==parts.len()-1 { found=Some(tmp_cur);} } else { found=None; break; } } else { found=None; break; }
-                                cur = tmp_cur;
                             }
                             if found.is_none() { // fallback direct key
                                 if let Some(obj) = target_val.as_object() { found = obj.get(json_path); }
@@ -1126,6 +1131,19 @@ pub fn playback_recording_with_ai(
                                 cond.timeout_ms, step.seq
                             ));
                             break;
+                        }
+                    } else {
+                        // Condition met — run any then-do action steps (serialized JSON in condition.then_do)
+                        if let Some(actions_raw) = &cond.then_do {
+                            if let Ok(steps_json) = serde_json::from_str::<Vec<HumanStep>>(actions_raw) {
+                                for sub in steps_json {
+                                    // skip if-steps to avoid recursion; execute sub-actions
+                                    if sub.kind == HumanStepKind::If { continue; }
+                                    if let Err(e) = execute_step(automation, sessions, session_id, &page_id, &sub, &mut vars) {
+                                        log::warn!("human if then-do step {} failed: {}", sub.seq, e.message);
+                                    }
+                                }
+                            }
                         }
                     }
                     completed += 1;

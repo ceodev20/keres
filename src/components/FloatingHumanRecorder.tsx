@@ -108,8 +108,8 @@ export function FloatingHumanRecorder() {
           </button>
         </div>
 
-        {/* keep recorder mounted so steps/draft survive minimize */}
-        <div className={minimized ? "hidden" : "max-h-[64vh] overflow-y-auto p-4"}>
+        {/* keep recorder mounted so steps/draft survive minimize — give extra bottom room so last steps are visible */}
+        <div className={minimized ? "hidden" : "flex max-h-[68vh] flex-col overflow-y-auto p-4 pb-6"}>
           <FloatingRecorderBody profileId={activeProfileId} runtimes={activeRuntimes} onClose={close} />
         </div>
         {minimized ? (

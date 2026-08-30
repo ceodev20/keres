@@ -82,6 +82,9 @@ pub struct HumanCondition {
     /// What to do when the condition is NOT met within timeout: "wait" (retry), "skip_next", "fail".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub else_action: Option<String>,
+    /// If-then-do: serialized `Vec<HumanStep>` actions to run when the condition becomes true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub then_do: Option<String>,
 }
 
 /// One step in a human recording.
@@ -139,6 +142,7 @@ pub struct HumanStep {
 pub enum HumanStepKind {
     Navigate,
     Click,
+    #[serde(alias = "doubleClick")]
     DoubleClick,
     Fill,
     Type,
@@ -149,10 +153,15 @@ pub enum HumanStepKind {
     Extract,
     Wait,
     If,
+    #[serde(alias = "tabOpen")]
     TabOpen,
+    #[serde(alias = "tabSwitch")]
     TabSwitch,
+    #[serde(alias = "tabClose")]
     TabClose,
+    #[serde(alias = "clipboardCopy")]
     ClipboardCopy,
+    #[serde(alias = "clipboardPaste")]
     ClipboardPaste,
     Upload,
     Screenshot,
@@ -162,6 +171,9 @@ pub enum HumanStepKind {
     Read,
     /// Write a variable (or rendered value) to a file with format choice
     Write,
+    /// Set a variable directly to a value (may contain {{otherVar}})
+    #[serde(alias = "setVariable")]
+    SetVariable,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -217,7 +229,7 @@ impl HumanRecording {
     pub fn variable_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         for step in &self.steps {
-            if matches!(step.kind, HumanStepKind::Extract | HumanStepKind::Ai | HumanStepKind::Read) {
+            if matches!(step.kind, HumanStepKind::Extract | HumanStepKind::Ai | HumanStepKind::Read | HumanStepKind::SetVariable) {
                 if let Some(var) = &step.variable {
                     // Support comma-separated multi-var (Ai can set several)
                     for part in var.split(',') {

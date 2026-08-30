@@ -1296,7 +1296,8 @@ export type HumanStepKind =
   | "screenshot"
   | "ai"
   | "read"
-  | "write";
+  | "write"
+  | "setVariable";
 
 export type ConditionSource = "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
 export type ConditionOperator =
@@ -1318,6 +1319,7 @@ export interface HumanCondition {
   expected: string;
   timeoutMs: number;
   elseAction?: string | null;
+  thenDo?: string | null;
 }
 
 export interface HumanStep {

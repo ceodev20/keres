@@ -11,6 +11,7 @@ interface DraftState {
   tabNames: Record<string, string>; // pageId -> tag/tabName
   nextTabIndex: number; // for auto tab1/tab2
   fileCursors: Record<string, number>; // cursorKey -> index for incremental reads
+  activePageId: string | null; // persistent active tab for switch
   setProfile: (id: string | null) => void;
   setName: (n: string) => void;
   setSteps: (steps: DraftStep[] | ((prev: DraftStep[]) => DraftStep[])) => void;
@@ -23,11 +24,12 @@ interface DraftState {
   getCursor: (key: string) => number;
   setCursor: (key: string, idx: number) => void;
   incCursor: (key: string) => number;
+  setActivePageId: (id: string | null) => void;
 }
 
 const STORAGE_KEY = "keres-human-recorder-draft";
 
-function loadInitial(): Pick<DraftState, "profileId" | "name" | "steps" | "tabNames" | "nextTabIndex" | "fileCursors"> {
+function loadInitial(): Pick<DraftState, "profileId" | "name" | "steps" | "tabNames" | "nextTabIndex" | "fileCursors" | "activePageId"> {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -39,10 +41,11 @@ function loadInitial(): Pick<DraftState, "profileId" | "name" | "steps" | "tabNa
         tabNames: (parsed.tabNames as Record<string, string>) ?? {},
         nextTabIndex: (parsed.nextTabIndex as number) ?? 1,
         fileCursors: (parsed.fileCursors as Record<string, number>) ?? {},
+        activePageId: (parsed.activePageId as string | null) ?? null,
       };
     }
   } catch { /* ignore */ }
-  return { profileId: null, name: "", steps: [], tabNames: {}, nextTabIndex: 1, fileCursors: {} };
+  return { profileId: null, name: "", steps: [], tabNames: {}, nextTabIndex: 1, fileCursors: {}, activePageId: null };
 }
 
 function persist(state: DraftState) {
@@ -56,15 +59,17 @@ function persist(state: DraftState) {
         tabNames: state.tabNames,
         nextTabIndex: state.nextTabIndex,
         fileCursors: state.fileCursors,
+        activePageId: state.activePageId,
       }),
     );
   } catch { /* ignore */ }
 }
 
 export const useHumanRecorderDraft = create<DraftState>((set, get) => {
-  const initial = typeof window !== "undefined" ? loadInitial() : { profileId: null, name: "", steps: [] as DraftStep[], tabNames: {} as Record<string, string>, nextTabIndex: 1, fileCursors: {} as Record<string, number> };
+  const initial = typeof window !== "undefined" ? loadInitial() : { profileId: null, name: "", steps: [] as DraftStep[], tabNames: {} as Record<string, string>, nextTabIndex: 1, fileCursors: {} as Record<string, number>, activePageId: null };
   return {
     ...initial,
+    activePageId: (initial as DraftState).activePageId ?? null,
     setProfile: (profileId) =>
       set((s) => {
         const ns = { ...s, profileId };
@@ -109,7 +114,7 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
       }),
     clear: () =>
       set((s) => {
-        const ns = { ...s, steps: [], name: "", tabNames: {}, nextTabIndex: 1 };
+        const ns = { ...s, steps: [], name: "", tabNames: {}, nextTabIndex: 1, activePageId: null };
         persist(ns as DraftState);
         return ns;
       }),
@@ -158,5 +163,11 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
       });
       return cur;
     },
+    setActivePageId: (id) =>
+      set((s) => {
+        const ns = { ...s, activePageId: id };
+        persist(ns as DraftState);
+        return ns;
+      }),
   };
 });
