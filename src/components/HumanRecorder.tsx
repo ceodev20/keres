@@ -4,7 +4,7 @@ import { Clock, Copy, Download, Eye, FolderOpen, Loader2, MousePointer2, Pause, 
 import { Button, Card, Input, Modal, toast } from "./ui";
 import { runAutomation } from "../services/automation";
 import { closePage, createPage, listPages } from "../services/session";
-import { aiClean, aiRun, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
+import { aiClean, aiRun, filePreview, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
@@ -1001,16 +1001,29 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables, draft }: { o
   );
 }
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-async function tryOpenFilePicker(_filterName?: string, _extensions?: string[]): Promise<string | null> {
-  // File explorer picker: use HTML <input type=file> fallback until @tauri-apps/plugin-dialog is added.
-  // Returning null triggers the HTML input path, which still opens the OS picker.
-  return null;
+async function tryOpenFilePicker(filterName?: string, extensions?: string[]): Promise<string | null> {
+  try {
+    const mod: unknown = await import("@tauri-apps/plugin-dialog");
+    const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
+    const picked = await dlg.open({
+      multiple: false,
+      filters: filterName && extensions ? [{ name: filterName, extensions }] : undefined,
+    });
+    if (Array.isArray(picked)) return picked[0] ?? null;
+    return (picked as string | null) ?? null;
+  } catch {
+    return null;
+  }
 }
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-async function trySavePicker(_defaultName?: string): Promise<string | null> {
-  // Directory save picker — placeholder until dialog plugin is wired. Users can type the path.
-  return null;
+async function trySavePicker(defaultName?: string): Promise<string | null> {
+  try {
+    const mod: unknown = await import("@tauri-apps/plugin-dialog");
+    const dlg = mod as { save: (opts: unknown) => Promise<string | null> };
+    const picked = await dlg.save({ defaultPath: defaultName });
+    return picked;
+  } catch {
+    return null;
+  }
 }
 
 function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftStep) => void; onClose: () => void; variables: string[]; draft: ReturnType<typeof useHumanRecorderDraft.getState> }) {
@@ -1028,22 +1041,46 @@ function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftS
   const [picking, setPicking] = useState(false);
   // For csv/xlsx/json masking, variable per column/key
   const handlePickFile = async () => {
-    // Try native dialog
     setPicking(true);
     const picked = await tryOpenFilePicker("Data", ["txt","csv","json","xlsx","xls"]);
     if (picked) {
       setFilePath(picked);
       const base = picked.split(/[/\\]/).pop() ?? picked;
       setFileName(base);
-      const ext = base.split(".").pop()?.toLowerCase() ?? "txt";
-      if (ext === "csv") setFormat("csv");
-      else if (ext === "json") setFormat("json");
-      else if (ext === "xlsx" || ext === "xls") setFormat("xlsx");
-      else setFormat("txt");
-      // Try to preview via reading file through a temp invoke? For now we can't read via Rust without command; we ask user to drop preview via File input fallback if dialog fails preview.
-      // We attempt to invoke a non-existent command — fallback to showing path only
-      setPreview(`Picked: ${picked}\nPreview will show at replay. For CSV headers / JSON keys you can also load via the HTML picker below.`);
-      // Headers preview not available without reading file; user can use file input below to load
+      // Read the file content via Rust so headers/keys/preview are real
+      try {
+        const pv = await filePreview(picked);
+        setFormat(pv.format as "txt" | "csv" | "json" | "xlsx");
+        setPreview(pv.content.slice(0, 2000));
+        if (pv.format === "csv" || pv.format === "xlsx") {
+          const firstLine = pv.content.split(/\r?\n/)[0] ?? "";
+          const headers = firstLine.split(",").map((h) => h.trim().replace(/^"|"$/g, "")).filter(Boolean);
+          setCsvHeaders(headers);
+          const init: Record<string,string> = {};
+          headers.forEach((h) => init[h] = "");
+          setCsvMap(init);
+        } else if (pv.format === "json") {
+          try {
+            const parsed = JSON.parse(pv.content);
+            let keys: string[] = [];
+            if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object") keys = Object.keys(parsed[0] as Record<string,unknown>);
+            else if (parsed && typeof parsed === "object") {
+              for (const [k, v] of Object.entries(parsed as Record<string,unknown>)) {
+                keys.push(k);
+                if (v && typeof v === "object" && !Array.isArray(v)) {
+                  for (const sub of Object.keys(v as Record<string,unknown>)) keys.push(`${k}.${sub}`);
+                }
+              }
+            }
+            setJsonKeys(keys);
+            const init: Record<string,string> = {};
+            keys.forEach((k) => init[k] = "");
+            setJsonMap(init);
+          } catch { /* ignore */ }
+        }
+      } catch {
+        setPreview(`Picked: ${picked}\n(Preview unavailable for this file type.)`);
+      }
     }
     setPicking(false);
   };
@@ -1223,15 +1260,18 @@ function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) =
     return "";
   }, [format, jsonTemplate, variables, jsonMap, csvMap, fileName, sourceVar]);
   const handleDirPick = async () => {
-    // Try save dialog to pick directory/file target
-    const picked = await trySavePicker(fileName || "output");
+    // Save dialog lets the user pick the directory + file name in one step
+    const picked = await trySavePicker(`${fileName || "output"}.${format}`);
     if (picked) {
-      // split dir and file
       const idx = Math.max(picked.lastIndexOf("/"), picked.lastIndexOf("\\"));
       if (idx >= 0) {
         setDirPath(picked.slice(0, idx));
-        setFileName(picked.slice(idx+1).split(".")[0]);
-      } else setFileName(picked);
+        setFileName(picked.slice(idx + 1).replace(/\.\w+$/, ""));
+      } else {
+        setDirPath("");
+        setFileName(picked.replace(/\.\w+$/, ""));
+      }
+      if (picked) toast("success", `Target: ${picked}`);
     }
   };
   return (
@@ -1402,16 +1442,23 @@ function AiSheet({ onAdd, onClose, variables, varValues, setVarValues }: { onAdd
 
         <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
           <p className="text-xs font-medium text-text">Output variables (AI will fill these)</p>
-          <div className="flex flex-wrap gap-1.5">
-            {outputVars.map((v) => (
-              <span key={v} className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-1 text-xs font-medium text-brand-600 dark:text-brand-300">
-                {"{{"}{v}{"}}"}
-                {result?.vars[v] != null ? <button type="button" onClick={() => { toast("info", `${v}: ${result.vars[v]}`); }} className="ml-1 rounded-full bg-surface px-1.5 text-[10px] text-text hover:bg-surface2">view</button> : null}
-                <button type="button" onClick={()=> setOutputVars((prev)=> prev.filter((x)=> x!==v))} className="ml-1 rounded-full p-0.5 hover:bg-surface">×</button>
-              </span>
-            ))}
-            {outputVars.length===0 ? <span className="text-xs text-faint">No outputs yet</span> : null}
-          </div>
+          {outputVars.length ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-2.5 py-1 text-xs font-medium text-brand-600 dark:text-brand-300">
+              {"{{"}{outputVars.join(", ")}{"}}"}
+              <button type="button" onClick={() => setOutputVars([])} className="ml-0.5 rounded-full p-0.5 hover:bg-surface" aria-label="Clear outputs">×</button>
+            </span>
+          ) : <span className="text-xs text-faint">No outputs yet</span>}
+          {outputVars.length > 1 ? (
+            <div className="flex flex-wrap gap-1">
+              <span className="text-[11px] text-faint">Editing:</span>
+              {outputVars.map((v) => (
+                <span key={v} className="inline-flex items-center gap-0.5 rounded-full bg-surface px-2 py-0.5 text-[11px] text-muted">
+                  <code className="text-text">{v}</code>
+                  <button type="button" onClick={()=> setOutputVars((prev)=> prev.filter((x)=> x!==v))} className="rounded-full p-0.5 hover:bg-surface2">×</button>
+                </span>
+              ))}
+            </div>
+          ) : null}
           <div className="flex gap-2">
             <Input placeholder="New output var — e.g. states" value={newVar} onChange={(e)=> setNewVar(e.target.value.replace(/[^A-Za-z0-9_]/g,""))} className="flex-1" />
             <Button size="sm" variant="secondary" onClick={addOutputVar} disabled={!newVar.trim()}>Add</Button>

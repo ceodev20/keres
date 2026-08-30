@@ -55,6 +55,10 @@ export function aiRun(request: {
   return invoke("human_ai_run", { request });
 }
 
+export function filePreview(path: string): Promise<{ path: string; name: string; format: string; content: string }> {
+  return invoke("human_file_preview", { path });
+}
+
 export function saveExtractFile(request: { content: string; format: string; filename?: string | null }): Promise<{ path: string; bytes: number }> {
   return invoke("human_save_extract_file", { request });
 }

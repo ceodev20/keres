@@ -41,7 +41,11 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   attemptsLoadingId: null,
 
   load: async () => {
-    set({ loading: true, error: null });
+    // Only show the "loading" state on the very first fetch (no data yet).
+    // Refresh cycles after data exists run silently so re-navigating to the
+    // Automations page never shows a stuck "Loading history..." spinner.
+    const hasData = get().tasks.length > 0;
+    set({ loading: !hasData, error: null });
     try {
       const tasks = await api.listTasks();
       set({ tasks, loading: false });

@@ -427,6 +427,65 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
     Ok(AiRunResponse { output, vars })
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreviewResponse {
+    pub path: String,
+    pub name: String,
+    pub format: String,
+    pub content: String,
+}
+
+/// Reads a user-picked file so the recorder can detect columns (csv/xlsx) or
+/// keys (json) and show a preview. txt/csv/json read text; xlsx reads the
+/// first sheet as CSV-like text via calamine.
+#[tauri::command]
+pub fn human_file_preview(path: String) -> Result<FilePreviewResponse, KeresErrorDto> {
+    if path.trim().is_empty() {
+        return Err(KeresError::invalid_argument("file path is empty").into());
+    }
+    let pb = std::path::PathBuf::from(&path);
+    if !pb.exists() {
+        return Err(KeresError::invalid_argument(format!("file not found: {path}")).into());
+    }
+    let name = pb
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.clone());
+    let ext = pb
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let format = match ext.as_str() {
+        "csv" => "csv",
+        "json" => "json",
+        "xlsx" | "xls" => "xlsx",
+        _ => "txt",
+    };
+
+    let content = if format == "xlsx" {
+        // Read first sheet (up to a bounded range) as CSV-ish text
+        use calamine::Reader;
+        let mut out = String::new();
+        if let Ok(mut workbook) = calamine::open_workbook_auto(&pb) {
+            if let Some(Ok(range)) = workbook.worksheet_range_at(0) {
+                for (r_idx, row) in range.rows().enumerate().take(200) {
+                    let line: Vec<String> = row.iter().map(|c| c.to_string()).collect();
+                    out.push_str(&line.join(","));
+                    out.push('\n');
+                    if r_idx > 100 { break; }
+                }
+            }
+        }
+        out
+    } else {
+        std::fs::read_to_string(&pb).unwrap_or_default()
+    };
+    let capped: String = content.chars().take(30_000).collect();
+    Ok(FilePreviewResponse { path, name, format: format.to_string(), content: capped })
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct HumanPlaybackRequest {
     pub recording_id: String,

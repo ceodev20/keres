@@ -23,13 +23,58 @@ pub struct HumanPlaybackResult {
 }
 
 fn substitute_vars(raw: &str, vars: &HashMap<String, String>, clipboard: Option<&str>) -> String {
-    let mut out = raw.to_string();
-    for (k, v) in vars {
-        out = out.replace(&format!("{{{{{k}}}}}"), v);
+    // Token-based substitution that supports combined placeholders like
+    // {{username, password}} — AI steps output several variables as one token
+    // (e.g. `output as {{username, password}}`). We resolve each name inside
+    // the braces and join the values with a space so a single dropdown option
+    // can feed multiple variables. Kept dependency-free (no regex crate).
+    fn lookup<'a>(name: &'a str, vars: &'a HashMap<String, String>, clipboard: Option<&str>) -> Option<String> {
+        if name.eq_ignore_ascii_case("clipboard") {
+            return clipboard.map(|s| s.to_string());
+        }
+        vars.get(name).cloned()
     }
+
+    let mut out = raw.to_string();
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
+            // find closing }}
+            if let Some(rel) = out[i + 2..].find("}}") {
+                let inner = out[i + 2..i + 2 + rel].trim().to_string();
+                let names: Vec<&str> = inner.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                if !names.is_empty() {
+                    if names.len() > 1 {
+                        let mut resolved = Vec::new();
+                        let mut all_found = true;
+                        for name in &names {
+                            match lookup(name, vars, clipboard) {
+                                Some(v) => resolved.push(v),
+                                None => all_found = false,
+                            }
+                        }
+                        if all_found {
+                            out = out.replacen(&format!("{{{{{inner}}}}}"), &resolved.join(" "), 1);
+                        }
+                    } else {
+                        let name = names[0];
+                        if let Some(v) = lookup(name, vars, clipboard) {
+                            out = out.replacen(&format!("{{{{{inner}}}}}"), &v, 1);
+                        }
+                    }
+                }
+                i = i + 2 + rel + 2;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    // Last-chance literal clipboard replacement (case variations)
     if let Some(cb) = clipboard {
-        out = out.replace("{{clipboard}}", cb);
-        out = out.replace("{{Clipboard}}", cb);
+        for pat in ["{{clipboard}}", "{{Clipboard}}", "{{ clipboard }}"] {
+            out = out.replace(pat, cb);
+        }
     }
     out
 }
