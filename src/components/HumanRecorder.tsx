@@ -306,7 +306,17 @@ export function HumanRecorder({
     } else toast("error", useHumanRecordingStore.getState().error ?? "Could not save recording");
   };
 
-  const variables = useMemo(() => Array.from(new Set(steps.filter((s) => s.variable).map((s) => s.variable!))), [steps]);
+  // AI steps can produce several vars as one comma-separated token ({{username, password}}).
+  // Split so every dropdown offers each variable individually — each holds its own value at replay.
+  const variables = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of steps) {
+      if (s.variable) {
+        for (const v of s.variable.split(",").map((x) => x.trim()).filter(Boolean)) set.add(v);
+      }
+    }
+    return Array.from(set);
+  }, [steps]);
 
   return (
     <div className="space-y-4">
@@ -1002,28 +1012,21 @@ function LogicSheet({ onAdd, onClose, sessionId, pageId, variables, draft }: { o
 }
 
 async function tryOpenFilePicker(filterName?: string, extensions?: string[]): Promise<string | null> {
-  try {
-    const mod: unknown = await import("@tauri-apps/plugin-dialog");
-    const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
-    const picked = await dlg.open({
-      multiple: false,
-      filters: filterName && extensions ? [{ name: filterName, extensions }] : undefined,
-    });
-    if (Array.isArray(picked)) return picked[0] ?? null;
-    return (picked as string | null) ?? null;
-  } catch {
-    return null;
-  }
+  // Throws if the native dialog is unavailable (e.g. plugin not granted) so callers can fall back.
+  const mod: unknown = await import("@tauri-apps/plugin-dialog");
+  const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
+  const picked = await dlg.open({
+    multiple: false,
+    filters: filterName && extensions ? [{ name: filterName, extensions }] : undefined,
+  });
+  if (Array.isArray(picked)) return picked[0] ?? null;
+  return (picked as string | null) ?? null;
 }
 async function trySavePicker(defaultName?: string): Promise<string | null> {
-  try {
-    const mod: unknown = await import("@tauri-apps/plugin-dialog");
-    const dlg = mod as { save: (opts: unknown) => Promise<string | null> };
-    const picked = await dlg.save({ defaultPath: defaultName });
-    return picked;
-  } catch {
-    return null;
-  }
+  const mod: unknown = await import("@tauri-apps/plugin-dialog");
+  const dlg = mod as { save: (opts: unknown) => Promise<string | null> };
+  const picked = await dlg.save({ defaultPath: defaultName });
+  return picked;
 }
 
 function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftStep) => void; onClose: () => void; variables: string[]; draft: ReturnType<typeof useHumanRecorderDraft.getState> }) {
@@ -1039,10 +1042,22 @@ function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftS
   const [preview, setPreview] = useState<string>("");
   const [variable, setVariable] = useState("");
   const [picking, setPicking] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   // For csv/xlsx/json masking, variable per column/key
   const handlePickFile = async () => {
     setPicking(true);
-    const picked = await tryOpenFilePicker("Data", ["txt","csv","json","xlsx","xls"]);
+    let picked: string | null = null;
+    try {
+      picked = await tryOpenFilePicker("Data", ["txt","csv","json","xlsx","xls"]);
+    } catch {
+      picked = null;
+    }
+    if (!picked) {
+      // Native dialog unavailable or cancelled — the HTML file input still opens the OS picker.
+      setPicking(false);
+      fileInputRef.current?.click();
+      return;
+    }
     if (picked) {
       setFilePath(picked);
       const base = picked.split(/[/\\]/).pop() ?? picked;
@@ -1135,7 +1150,7 @@ function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftS
         <p className="text-xs text-muted">Pick a file via the explorer. We detect columns (csv/xlsx) or keys (json) and let you map each to a variable. Works even after app restart — cursor for incremental is persisted.</p>
         <div className="flex gap-2">
           <Button variant="primary" size="sm" onClick={() => void handlePickFile()} disabled={picking}>{picking ? "Picking…" : "Choose file…"}</Button>
-          <input type="file" accept=".txt,.csv,.json,.xlsx,.xls" onChange={onFileInput} className="flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-xs" />
+          <input ref={fileInputRef} type="file" accept=".txt,.csv,.json,.xlsx,.xls" onChange={onFileInput} className="flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-xs" />
         </div>
         <Input placeholder="File path (from picker) — you can also paste a path" value={filePath} onChange={(e) => setFilePath(e.target.value)} />
         <div className="flex gap-2">
@@ -1231,8 +1246,8 @@ function ReadFileSheet({ onAdd, onClose, variables, draft }: { onAdd: (s: DraftS
 }
 
 function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) => void; onClose: () => void; variables: string[] }) {
-  const [dirPath, setDirPath] = useState("");
-  const [fileName, setFileName] = useState("");
+  // Single full destination path — like a normal "Save As" dialog, no separate dir/file fields.
+  const [savePath, setSavePath] = useState("");
   const [format, setFormat] = useState<"txt"|"csv"|"xlsx"|"json">("txt");
   const [writeMode, setWriteMode] = useState<"write"|"append">("write");
   const [sourceVar, setSourceVar] = useState("");
@@ -1240,6 +1255,8 @@ function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) =
   const [jsonTemplate, setJsonTemplate] = useState('{\n  "name": "{{Name}}",\n  "email": "{{Email}}"\n}');
   const [jsonMap, setJsonMap] = useState<Record<string,string>>({ key1: "" });
   const [preview, setPreview] = useState("");
+  const dirPath = useMemo(() => { const i = Math.max(savePath.lastIndexOf("/"), savePath.lastIndexOf("\\")); return i >= 0 ? savePath.slice(0, i) : ""; }, [savePath]);
+  const fileName = useMemo(() => { const base = savePath.split(/[/\\]/).pop() ?? ""; return base.replace(/\.\w+$/, ""); }, [savePath]);
   // simple preview: substitute {{var}} with dummy values
   const previewText = useMemo(() => {
     if (format === "json" && jsonTemplate) {
@@ -1260,41 +1277,46 @@ function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) =
     return "";
   }, [format, jsonTemplate, variables, jsonMap, csvMap, fileName, sourceVar]);
   const handleDirPick = async () => {
-    // Save dialog lets the user pick the directory + file name in one step
-    const picked = await trySavePicker(`${fileName || "output"}.${format}`);
-    if (picked) {
-      const idx = Math.max(picked.lastIndexOf("/"), picked.lastIndexOf("\\"));
-      if (idx >= 0) {
-        setDirPath(picked.slice(0, idx));
-        setFileName(picked.slice(idx + 1).replace(/\.\w+$/, ""));
-      } else {
-        setDirPath("");
-        setFileName(picked.replace(/\.\w+$/, ""));
-      }
-      if (picked) toast("success", `Target: ${picked}`);
+    // Normal Save As dialog — the user picks the full folder + file name in one step.
+    let picked: string | null = null;
+    try {
+      picked = await trySavePicker(savePath || `output.${format}`);
+    } catch {
+      picked = null;
     }
+    if (!picked) {
+      toast("error", "File dialog unavailable — type the full destination path below instead.");
+      return;
+    }
+    setSavePath(picked);
+    const ext = picked.split(".").pop()?.toLowerCase();
+    if (ext && ["txt", "csv", "xlsx", "json"].includes(ext)) setFormat(ext as "txt" | "csv" | "xlsx" | "json");
+    toast("success", `Save to: ${picked}`);
+  };
+  const changeFormat = (f: "txt" | "csv" | "xlsx" | "json") => {
+    setFormat(f);
+    // Keep the path's extension in sync, like choosing a type in a Save dialog.
+    if (savePath) setSavePath((p) => p.replace(/\.\w+$/, "") + `.${f}`);
   };
   return (
     <Modal open onClose={onClose} title="Write — save variables to file">
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
-        <p className="text-xs text-muted">Choose directory + filename, then map variables to columns/keys. Preview shows expanded template.</p>
+        <p className="text-xs text-muted">Choose where to save the file (same as Save As), then map variables to columns/keys. Preview shows the expanded content.</p>
         <div className="flex gap-2">
-          <Input placeholder="Directory path — e.g. C:\Users\you\Documents or /home/you" value={dirPath} onChange={(e) => setDirPath(e.target.value)} className="flex-1" />
-          <Button variant="secondary" size="sm" onClick={() => void handleDirPick()}>Browse…</Button>
-        </div>
-        <div className="flex gap-2">
-          <Input placeholder="File name without extension — e.g. report" value={fileName} onChange={(e) => setFileName(e.target.value.replace(/[^A-Za-z0-9_-]/g,"_"))} className="flex-1" />
-          <select value={format} onChange={(e) => setFormat(e.target.value as typeof format)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
-            <option value="txt">Text (.txt)</option><option value="csv">CSV (.csv)</option><option value="xlsx">Excel (.xlsx)</option><option value="json">JSON (.json)</option>
-          </select>
+          <Input placeholder="Save to — e.g. C:\Users\you\Documents\report.xlsx" value={savePath} onChange={(e) => setSavePath(e.target.value)} className="flex-1" />
+          <Button variant="secondary" size="sm" onClick={() => void handleDirPick()}>Choose location…</Button>
         </div>
         <div className="flex gap-2">
           <select value={writeMode} onChange={(e) => setWriteMode(e.target.value as typeof writeMode)} className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
             <option value="write">Write (override)</option><option value="append">Append to existing</option>
           </select>
+          <select value={format} onChange={(e) => changeFormat(e.target.value as typeof format)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+            <option value="txt">Text (.txt)</option><option value="csv">CSV (.csv)</option><option value="xlsx">Excel (.xlsx)</option><option value="json">JSON (.json)</option>
+          </select>
           {format === "txt" ? <div className="flex-1"><VariableSelect value={sourceVar} onChange={setSourceVar} variables={variables} placeholder="Variable to write" /></div> : null}
         </div>
-        {format === "txt" && sourceVar ? <p className="text-[11px] text-faint">Will {writeMode} <code className="rounded bg-surface2 px-1">{"{{"}{sourceVar}{"}}"}</code> to {dirPath ? `${dirPath}/` : ""}{fileName}.{format}</p> : null}
+        {format === "txt" && sourceVar ? <p className="text-[11px] text-faint">Will {writeMode} <code className="rounded bg-surface2 px-1">{"{{"}{sourceVar}{"}}"}</code> to {savePath || "chosen location"}</p> : null}
+        {!savePath.trim() ? <p className="text-xs text-amber-600">Pick a location first — click "Choose location…" to open the normal save dialog.</p> : null}
         {(format === "csv" || format === "xlsx") ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-text">Columns → variables</p>
@@ -1333,15 +1355,15 @@ function WriteFileSheet({ onAdd, onClose, variables }: { onAdd: (s: DraftStep) =
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
           <Button
             variant="primary"
-            disabled={!fileName.trim()}
+            disabled={!savePath.trim()}
             onClick={() => {
-              const fullPath = dirPath ? `${dirPath.replace(/[/\\]$/,"")}/${fileName}.${format}` : `${fileName}.${format}`;
+              const fullPath = savePath;
               const meta: Record<string,string> = { path: fullPath, dir: dirPath, fileName, format, writeMode };
               if (format === "txt") meta["variable"] = sourceVar;
               if (format === "csv" || format === "xlsx") meta["columnMap"] = JSON.stringify(csvMap);
               if (format === "json") { meta["jsonMap"] = JSON.stringify(jsonMap); meta["template"] = jsonTemplate; setPreview(previewText); }
               const value = format === "txt" && sourceVar ? `{{${sourceVar}}}` : "";
-              onAdd(newStep("write", { value: value || null, variable: sourceVar || Object.values(csvMap).find(Boolean) || Object.values(jsonMap).find(Boolean) || null, label: `Write ${fileName}.${format}`, meta }));
+              onAdd(newStep("write", { value: value || null, variable: sourceVar || Object.values(csvMap).find(Boolean) || Object.values(jsonMap).find(Boolean) || null, label: `Write ${fileName || "file"}.${format}`, meta }));
               toast("success", `Write step → ${fullPath} (${writeMode})`); onClose();
             }}
           >

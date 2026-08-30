@@ -613,7 +613,8 @@ pub fn execute_step(
                 let fmt = step.meta.get("format").map(|s| s.to_lowercase()).unwrap_or_else(|| "txt".to_string());
                 let ext = match fmt.as_str() { "json" => "json", "csv" => "csv", "xlsx" | "excel" => "xlsx", _ => "txt" };
                 let base = file_name_hint.trim_end_matches(&format!(".{ext}"));
-                format!("{}/{}", dir_hint.trim_end_matches('/'), format!("{base}.{ext}"))
+                let dir_clean = dir_hint.trim_end_matches(['/', '\\']);
+                format!("{}/{}", dir_clean, format!("{base}.{ext}"))
             } else {
                 substitute_vars(&path_raw, vars, clipboard_text.as_deref())
             };
