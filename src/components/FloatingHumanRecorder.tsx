@@ -25,8 +25,10 @@ export function FloatingHumanRecorder() {
       })
     : runtimes;
 
-  // Drag handlers — position is left/top
+  // Drag handlers — position is left/top; ignore clicks on controls inside header
   const handlePointerDown = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button")) return;
     setDragging(true);
     setDragOffset({ x: e.clientX - position.x, y: e.clientY - position.y });
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -55,7 +57,7 @@ export function FloatingHumanRecorder() {
     position: "fixed",
     left: position.x,
     top: position.y,
-    zIndex: 60,
+    zIndex: 40,
     width: minimized ? 320 : 480,
     maxHeight: minimized ? undefined : "min(85vh, 720px)",
   };
@@ -82,7 +84,11 @@ export function FloatingHumanRecorder() {
           </span>
           <button
             type="button"
-            onClick={toggleMinimize}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleMinimize();
+            }}
             className="rounded-lg p-1.5 text-faint hover:bg-surface hover:text-text"
             aria-label={minimized ? "Expand" : "Minimize"}
           >
@@ -90,7 +96,11 @@ export function FloatingHumanRecorder() {
           </button>
           <button
             type="button"
-            onClick={close}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              close();
+            }}
             className="rounded-lg p-1.5 text-faint hover:bg-surface hover:text-danger"
             aria-label="Close recorder"
           >

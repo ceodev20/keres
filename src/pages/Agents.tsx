@@ -5,7 +5,6 @@ import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
 import { AgentWizard } from "../components/AgentWizard";
 import { ConnectProviderModal } from "../components/ProviderConnect";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
-import { RecordingsPanel } from "../components/RecordingsPanel";
 import { TasksPanel } from "../components/TasksPanel";
 import { Badge, Button, Card, ConfirmDialog, SectionHeader, StatusDot } from "../components/ui";
 import { EmptyState } from "../components/EmptyState";
@@ -176,10 +175,6 @@ export function Agents() {
                       Jobs for {agent.name}
                     </p>
                     <TasksPanel agents={agents} filterAgentId={agent.id} compact />
-                    <p className="mb-2 mt-4 text-xs font-medium uppercase tracking-wide text-faint">
-                      Compiled tasks for {agent.name}
-                    </p>
-                    <RecordingsPanel agents={agents} filterAgentId={agent.id} />
                   </div>
                 ) : null}
               </li>
@@ -208,16 +203,6 @@ export function Agents() {
           ) : (
             <TasksPanel agents={agents} compact={false} />
           )}
-        </section>
-      ) : null}
-
-      {/* Compiled tasks: every run is captured and replayable without the AI. */}
-      {hasAny ? (
-        <section className="space-y-3 pt-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">
-            Compiled tasks
-          </h2>
-          <RecordingsPanel agents={agents} />
         </section>
       ) : null}
 

@@ -87,6 +87,219 @@ pub fn human_recording_highlight_script(selector: String) -> String {
     highlight_script(&selector)
 }
 
+#[derive(Debug, serde::Deserialize)]
+pub struct AiCleanRequest {
+    pub raw_text: String,
+    pub prompt: String,
+    pub format: String,
+}
+
+#[tauri::command]
+pub fn human_ai_clean(
+    state: State<'_, AppState>,
+    request: AiCleanRequest,
+) -> Result<String, KeresErrorDto> {
+    let raw = request.raw_text.trim().to_string();
+    let prompt = request.prompt.trim().to_string();
+    if raw.is_empty() {
+        return Err(KeresError::invalid_argument("page content is empty").into());
+    }
+    if prompt.is_empty() {
+        return Err(KeresError::invalid_argument("prompt is required").into());
+    }
+    let format = request.format.to_lowercase();
+    if !["json", "csv", "xlsx", "excel", "txt"].contains(&format.as_str()) {
+        return Err(KeresError::invalid_argument("format must be json, csv, xlsx, or txt").into());
+    }
+    let fmt_label = if format == "excel" { "xlsx" } else { format.as_str() };
+
+    // Find first configured provider (AI is optional — fallback to raw if none)
+    let status = state.agents.providers().status();
+    let configured = status.iter().find(|s| s.configured);
+    let Some(cfg) = configured else {
+        // No AI configured — return a heuristic formatted fallback so manual flow still works
+        // JSON: wrap raw as single-field array; CSV/TXT: raw lines; XLSX: same as CSV
+        return Ok(match fmt_label {
+            "json" => serde_json::to_string_pretty(&serde_json::json!([{"content": raw}])).unwrap_or(raw),
+            "csv" | "xlsx" => {
+                // naive csv: one column
+                let mut out = String::from("content\n");
+                for line in raw.lines() {
+                    let escaped = line.replace('"', "\"\"");
+                    out.push('"');
+                    out.push_str(&escaped);
+                    out.push_str("\"\n");
+                }
+                out
+            }
+            _ => raw,
+        });
+    };
+
+    let provider_kind = cfg.provider_id;
+    let model = cfg
+        .models
+        .first()
+        .map(|m| m.id.clone())
+        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+    let connection = state
+        .agents
+        .providers()
+        .connection_for_run(provider_kind, &model)
+        .map_err(KeresErrorDto::from)?;
+    let adapter = state
+        .agents
+        .providers()
+        .adapter(provider_kind)
+        .map_err(KeresErrorDto::from)?;
+
+    // Cap raw to keep prompt within context
+    let capped = if raw.len() > 12000 {
+        format!("{}…[truncated {} chars]", &raw[..12000], raw.len() - 12000)
+    } else {
+        raw
+    };
+
+    let system = format!(
+        "You are a precise data extractor for Keres Browser. Extract exactly what the user asks from the page content and output ONLY valid {fmt_label} — no markdown, no explanation. For json produce an array of objects; for csv produce header + rows; for xlsx produce csv-compatible text; for txt produce cleaned plain text."
+    );
+    let user = format!(
+        "Page content:\n{capped}\n\nTask: {prompt}\nRequired format: {fmt_label}\nReturn only the {fmt_label}."
+    );
+
+    let req = crate::agent::provider::ChatRequest {
+        model: model.clone(),
+        system,
+        messages: vec![crate::agent::provider::ChatMessage::user(user)],
+        tools: Vec::new(),
+        max_tokens: 4000,
+        temperature: Some(0.2),
+        timeout_secs: Some(60),
+    };
+
+    let resp = adapter.complete(&connection, req).map_err(KeresErrorDto::from)?;
+    let mut text = resp.text.unwrap_or_default().trim().to_string();
+    // Strip accidental markdown fences
+    if text.starts_with("```") {
+        if let Some(start) = text.find('\n') {
+            text = text[start + 1..].to_string();
+        }
+        if let Some(end) = text.rfind("```") {
+            text = text[..end].to_string();
+        }
+        text = text.trim().to_string();
+    }
+    if text.is_empty() {
+        return Err(KeresError::internal("AI returned empty result").into());
+    }
+    Ok(text)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SaveExtractRequest {
+    pub content: String,
+    pub format: String,
+    pub filename: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SaveExtractResponse {
+    pub path: String,
+    pub bytes: usize,
+}
+
+#[tauri::command]
+pub fn human_save_extract_file(
+    state: State<'_, AppState>,
+    request: SaveExtractRequest,
+) -> Result<SaveExtractResponse, KeresErrorDto> {
+    let content = request.content;
+    if content.trim().is_empty() {
+        return Err(KeresError::invalid_argument("content is empty").into());
+    }
+    let format = request.format.to_lowercase();
+    let ext = match format.as_str() {
+        "json" => "json",
+        "csv" => "csv",
+        "xlsx" | "excel" => "xlsx",
+        "txt" => "txt",
+        _ => return Err(KeresError::invalid_argument("format must be json, csv, xlsx, or txt").into()),
+    };
+    let base = request
+        .filename
+        .as_deref()
+        .unwrap_or("keres-extract")
+        .trim();
+    let safe_base: String = base
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let safe_base = if safe_base.is_empty() {
+        "keres-extract".to_string()
+    } else {
+        safe_base.chars().take(48).collect()
+    };
+    let dir = state.storage.data_dir.join("extracts");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| KeresError::storage("unable to create extracts dir").with_context(e.to_string()))?;
+    let stamp = crate::runtime::model::now_millis();
+    let filename = format!("{safe_base}_{stamp}.{ext}");
+    let path = dir.join(&filename);
+
+    let bytes: Vec<u8> = if ext == "xlsx" {
+        // Convert CSV/text to real XLSX via rust_xlsxwriter when AI returned CSV-like text
+        // Heuristic: if content looks like CSV (commas/newlines), parse and write; else write as single column
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        let mut row: u32 = 0;
+        // Try CSV parse
+        let mut csv_ok = false;
+        if content.contains(',') || content.contains('\n') {
+            let mut rdr = csv::ReaderBuilder::new()
+                .has_headers(false)
+                .flexible(true)
+                .from_reader(content.as_bytes());
+            for rec in rdr.records().flatten() {
+                for (col, field) in rec.iter().enumerate() {
+                    let _ = sheet.write_string(row, col as u16, field);
+                }
+                row += 1;
+                csv_ok = true;
+                if row > 5000 { break; }
+            }
+        }
+        if !csv_ok {
+            for (i, line) in content.lines().enumerate().take(5000) {
+                let _ = sheet.write_string(i as u32, 0, line);
+            }
+        }
+        // Workbook save writes directly to path
+        match workbook.save(&path) {
+            Ok(_) => {
+                let b = std::fs::read(&path)
+                    .map_err(|e| KeresError::storage("xlsx readback failed").with_context(e.to_string()))?;
+                return Ok(SaveExtractResponse {
+                    path: path.to_string_lossy().to_string(),
+                    bytes: b.len(),
+                });
+            }
+            Err(_) => content.into_bytes(),
+        }
+    } else {
+        content.into_bytes()
+    };
+
+    // For non-xlsx (or xlsx fallback) write directly
+    if !path.exists() {
+        std::fs::write(&path, &bytes)
+            .map_err(|e| KeresError::storage("unable to write extract file").with_context(e.to_string()))?;
+    }
+    Ok(SaveExtractResponse {
+        path: path.to_string_lossy().to_string(),
+        bytes: bytes.len(),
+    })
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct HumanPlaybackRequest {
     pub recording_id: String,

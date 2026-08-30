@@ -40,3 +40,11 @@ export function getExtractPreviewScript(selector: string, attribute: string): Pr
 export function getHighlightScript(selector: string): Promise<string> {
   return invoke("human_recording_highlight_script", { selector });
 }
+
+export function aiClean(request: { rawText: string; prompt: string; format: string }): Promise<string> {
+  return invoke("human_ai_clean", { request });
+}
+
+export function saveExtractFile(request: { content: string; format: string; filename?: string | null }): Promise<{ path: string; bytes: number }> {
+  return invoke("human_save_extract_file", { request });
+}

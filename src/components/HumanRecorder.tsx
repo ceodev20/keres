@@ -1,9 +1,10 @@
 ﻿import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock, Copy, Eye, MousePointer2, Pause, Play, Plus, Save, Square, Trash2, type LucideIcon } from "lucide-react";
+import { Clock, Copy, Download, Eye, MousePointer2, Pause, Play, Plus, Save, Sparkles, Square, Trash2, type LucideIcon } from "lucide-react";
 
 import { Button, Card, Input, Modal, toast } from "./ui";
 import { runAutomation } from "../services/automation";
-import { getCaptureScript, getDrainScript } from "../services/humanRecording";
+import { closePage, createPage, listPages } from "../services/session";
+import { aiClean, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import type { HumanCondition, HumanRecording, HumanStep, HumanStepKind } from "../types";
 
@@ -107,7 +108,13 @@ export function HumanRecorder({
   const [showExtract, setShowExtract] = useState(false);
   const [showLogic, setShowLogic] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const pollRef = useRef<number | null>(null);
+  // Active page mirrored from props so Add → tab actions can update it live
+  const [activePageId, setActivePageId] = useState<string | null>(pageId);
+  useEffect(() => {
+    setActivePageId(pageId);
+  }, [pageId]);
 
   const saveStore = useHumanRecordingStore((s) => s.save);
 
@@ -122,20 +129,20 @@ export function HumanRecorder({
   }, []);
 
   const injectCapture = useCallback(async () => {
-    if (!sessionId || !pageId) return;
+    if (!sessionId || !activePageId) return;
     try {
       const script = await getCaptureScript();
-      await runAutomation(sessionId, { type: "evaluate", pageId, script });
+      await runAutomation(sessionId, { type: "evaluate", pageId: activePageId, script });
     } catch {
-      // Ignore â€” page may not be ready yet
+      // Ignore — page may not be ready yet
     }
-  }, [sessionId, pageId]);
+  }, [sessionId, activePageId]);
 
   const drainEvents = useCallback(async () => {
-    if (!sessionId || !pageId || isPaused) return;
+    if (!sessionId || !activePageId || isPaused) return;
     try {
       const script = await getDrainScript();
-      const res = await runAutomation(sessionId, { type: "evaluate", pageId, script });
+      const res = await runAutomation(sessionId, { type: "evaluate", pageId: activePageId, script });
       const raw = (res.data as string) ?? "[]";
       const text = typeof raw === "string" ? raw : JSON.stringify(raw);
       let events: Array<Record<string, unknown>> = [];
@@ -169,7 +176,7 @@ export function HumanRecorder({
     } catch {
       // Poll failures are non-fatal
     }
-  }, [sessionId, pageId, isPaused]);
+  }, [sessionId, activePageId, isPaused]);
 
   useEffect(() => {
     if (!isRecording || isPaused) {
@@ -283,6 +290,9 @@ export function HumanRecorder({
             <Button size="sm" variant="ghost" onClick={() => setShowAdd(true)} data-testid="human-add-step">
               <Plus size={12} /> Add
             </Button>
+            <Button size="sm" variant="primary" onClick={() => setShowExport(true)} data-testid="human-export-data">
+              <Download size={12} /> Export
+            </Button>
           </div>
         </div>
 
@@ -344,23 +354,51 @@ export function HumanRecorder({
         <AddStepSheet
           onAdd={addStep}
           onClose={() => setShowAdd(false)}
-          profileId={profileId}
+          sessionId={sessionId}
+          pageId={activePageId}
+          onPageIdChange={setActivePageId}
         />
       ) : null}
       {showExtract ? (
         <ExtractSheet onAdd={addStep} onClose={() => setShowExtract(false)} />
       ) : null}
       {showLogic ? <LogicSheet onAdd={addStep} onClose={() => setShowLogic(false)} /> : null}
+      {showExport ? (
+        <ExportSheet
+          onClose={() => setShowExport(false)}
+          sessionId={sessionId}
+          pageId={activePageId}
+          steps={steps}
+        />
+      ) : null}
     </div>
   );
 }
 
-function AddStepSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose: () => void; profileId: string }) {
+function AddStepSheet({
+  onAdd,
+  onClose,
+  sessionId,
+  pageId,
+  onPageIdChange,
+}: {
+  onAdd: (s: DraftStep) => void;
+  onClose: () => void;
+  sessionId: string | null;
+  pageId: string | null;
+  onPageIdChange: (id: string | null) => void;
+}) {
   const [kind, setKind] = useState<HumanStepKind>("navigate");
   const [url, setUrl] = useState("");
   const [selector, setSelector] = useState("");
   const [value, setValue] = useState("");
   const [key, setKey] = useState("");
+  const [tag, setTag] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const isTabKind = kind === "tabOpen" || kind === "tabSwitch" || kind === "tabClose";
+  const canLive = Boolean(sessionId);
+
   return (
     <Modal open onClose={onClose} title="Add step">
       <div className="space-y-3">
@@ -378,45 +416,118 @@ function AddStepSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClo
             ))}
           </select>
         </label>
-        {kind === "navigate" || kind === "tabOpen" ? (
+
+        {kind === "navigate" ? (
           <Input placeholder="https://example.com  (supports {{var}})" value={url} onChange={(e) => setUrl(e.target.value)} />
         ) : null}
-        {kind !== "navigate" && kind !== "wait" && kind !== "if" && kind !== "extract" ? (
-          <Input placeholder='CSS selector â€” e.g. #email or [data-testid="submit"]' value={selector} onChange={(e) => setSelector(e.target.value)} />
+        {kind === "tabOpen" ? (
+          <>
+            <Input placeholder="https://example.com  (new tab URL)" value={url} onChange={(e) => setUrl(e.target.value)} />
+            <Input placeholder='Tag name — e.g. inbox (used for Switch/Close)' value={tag} onChange={(e) => setTag(e.target.value)} />
+            {canLive ? <p className="text-[11px] text-faint">Will open a new tab in the live browser immediately.</p> : <p className="text-[11px] text-amber-600">Start the browser to open live.</p>}
+          </>
+        ) : null}
+        {kind === "tabSwitch" ? (
+          <>
+            <Input placeholder='Tag or URL hint — e.g. inbox or example.com' value={value} onChange={(e) => setValue(e.target.value)} />
+            {canLive ? <p className="text-[11px] text-faint">Switches to the live tab whose URL contains the hint.</p> : null}
+          </>
+        ) : null}
+        {kind === "tabClose" ? (
+          <>
+            <Input placeholder='Tag or URL hint of tab to close — e.g. inbox' value={value} onChange={(e) => setValue(e.target.value)} />
+            {canLive ? <p className="text-[11px] text-faint">Closes the live tab and moves to the next one.</p> : null}
+          </>
+        ) : null}
+
+        {kind !== "navigate" && kind !== "wait" && kind !== "if" && kind !== "extract" && !isTabKind ? (
+          <Input placeholder='CSS selector — e.g. #email or [data-testid="submit"]' value={selector} onChange={(e) => setSelector(e.target.value)} />
         ) : null}
         {kind === "fill" || kind === "type" || kind === "select" ? (
-          <Input placeholder='Value â€” use {{Email}} to insert a saved extract' value={value} onChange={(e) => setValue(e.target.value)} />
+          <Input placeholder="Value — use {{Email}} to insert a saved extract" value={value} onChange={(e) => setValue(e.target.value)} />
         ) : null}
-        {kind === "press" ? <Input placeholder="Key â€” e.g. Enter, Tab, Ctrl+V" value={key} onChange={(e) => setKey(e.target.value)} /> : null}
-        {kind === "wait" ? <Input placeholder="Milliseconds â€” e.g. 2000" value={value} onChange={(e) => setValue(e.target.value)} /> : null}
+        {kind === "press" ? <Input placeholder="Key — e.g. Enter, Tab, Ctrl+V" value={key} onChange={(e) => setKey(e.target.value)} /> : null}
+        {kind === "wait" ? <Input placeholder="Milliseconds — e.g. 2000" value={value} onChange={(e) => setValue(e.target.value)} /> : null}
         {kind === "extract" ? (
           <>
-            <Input placeholder='Selector to read â€” e.g. #email' value={selector} onChange={(e) => setSelector(e.target.value)} />
-            <Input placeholder='Variable name â€” e.g. Email' value={value} onChange={(e) => setValue(e.target.value)} />
+            <Input placeholder='Selector to read — e.g. #email' value={selector} onChange={(e) => setSelector(e.target.value)} />
+            <Input placeholder='Variable name — e.g. Email' value={value} onChange={(e) => setValue(e.target.value)} />
           </>
         ) : null}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button
             variant="primary"
-            onClick={() => {
-              const step = newStep(kind, {
-                selector: selector || null,
-                url: url || null,
-                value: kind === "press" ? key || value || null : value || null,
-                key: key || null,
-                variable: kind === "extract" ? value || null : null,
-              });
-              onAdd(step);
-              onClose();
-            }}
             disabled={
+              busy ||
               (kind === "navigate" && !url.trim()) ||
+              (kind === "tabOpen" && !url.trim()) ||
+              (kind === "tabSwitch" && !value.trim()) ||
               (kind === "extract" && (!selector.trim() || !value.trim())) ||
               ((kind === "click" || kind === "fill") && !selector.trim())
             }
+            onClick={async () => {
+              setBusy(true);
+              try {
+                // Live mirror for tab + navigate kinds before recording the step
+                if (canLive && sessionId) {
+                  if (kind === "tabOpen") {
+                    try {
+                      const newPage = await createPage(sessionId);
+                      if (url.trim()) {
+                        await runAutomation(sessionId, { type: "navigate", pageId: newPage.pageId, url: url.trim() });
+                      }
+                      onPageIdChange(newPage.pageId);
+                    } catch (e) {
+                      toast("error", `Tab open live failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+                    }
+                  } else if (kind === "tabSwitch") {
+                    try {
+                      const pages = await listPages(sessionId);
+                      const hint = value.trim().toLowerCase();
+                      const found = pages.find((p) => p.url.toLowerCase().includes(hint) || p.pageId.includes(hint)) ?? pages[0];
+                      if (found) onPageIdChange(found.pageId);
+                    } catch {
+                      // ignore
+                    }
+                  } else if (kind === "tabClose") {
+                    try {
+                      if (pageId) await closePage(sessionId, pageId);
+                      const pages = await listPages(sessionId);
+                      onPageIdChange(pages[0]?.pageId ?? null);
+                    } catch {
+                      // ignore
+                    }
+                  } else if (kind === "navigate" && pageId && url.trim()) {
+                    try {
+                      await runAutomation(sessionId, { type: "navigate", pageId, url: url.trim() });
+                    } catch (e) {
+                      toast("error", `Navigate live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+                    }
+                  }
+                }
+
+                const step = newStep(kind, {
+                  selector: selector || null,
+                  url: url || null,
+                  value: kind === "press" ? key || value || null : (kind === "tabOpen" ? tag || value || null : value || null),
+                  key: key || null,
+                  variable: kind === "extract" ? value || null : null,
+                  meta: kind === "tabOpen" && tag ? { tag } : {},
+                });
+                // For tabOpen keep tag in meta + value for replay hints
+                if (kind === "tabOpen" && tag) {
+                  step.meta = { tag };
+                }
+                onAdd(step);
+                toast("success", canLive && isTabKind ? `${KIND_LABEL[kind]} added and mirrored live in browser.` : `${KIND_LABEL[kind]} step added.`);
+              } finally {
+                setBusy(false);
+                onClose();
+              }
+            }}
           >
-            Add step
+            {busy ? "Adding…" : "Add step"}
           </Button>
         </div>
       </div>
@@ -539,6 +650,167 @@ function LogicSheet({ onAdd, onClose }: { onAdd: (s: DraftStep) => void; onClose
           <Button variant="primary" onClick={apply} disabled={!selector.trim() || (preset !== "ifExists" && !expected.trim())}>
             Add If
           </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ExportSheet({
+  onClose,
+  sessionId,
+  pageId,
+  steps,
+}: {
+  onClose: () => void;
+  sessionId: string | null;
+  pageId: string | null;
+  steps: DraftStep[];
+}) {
+  const [mode, setMode] = useState<"manual" | "ai">("manual");
+  const [selector, setSelector] = useState("");
+  const [attribute, setAttribute] = useState("text");
+  const [format, setFormat] = useState("json");
+  const [filename, setFilename] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<string | null>(null);
+  const hasLive = Boolean(sessionId && pageId);
+
+  const manualExtract = async () => {
+    if (!hasLive || !selector.trim()) {
+      toast("error", "Pick a selector and make sure the browser is running.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const script = `(() => { const el=document.querySelector(${JSON.stringify(selector)}); if(!el) return JSON.stringify({ok:false}); let v=""; const a=${JSON.stringify(attribute)}; if(a==="text") v=(el.innerText||el.textContent||"").trim(); else if(a==="value") v=el.value||""; else if(a==="href") v=el.href||el.getAttribute("href")||""; else v=el.getAttribute(a)||""; return JSON.stringify({ok:true,value:v}); })()`;
+      const res = await runAutomation(sessionId!, { type: "evaluate", pageId: pageId!, script });
+      const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
+      let parsed: { ok: boolean; value?: string } = { ok: false };
+      try { parsed = JSON.parse(raw); } catch { /* fallback */ }
+      if (!parsed.ok) {
+        toast("error", "Element not found on the page — check the selector.");
+        return;
+      }
+      let content = parsed.value ?? "";
+      // Format per chosen file type
+      if (format === "json") content = JSON.stringify([{ value: parsed.value }], null, 2);
+      else if (format === "csv") content = `value\n"${(parsed.value ?? "").replace(/"/g, '""')}"\n`;
+      // txt leaves raw
+      const saved = await saveExtractFile({ content, format, filename: filename || "keres-manual" });
+      setPreview(content.slice(0, 4000));
+      toast("success", `Saved to ${saved.path} (${saved.bytes} bytes)`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 300));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const aiExtract = async () => {
+    if (!prompt.trim()) {
+      toast("error", "Describe what to extract.");
+      return;
+    }
+    if (!hasLive) {
+      toast("error", "Start the browser — AI reads the live page.");
+      return;
+    }
+    setBusy(true);
+    try {
+      // Snapshot via page text
+      const script = `(() => { const t=(document.body.innerText||document.documentElement.innerText||"").slice(0, 12000); return JSON.stringify({text:t, url: location.href, title: document.title}); })()`;
+      const res = await runAutomation(sessionId!, { type: "evaluate", pageId: pageId!, script });
+      const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
+      const snap: { text: string } = { text: "" };
+      try {
+        const p = JSON.parse(raw);
+        snap.text = typeof p === "string" ? (JSON.parse(p).text as string) ?? p : (p.text as string) ?? raw;
+      } catch { snap.text = raw; }
+      const cleaned = await aiClean({ rawText: snap.text, prompt: prompt.trim(), format });
+      setPreview(cleaned.slice(0, 4000));
+      const saved = await saveExtractFile({ content: cleaned, format, filename: filename || "keres-ai" });
+      toast("success", `AI extract saved to ${saved.path}`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 350));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open onClose={onClose} title="Export data">
+      <div className="space-y-3">
+        <div className="flex gap-2">
+          <Button variant={mode === "manual" ? "primary" : "secondary"} size="sm" onClick={() => setMode("manual")}>
+            <Copy size={12} /> Manual
+          </Button>
+          <Button variant={mode === "ai" ? "primary" : "secondary"} size="sm" onClick={() => setMode("ai")}>
+            <Sparkles size={12} /> Ask AI
+          </Button>
+          <span className="ml-auto text-[11px] text-faint">{hasLive ? "Live page ✓" : "Start browser for live extract"}</span>
+        </div>
+
+        {mode === "manual" ? (
+          <>
+            <p className="text-xs text-muted">Pick an element on the last page and save its content. Choose a file format — saved under <code className="rounded bg-surface2 px-1">data/extracts</code>.</p>
+            <Input placeholder='Selector — e.g. table, .results, #content' value={selector} onChange={(e) => setSelector(e.target.value)} />
+            <div className="flex gap-2">
+              <select value={attribute} onChange={(e) => setAttribute(e.target.value)} className="rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+                <option value="text">Text</option>
+                <option value="value">Value</option>
+                <option value="href">Link</option>
+                <option value="html">HTML</option>
+              </select>
+              <select value={format} onChange={(e) => setFormat(e.target.value)} className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+                <option value="json">JSON (.json)</option>
+                <option value="csv">CSV (.csv)</option>
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="txt">Text (.txt)</option>
+              </select>
+            </div>
+            <Input placeholder='Filename without extension — e.g. products' value={filename} onChange={(e) => setFilename(e.target.value)} />
+            <Button variant="primary" onClick={() => void manualExtract()} disabled={busy || !selector.trim()} className="w-full">
+              <Download size={12} /> {busy ? "Saving…" : "Extract & save"}
+            </Button>
+          </>
+        ) : (
+          <>
+            <p className="text-xs text-muted">Tell the AI what to get from the last page. It reads the live page, cleans it to your format, and saves it.</p>
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              rows={3}
+              placeholder='E.g. "Get all product names, prices and ratings as a table with columns name, price, rating"'
+              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            />
+            <div className="flex gap-2">
+              <select value={format} onChange={(e) => setFormat(e.target.value)} className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
+                <option value="json">JSON (.json)</option>
+                <option value="csv">CSV (.csv)</option>
+                <option value="xlsx">Excel (.xlsx)</option>
+                <option value="txt">Text (.txt)</option>
+              </select>
+              <Input placeholder="Filename — e.g. report" value={filename} onChange={(e) => setFilename(e.target.value)} className="flex-1" />
+            </div>
+            {steps.length > 0 ? <p className="text-[11px] text-faint">{steps.length} steps recorded — AI will read the page after the last step.</p> : null}
+            <Button variant="primary" onClick={() => void aiExtract()} disabled={busy || !prompt.trim()} className="w-full">
+              <Sparkles size={12} /> {busy ? "Asking AI…" : "Ask AI & save"}
+            </Button>
+            {!hasLive ? <p className="text-xs text-amber-600">Tip: hit Record and navigate to the page first so there is live content to extract.</p> : null}
+          </>
+        )}
+
+        {preview ? (
+          <div className="rounded-xl border border-line bg-surface2 p-3">
+            <p className="mb-1 text-xs font-medium text-text">Preview</p>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted">{preview}</pre>
+          </div>
+        ) : null}
+
+        <div className="flex justify-end">
+          <Button variant="ghost" onClick={onClose}>Close</Button>
         </div>
       </div>
     </Modal>

@@ -76,7 +76,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: ModalPro
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       data-testid="modal"
@@ -129,7 +129,7 @@ export function Drawer({ open, onClose, title, children, footer }: DrawerProps) 
   const ref = useFocusTrap(open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" data-testid="drawer">
+    <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" data-testid="drawer">
       <button
         type="button"
         aria-label="Close panel"
