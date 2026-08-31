@@ -37,6 +37,9 @@ pub fn capture_script() -> String {
 
   function push(kind, el, extra) {
     try {
+      // Set by the recorder while it mirrors an Add-tool step live — prevents the
+      // mirrored action from being re-recorded as its own step.
+      if (window.__keresSuppressCapture) return;
       const entry = {
         kind,
         selector: el ? cssPath(el) : null,

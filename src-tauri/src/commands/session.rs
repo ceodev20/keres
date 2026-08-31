@@ -127,6 +127,29 @@ pub async fn session_close_page(
         .map_err(Into::into)
 }
 
+#[tauri::command]
+pub async fn session_activate_page(
+    state: State<'_, AppState>,
+    session_id: String,
+    page_id: String,
+) -> Result<(), KeresErrorDto> {
+    validate_session_id(&session_id)?;
+    if page_id.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "page_id must not be empty",
+        )));
+    }
+    let sessions = state.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.activate_page(&session_id, &page_id))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "session activate page task panicked: {error}"
+            )))
+        })?
+        .map_err(Into::into)
+}
+
 /// Convenience: the default permission boundary for a given owner, exposed so
 /// the frontend can preview what a session's owner may do.
 #[tauri::command]

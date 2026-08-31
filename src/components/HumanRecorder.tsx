@@ -3,12 +3,12 @@ import { Clock, Copy, Download, Eye, FolderOpen, Loader2, MousePointer2, Pause, 
 
 import { Button, Card, Input, Modal, toast } from "./ui";
 import { runAutomation } from "../services/automation";
-import { closePage, createPage, listPages } from "../services/session";
+import { activatePage, closePage, createPage, listPages } from "../services/session";
 import { aiClean, aiRun, filePreview, getCaptureScript, getDrainScript, saveExtractFile } from "../services/humanRecording";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
-import type { AdapterStatus, HumanCondition, HumanRecording, HumanStep, HumanStepKind } from "../types";
+import type { AdapterStatus, AutomationOperation, ElementTarget, HumanCondition, HumanRecording, HumanStep, HumanStepKind } from "../types";
 
 type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
 
@@ -63,6 +63,15 @@ const KIND_LABEL: Record<HumanStepKind, string> = {
   write: "Write file",
   setVariable: "Set variable",
 };
+
+// Resolves {{var}} and combined {{a, b}} tokens against the live recorded variable
+// values, so Add-tool steps mirrored into the browser show the real resolved text.
+function resolveVars(raw: string, varValues: Record<string, string>): string {
+  return raw.replace(/\{\{\s*([A-Za-z0-9_,\s]+?)\s*\}\}/g, (_m, inner: string) => {
+    const names = inner.split(",").map((s) => s.trim()).filter(Boolean);
+    return names.map((n) => varValues[n] ?? "").join(" ");
+  });
+}
 
 function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): DraftStep {
   return {
@@ -653,6 +662,39 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
     if (needsValueVar && selectedVar) return `{{${selectedVar}}}`;
     return value;
   }, [needsValueVar, selectedVar, value]);
+  // Mirrors an element-based / input step into the live browser so the recorder feels
+  // seamless. Resolves {{variables}} from the draft's live values. Capture is suppressed
+  // around the action so it is not re-recorded as a duplicate step.
+  const mirrorElementAction = useCallback(async (): Promise<void> => {
+    if (!canLive || !sessionId || !pageId) return;
+    const finalValue = resolveVars(resolvedValue || "", draft.varValues);
+    const sel = pick?.selector;
+    let op: AutomationOperation | null = null;
+    if (sel && ["click","doubleClick","hover","fill","type","select"].includes(kind)) {
+      const target: ElementTarget = { type: "locator", locator: { type: "css", selector: sel } };
+      if (kind === "click") op = { type: "click", pageId, target };
+      else if (kind === "doubleClick") op = { type: "doubleClick", pageId, target };
+      else if (kind === "hover") op = { type: "hover", pageId, target };
+      else if (kind === "fill") op = { type: "fill", pageId, target, value: finalValue };
+      else if (kind === "type") op = { type: "type", pageId, target, text: finalValue };
+      else if (kind === "select") op = { type: "selectOption", pageId, target, values: [finalValue] };
+    } else if (kind === "press" && (key || value)) {
+      const target: ElementTarget = { type: "locator", locator: { type: "css", selector: "body" } };
+      op = { type: "press", pageId, target, key: key || value || "" };
+    } else if (kind === "scroll" && value) {
+      const y = parseInt(value, 10);
+      if (!Number.isNaN(y)) op = { type: "scroll", pageId, x: 0, y };
+    }
+    if (!op) return;
+    try {
+      try { await runAutomation(sessionId, { type: "evaluate", pageId, script: "(() => { window.__keresSuppressCapture = true; return 'ok'; })()" }); } catch { /* ignore */ }
+      await runAutomation(sessionId, op);
+    } catch (e) {
+      toast("error", `${KIND_LABEL[kind]} live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    } finally {
+      try { await runAutomation(sessionId, { type: "evaluate", pageId, script: "(() => { window.__keresSuppressCapture = false; return 'ok'; })()" }); } catch { /* ignore */ }
+    }
+  }, [canLive, sessionId, pageId, kind, pick, resolvedValue, key, value, draft.varValues]);
   return (
     <Modal open onClose={onClose} title="Add step">
       <div className="space-y-3">
@@ -744,6 +786,8 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                       if (!tag.trim()) draft.registerTab(newPage.pageId, resolvedTag);
                       else draft.setTabName(newPage.pageId, tag.trim());
                       if (url.trim()) await runAutomation(sessionId, { type: "navigate", pageId: newPage.pageId, url: url.trim() });
+                      // Show the new tab in the browser and follow it automatically.
+                      try { await activatePage(sessionId, newPage.pageId); } catch { /* ignore */ }
                       onPageIdChange(newPage.pageId);
                       // also mirror capture injection
                       setTimeout(() => void (async () => { try { const s = await getCaptureScript(); await runAutomation(sessionId, { type: "evaluate", pageId: newPage.pageId, script: s }); } catch { void 0; } })(), 400);
@@ -755,6 +799,8 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                       const found = pid ? (pages.find((p) => p.pageId === pid) ?? null) : null;
                       if (found) {
                         onPageIdChange(found.pageId);
+                        // Actually show the tab in the browser and follow it.
+                        try { await activatePage(sessionId, found.pageId); } catch { /* ignore */ }
                         // inject capture on new page
                         try { const s = await getCaptureScript(); await runAutomation(sessionId, { type: "evaluate", pageId: found.pageId, script: s }); } catch { void 0; }
                         toast("success", `Switched to ${draft.tabNames[found.pageId] ?? found.title ?? found.pageId}`);
@@ -785,6 +831,10 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                     } catch { void 0; }
                   } else if (kind === "navigate" && pageId && url.trim()) {
                     try { await runAutomation(sessionId, { type: "navigate", pageId, url: url.trim() }); } catch (e) { toast("error", `Navigate live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
+                  } else {
+                    // Element-based / input actions — mirror them in the browser so the
+                    // recorded step is immediately visible, resolving {{variables}} live.
+                    await mirrorElementAction();
                   }
                 }
                 const step = newStep(kind, {
@@ -799,7 +849,8 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                   meta: kind === "tabOpen" ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` } : kind === "setVariable" ? { variable: selectedVar || "" } : pick?.href ? { href: pick.href } : kind==="tabSwitch" || kind==="tabClose" ? { target: value, ...(tabOptions.find((o) => o.value === value)?.url ? { targetUrl: tabOptions.find((o) => o.value === value)!.url } : {}) } : {},
                 });
                 onAdd(step);
-                toast("success", canLive && isTabKind ? `${KIND_LABEL[kind]} added and mirrored live.` : `${KIND_LABEL[kind]} step added.`);
+                const mirrored = canLive && (isTabKind || kind === "navigate" || ["click","doubleClick","hover","fill","type","select","press","scroll"].includes(kind));
+                toast("success", mirrored ? `${KIND_LABEL[kind]} added and mirrored live.` : `${KIND_LABEL[kind]} step added.`);
               } finally { setBusy(false); onClose(); }
             }}
           >

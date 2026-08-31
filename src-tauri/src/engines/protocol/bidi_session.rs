@@ -555,6 +555,14 @@ impl crate::engines::protocol::BrowserSession for BidiSession {
         Ok(())
     }
 
+    fn activate_page(&self, native_id: &str) -> Result<(), KeresError> {
+        let _ = self.client.command(
+            "browsingContext.activate",
+            serde_json::json!({ "context": native_id }),
+        )?;
+        Ok(())
+    }
+
     fn subscribe_events(&self) -> broadcast::Receiver<serde_json::Value> {
         self.client.subscribe_events()
     }

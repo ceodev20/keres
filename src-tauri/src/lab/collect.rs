@@ -118,6 +118,9 @@ mod tests {
         fn close_page(&self, _native_id: &str) -> Result<(), KeresError> {
             Err(KeresError::internal("fake session"))
         }
+        fn activate_page(&self, _native_id: &str) -> Result<(), KeresError> {
+            Ok(())
+        }
         fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<Value> {
             tokio::sync::broadcast::channel(1).1
         }

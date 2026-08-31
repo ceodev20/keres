@@ -1487,6 +1487,9 @@ mod tests {
             let _ = native_id;
             Ok(())
         }
+        fn activate_page(&self, _native_id: &str) -> Result<(), KeresError> {
+            Ok(())
+        }
         fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {
             let (_, rx) = tokio::sync::broadcast::channel(16);
             rx

@@ -630,6 +630,7 @@ pub fn run() {
             commands::session::session_pages,
             commands::session::session_create_page,
             commands::session::session_close_page,
+            commands::session::session_activate_page,
             commands::session::session_permissions_for_owner,
             commands::automation::automation_execute,
             commands::automation::automation_capabilities,

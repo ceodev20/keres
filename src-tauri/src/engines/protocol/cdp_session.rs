@@ -809,6 +809,14 @@ impl crate::engines::protocol::BrowserSession for CdpSession {
         Ok(())
     }
 
+    fn activate_page(&self, native_id: &str) -> Result<(), KeresError> {
+        self.client.command(
+            "Target.activateTarget",
+            serde_json::json!({ "targetId": native_id }),
+        )?;
+        Ok(())
+    }
+
     fn subscribe_events(&self) -> broadcast::Receiver<serde_json::Value> {
         self.client.subscribe_events()
     }

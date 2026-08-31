@@ -149,6 +149,8 @@ function FloatingRecorderBody({
 
   const chosenProfile = profiles.find((p) => p.id === chosenProfileId) ?? null;
 
+  const initRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!chosenProfileId) return;
     setSessionId(null);
@@ -182,15 +184,29 @@ function FloatingRecorderBody({
           const p = await createPage(sid);
           setPageId(p.pageId);
         }
+        // Session established — stop the retry poll so we don't churn the runtime.
+        if (initRef.current) {
+          window.clearInterval(initRef.current);
+          initRef.current = null;
+        }
       } catch {
-        // No session
+        // Runtime still starting or not ready — keep polling below.
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
+    // Retry until a session is ready, so launching a profile is picked up
+    // automatically without reopening the recorder.
     void init();
+    initRef.current = window.setInterval(() => {
+      if (!cancelled) void init();
+    }, 2000);
     return () => {
       cancelled = true;
+      if (initRef.current) {
+        window.clearInterval(initRef.current);
+        initRef.current = null;
+      }
     };
   }, [chosenProfileId, runtimes, profiles]);
 

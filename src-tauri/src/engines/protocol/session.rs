@@ -46,6 +46,9 @@ pub trait BrowserSession: Send {
     /// Closes a page by its native protocol id.
     fn close_page(&self, native_id: &str) -> Result<(), KeresError>;
 
+    /// Brings a page to the foreground (activates the tab in the browser UI).
+    fn activate_page(&self, native_id: &str) -> Result<(), KeresError>;
+
     /// Subscribes to live protocol events (no command id). The session layer
     /// translates and forwards them.
     fn subscribe_events(&self) -> broadcast::Receiver<serde_json::Value>;

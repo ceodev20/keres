@@ -480,6 +480,28 @@ impl SessionManager {
         Ok(())
     }
 
+    pub fn activate_page(&self, session_id: &str, page_id: &str) -> Result<(), KeresError> {
+        let entry = self.entry(session_id)?;
+        let native_id = {
+            let model = entry.model.lock().unwrap();
+            ensure_ready(&model)?;
+            ensure_permission(&model, SessionPermission::PageList)?;
+            let page = model
+                .pages
+                .iter()
+                .find(|page| page.page_id == page_id)
+                .ok_or_else(|| KeresError::page_not_found(page_id))?;
+            page.native_id.clone()
+        };
+        entry
+            .browser
+            .lock()
+            .unwrap()
+            .activate_page(&native_id)
+            .map_err(|error| self.browser_op_failed(&entry, "activate page", error))?;
+        Ok(())
+    }
+
     // --- lifecycle helpers -------------------------------------------------
 
     /// Refreshes the page list from the browser and reconciles the model, so
@@ -1006,6 +1028,9 @@ mod tests {
                 .lock()
                 .unwrap()
                 .retain(|p| p.native_id != native_id);
+            Ok(())
+        }
+        fn activate_page(&self, _native_id: &str) -> Result<(), KeresError> {
             Ok(())
         }
         fn subscribe_events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value> {

@@ -40,6 +40,10 @@ export function closePage(sessionId: string, pageId: string): Promise<void> {
   return invoke("session_close_page", { sessionId, pageId });
 }
 
+export function activatePage(sessionId: string, pageId: string): Promise<void> {
+  return invoke("session_activate_page", { sessionId, pageId });
+}
+
 export function permissionsForOwner(owner: SessionOwner): Promise<SessionPermissions> {
   return invoke("session_permissions_for_owner", { owner });
 }
