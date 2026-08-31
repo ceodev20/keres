@@ -228,29 +228,62 @@ export function HumanRecorder({
   }, [addStepRaw, draft]);
 
   const injectCapture = useCallback(async () => {
-    if (!sessionId || !activePageId) return;
+    // Inject the capture script into every page so the recorder follows whichever
+    // tab the user is actually on — including tabs switched to manually.
+    if (!sessionId) return;
     try {
       const script = await getCaptureScript();
-      await runAutomation(sessionId, { type: "evaluate", pageId: activePageId, script });
+      const pages = await listPages(sessionId);
+      await Promise.all(pages.map(async (p) => {
+        try { await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script }); } catch { /* ignore */ }
+      }));
     } catch { /* ignore */ }
-  }, [sessionId, activePageId]);
+  }, [sessionId]);
 
   const drainEvents = useCallback(async () => {
-    if (!sessionId || !activePageId || isPaused) return;
+    if (!sessionId || isPaused) return;
     try {
-      const script = await getDrainScript();
-      const res = await runAutomation(sessionId, { type: "evaluate", pageId: activePageId, script });
-      const raw = (res.data as string) ?? "[]";
-      const text = typeof raw === "string" ? raw : JSON.stringify(raw);
-      let events: Array<Record<string, unknown>> = [];
-      try { const parsed = JSON.parse(text); events = Array.isArray(parsed) ? parsed : []; } catch { return; }
+      const drainScript = await getDrainScript();
+      const capScript = await getCaptureScript();
+      let pages: Array<{ pageId: string; url: string; title: string }> = [];
+      try { pages = (await listPages(sessionId)) as unknown as typeof pages; } catch { return; }
+      // Ensure capture is installed on every page (idempotent — re-installs after reloads).
+      await Promise.all(pages.map(async (p) => {
+        try { await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script: capScript }); } catch { /* ignore */ }
+      }));
+      // Drain every page, tagging events with the page they came from.
+      const collected: Array<{ pageId: string; url: string; title: string; ev: Record<string, unknown> }> = [];
+      await Promise.all(pages.map(async (p) => {
+        try {
+          const res = await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script: drainScript });
+          const raw = (res.data as string) ?? "[]";
+          const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+          let events: Array<Record<string, unknown>> = [];
+          try { const parsed = JSON.parse(text); events = Array.isArray(parsed) ? parsed : []; } catch { return; }
+          for (const ev of events) collected.push({ pageId: p.pageId, url: p.url, title: p.title, ev });
+        } catch { /* skip page */ }
+      }));
+      if (!collected.length) return;
+      collected.sort((a, b) => Number(a.ev["ts"] ?? 0) - Number(b.ev["ts"] ?? 0));
       const built: DraftStep[] = [];
       // A click that also navigated is deferred to a manual resolution modal, so the
       // user picks click / navigate / both — navigation URLs often carry dynamic ids.
       let pendingClick: DraftStep | null = null;
       let pendingNav: DraftStep | null = null;
       let lastClickHref: string | null = null; let lastClickTs: number | null = null;
-      for (const ev of events) {
+      let currentPageId = activePageId;
+      let followedChanged = false;
+      for (const item of collected) {
+        const { pageId, url: pageFullUrl, title } = item;
+        const ev = item.ev;
+        // The user moved to another tab (manual switch in the browser) — record a
+        // Switch tab step so replay follows too, and follow it from here on.
+        if (pageId !== currentPageId) {
+          const tabName = draft.tabNames[pageId] ?? (title?.trim() ? title.trim().slice(0, 32) : `tab${Object.keys(draft.tabNames).length + 1}`);
+          built.push(newStep("tabSwitch", { value: tabName, label: `Switch tab → ${tabName}`, meta: { target: tabName, targetUrl: pageFullUrl } }));
+          currentPageId = pageId;
+          followedChanged = true;
+        }
         const kind = String(ev["kind"] ?? "");
         const selector = (ev["selector"] as string | null) ?? null;
         const tag = (ev["tag"] as string | null) ?? null;
@@ -293,8 +326,9 @@ export function HumanRecorder({
         if (pendingNav) built.push(pendingNav);
       }
       for (const s of built) addStepRaw(s);
+      if (followedChanged && currentPageId !== activePageId) setActivePageId(currentPageId);
     } catch { /* ignore */ }
-  }, [sessionId, activePageId, isPaused, addStepRaw]);
+  }, [sessionId, isPaused, activePageId, addStepRaw, setActivePageId, draft.tabNames]);
 
   useEffect(() => {
     if (!isRecording || isPaused || navConflict) { if (pollRef.current) window.clearInterval(pollRef.current); pollRef.current = null; return; }
