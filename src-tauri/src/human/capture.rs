@@ -132,7 +132,12 @@ pub fn drain_script() -> String {
   const events = window.__keresHumanEvents || [];
   const out = events.slice();
   window.__keresHumanEvents = [];
-  return JSON.stringify(out);
+  return JSON.stringify({
+    events: out,
+    visible: document.visibilityState === "visible",
+    url: location.href,
+    title: document.title
+  });
 })();
 "##
     .to_string()

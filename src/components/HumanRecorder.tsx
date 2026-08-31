@@ -8,9 +8,8 @@ import { aiClean, aiRun, filePreview, getCaptureScript, getDrainScript, saveExtr
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
+import { KIND_LABEL, newStep, processDrainedEvents, resolveVars, type DrainedPageItem, type DraftStep } from "../lib/humanFlow";
 import type { AdapterStatus, AutomationOperation, ElementTarget, HumanCondition, HumanRecording, HumanStep, HumanStepKind } from "../types";
-
-type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
 
 const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   navigate: Eye,
@@ -37,64 +36,6 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   write: Save,
   setVariable: Save,
 };
-
-const KIND_LABEL: Record<HumanStepKind, string> = {
-  navigate: "Navigate",
-  click: "Click",
-  doubleClick: "Double click",
-  fill: "Fill",
-  type: "Type",
-  press: "Press key",
-  select: "Select",
-  scroll: "Scroll",
-  hover: "Hover",
-  extract: "Extract",
-  wait: "Wait",
-  if: "If",
-  tabOpen: "New tab",
-  tabSwitch: "Switch tab",
-  tabClose: "Close tab",
-  clipboardCopy: "Copy",
-  clipboardPaste: "Paste",
-  upload: "Upload",
-  screenshot: "Screenshot",
-  ai: "AI generate",
-  read: "Read file",
-  write: "Write file",
-  setVariable: "Set variable",
-};
-
-// Resolves {{var}} and combined {{a, b}} tokens against the live recorded variable
-// values, so Add-tool steps mirrored into the browser show the real resolved text.
-function resolveVars(raw: string, varValues: Record<string, string>): string {
-  return raw.replace(/\{\{\s*([A-Za-z0-9_,\s]+?)\s*\}\}/g, (_m, inner: string) => {
-    const names = inner.split(",").map((s) => s.trim()).filter(Boolean);
-    return names.map((n) => varValues[n] ?? "").join(" ");
-  });
-}
-
-function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): DraftStep {
-  return {
-    seq: Date.now(),
-    kind,
-    label: KIND_LABEL[kind],
-    selector: null,
-    locator: null,
-    tag: null,
-    role: null,
-    name: null,
-    text: null,
-    value: null,
-    url: null,
-    variable: null,
-    attribute: null,
-    key: null,
-    condition: null,
-    pageUrl: null,
-    meta: {},
-    ...overrides,
-  };
-}
 
 function toDisplayValue(step: DraftStep): string {
   if ((step.kind === "extract" || step.kind === "read") && step.variable) {
@@ -260,82 +201,36 @@ export function HumanRecorder({
       await Promise.all(pages.map(async (p) => {
         try { await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script: capScript }); } catch { /* ignore */ }
       }));
-      // Drain every page, tagging events with the page they came from.
-      const collected: Array<{ pageId: string; url: string; title: string; ev: Record<string, unknown> }> = [];
+      // Drain every page; the envelope reports events + which tab is visible.
+      const items: DrainedPageItem[] = [];
       await Promise.all(pages.map(async (p) => {
         try {
           const res = await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script: drainScript });
-          const raw = (res.data as string) ?? "[]";
+          const raw = (res.data as string) ?? "";
           const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+          let parsed: { events?: unknown; visible?: unknown; url?: unknown; title?: unknown } | Array<unknown> | null = null;
+          try { parsed = JSON.parse(text); } catch { return; }
           let events: Array<Record<string, unknown>> = [];
-          try { const parsed = JSON.parse(text); events = Array.isArray(parsed) ? parsed : []; } catch { return; }
-          for (const ev of events) collected.push({ pageId: p.pageId, url: p.url, title: p.title, ev });
+          let visible = false;
+          let url = p.url;
+          let title = p.title;
+          if (Array.isArray(parsed)) {
+            events = parsed as Array<Record<string, unknown>>;
+          } else if (parsed && typeof parsed === "object") {
+            const env = parsed as { events?: unknown; visible?: unknown; url?: unknown; title?: unknown };
+            events = Array.isArray(env.events) ? (env.events as Array<Record<string, unknown>>) : [];
+            visible = Boolean(env.visible);
+            if (typeof env.url === "string" && env.url) url = env.url;
+            if (typeof env.title === "string" && env.title) title = env.title;
+          }
+          for (const ev of events) items.push({ pageId: p.pageId, url, title, visible, ev });
         } catch { /* skip page */ }
       }));
-      if (!collected.length) return;
-      collected.sort((a, b) => Number(a.ev["ts"] ?? 0) - Number(b.ev["ts"] ?? 0));
-      const built: DraftStep[] = [];
-      // A click that also navigated is deferred to a manual resolution modal, so the
-      // user picks click / navigate / both — navigation URLs often carry dynamic ids.
-      let pendingClick: DraftStep | null = null;
-      let pendingNav: DraftStep | null = null;
-      let lastClickHref: string | null = null; let lastClickTs: number | null = null;
-      let currentPageId = activePageId;
-      let followedChanged = false;
-      for (const item of collected) {
-        const { pageId, url: pageFullUrl, title } = item;
-        const ev = item.ev;
-        // The user moved to another tab (manual switch in the browser) — record a
-        // Switch tab step so replay follows too, and follow it from here on.
-        if (pageId !== currentPageId) {
-          const tabName = draft.tabNames[pageId] ?? (title?.trim() ? title.trim().slice(0, 32) : `tab${Object.keys(draft.tabNames).length + 1}`);
-          built.push(newStep("tabSwitch", { value: tabName, label: `Switch tab → ${tabName}`, meta: { target: tabName, targetUrl: pageFullUrl } }));
-          currentPageId = pageId;
-          followedChanged = true;
-        }
-        const kind = String(ev["kind"] ?? "");
-        const selector = (ev["selector"] as string | null) ?? null;
-        const tag = (ev["tag"] as string | null) ?? null;
-        const role = (ev["role"] as string | null) ?? null;
-        const textVal = (ev["text"] as string | null) ?? null;
-        const pageUrl = (ev["pageUrl"] as string | null) ?? null;
-        const value = (ev["value"] as string | null) ?? null;
-        const url = (ev["url"] as string | null) ?? null;
-        const key = (ev["key"] as string | null) ?? null;
-        const href = (ev["href"] as string | null) ?? null;
-        const ts = typeof ev["ts"] === "number" ? (ev["ts"] as number) : Date.now();
-        let step: DraftStep | null = null;
-        if (kind === "click") step = newStep("click", { selector, tag, role, text: textVal, pageUrl, meta: href ? { href } : {} });
-        else if (kind === "doubleClick") step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
-        else if (kind === "fill") step = newStep("fill", { selector, tag, role, text: textVal, value, pageUrl });
-        else if (kind === "select") step = newStep("select", { selector, tag, value, pageUrl });
-        else if (kind === "press") step = newStep("press", { selector, tag, key, pageUrl, value: key });
-        else if (kind === "scroll") step = newStep("scroll", { value, pageUrl });
-        else if (kind === "navigate" && url) step = newStep("navigate", { url, pageUrl: url });
-        if (!step) continue;
-        if (step.kind === "click" && step.meta["href"]) {
-          lastClickHref = step.meta["href"] as string;
-          lastClickTs = ts;
-          pendingClick = step;
-          continue;
-        }
-        if (step.kind === "navigate" && url && lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500) {
-          const norm = (u: string) => u.split("#")[0].split("?")[0];
-          if (norm(url) === norm(lastClickHref) || url === lastClickHref) {
-            pendingNav = step;
-            continue;
-          }
-        }
-        built.push(step);
-      }
-      if (pendingClick && pendingNav) {
-        setNavConflict({ click: pendingClick, navigate: pendingNav });
-      } else {
-        if (pendingClick) built.push(pendingClick);
-        if (pendingNav) built.push(pendingNav);
-      }
+      if (!items.length) return;
+      const { built, followedPageId, conflict } = processDrainedEvents(items, activePageId, draft.tabNames);
+      if (conflict) setNavConflict(conflict);
       for (const s of built) addStepRaw(s);
-      if (followedChanged && currentPageId !== activePageId) setActivePageId(currentPageId);
+      if (followedPageId && followedPageId !== activePageId) setActivePageId(followedPageId);
     } catch { /* ignore */ }
   }, [sessionId, isPaused, activePageId, addStepRaw, setActivePageId, draft.tabNames]);
 
