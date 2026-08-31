@@ -680,10 +680,12 @@ function AddStepSheet({ onAdd, onClose, sessionId, pageId, onPageIdChange, varia
                       const resolvedTag = tag.trim() || draft.registerTab(newPage.pageId, null);
                       if (!tag.trim()) draft.registerTab(newPage.pageId, resolvedTag);
                       else draft.setTabName(newPage.pageId, tag.trim());
-                      if (url.trim()) await runAutomation(sessionId, { type: "navigate", pageId: newPage.pageId, url: url.trim() });
-                      // Show the new tab in the browser and follow it automatically.
-                      try { await activatePage(sessionId, newPage.pageId); } catch { /* ignore */ }
+                      if (url.trim()) {
+                        try { await runAutomation(sessionId, { type: "navigate", pageId: newPage.pageId, url: url.trim() }); } catch (e) { toast("error", `Navigate live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
+                      }
+                      // Follow the new tab immediately (source of truth), then show it in the browser.
                       onPageIdChange(newPage.pageId);
+                      try { await activatePage(sessionId, newPage.pageId); } catch { /* ignore */ }
                       // also mirror capture injection
                       setTimeout(() => void (async () => { try { const s = await getCaptureScript(); await runAutomation(sessionId, { type: "evaluate", pageId: newPage.pageId, script: s }); } catch { void 0; } })(), 400);
                     } catch (e) { toast("error", `Tab open live failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }

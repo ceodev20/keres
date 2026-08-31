@@ -1,4 +1,6 @@
 pub mod capture;
+#[cfg(test)]
+pub mod live_smoke;
 pub mod playback;
 pub mod recording;
 

@@ -88,8 +88,12 @@ export function processDrainedEvents(
     const tabName = tabNames[pageId] ?? (info?.title?.trim() ? info.title.trim().slice(0, 32) : `tab${Object.keys(tabNames).length + 1}`);
     built.push(newStep("tabSwitch", { value: tabName, label: `Switch tab → ${tabName}`, meta: { target: tabName, targetUrl: info?.url ?? "" } }));
   };
-  // 1) The browser's visible tab is where the user is — switch to it first.
-  if (visiblePageId && visiblePageId !== activePageId) {
+  // 1) The browser's visible tab is where the user is — switch to it, but only
+  // when that tab actually has events (user interacted there). This avoids a race
+  // where ActivePageId was just updated via onPageIdChange (e.g. second new tab)
+  // but the browser's visible flag hasn't flipped yet — switching back would be wrong.
+  const hasVisibleEvents = visiblePageId ? items.some((i) => i.pageId === visiblePageId) : false;
+  if (visiblePageId && visiblePageId !== activePageId && hasVisibleEvents) {
     pushSwitch(visiblePageId);
     currentPageId = visiblePageId;
     followedChanged = true;

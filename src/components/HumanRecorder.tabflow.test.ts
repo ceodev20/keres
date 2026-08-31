@@ -29,11 +29,17 @@ describe("processDrainedEvents — tab following", () => {
     expect(kinds).toEqual(["click"]);
   });
 
-  it("follows the visible page even without events (first new tab)", () => {
+  it("does not yet switch to visible page without events (waits for interaction)", () => {
+    const { kinds, result } = stepsOf([], "tab1");
+    expect(kinds).toEqual([]);
+    expect(result.followedPageId).toBeNull();
+  });
+
+  it("follows visible page when it has events (manual switch with interaction)", () => {
     const { kinds, result } = stepsOf([
-      item({ pageId: "tab2", url: "https://b/page", title: "B", visible: true }),
+      item({ pageId: "tab2", url: "https://b/page", title: "B", visible: true, ev: ev("click", { selector: "a" }) }),
     ], "tab1");
-    expect(kinds).toEqual(["tabSwitch"]);
+    expect(kinds).toEqual(["tabSwitch", "click"]);
     expect(result.followedPageId).toBe("tab2");
   });
 
