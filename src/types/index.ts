@@ -1297,7 +1297,8 @@ export type HumanStepKind =
   | "ai"
   | "read"
   | "write"
-  | "setVariable";
+  | "setVariable"
+  | "restart";
 
 export type ConditionSource = "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
 export type ConditionOperator =

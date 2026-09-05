@@ -8,6 +8,37 @@ pub fn capture_script() -> String {
   window.__keresHumanCaptureInstalled = true;
   window.__keresHumanEvents = window.__keresHumanEvents || [];
 
+  // Events live in memory AND in sessionStorage. Clicks that navigate destroy
+  // this JS context before the next drain poll, so the queue is mirrored to
+  // sessionStorage and restored when capture re-installs on the new document
+  // (same-origin navigation). This keeps clicks + any pending events from being
+  // lost when a click triggers a page navigation.
+  const QUEUE_KEY = "__keres_hrec_queue__";
+  function persistQueue() {
+    try { sessionStorage.setItem(QUEUE_KEY, JSON.stringify(window.__keresHumanEvents.slice(-400))); } catch (_) {}
+  }
+  function restoreQueue() {
+    try {
+      const raw = sessionStorage.getItem(QUEUE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw);
+        if (Array.isArray(arr) && arr.length) {
+          window.__keresHumanEvents = window.__keresHumanEvents.concat(arr).slice(-400);
+        }
+        sessionStorage.removeItem(QUEUE_KEY);
+      }
+    } catch (_) {}
+  }
+  restoreQueue();
+
+  // Engine-neutral CSS escaping: BiDi/Gecko and CDP/Chromium both support CSS.escape,
+  // but provide a tiny fallback so Camoufox-hardened or older contexts never throw.
+  function kerasCssEscape(s) {
+    try {
+      if (window.CSS && typeof CSS.escape === "function") return CSS.escape(s);
+    } catch (_) {}
+    return String(s).replace(/[^a-zA-Z0-9_\-]/g, function(ch) { return "\\" + ch; });
+  }
   function cssPath(el) {
     if (!el || el === document.documentElement) return "html";
     const parts = [];
@@ -15,9 +46,9 @@ pub fn capture_script() -> String {
     let depth = 0;
     while (cur && cur !== document.documentElement && depth < 6) {
       let sel = cur.tagName.toLowerCase();
-      if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; }
+      if (cur.id) { sel += "#" + kerasCssEscape(cur.id); parts.unshift(sel); break; }
       if (cur.classList && cur.classList.length > 0) {
-        const cls = Array.from(cur.classList).slice(0,2).map(c => "."+CSS.escape(c)).join("");
+        const cls = Array.from(cur.classList).slice(0,2).map(c => "."+kerasCssEscape(c)).join("");
         sel += cls;
       }
       const parent = cur.parentElement;
@@ -37,9 +68,9 @@ pub fn capture_script() -> String {
 
   function push(kind, el, extra) {
     try {
-      // Set by the recorder while it mirrors an Add-tool step live — prevents the
-      // mirrored action from being re-recorded as its own step.
-      if (window.__keresSuppressCapture) return;
+      // Suppressed while the recorder mirrors an Add-tool step live OR while the
+      // If-builder is open (user only wants manually-picked then-do actions).
+      if (window.__keresSuppressCapture || window.__keresIfBuilding) return;
       const entry = {
         kind,
         selector: el ? cssPath(el) : null,
@@ -53,6 +84,7 @@ pub fn capture_script() -> String {
       };
       window.__keresHumanEvents.push(entry);
       if (window.__keresHumanEvents.length > 400) window.__keresHumanEvents.shift();
+      persistQueue();
     } catch(_) {}
   }
 
@@ -132,12 +164,18 @@ pub fn drain_script() -> String {
   const events = window.__keresHumanEvents || [];
   const out = events.slice();
   window.__keresHumanEvents = [];
-  return JSON.stringify({
-    events: out,
-    visible: document.visibilityState === "visible",
-    url: location.href,
-    title: document.title
-  });
+  try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  // BiDi evaluate serializes plain values; keep the envelope as a JSON string
+  // so both CDP (Runtime.evaluate) and BiDi (script.evaluate) deliver the same
+  // shape. Visibility fallback: if document is unavailable, treat as visible
+  // so the recorder never starves on about:blank / privileged pages.
+  let visible = true;
+  try { visible = (document.visibilityState === "visible") || document.visibilityState === undefined; } catch (_) {}
+  let url = "";
+  let title = "";
+  try { url = location.href; } catch (_) {}
+  try { title = document.title; } catch (_) {}
+  return JSON.stringify({ events: out, visible: visible, url: url, title: title });
 })();
 "##
     .to_string()
@@ -179,101 +217,6 @@ pub fn highlight_script(selector: &str) -> String {
 "##,
         selector
     )
-}
-
-pub fn picker_enter_script() -> String {
-    r##"
-(() => {
-  if (window.__keresPickActive) return "already picking";
-  window.__keresPickActive = true;
-  window.__keresPickResult = null;
-  const style = document.createElement('style');
-  style.id = '__keres_pick_style';
-  style.textContent = '*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}';
-  document.head.appendChild(style);
-  let last = null;
-  function cssPath(el) {
-    if (!el || el === document.documentElement) return "html";
-    const parts = [];
-    let cur = el;
-    let depth = 0;
-    while (cur && cur !== document.documentElement && depth < 6) {
-      let sel = cur.tagName.toLowerCase();
-      if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; }
-      if (cur.classList && cur.classList.length > 0) {
-        const cls = Array.from(cur.classList).slice(0,2).map(c => "."+CSS.escape(c)).join("");
-        sel += cls;
-      }
-      const parent = cur.parentElement;
-      if (parent) {
-        const siblings = Array.from(parent.children).filter(c => c.tagName === cur.tagName);
-        if (siblings.length > 1) {
-          const idx = siblings.indexOf(cur) + 1;
-          sel += ":nth-of-type(" + idx + ")";
-        }
-      }
-      parts.unshift(sel);
-      cur = cur.parentElement;
-      depth++;
-    }
-    return parts.join(" > ");
-  }
-  function onMove(e) {
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (!el) return;
-    if (last && last !== el) last.removeAttribute('data-keres-pick-hover');
-    last = el;
-    el.setAttribute('data-keres-pick-hover','1');
-  }
-  function cleanup() {
-    document.removeEventListener('mousemove', onMove, true);
-    document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKey, true);
-    if (last) last.removeAttribute('data-keres-pick-hover');
-    const s = document.getElementById('__keres_pick_style');
-    if (s) s.remove();
-    window.__keresPickActive = false;
-  }
-  function onClick(e) {
-    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-    const el = document.elementFromPoint(e.clientX, e.clientY) || e.target;
-    const selector = cssPath(el);
-    const text = (el.innerText || el.textContent || "").trim().slice(0,300);
-    const tag = el.tagName.toLowerCase();
-    const href = el.tagName === "A" ? (el.href || el.getAttribute("href") || null) : null;
-    const anchor = el.closest ? el.closest('a[href]') : null;
-    const finalHref = href || (anchor ? (anchor.href || anchor.getAttribute("href") || null) : null);
-    window.__keresPickResult = { selector, tag, text, role: el.getAttribute("role"), name: el.getAttribute("aria-label") || el.getAttribute("name"), href: finalHref, pageUrl: location.href, pickedAt: Date.now() };
-    cleanup();
-  }
-  function onKey(e) {
-    if (e.key === "Escape") { window.__keresPickResult = { cancelled: true }; cleanup(); }
-  }
-  document.addEventListener('mousemove', onMove, true);
-  document.addEventListener('click', onClick, true);
-  document.addEventListener('keydown', onKey, true);
-  return "picking";
-})();
-"##.to_string()
-}
-
-pub fn picker_poll_script() -> String {
-    r##"JSON.stringify(window.__keresPickResult || null)"##.to_string()
-}
-
-pub fn picker_cancel_script() -> String {
-    r##"
-(() => {
-  window.__keresPickResult = { cancelled: true };
-  window.__keresPickActive = false;
-  const s = document.getElementById('__keres_pick_style');
-  if (s) s.remove();
-  const hovered = document.querySelector('[data-keres-pick-hover]');
-  if (hovered) hovered.removeAttribute('data-keres-pick-hover');
-  document.removeEventListener('mousemove', ()=>{}, true);
-  return "cancelled";
-})();
-"##.to_string()
 }
 
 pub fn selection_text_script() -> String {

@@ -149,18 +149,33 @@ function FloatingRecorderBody({
 
   const chosenProfile = profiles.find((p) => p.id === chosenProfileId) ?? null;
 
-  const initRef = useRef<number | null>(null);
+  const prevChosenRef = useRef<string | null>(null);
+  // Clear session when the chosen profile actually changes (not on every runtime heartbeat)
+  useEffect(() => {
+    if (prevChosenRef.current !== chosenProfileId) {
+      setSessionId(null);
+      setPageId(null);
+      prevChosenRef.current = chosenProfileId;
+    }
+  }, [chosenProfileId]);
 
   useEffect(() => {
     if (!chosenProfileId) return;
-    setSessionId(null);
-    setPageId(null);
+    // Once the session + page are established, we are done loading. This must
+    // run on every effect pass so `loading` can never get stuck true — a
+    // cancelled init (deps changed mid-await) skips its own finally reset, and
+    // this early-return is what clears it.
+    if (sessionId && pageId) {
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     async function init() {
+      if (cancelled || (sessionId && pageId)) return;
       setLoading(true);
-      const { listSessions, createSession, listPages, createPage } = await import("../services/session");
       try {
-        // Find runtime for chosen profile
+        const { listSessions, createSession, listPages, createPage } = await import("../services/session");
+        if (cancelled) return;
         const prof = profiles.find((p) => p.id === chosenProfileId);
         const runtimeId = prof?.runtimeId ?? runtimes[0]?.runtimeId ?? null;
         if (!runtimeId) {
@@ -168,6 +183,7 @@ function FloatingRecorderBody({
           return;
         }
         const sessions = await listSessions();
+        if (cancelled) return;
         let sid = sessions.find((s) => s.runtimeId === runtimeId)?.sessionId ?? null;
         if (!sid) {
           const desc = await createSession({ runtimeId, owner: { type: "user", id: null } });
@@ -177,38 +193,30 @@ function FloatingRecorderBody({
           setLoading(false);
           return;
         }
-        setSessionId(sid);
         const pages = await listPages(sid);
+        if (cancelled) return;
+        setSessionId(sid);
         if (pages.length > 0) setPageId(pages[0].pageId);
         else {
           const p = await createPage(sid);
+          if (cancelled) return;
           setPageId(p.pageId);
         }
-        // Session established — stop the retry poll so we don't churn the runtime.
-        if (initRef.current) {
-          window.clearInterval(initRef.current);
-          initRef.current = null;
-        }
       } catch {
-        // Runtime still starting or not ready — keep polling below.
+        // Runtime still starting — keep polling
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
-    // Retry until a session is ready, so launching a profile is picked up
-    // automatically without reopening the recorder.
     void init();
-    initRef.current = window.setInterval(() => {
+    const id = window.setInterval(() => {
       if (!cancelled) void init();
     }, 2000);
     return () => {
       cancelled = true;
-      if (initRef.current) {
-        window.clearInterval(initRef.current);
-        initRef.current = null;
-      }
+      window.clearInterval(id);
     };
-  }, [chosenProfileId, runtimes, profiles]);
+  }, [chosenProfileId, runtimes, profiles, sessionId, pageId]);
 
   // Keep chosen in sync when global profileId changes
   useEffect(() => {

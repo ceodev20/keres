@@ -19,5 +19,5 @@ pub mod agent;
 // Stage 23 module (kept separate for a focused review diff).
 pub mod task;
 // Recording/playback stage module.
-pub mod recording;
 pub mod human;
+pub mod recording;

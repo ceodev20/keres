@@ -24,7 +24,7 @@ use tokio_tungstenite::{connect_async, WebSocketStream};
 
 use crate::errors::KeresError;
 
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 const EVENT_CHANNEL_CAPACITY: usize = 256;
 

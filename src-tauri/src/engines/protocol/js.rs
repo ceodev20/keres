@@ -60,6 +60,7 @@ fn locator_finder(arg_json: String) -> String {
       const ty = (el.type || "").toLowerCase();
       if (ty === "checkbox") return "checkbox";
       if (ty === "radio") return "radio";
+      if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset") return "button";
       return "textbox";
     }}
     if (t === "textarea") return "textbox";
@@ -164,6 +165,11 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
       const ty = (el.type || "").toLowerCase();
       if (ty === "checkbox") return "checkbox";
       if (ty === "radio") return "radio";
+      // Activator inputs are buttons, NOT textboxes: reporting them as
+      // textbox hides them from the model (no visible text) and poisons
+      // empty/filled-field accounting (a value="Submit" button looks like a
+      // filled text field). Observed live on a registration submit input.
+      if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset") return "button";
       return "textbox";
     }}
     if (t === "textarea") return "textbox";
@@ -178,6 +184,27 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
     return r.width > 0 && r.height > 0 && el.offsetParent !== null;
   }};
   const cssPath = (el) => {{
+    // Blueprint IR v2 (ADR-027): semantic selectors first, positional chains
+    // last. A stable hook survives list/ad insertions; `nth-of-type` does not.
+    const esc = (v) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const id = el.getAttribute && el.getAttribute("id");
+    // An unescaped '#' + id throws on framework ids containing ':' (ad-heavy
+    // pages rotate them in), which would abort the ENTIRE snapshot. Escape
+    // properly and never let selector probing throw (observed live: instant
+    // BROWSER_ACTION_FAILED snapshots on emailnator).
+    if (id && /^[A-Za-z][A-Za-z0-9_:.-]*$/.test(id)) {{
+      try {{
+        const escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(id) : id;
+        if (document.querySelectorAll('#' + escId).length === 1) return '#' + escId;
+      }} catch (e) {{}}
+    }}
+    for (const a of ["data-testid", "aria-label", "name"]) {{
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v) {{
+        const sel = el.tagName.toLowerCase() + "[" + a + "=\"" + esc(v) + "\"]";
+        try {{ if (document.querySelectorAll(sel).length === 1) return sel; }} catch (e) {{}}
+      }}
+    }}
     const parts = [];
     let node = el;
     while (node && node.nodeType === 1 && node.tagName !== "BODY") {{
@@ -214,6 +241,8 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
       const v = el.getAttribute(a);
       if (v !== null) attributes[a] = v;
     }}
+    const inputTy = (el.tagName === "INPUT") ? ((el.type || "").toLowerCase()) : "";
+    const nonTextualInput = ["submit","button","image","reset","checkbox","radio","hidden","file"].indexOf(inputTy) !== -1;
     const node = {{
       tag: el.tagName.toLowerCase(),
       role: roleOf(el),
@@ -224,7 +253,7 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
         visible: vis,
         enabled: !el.disabled,
         checked: !!el.checked,
-        editable: !el.disabled && !el.readOnly && el.tagName !== "SELECT" && el.tagName !== "A"
+        editable: !el.disabled && !el.readOnly && el.tagName !== "SELECT" && el.tagName !== "A" && !nonTextualInput
       }},
       attributes: attributes,
       selector: cssPath(el),
@@ -245,11 +274,29 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
     )
 }
 
-/// Expression computing a stable, unique CSS path for an element (same
-/// `nth-of-type` chaining the snapshot collector uses). Used to turn a located
+/// Expression computing a stable, unique CSS path for an element (Blueprint
+/// IR v2: semantic hooks first — `#id`, `[data-testid]`, `[aria-label]` —
+/// positional `nth-of-type` chains last). Used to turn a located
 /// element into a selector that can be re-resolved later.
 pub fn css_path_expression() -> &'static str {
     r#"(function(el) {
+  if (el.getAttribute) {
+    var id = el.getAttribute("id");
+    if (id && /^[A-Za-z][A-Za-z0-9_:.-]*$/.test(id)) {
+      try {
+        var escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(id) : id;
+        if (document.querySelectorAll('#' + escId).length === 1) return '#' + escId;
+      } catch (e) {}
+    }
+    var hooks = ["data-testid", "aria-label", "name"];
+    for (var i = 0; i < hooks.length; i++) {
+      var v = el.getAttribute(hooks[i]);
+      if (v) {
+        var sel = el.tagName.toLowerCase() + '[' + hooks[i] + '="' + v.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"]';
+        try { if (document.querySelectorAll(sel).length === 1) return sel; } catch (e) {}
+      }
+    }
+  }
   const parts = [];
   let node = el;
   while (node && node.nodeType === 1 && node.tagName !== "BODY") {
@@ -479,8 +526,14 @@ mod tests {
         // assignment; the fill path must go through the native setter so the
         // value actually lands and the model sees a real change.
         let expression = fill_expression();
-        assert!(expression.contains("getOwnPropertyDescriptor"), "{expression}");
-        assert!(expression.contains("HTMLInputElement.prototype"), "{expression}");
+        assert!(
+            expression.contains("getOwnPropertyDescriptor"),
+            "{expression}"
+        );
+        assert!(
+            expression.contains("HTMLInputElement.prototype"),
+            "{expression}"
+        );
         assert!(expression.contains("HTMLTextAreaElement"), "{expression}");
         assert!(expression.contains(".set.call(el, value)"), "{expression}");
         assert!(expression.contains(r#"new Event("input""#), "{expression}");

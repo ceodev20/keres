@@ -38,14 +38,18 @@ pub fn recording_delete(
     // Authorize against the SOURCE agent (a registered resource). Recordings
     // themselves are never registered in the enterprise resource registry, so
     // a Recording-scoped gate fails with UnknownResource ("does not exist").
-    let recording = recordings.load(&recording_id).map_err(KeresErrorDto::from)?;
+    let recording = recordings
+        .load(&recording_id)
+        .map_err(KeresErrorDto::from)?;
     enterprise
         .enforce_local(
             Permission::AgentExecute,
             Some((&ResourceKind::Agent, &recording.agent_id)),
         )
         .map_err(KeresErrorDto::from)?;
-    recordings.delete(&recording_id).map_err(KeresErrorDto::from)?;
+    recordings
+        .delete(&recording_id)
+        .map_err(KeresErrorDto::from)?;
     compiled.delete(&recording_id).map_err(KeresErrorDto::from)
 }
 

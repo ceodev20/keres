@@ -79,14 +79,22 @@ describe("processDrainedEvents — tab following", () => {
     expect(kinds).toEqual(["click"]);
   });
 
-  it("preserves click+navigation conflict for manual resolution", () => {
+  it("records the click and drops the navigation it caused (no conflict prompt)", () => {
     const ts = Date.now();
     const { kinds, result } = stepsOf([
       item({ pageId: "tab1", visible: true, ev: ev("click", { selector: "a.link", href: "https://x/nav", ts }) }),
       item({ pageId: "tab1", visible: true, ev: ev("navigate", { url: "https://x/nav", ts: ts + 10 }) }),
     ], "tab1");
-    expect(kinds).toEqual([]);
-    expect(result.conflict?.click.kind).toBe("click");
-    expect(result.conflict?.navigate.kind).toBe("navigate");
+    expect(kinds).toEqual(["click"]);
+    expect(result.followedPageId).toBeNull();
+  });
+
+  it("keeps a navigate that is not the direct result of a click", () => {
+    const ts = Date.now();
+    const { kinds, result } = stepsOf([
+      item({ pageId: "tab1", visible: true, ev: ev("navigate", { url: "https://x/other", ts }) }),
+    ], "tab1");
+    expect(kinds).toEqual(["navigate"]);
+    expect(result.followedPageId).toBeNull();
   });
 });

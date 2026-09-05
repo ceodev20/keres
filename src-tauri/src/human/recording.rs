@@ -23,6 +23,7 @@ use crate::storage::atomic_write;
 
 /// Human recording format version. Bump on structural change.
 /// 2 adds Ai/Read/Write kinds and picker-friendly metadata.
+#[cfg(test)]
 pub const HUMAN_RECORDING_SCHEMA_VERSION: u32 = 2;
 
 /// Where an `If` condition reads its left value from.
@@ -174,6 +175,11 @@ pub enum HumanStepKind {
     /// Set a variable directly to a value (may contain {{otherVar}})
     #[serde(alias = "setVariable")]
     SetVariable,
+    /// Close every tab opened during this run (except the initial page), reset
+    /// to the first step, and replay from the start — without closing the
+    /// browser profile.
+    #[serde(alias = "restart")]
+    Restart,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -193,6 +199,7 @@ pub struct HumanRecording {
     pub steps: Vec<HumanStep>,
 }
 
+#[cfg(test)]
 impl HumanRecording {
     pub fn new(name: &str, profile_id: &str) -> Self {
         let now = crate::runtime::model::now_millis();
@@ -211,25 +218,16 @@ impl HumanRecording {
         }
     }
 
-    pub fn with_steps(mut self, steps: Vec<HumanStep>) -> Self {
-        let mut seq = 1u32;
-        for step in &mut steps.clone() {
-            let _ = step;
-        }
-        // Re-sequence to be 1..N and ensure no gaps.
-        let mut out = steps;
-        for step in &mut out {
-            step.seq = seq;
-            seq += 1;
-        }
-        self.steps = out;
-        self
-    }
-
     pub fn variable_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         for step in &self.steps {
-            if matches!(step.kind, HumanStepKind::Extract | HumanStepKind::Ai | HumanStepKind::Read | HumanStepKind::SetVariable) {
+            if matches!(
+                step.kind,
+                HumanStepKind::Extract
+                    | HumanStepKind::Ai
+                    | HumanStepKind::Read
+                    | HumanStepKind::SetVariable
+            ) {
                 if let Some(var) = &step.variable {
                     // Support comma-separated multi-var (Ai can set several)
                     for part in var.split(',') {
@@ -261,7 +259,9 @@ fn validate_id(id: &str) -> Result<(), KeresError> {
     if valid {
         Ok(())
     } else {
-        Err(KeresError::invalid_argument("human recording id is not valid"))
+        Err(KeresError::invalid_argument(
+            "human recording id is not valid",
+        ))
     }
 }
 
@@ -320,11 +320,13 @@ impl HumanRecordingStore {
             }
             match std::fs::read(&path)
                 .map_err(|e| {
-                    KeresError::storage("unable to read human recording").with_context(e.to_string())
+                    KeresError::storage("unable to read human recording")
+                        .with_context(e.to_string())
                 })
                 .and_then(|b| {
                     serde_json::from_slice::<HumanRecording>(&b).map_err(|e| {
-                        KeresError::storage("human recording unreadable").with_context(e.to_string())
+                        KeresError::storage("human recording unreadable")
+                            .with_context(e.to_string())
                     })
                 }) {
                 Ok(r) => out.push(r),
@@ -340,9 +342,10 @@ impl HumanRecordingStore {
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(
-                KeresError::storage("unable to delete human recording").with_context(e.to_string()),
-            ),
+            Err(e) => {
+                Err(KeresError::storage("unable to delete human recording")
+                    .with_context(e.to_string()))
+            }
         }
     }
 }

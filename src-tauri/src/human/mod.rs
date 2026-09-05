@@ -7,5 +7,5 @@ pub mod recording;
 #[allow(unused_imports)]
 pub use recording::{
     ConditionOperator, ConditionSource, HumanCondition, HumanRecording, HumanRecordingStore,
-    HumanStep, HumanStepKind, HUMAN_RECORDING_SCHEMA_VERSION,
+    HumanStep, HumanStepKind,
 };

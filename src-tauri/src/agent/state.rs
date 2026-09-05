@@ -101,18 +101,33 @@ pub fn can_transition(from: ExecutionPhase, to: ExecutionPhase) -> bool {
         Initializing => to == Running,
         Running => matches!(
             to,
-            WaitingForModel | Planning | Verifying | ExecutingTool | ProcessingResult | Recovering | Paused
+            WaitingForModel
+                | Planning
+                | Verifying
+                | ExecutingTool
+                | ProcessingResult
+                | Recovering
+                | Paused
         ),
         // Model answers move through result processing; transport failures
         // enter recovery; nothing else leaves the wait mid-flight.
         WaitingForModel => matches!(to, ProcessingResult | Recovering | Planning),
-        Planning => matches!(to, ExecutingTool | ProcessingResult | Recovering | WaitingForModel),
+        Planning => matches!(
+            to,
+            ExecutingTool | ProcessingResult | Recovering | WaitingForModel
+        ),
         Verifying => matches!(to, Running | Recovering),
         // Stage 22 contract: an approval decision resumes or cancels the run.
         // (Cancellation exits via outcomes, not the phase table.)
         WaitingForPermission => to == Running,
-        ExecutingTool => matches!(to, ProcessingResult | Verifying | Recovering | WaitingForPermission),
-        ProcessingResult => matches!(to, Running | WaitingForModel | Planning | ExecutingTool | Paused | Verifying),
+        ExecutingTool => matches!(
+            to,
+            ProcessingResult | Verifying | Recovering | WaitingForPermission
+        ),
+        ProcessingResult => matches!(
+            to,
+            Running | WaitingForModel | Planning | ExecutingTool | Paused | Verifying
+        ),
         Recovering => matches!(to, Running | WaitingForModel | Planning | ExecutingTool),
         Paused => to == Running,
     }
@@ -152,8 +167,20 @@ mod tests {
             Planning => vec![ExecutingTool, ProcessingResult, Recovering, WaitingForModel],
             Verifying => vec![Running, Recovering],
             WaitingForPermission => vec![Running],
-            ExecutingTool => vec![ProcessingResult, Verifying, Recovering, WaitingForPermission],
-            ProcessingResult => vec![Running, WaitingForModel, Planning, ExecutingTool, Paused, Verifying],
+            ExecutingTool => vec![
+                ProcessingResult,
+                Verifying,
+                Recovering,
+                WaitingForPermission,
+            ],
+            ProcessingResult => vec![
+                Running,
+                WaitingForModel,
+                Planning,
+                ExecutingTool,
+                Paused,
+                Verifying,
+            ],
             Recovering => vec![Running, WaitingForModel, Planning, ExecutingTool],
             Paused => vec![Running],
         }

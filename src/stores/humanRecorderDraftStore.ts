@@ -28,6 +28,7 @@ interface DraftState {
   setActivePageId: (id: string | null) => void;
   setVarValue: (name: string, value: string) => void;
   setVarValues: (map: Record<string, string>) => void;
+  updateStep: (seq: number, patch: Partial<DraftStep>) => void;
 }
 
 const STORAGE_KEY = "keres-human-recorder-draft";
@@ -184,6 +185,12 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
     setActivePageId: (id) =>
       set((s) => {
         const ns = { ...s, activePageId: id };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    updateStep: (seq, patch) =>
+      set((s) => {
+        const ns = { ...s, steps: s.steps.map((st) => (st.seq === seq ? { ...st, ...patch } : st)) };
         persist(ns as DraftState);
         return ns;
       }),

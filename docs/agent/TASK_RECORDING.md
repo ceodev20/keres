@@ -142,6 +142,32 @@ interpreter (`playback_steps`) executes them.
   actually resolve. Replay re-runs the same query, reads the live value at the
   recorded path, applies the transform, and flows it into the consuming action —
   a freshly generated email, code, or password replaces the compiled one.
+- **Systematic extraction — replay the agent's own query, not a heuristic** —
+  the recording preserves the **full structured result** of every query (string
+  leaves bounded, JSON shape kept) rather than the bounded text the model saw.
+  So a value the agent produced under a key of its own script — e.g. the
+  confirmation link in an evaluate that returned `{afterDelete, nairalandMatches,
+  tokenMatches}` — is addressable at that exact path (`nairalandMatches.0`) on
+  record *and* replay. The compiler then emits a precise exact edge and replay
+  reads the live value at the same path the agent's script created it, instead of
+  re-deriving it from a truncated dump.
+- **HTML rendering fidelity** — page text is HTML-escaped (`&amp;` → `&`); a URL
+  an agent read from an email body and navigated to arrives escaped but is used
+  decoded. Produced leaves are HTML-decoded before matching and, when the leaf
+  carried entities (`FlowEdge.html_entities`), the live leaf is decoded the same
+  way before substitution — so a fresh confirmation link extracted from an
+  escaped body flows verbatim like the agent used it. Links are also recognized
+  by value shape (`http(s)://…`), so a URL in a plain `bodyText` leaf is a valid
+  link flow.
+- **Blob-embedded values** — when a produced leaf **contains** the embedded
+  argument inside surrounding page text (e.g. emailnator's "Disposable Gmail
+  Address" banner), the compiler records the static text immediately
+  before/after the value (`FlowEdge.anchor_before`/`anchor_after`) and the
+  semantic role. On replay the fresh value is **extracted** from the live blob
+  between the same anchors — absorbing length changes — and validated against
+  its role before substitution, so the value flows rather than the whole blob,
+  and a bare common word inside a URL/email never becomes a spurious flow.
+  Unanchored edges and failed extractions degrade to the recorded literal.
 - **Locator regeneration** — at record time every snapshot ref resolves to a
   stable CSS selector *and* its element's semantic identity (tag/role/name/
   text). When a replayed action fails with `ELEMENT_NOT_FOUND` on a drifted
@@ -179,8 +205,10 @@ interpreter (`playback_steps`) executes them.
   dynamic-value diff/substitution.
 - Unit (`agent::compiler`): step classification, leaf extraction with
   stringified-JSON unquoting, value-flow edge building (exact/case/containment,
-  transform detection, role inference), live-path resolution, compiled store
-  round-trip, semantic locator re-derivation.
+  transform detection, role inference incl. URL-by-shape), HTML-entity decode +
+  escaped-leaf exact edges, blob-embedded value edges with anchored live
+  extraction + role re-validation + graceful degradation, live-path resolution,
+  compiled store round-trip, semantic locator re-derivation.
 - Integration (`agent::live`, gated by `KERES_TEST_AGENT_LIVE=1`): a scripted
   agent run compiles a recording over real Chromium; `playback` then
   re-executes the same step stream LLM-free and the persisted execution is

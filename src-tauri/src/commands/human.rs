@@ -3,13 +3,17 @@
 use tauri::State;
 
 use crate::errors::{KeresError, KeresErrorDto};
-use crate::human::capture::{capture_script, drain_script, extract_preview_script, highlight_script};
-use crate::human::playback::{playback_recording, playback_recording_with_ai};
+use crate::human::capture::{
+    capture_script, drain_script, extract_preview_script, highlight_script,
+};
+use crate::human::playback::playback_recording_with_ai;
 use crate::human::recording::HumanRecording;
 use crate::state::AppState;
 
 #[tauri::command]
-pub fn human_recording_list(state: State<'_, AppState>) -> Result<Vec<HumanRecording>, KeresErrorDto> {
+pub fn human_recording_list(
+    state: State<'_, AppState>,
+) -> Result<Vec<HumanRecording>, KeresErrorDto> {
     state.human_recordings.list().map_err(Into::into)
 }
 
@@ -18,7 +22,10 @@ pub fn human_recording_get(
     state: State<'_, AppState>,
     recording_id: String,
 ) -> Result<HumanRecording, KeresErrorDto> {
-    state.human_recordings.load(&recording_id).map_err(Into::into)
+    state
+        .human_recordings
+        .load(&recording_id)
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -42,7 +49,12 @@ pub fn human_recording_save(
     to_save.duration_ms = to_save
         .steps
         .iter()
-        .map(|s| s.meta.get("durationMs").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0))
+        .map(|s| {
+            s.meta
+                .get("durationMs")
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+        })
         .sum();
     to_save.status = "completed".to_string();
     // Re-sequence
@@ -111,7 +123,11 @@ pub fn human_ai_clean(
     if !["json", "csv", "xlsx", "excel", "txt"].contains(&format.as_str()) {
         return Err(KeresError::invalid_argument("format must be json, csv, xlsx, or txt").into());
     }
-    let fmt_label = if format == "excel" { "xlsx" } else { format.as_str() };
+    let fmt_label = if format == "excel" {
+        "xlsx"
+    } else {
+        format.as_str()
+    };
 
     // Find first configured provider (AI is optional — fallback to raw if none)
     let status = state.agents.providers().status();
@@ -120,7 +136,9 @@ pub fn human_ai_clean(
         // No AI configured — return a heuristic formatted fallback so manual flow still works
         // JSON: wrap raw as single-field array; CSV/TXT: raw lines; XLSX: same as CSV
         return Ok(match fmt_label {
-            "json" => serde_json::to_string_pretty(&serde_json::json!([{"content": raw}])).unwrap_or(raw),
+            "json" => {
+                serde_json::to_string_pretty(&serde_json::json!([{"content": raw}])).unwrap_or(raw)
+            }
             "csv" | "xlsx" => {
                 // naive csv: one column
                 let mut out = String::from("content\n");
@@ -177,7 +195,9 @@ pub fn human_ai_clean(
         timeout_secs: Some(60),
     };
 
-    let resp = adapter.complete(&connection, req).map_err(KeresErrorDto::from)?;
+    let resp = adapter
+        .complete(&connection, req)
+        .map_err(KeresErrorDto::from)?;
     let mut text = resp.text.unwrap_or_default().trim().to_string();
     // Strip accidental markdown fences
     if text.starts_with("```") {
@@ -223,7 +243,11 @@ pub fn human_save_extract_file(
         "csv" => "csv",
         "xlsx" | "excel" => "xlsx",
         "txt" => "txt",
-        _ => return Err(KeresError::invalid_argument("format must be json, csv, xlsx, or txt").into()),
+        _ => {
+            return Err(
+                KeresError::invalid_argument("format must be json, csv, xlsx, or txt").into(),
+            )
+        }
     };
     let base = request
         .filename
@@ -232,7 +256,13 @@ pub fn human_save_extract_file(
         .trim();
     let safe_base: String = base
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let safe_base = if safe_base.is_empty() {
         "keres-extract".to_string()
@@ -240,8 +270,9 @@ pub fn human_save_extract_file(
         safe_base.chars().take(48).collect()
     };
     let dir = state.storage.data_dir.join("extracts");
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| KeresError::storage("unable to create extracts dir").with_context(e.to_string()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        KeresError::storage("unable to create extracts dir").with_context(e.to_string())
+    })?;
     let stamp = crate::runtime::model::now_millis();
     let filename = format!("{safe_base}_{stamp}.{ext}");
     let path = dir.join(&filename);
@@ -265,7 +296,9 @@ pub fn human_save_extract_file(
                 }
                 row += 1;
                 csv_ok = true;
-                if row > 5000 { break; }
+                if row > 5000 {
+                    break;
+                }
             }
         }
         if !csv_ok {
@@ -276,8 +309,9 @@ pub fn human_save_extract_file(
         // Workbook save writes directly to path
         match workbook.save(&path) {
             Ok(_) => {
-                let b = std::fs::read(&path)
-                    .map_err(|e| KeresError::storage("xlsx readback failed").with_context(e.to_string()))?;
+                let b = std::fs::read(&path).map_err(|e| {
+                    KeresError::storage("xlsx readback failed").with_context(e.to_string())
+                })?;
                 return Ok(SaveExtractResponse {
                     path: path.to_string_lossy().to_string(),
                     bytes: b.len(),
@@ -291,8 +325,9 @@ pub fn human_save_extract_file(
 
     // For non-xlsx (or xlsx fallback) write directly
     if !path.exists() {
-        std::fs::write(&path, &bytes)
-            .map_err(|e| KeresError::storage("unable to write extract file").with_context(e.to_string()))?;
+        std::fs::write(&path, &bytes).map_err(|e| {
+            KeresError::storage("unable to write extract file").with_context(e.to_string())
+        })?;
     }
     Ok(SaveExtractResponse {
         path: path.to_string_lossy().to_string(),
@@ -322,7 +357,10 @@ pub struct AiRunResponse {
 /// Runs the AI once against a prompt (with recorder variables substituted) so
 /// the user can preview results before committing an AI step. Never writes.
 #[tauri::command]
-pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result<AiRunResponse, KeresErrorDto> {
+pub fn human_ai_run(
+    state: State<'_, AppState>,
+    request: AiRunRequest,
+) -> Result<AiRunResponse, KeresErrorDto> {
     let prompt_raw = request.prompt.trim().to_string();
     if prompt_raw.is_empty() {
         return Err(KeresError::invalid_argument("prompt is required").into());
@@ -332,23 +370,39 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
     for (k, v) in &request.variables {
         prompt = prompt.replace(&format!("{{{{{k}}}}}"), v);
     }
-    let output_vars = request.output_vars.clone().unwrap_or_default();
+    let output_vars_raw = request.output_vars.clone().unwrap_or_default();
+    let output_vars = if output_vars_raw.trim().is_empty() {
+        "output".to_string()
+    } else {
+        output_vars_raw
+    };
     let status = state.agents.providers().status();
     let chosen = request
         .provider
         .as_ref()
-        .and_then(|id| status.iter().find(|s| s.provider_id.as_str() == id.as_str() && s.configured).cloned())
+        .and_then(|id| {
+            status
+                .iter()
+                .find(|s| s.provider_id.as_str() == id.as_str() && s.configured)
+                .cloned()
+        })
         .or_else(|| status.iter().find(|s| s.configured).cloned());
 
     let mut output: String = String::new();
     let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
     if let Some(cfg) = chosen {
-        let model = request
-            .model
-            .clone()
-            .unwrap_or_else(|| cfg.models.first().map(|m| m.id.clone()).unwrap_or_else(|| "gpt-4o-mini".to_string()));
-        if let Ok(conn) = state.agents.providers().connection_for_run(cfg.provider_id, &model) {
+        let model = request.model.clone().unwrap_or_else(|| {
+            cfg.models
+                .first()
+                .map(|m| m.id.clone())
+                .unwrap_or_else(|| "gpt-4o-mini".to_string())
+        });
+        if let Ok(conn) = state
+            .agents
+            .providers()
+            .connection_for_run(cfg.provider_id, &model)
+        {
             if let Ok(adapter) = state.agents.providers().adapter(cfg.provider_id) {
                 let system = "You are a helper for Keres recorder. Respond ONLY with the requested value(s). If asked for multiple variables, return a JSON object mapping names to values. No markdown.";
                 let user = format!("Variables available: {}\nTask: {}\nIf multiple outputs requested ({}), return JSON like {{\"var1\":\"value1\"}}. Otherwise return just the value.",
@@ -368,8 +422,12 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
                     if let Some(text) = resp.text {
                         let mut cleaned = text.trim().to_string();
                         if cleaned.starts_with("```") {
-                            if let Some(start) = cleaned.find('\n') { cleaned = cleaned[start + 1..].to_string(); }
-                            if let Some(end) = cleaned.rfind("```") { cleaned = cleaned[..end].to_string(); }
+                            if let Some(start) = cleaned.find('\n') {
+                                cleaned = cleaned[start + 1..].to_string();
+                            }
+                            if let Some(end) = cleaned.rfind("```") {
+                                cleaned = cleaned[..end].to_string();
+                            }
                             cleaned = cleaned.trim().to_string();
                         }
                         output = cleaned;
@@ -383,7 +441,10 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
         // Heuristic fallback (no AI configured / failure) so preview still works
         let lower = prompt.to_lowercase();
         if lower.contains("username") && lower.contains("password") {
-            output = format!("{{\"username\":\"user_{}\",\"password\":\"P@ss{}\"}}", 1, 1001);
+            output = format!(
+                "{{\"username\":\"user_{}\",\"password\":\"P@ss{}\"}}",
+                1, 1001
+            );
         } else if lower.contains("username") {
             output = "user_1001".to_string();
         } else if lower.contains("password") {
@@ -398,9 +459,17 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
     if output_vars.contains(',') {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
             if let Some(obj) = val.as_object() {
-                for name in output_vars.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                for name in output_vars
+                    .split(',')
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                {
                     if let Some(v) = obj.get(name) {
-                        let sv = if v.is_string() { v.as_str().unwrap_or("").to_string() } else { v.to_string().trim_matches('"').to_string() };
+                        let sv = if v.is_string() {
+                            v.as_str().unwrap_or("").to_string()
+                        } else {
+                            v.to_string().trim_matches('"').to_string()
+                        };
                         vars.insert(name.to_string(), sv);
                     }
                 }
@@ -409,19 +478,35 @@ pub fn human_ai_run(state: State<'_, AppState>, request: AiRunRequest) -> Result
         if vars.is_empty() {
             let parts: Vec<&str> = trimmed.split(',').collect();
             for (i, name) in output_vars.split(',').map(|s| s.trim()).enumerate() {
-                if let Some(p) = parts.get(i) { vars.insert(name.to_string(), p.trim().trim_matches('"').to_string()); }
+                if let Some(p) = parts.get(i) {
+                    vars.insert(name.to_string(), p.trim().trim_matches('"').to_string());
+                }
             }
         }
     } else {
         let name = output_vars.trim();
         let value = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&trimmed) {
             if let Some(obj) = val.as_object() {
-                if let Some(v) = obj.get(name).and_then(|x| x.as_str()) { v.to_string() }
-                else if obj.len() == 1 { obj.values().next().and_then(|x| x.as_str()).unwrap_or(&trimmed).to_string() }
-                else { trimmed.clone() }
-            } else { trimmed.clone() }
-        } else { trimmed.clone() };
-        if !name.is_empty() { vars.insert(name.to_string(), value); }
+                if let Some(v) = obj.get(name).and_then(|x| x.as_str()) {
+                    v.to_string()
+                } else if obj.len() == 1 {
+                    obj.values()
+                        .next()
+                        .and_then(|x| x.as_str())
+                        .unwrap_or(&trimmed)
+                        .to_string()
+                } else {
+                    trimmed.clone()
+                }
+            } else {
+                trimmed.clone()
+            }
+        } else {
+            trimmed.clone()
+        };
+        if !name.is_empty() {
+            vars.insert(name.to_string(), value);
+        }
     }
 
     Ok(AiRunResponse { output, vars })
@@ -474,7 +559,9 @@ pub fn human_file_preview(path: String) -> Result<FilePreviewResponse, KeresErro
                     let line: Vec<String> = row.iter().map(|c| c.to_string()).collect();
                     out.push_str(&line.join(","));
                     out.push('\n');
-                    if r_idx > 100 { break; }
+                    if r_idx > 100 {
+                        break;
+                    }
                 }
             }
         }
@@ -483,13 +570,12 @@ pub fn human_file_preview(path: String) -> Result<FilePreviewResponse, KeresErro
         std::fs::read_to_string(&pb).unwrap_or_default()
     };
     let capped: String = content.chars().take(30_000).collect();
-    Ok(FilePreviewResponse { path, name, format: format.to_string(), content: capped })
-}
-
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-pub struct HumanPlaybackRequest {
-    pub recording_id: String,
-    pub profile_id: Option<String>,
+    Ok(FilePreviewResponse {
+        path,
+        name,
+        format: format.to_string(),
+        content: capped,
+    })
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -508,51 +594,114 @@ pub async fn human_recording_replay(
     recording_id: String,
     profile_id: Option<String>,
 ) -> Result<HumanPlaybackResultDto, KeresErrorDto> {
-    let recording = state.human_recordings.load(&recording_id).map_err(KeresErrorDto::from)?;
+    log::info!("human replay: loading recording {recording_id}");
+    let recording = state
+        .human_recordings
+        .load(&recording_id)
+        .map_err(KeresErrorDto::from)?;
     let profile_id = profile_id.unwrap_or_else(|| recording.profile_id.clone());
-    let profile = state.profiles.get(&profile_id).map_err(KeresErrorDto::from)?;
+    let profile = state
+        .profiles
+        .get(&profile_id)
+        .map_err(KeresErrorDto::from)?;
+    log::info!(
+        "human replay: recording '{}' ({} steps), profile {}",
+        recording.name,
+        recording.steps.len(),
+        profile_id
+    );
+
+    // Validate that the recording has steps to replay
+    if recording.steps.is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "recording has no steps to replay",
+        )));
+    }
 
     // Ensure profile is running — launch if needed
     let runtime_id = if let Some(rid) = profile.runtime_id.clone() {
+        log::info!("human replay: profile already running (runtime {rid})");
         rid
     } else {
+        log::info!("human replay: launching profile {profile_id} ...");
         // Launch synchronously (spawn_blocking)
         let profiles = state.profiles.clone();
         let pid = profile_id.clone();
         tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
             .await
-            .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}"))))?
+            .map_err(|e| {
+                KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}")))
+            })?
             .map_err(KeresErrorDto::from)?;
         // Re-fetch
-        let p = state.profiles.get(&profile_id).map_err(KeresErrorDto::from)?;
-        p.runtime_id.ok_or_else(|| {
-            KeresErrorDto::from(KeresError::internal("profile failed to launch"))
-        })?
+        let p = state
+            .profiles
+            .get(&profile_id)
+            .map_err(KeresErrorDto::from)?;
+        p.runtime_id
+            .ok_or_else(|| KeresErrorDto::from(KeresError::internal("profile failed to launch")))?
     };
 
-    // Create a session for playback
+    // Reuse an existing active session for this runtime when one is already open
+    // (e.g. the recorder's session), instead of always creating a new one. The
+    // runtime allows a single active session, so creating a second one fails with
+    // "already has an active session". Playback only closes a session it created.
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
     let runtime_id_clone = runtime_id.clone();
-    let sessions_for_create = sessions.clone();
-
-    let session = tauri::async_runtime::spawn_blocking(move || {
-        sessions_for_create.create_session(&runtime_id_clone, crate::session::model::SessionOwner::User { id: None })
-    })
+    let sessions_for_lookup = sessions.clone();
+    let (session, owns_session) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(crate::session::model::SessionDescriptor, bool), KeresError> {
+            let existing = sessions_for_lookup.list_sessions().into_iter().find(|s| {
+                s.runtime_id == runtime_id_clone
+                    && !matches!(
+                        s.state,
+                        crate::session::model::SessionState::Closed
+                            | crate::session::model::SessionState::Failed
+                    )
+            });
+            if let Some(existing) = existing {
+                log::info!(
+                    "human replay: reusing existing session {}",
+                    existing.session_id
+                );
+                return Ok((existing, false));
+            }
+            log::info!("human replay: creating new session for runtime {runtime_id_clone}");
+            let created = sessions_for_lookup.create_session(
+                &runtime_id_clone,
+                crate::session::model::SessionOwner::User { id: None },
+            )?;
+            Ok((created, true))
+        },
+    )
     .await
     .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("session task failed: {e}"))))?
     .map_err(KeresErrorDto::from)?;
 
-    // Ensure at least one page
-    let page_id = {
-        let pages = sessions.list_pages(&session.session_id).map_err(KeresErrorDto::from)?;
+    // Ensure at least one page. This resolves pages over the live protocol
+    // connection (a blocking CDP/BiDi round-trip), so it must run on a blocking
+    // worker — never directly on the async runtime thread (the CDP client's
+    // `command()` explicitly forbids that and it deadlocks the runtime, leaving
+    // playback stuck before the first step).
+    let session_id_for_pages = session.session_id.clone();
+    let sessions_for_pages = sessions.clone();
+    let page_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, KeresError> {
+        let pages = sessions_for_pages.list_pages(&session_id_for_pages)?;
         if let Some(p) = pages.first() {
-            p.page_id.clone()
-        } else {
-            let p = sessions.create_page(&session.session_id).map_err(KeresErrorDto::from)?;
-            p.page_id.clone()
+            return Ok(p.page_id.clone());
         }
-    };
+        let p = sessions_for_pages.create_page(&session_id_for_pages)?;
+        Ok(p.page_id.clone())
+    })
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("page task failed: {e}"))))?
+    .map_err(KeresErrorDto::from)?;
+    log::info!(
+        "human replay: session {} page {} starting playback",
+        session.session_id,
+        page_id
+    );
 
     let total = recording.steps.len();
 
@@ -575,10 +724,26 @@ pub async fn human_recording_replay(
     .await
     .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("playback panicked: {e}"))))?;
 
-    // Close session after playback (best-effort)
-    let _ = sessions.close_session(&session.session_id);
+    // Close the session after playback only if we created it — never tear down
+    // a pre-existing session (e.g. the recorder's) that the caller still owns.
+    // Runs on a blocking worker: `close` does a blocking channel send.
+    if owns_session {
+        let sessions_for_close = sessions.clone();
+        let session_id_for_close = session.session_id.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = sessions_for_close.close_session(&session_id_for_close);
+        })
+        .await
+        .ok();
+    }
 
     if let Some(step) = result.failed_step {
+        log::info!(
+            "human replay: finished completed={} failed_step={} error={:?}",
+            result.completed,
+            step,
+            result.error
+        );
         Ok(HumanPlaybackResultDto {
             completed: result.completed,
             total,
@@ -587,6 +752,185 @@ pub async fn human_recording_replay(
             variables: result.variables,
         })
     } else {
+        log::info!(
+            "human replay: finished completed={}/{} OK",
+            result.completed,
+            total
+        );
+        Ok(HumanPlaybackResultDto {
+            completed: result.completed,
+            total,
+            failed_step: None,
+            error: None,
+            variables: result.variables,
+        })
+    }
+}
+
+#[tauri::command]
+#[allow(non_snake_case)]
+pub async fn human_recording_replay_draft(
+    state: State<'_, AppState>,
+    profileId: String,
+    steps: Vec<crate::human::recording::HumanStep>,
+    name: Option<String>,
+) -> Result<HumanPlaybackResultDto, KeresErrorDto> {
+    let profile_id = profileId;
+    log::info!(
+        "human draft replay: profile {} ({} steps)",
+        profile_id,
+        steps.len()
+    );
+    if steps.is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "no steps to replay",
+        )));
+    }
+    let profile = state
+        .profiles
+        .get(&profile_id)
+        .map_err(KeresErrorDto::from)?;
+    let draft_name = name.unwrap_or_else(|| "draft-play".to_string());
+    let mut recording = crate::human::recording::HumanRecording {
+        recording_id: format!("hrec_draft_{}", crate::runtime::model::now_millis()),
+        name: draft_name,
+        profile_id: profile_id.clone(),
+        engine: None,
+        status: "completed".to_string(),
+        schema_version: 2,
+        created_at_ms: crate::runtime::model::now_millis(),
+        updated_at_ms: crate::runtime::model::now_millis(),
+        duration_ms: 0,
+        steps: steps
+            .into_iter()
+            .enumerate()
+            .map(|(i, mut s)| {
+                s.seq = (i + 1) as u32;
+                s
+            })
+            .collect(),
+    };
+    for (i, step) in recording.steps.iter_mut().enumerate() {
+        step.seq = (i + 1) as u32;
+    }
+    let runtime_id = if let Some(rid) = profile.runtime_id.clone() {
+        log::info!("human draft replay: profile already running (runtime {rid})");
+        rid
+    } else {
+        log::info!("human draft replay: launching profile {profile_id} ...");
+        let profiles = state.profiles.clone();
+        let pid = profile_id.clone();
+        tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
+            .await
+            .map_err(|e| {
+                KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}")))
+            })?
+            .map_err(KeresErrorDto::from)?;
+        let p = state
+            .profiles
+            .get(&profile_id)
+            .map_err(KeresErrorDto::from)?;
+        p.runtime_id
+            .ok_or_else(|| KeresErrorDto::from(KeresError::internal("profile failed to launch")))?
+    };
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
+    let runtime_id_clone = runtime_id.clone();
+    let sessions_for_lookup = sessions.clone();
+    let (session, owns_session) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(crate::session::model::SessionDescriptor, bool), KeresError> {
+            let existing = sessions_for_lookup.list_sessions().into_iter().find(|s| {
+                s.runtime_id == runtime_id_clone
+                    && !matches!(
+                        s.state,
+                        crate::session::model::SessionState::Closed
+                            | crate::session::model::SessionState::Failed
+                    )
+            });
+            if let Some(existing) = existing {
+                log::info!(
+                    "human draft replay: reusing existing session {}",
+                    existing.session_id
+                );
+                return Ok((existing, false));
+            }
+            log::info!("human draft replay: creating new session for runtime {runtime_id_clone}");
+            let created = sessions_for_lookup.create_session(
+                &runtime_id_clone,
+                crate::session::model::SessionOwner::User { id: None },
+            )?;
+            Ok((created, true))
+        },
+    )
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("session task failed: {e}"))))?
+    .map_err(KeresErrorDto::from)?;
+    let session_id_for_pages = session.session_id.clone();
+    let sessions_for_pages = sessions.clone();
+    let page_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, KeresError> {
+        let pages = sessions_for_pages.list_pages(&session_id_for_pages)?;
+        if let Some(p) = pages.first() {
+            return Ok(p.page_id.clone());
+        }
+        let p = sessions_for_pages.create_page(&session_id_for_pages)?;
+        Ok(p.page_id.clone())
+    })
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("page task failed: {e}"))))?
+    .map_err(KeresErrorDto::from)?;
+    log::info!(
+        "human draft replay: session {} page {} starting playback",
+        session.session_id,
+        page_id
+    );
+    let total = recording.steps.len();
+    let recording_clone = recording.clone();
+    let automation_clone = automation.clone();
+    let sessions_clone = sessions.clone();
+    let session_id_clone = session.session_id.clone();
+    let page_id_clone = page_id.clone();
+    let ai_manager = state.agents.providers();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        playback_recording_with_ai(
+            &recording_clone,
+            &automation_clone,
+            &sessions_clone,
+            &session_id_clone,
+            &page_id_clone,
+            Some(ai_manager),
+        )
+    })
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("playback panicked: {e}"))))?;
+    if owns_session {
+        let sessions_for_close = sessions.clone();
+        let session_id_for_close = session.session_id.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _ = sessions_for_close.close_session(&session_id_for_close);
+        })
+        .await
+        .ok();
+    }
+    if let Some(step) = result.failed_step {
+        log::info!(
+            "human draft replay: finished completed={} failed_step={} error={:?}",
+            result.completed,
+            step,
+            result.error
+        );
+        Ok(HumanPlaybackResultDto {
+            completed: result.completed,
+            total,
+            failed_step: Some(step),
+            error: result.error,
+            variables: result.variables,
+        })
+    } else {
+        log::info!(
+            "human draft replay: finished completed={}/{} OK",
+            result.completed,
+            total
+        );
         Ok(HumanPlaybackResultDto {
             completed: result.completed,
             total,

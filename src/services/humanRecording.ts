@@ -25,6 +25,14 @@ export function replayHumanRecording(
   return invoke("human_recording_replay", { recordingId, profileId });
 }
 
+export function replayHumanDraft(
+  profileId: string,
+  steps: import("../types").HumanStep[],
+  name?: string | null,
+): Promise<HumanPlaybackResult> {
+  return invoke("human_recording_replay_draft", { profileId, steps, name: name ?? null });
+}
+
 export function getCaptureScript(): Promise<string> {
   return invoke("human_recording_capture_script");
 }

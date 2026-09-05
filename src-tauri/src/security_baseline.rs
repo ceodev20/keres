@@ -77,8 +77,10 @@ mod tests {
             .iter()
             .map(|value| value.as_str().unwrap())
             .collect();
-        // Stage 1 decision: minimal capabilities only. Anything beyond the
-        // core/log defaults requires an explicit security review (AGENTS §20).
-        assert_eq!(names, vec!["core:default", "log:default"]);
+        // Reviewed capability surface: core + log defaults, plus the dialog
+        // plugin needed by the Human Recorder's real OS file browser for
+        // Read/Write file tools. Anything beyond this requires an explicit
+        // security review (AGENTS §20).
+        assert_eq!(names, vec!["core:default", "log:default", "dialog:default"]);
     }
 }

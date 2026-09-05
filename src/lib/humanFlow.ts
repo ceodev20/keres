@@ -26,6 +26,7 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   read: "Read file",
   write: "Write file",
   setVariable: "Set variable",
+  restart: "Restart",
 };
 
 export function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): DraftStep {
@@ -77,7 +78,7 @@ export function processDrainedEvents(
   items: DrainedPageItem[],
   activePageId: string | null,
   tabNames: Record<string, string>,
-): { built: DraftStep[]; followedPageId: string | null; conflict: { click: DraftStep; navigate: DraftStep } | null } {
+): { built: DraftStep[]; followedPageId: string | null } {
   const sorted = [...items].sort((a, b) => Number(a.ev["ts"] ?? 0) - Number(b.ev["ts"] ?? 0));
   const visiblePageId = items.find((i) => i.visible)?.pageId ?? null;
   const built: DraftStep[] = [];
@@ -98,10 +99,16 @@ export function processDrainedEvents(
     currentPageId = visiblePageId;
     followedChanged = true;
   }
-  let pendingClick: DraftStep | null = null;
-  let pendingNav: DraftStep | null = null;
-  let lastClickHref: string | null = null; let lastClickTs: number | null = null;
-  // 2) Turn each event into a step, following the visible tab.
+  let lastClickHref: string | null = null;
+  let lastClickTs: number | null = null;
+  let lastAnyClickTs: number | null = null;
+  // 2) Turn each event into a step, following the visible tab. Clicks are always
+  // recorded immediately — no conflict prompt. A navigate that follows any click
+  // within the window is dropped because the click already drives the navigation;
+  // for anchor clicks we also require URL match, but for SPA/pushState navigates
+  // (buttons that call history.pushState) there is no href so any navigate within
+  // 2.5 s after a click is treated as its side-effect. Manual navigates outside
+  // the window are preserved.
   for (const item of sorted) {
     const { pageId, ev } = item;
     if (pageId !== currentPageId) {
@@ -124,35 +131,26 @@ export function processDrainedEvents(
     const href = (ev["href"] as string | null) ?? null;
     const ts = typeof ev["ts"] === "number" ? (ev["ts"] as number) : Date.now();
     let step: DraftStep | null = null;
-    if (kind === "click") step = newStep("click", { selector, tag, role, text: textVal, pageUrl, meta: href ? { href } : {} });
-    else if (kind === "doubleClick") step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
-    else if (kind === "fill") step = newStep("fill", { selector, tag, role, text: textVal, value, pageUrl });
+    if (kind === "click") {
+      if (href) { lastClickHref = href; lastClickTs = ts; }
+      lastAnyClickTs = ts;
+      step = newStep("click", { selector, tag, role, text: textVal, pageUrl, meta: href ? { href } : {} });
+    } else if (kind === "doubleClick") {
+      lastAnyClickTs = ts;
+      step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
+    } else if (kind === "fill") step = newStep("fill", { selector, tag, role, text: textVal, value, pageUrl });
     else if (kind === "select") step = newStep("select", { selector, tag, value, pageUrl });
     else if (kind === "press") step = newStep("press", { selector, tag, key, pageUrl, value: key });
     else if (kind === "scroll") step = newStep("scroll", { value, pageUrl });
-    else if (kind === "navigate" && url) step = newStep("navigate", { url, pageUrl: url });
-    if (!step) continue;
-    if (step.kind === "click" && step.meta["href"]) {
-      lastClickHref = step.meta["href"] as string;
-      lastClickTs = ts;
-      pendingClick = step;
-      continue;
-    }
-    if (step.kind === "navigate" && url && lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500) {
+    else if (kind === "navigate" && url) {
       const norm = (u: string) => u.split("#")[0].split("?")[0];
-      if (norm(url) === norm(lastClickHref) || url === lastClickHref) {
-        pendingNav = step;
-        continue;
-      }
+      const hrefFollows = lastClickHref && lastClickTs != null && Math.abs(ts - lastClickTs) < 1500 && (norm(url) === norm(lastClickHref) || url === lastClickHref);
+      const anyClickFollows = lastAnyClickTs != null && Math.abs(ts - lastAnyClickTs) < 2500;
+      const followsClick = hrefFollows || anyClickFollows;
+      if (!followsClick) step = newStep("navigate", { url, pageUrl: url });
     }
+    if (!step) continue;
     built.push(step);
   }
-  let conflict: { click: DraftStep; navigate: DraftStep } | null = null;
-  if (pendingClick && pendingNav) {
-    conflict = { click: pendingClick, navigate: pendingNav };
-  } else {
-    if (pendingClick) built.push(pendingClick);
-    if (pendingNav) built.push(pendingNav);
-  }
-  return { built, followedPageId: followedChanged ? currentPageId : null, conflict };
+  return { built, followedPageId: followedChanged ? currentPageId : null };
 }

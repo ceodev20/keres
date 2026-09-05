@@ -13,6 +13,7 @@ interface HumanRecordingStore {
   save: (recording: HumanRecording) => Promise<HumanRecording | null>;
   remove: (recordingId: string) => Promise<boolean>;
   replay: (recordingId: string, profileId?: string | null) => Promise<import("../types").HumanPlaybackResult | null>;
+  replayDraft: (profileId: string, steps: import("../types").HumanStep[], name?: string | null) => Promise<import("../types").HumanPlaybackResult | null>;
   clearError: () => void;
 }
 
@@ -66,6 +67,19 @@ export const useHumanRecordingStore = create<HumanRecordingStore>((set) => ({
     set({ busyId: recordingId, error: null });
     try {
       const result = await api.replayHumanRecording(recordingId, profileId ?? null);
+      set({ busyId: null });
+      return result;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return null;
+    }
+  },
+
+  replayDraft: async (profileId, steps, name) => {
+    const draftId = `draft_${Date.now()}`;
+    set({ busyId: draftId, error: null });
+    try {
+      const result = await api.replayHumanDraft(profileId, steps, name ?? null);
       set({ busyId: null });
       return result;
     } catch (cause) {

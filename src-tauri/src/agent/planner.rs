@@ -52,8 +52,10 @@ impl Plan {
             if matches!(step.tool.as_str(), "navigate" | "open_tab") {
                 if let Some(url) = step.arguments.get("url").and_then(|v| v.as_str()) {
                     let lower = url.trim().to_lowercase();
-                    if matches!(lower.as_str(), "tab" | "tab.com" | "newtab" | "newtab.com" | "tabs.com")
-                        || lower.ends_with(".tab")
+                    if matches!(
+                        lower.as_str(),
+                        "tab" | "tab.com" | "newtab" | "newtab.com" | "tabs.com"
+                    ) || lower.ends_with(".tab")
                         || lower.starts_with("tab.")
                         || lower.contains("tab.com")
                     {
@@ -74,8 +76,8 @@ impl Plan {
 pub fn planner_prompt(preset_line: &str, lite: bool) -> String {
     if lite {
         format!(
-            "Planner. One task. {preset_line}\n\
-             Output JSON only: {{\"steps\":[{{\"tool\":\"...\",\"arguments\":{{}}}}]}}, 1-3 steps. Tools: snapshot,navigate,click,fill,press_key,scroll,open_tab,switch_tab,list_tabs,close_tab,finish,memory_* ,write_file etc. No prose."
+             "Planner. One task. {preset_line}\n\
+              Output JSON only (a steps array of tool/arguments objects), 1-3 steps. Tools: snapshot,navigate,click,fill,press_key,scroll,wait,open_tab,switch_tab,list_tabs,close_tab,finish,memory_* ,write_file etc. No prose."
         )
     } else {
         format!(
@@ -112,16 +114,19 @@ pub fn parse_plan(text: &str, _def: Option<&AgentDefinition>) -> Result<Plan, Ke
     // Strip ```json ... ``` if present
     let json_str = if trimmed.starts_with("```") {
         let start = trimmed.find('{').unwrap_or(0);
-        let end = trimmed.rfind('}').map(|i| i+1).unwrap_or(trimmed.len());
+        let end = trimmed.rfind('}').map(|i| i + 1).unwrap_or(trimmed.len());
         &trimmed[start..end]
     } else if let Some(s) = trimmed.find('{') {
-        let e = trimmed.rfind('}').map(|i| i+1).unwrap_or(trimmed.len());
+        let e = trimmed.rfind('}').map(|i| i + 1).unwrap_or(trimmed.len());
         &trimmed[s..e]
     } else {
         trimmed
     };
     let plan: Plan = serde_json::from_str(json_str).map_err(|e| {
-        KeresError::invalid_argument(format!("planner JSON invalid: {e} text={}", text.chars().take(300).collect::<String>()))
+        KeresError::invalid_argument(format!(
+            "planner JSON invalid: {e} text={}",
+            text.chars().take(300).collect::<String>()
+        ))
     })?;
     plan.validate()?;
     Ok(plan)
@@ -132,12 +137,22 @@ mod tests {
     use super::*;
     #[test]
     fn valid_plan_passes() {
-        let p = Plan { steps: vec![PlanStep{tool:"snapshot".into(), arguments: serde_json::json!({}), verify_hint: None}], rationale: None };
+        let p = Plan {
+            steps: vec![PlanStep {
+                tool: "snapshot".into(),
+                arguments: serde_json::json!({}),
+                verify_hint: None,
+            }],
+            rationale: None,
+        };
         assert!(p.validate().is_ok());
     }
     #[test]
     fn empty_plan_fails() {
-        let p = Plan { steps: vec![], rationale: None };
+        let p = Plan {
+            steps: vec![],
+            rationale: None,
+        };
         assert!(p.validate().is_err());
     }
     #[test]

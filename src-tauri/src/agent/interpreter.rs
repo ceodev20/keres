@@ -286,11 +286,7 @@ mod tests {
     fn sanitize_bounds_and_fills_empty_goal() {
         let verbose = InterpretedPrompt {
             goal: "  ".to_string(),
-            rules: vec![
-                "x".repeat(10_000),
-                "y".into(),
-                "z".into(),
-            ],
+            rules: vec!["x".repeat(10_000), "y".into(), "z".into()],
             steps: (0..20).map(|_| "s".repeat(5_000)).collect(),
             expected_output: Some("   ".to_string()),
         };
