@@ -101,10 +101,17 @@ fn validate_agent_id(id: &str) -> Result<(), KeresErrorDto> {
 }
 
 /// The mock provider is a test fixture; production agents cannot bind to it.
+/// The built-in local model is retired (ADR-027): new agents must use a cloud
+/// or self-hosted LLM provider to avoid a second quality-friction surface.
 fn reject_mock(kind: ProviderKind) -> Result<(), KeresError> {
     if kind == ProviderKind::Mock {
         return Err(KeresError::invalid_argument(
             "the mock AI provider is only available in tests",
+        ));
+    }
+    if kind.is_retired() {
+        return Err(KeresError::invalid_argument(
+            "Keres Local is retired — connect a cloud LLM provider (OpenAI, Anthropic, Google, DeepSeek, …) or a self-hosted endpoint instead",
         ));
     }
     Ok(())
@@ -525,6 +532,64 @@ pub async fn agent_execution_trace(
             )))
         })?
         .map_err(Into::into)
+}
+
+/// Deletes one finished execution (record + step trace). Unknown ids report
+/// honestly (`false`), never 404. Still-running executions are refused.
+#[tauri::command]
+pub async fn agent_execution_delete(
+    state: State<'_, AppState>,
+    agent_id: String,
+    execution_id: String,
+) -> Result<bool, KeresErrorDto> {
+    validate_agent_id(&agent_id)?;
+    validate_execution_id(&execution_id)?;
+    let service = state.agents.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "agent.execution_delete",
+            Permission::AgentUpdate,
+            Some(ResourceKind::Agent),
+            Some(&agent_id),
+            || service.execution_delete(&agent_id, &execution_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "agent execution delete task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Deletes every finished execution for one agent ("clear history").
+/// Refused while the agent still has a running execution.
+#[tauri::command]
+pub async fn agent_executions_clear(
+    state: State<'_, AppState>,
+    agent_id: String,
+) -> Result<usize, KeresErrorDto> {
+    validate_agent_id(&agent_id)?;
+    let service = state.agents.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "agent.executions_clear",
+            Permission::AgentUpdate,
+            Some(ResourceKind::Agent),
+            Some(&agent_id),
+            || service.executions_clear(&agent_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "agent executions clear task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
 }
 
 // --- Agent memory management (Stage 21, ADR-021) ------------------------------

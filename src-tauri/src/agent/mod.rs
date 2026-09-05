@@ -8,6 +8,8 @@
 pub mod approvals;
 pub mod compiler;
 pub mod events;
+pub mod grounding;
+pub mod guardrails;
 pub mod interpreter;
 #[cfg(test)]
 mod live;
@@ -19,8 +21,12 @@ pub mod planner;
 pub mod policy;
 pub mod provider;
 pub mod recording;
+pub mod repair;
+pub mod run_guardrails;
+pub mod runner;
 pub mod runtime;
 pub mod service;
+pub mod specialists;
 pub mod state;
 pub mod store;
 #[cfg(test)]

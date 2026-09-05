@@ -259,10 +259,7 @@ mod tests {
         // Assistant replays its functionCall so the functionResponse is paired.
         assert_eq!(contents[1]["role"], "model");
         assert_eq!(contents[1]["parts"][0]["text"], "Using snapshot.");
-        assert_eq!(
-            contents[1]["parts"][1]["functionCall"]["name"],
-            "snapshot"
-        );
+        assert_eq!(contents[1]["parts"][1]["functionCall"]["name"], "snapshot");
         assert_eq!(
             contents[1]["parts"][1]["functionCall"]["args"]["level"],
             "standard"

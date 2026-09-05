@@ -16,6 +16,8 @@ use crate::errors::KeresError;
 use crate::mcp::preset::ToolTier;
 
 pub const FINISH_TOOL: &str = "finish";
+/// Semantic grounding: describe a control in words, get back a stable ref.
+pub const FIND_TOOL: &str = "find";
 
 /// Declares one agent-invocable browser action.
 #[derive(Debug, Clone)]
@@ -66,6 +68,16 @@ pub fn catalog() -> Vec<AgentTool> {
             description: "Wait until the page finishes loading.",
             parameters: serde_json::json!({"type": "object", "properties": {}}),
             tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: "wait",
+            description: "Pause this run for N seconds (1-60) so an expected arrival (email, code, confirmation message) has time to appear. Prefer polling: wait, re-observe, re-check — up to ~5 rounds — before declaring something missing.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"seconds": {"type": "number", "description": "Seconds to pause, 1 to 60"}},
+                "required": ["seconds"]
+            }),
+            tier: ToolTier::Safe,
         },
         AgentTool {
             name: "open_tab",
@@ -124,10 +136,10 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "press_key",
-            description: "Press a keyboard key (e.g. Enter, Tab) on an element or the page.",
+            description: "Press a keyboard key (e.g. Enter, Tab). Pass the field's ref as target so the key lands in the right form — bare Enter goes to whatever has focus, which may be a site search box instead of your form.",
             parameters: serde_json::json!({
                 "type": "object",
-                "properties": {"key": {"type": "string"}},
+                "properties": {"key": {"type": "string"}, "target": target_schema()},
                 "required": ["key"]
             }),
             tier: ToolTier::Standard,
@@ -141,6 +153,16 @@ pub fn catalog() -> Vec<AgentTool> {
                 "required": []
             }),
             tier: ToolTier::Standard,
+        },
+        AgentTool {
+            name: FIND_TOOL,
+            description: "Find ONE control by describing it in words (e.g. 'the third post's Comment button', 'the email field'). Returns its stable ref for click/fill/press_key — use this instead of guessing DOM selectors in evaluate. Needs a snapshot first.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"description": {"type": "string", "description": "Plain-words description: role + visible text + ordinal (first/second/third)"}},
+                "required": ["description"]
+            }),
+            tier: ToolTier::Safe,
         },
         AgentTool {
             name: "evaluate",
@@ -398,6 +420,20 @@ pub fn is_tab_tool(name: &str) -> bool {
     matches!(name, "open_tab" | "switch_tab" | "list_tabs" | "close_tab")
 }
 
+/// The `wait` tool is run-level, not a browser operation: it pauses the loop
+/// (cancellation-responsive) so arrivals have time to appear. Like tab tools
+/// it never becomes an [`AutomationOperation`].
+pub fn is_wait_tool(name: &str) -> bool {
+    name == "wait"
+}
+
+/// The `find` tool is context-level, not a browser operation: it resolves a
+/// plain-words description against the last snapshot into a stable ref.
+/// Like `wait` it never becomes an [`AutomationOperation`].
+pub fn is_find_tool(name: &str) -> bool {
+    name == FIND_TOOL
+}
+
 /// Declared context windows at or below this threshold run in LITE mode:
 /// compressed tool specs, compact system prompt, short completions
 /// (small-model round; ADR-023 models qualify at 16384).
@@ -507,14 +543,22 @@ pub fn build_operation(
         }
         "press_key" => AutomationOperation::Press {
             page_id: page,
-            // `__body__` is never a registered snapshot ref, so it always
-            // failed with ELEMENT_STALE. Press on the always-present `body`
-            // instead; the focus lands on whatever the user last interacted
-            // with, which is the standard Enter/Submit/Escape semantics.
-            target: ElementTarget::Locator {
-                locator: Locator::Css {
-                    selector: "body".to_string(),
-                },
+            // An explicit target focuses that element first (so Enter submits
+            // the intended form, not whatever happens to have focus, e.g. a
+            // site-wide search box). Without one, press on the always-present
+            // `body`: the focus lands on whatever was last interacted with,
+            // the standard Enter/Submit/Escape semantics.
+            target: if obj.contains_key("target")
+                || REF_ALIAS_KEYS.iter().any(|key| obj.contains_key(*key))
+                || SELECTOR_ALIAS_KEYS.iter().any(|key| obj.contains_key(*key))
+            {
+                parse_target(obj)?
+            } else {
+                ElementTarget::Locator {
+                    locator: Locator::Css {
+                        selector: "body".to_string(),
+                    },
+                }
             },
             key: get_str("key")?,
         },
@@ -616,6 +660,11 @@ pub fn build_operation(
         unknown if is_tab_tool(unknown) => {
             return Err(KeresError::invalid_argument(format!(
                 "'{unknown}' is a session-level tab tool, not a browser operation"
+            )))
+        }
+        unknown if is_wait_tool(unknown) => {
+            return Err(KeresError::invalid_argument(format!(
+                "'{unknown}' is a run-level wait tool, not a browser operation"
             )))
         }
         unknown => {
@@ -760,7 +809,11 @@ mod tests {
     #[test]
     fn every_catalog_tool_builds_an_operation_with_matching_tier() {
         for tool in catalog() {
-            if is_control_plane(tool.name) || is_workspace_tool(tool.name) || is_tab_tool(tool.name)
+            if is_control_plane(tool.name)
+                || is_workspace_tool(tool.name)
+                || is_tab_tool(tool.name)
+                || is_wait_tool(tool.name)
+                || is_find_tool(tool.name)
             {
                 continue;
             }
@@ -796,6 +849,28 @@ mod tests {
             ),
             "press_key must target the body via a locator, got {target:?}"
         );
+    }
+
+    #[test]
+    fn press_key_accepts_an_explicit_target_for_focused_submit() {
+        // An explicit ref target survives parsing so the runtime can focus
+        // the field before pressing (Enter submits the intended form, not a
+        // site search box that happens to have focus).
+        for args in [
+            serde_json::json!({"key": "Enter", "target": {"ref": "el_9"}}),
+            serde_json::json!({"key": "Enter", "target": {"ref_id": "el_9"}}),
+            serde_json::json!({"key": "Enter", "ref": "el_9"}),
+        ] {
+            let operation = build_operation("press_key", "p", &args).unwrap();
+            let AutomationOperation::Press { target, key, .. } = operation else {
+                panic!("expected a Press operation for {args}");
+            };
+            assert_eq!(key, "Enter");
+            assert!(
+                matches!(&target, ElementTarget::Ref { ref_id } if ref_id == "el_9"),
+                "press_key must keep the explicit target, got {target:?} for {args}"
+            );
+        }
     }
 
     /// Control-plane tools are intercepted by the loop before the automation
@@ -839,6 +914,18 @@ mod tests {
             assert_eq!(tool.tier, ToolTier::Standard, "{name}");
         }
         assert!(!is_tab_tool("navigate"));
+    }
+
+    #[test]
+    fn wait_tool_is_run_level_and_never_a_browser_operation() {
+        assert!(is_wait_tool("wait"));
+        assert!(!is_wait_tool("navigate"));
+        assert!(!is_tab_tool("wait"));
+        let error =
+            build_operation("wait", "page_1", &serde_json::json!({"seconds": 5})).unwrap_err();
+        assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
+        let tool = find("wait").expect("wait in catalog");
+        assert_eq!(tool.tier, ToolTier::Safe);
     }
 
     #[test]

@@ -1,6 +1,5 @@
 mod agent;
 mod automation;
-mod human;
 mod commands;
 mod config;
 mod engines;
@@ -9,6 +8,7 @@ mod errors;
 mod fingerprint;
 mod gateway;
 mod gateway_app;
+mod human;
 mod lab;
 mod logging;
 mod mcp;
@@ -542,6 +542,8 @@ pub fn run() {
             commands::agent::agent_executions,
             commands::agent::agent_execution_get,
             commands::agent::agent_execution_trace,
+            commands::agent::agent_execution_delete,
+            commands::agent::agent_executions_clear,
             commands::agent::agent_memory_list,
             commands::agent::agent_memory_add,
             commands::agent::agent_memory_delete,
@@ -572,7 +574,7 @@ pub fn run() {
             commands::recording::recording_list,
             commands::recording::recording_get,
             commands::recording::recording_delete,
-            // legacy LLM-free compiled replay removed — human recorder is the blessed path
+            commands::recording::recording_replay,
             commands::human::human_recording_list,
             commands::human::human_recording_get,
             commands::human::human_recording_save,
@@ -582,6 +584,7 @@ pub fn run() {
             commands::human::human_recording_extract_preview_script,
             commands::human::human_recording_highlight_script,
             commands::human::human_recording_replay,
+            commands::human::human_recording_replay_draft,
             commands::human::human_ai_clean,
             commands::human::human_ai_run,
             commands::human::human_file_preview,

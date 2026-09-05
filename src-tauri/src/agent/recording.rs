@@ -32,8 +32,14 @@ use crate::errors::KeresError;
 use crate::storage::atomic_write;
 
 /// The recording format version. Bump + migrate on structural change
-/// (AGENTS.md Â§42 â€” versioned, testable migrations).
-pub const RECORDING_SCHEMA_VERSION: u32 = 1;
+/// (AGENTS.md §42 — versioned, testable migrations).
+/// v2 adds profile-pinned fidelity: viewport, engine_version, permission
+/// preset, inter-step delays, and optional storage snapshot reference.
+/// v3 (ADR-027 Blueprint IR v2): `RefSelector` carries `locator_kind`
+/// (semantic-first identity) so replay prefers stable hooks over positional
+/// CSS. Old v1/v2 recordings load via defaults.
+/// Old v1 recordings load via defaults.
+pub const RECORDING_SCHEMA_VERSION: u32 = 3;
 
 /// Whether a recording reached a replayable state. Only `Completed`
 /// recordings are offered to the scheduler by default; `Partial` recordings
@@ -75,6 +81,13 @@ pub struct RecordingStep {
     /// (playback replays refs via these selectors in a fresh session).
     #[serde(default)]
     pub ref_selectors: Vec<RefSelector>,
+    /// Wall-clock delay since previous step completed — replay sleeps this
+    /// (capped) to preserve pacing (inbox polling, animations).
+    #[serde(default)]
+    pub delay_before_ms: u64,
+    /// Captured viewport at step time (for pixel-sensitive replays).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<Viewport>,
 }
 
 /// A snapshot ref id resolved at record time: its stable CSS selector plus the
@@ -95,20 +108,65 @@ pub struct RefSelector {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// Blueprint IR v2: how stable the recorded selector is.
+    /// `semantic` = id / data-testid / aria-label / name hook (survives
+    /// list and ad drift); `css` = plain stable CSS; `positional` =
+    /// nth-of-type chain (fragile, last resort). Defaults to `positional`
+    /// for v1/v2 recordings.
+    #[serde(default)]
+    pub locator_kind: LocatorKind,
+}
+
+/// Stability class of a recorded selector (ADR-027 Blueprint IR v2).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocatorKind {
+    Semantic,
+    Css,
+    #[default]
+    Positional,
+}
+
+impl LocatorKind {
+    /// Classify a recorded selector: semantic hooks first, positional
+    /// `nth-of-type` chains last (opencode_input.txt §1).
+    pub fn classify(selector: &str) -> Self {
+        if selector.contains("#")
+            || selector.contains("[data-testid")
+            || selector.contains("[aria-label")
+            || selector.contains("[name=")
+        {
+            Self::Semantic
+        } else if selector.contains(":nth-of-type") || selector.contains(":nth-child") {
+            Self::Positional
+        } else {
+            Self::Css
+        }
+    }
 }
 
 impl RefSelector {
     #[cfg(test)]
     pub fn new(ref_id: impl Into<String>, selector: impl Into<String>) -> Self {
+        let selector = selector.into();
+        let locator_kind = LocatorKind::classify(&selector);
         Self {
             ref_id: ref_id.into(),
-            selector: selector.into(),
+            selector,
             tag: None,
             role: None,
             name: None,
             text: None,
+            locator_kind,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewport {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The compiled task: provenance + the ordered step stream.
@@ -123,6 +181,17 @@ pub struct TaskRecording {
     pub profile_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub engine: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<Viewport>,
+    /// Separate storage snapshot file id (encrypted) for same-profile 100% guarantee.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_snapshot_id: Option<String>,
     pub goal: String,
     pub status: RecordingStatus,
     pub recorded_at_ms: u64,
@@ -147,6 +216,8 @@ pub struct RecordingWriter {
     recording: TaskRecording,
     /// Index of the step awaiting its result (None when idle).
     pending: Option<usize>,
+    last_end_ms: Option<u64>,
+    pending_start_ms: Option<u64>,
 }
 
 impl RecordingWriter {
@@ -167,6 +238,11 @@ impl RecordingWriter {
                 agent_name: agent_name.to_string(),
                 profile_id: profile_id.to_string(),
                 engine: None,
+                engine_version: None,
+                permission_preset: None,
+                approval_policy: None,
+                viewport: None,
+                storage_snapshot_id: None,
                 goal: goal.to_string(),
                 status: RecordingStatus::Partial,
                 recorded_at_ms: now,
@@ -176,6 +252,34 @@ impl RecordingWriter {
                 steps: Vec::new(),
             },
             pending: None,
+            last_end_ms: None,
+            pending_start_ms: None,
+        }
+    }
+
+    /// Pin header context for same-profile 100% replay guarantee.
+    pub fn pin_context(
+        &mut self,
+        engine: Option<String>,
+        engine_version: Option<String>,
+        permission_preset: Option<String>,
+        approval_policy: Option<String>,
+        viewport: Option<Viewport>,
+    ) {
+        if engine.is_some() {
+            self.recording.engine = engine;
+        }
+        if engine_version.is_some() {
+            self.recording.engine_version = engine_version;
+        }
+        if permission_preset.is_some() {
+            self.recording.permission_preset = permission_preset;
+        }
+        if approval_policy.is_some() {
+            self.recording.approval_policy = approval_policy;
+        }
+        if viewport.is_some() {
+            self.recording.viewport = viewport;
         }
     }
 
@@ -188,6 +292,12 @@ impl RecordingWriter {
         page_id: Option<String>,
         ref_selectors: Vec<RefSelector>,
     ) {
+        let now = crate::runtime::model::now_millis();
+        let delay = self
+            .last_end_ms
+            .map(|prev| now.saturating_sub(prev))
+            .unwrap_or(0);
+        self.pending_start_ms = Some(now);
         self.pending = Some(self.recording.steps.len());
         self.recording.steps.push(RecordingStep {
             seq: self.recording.steps.len() as u32 + 1,
@@ -200,6 +310,8 @@ impl RecordingWriter {
             page_id,
             page_url: None,
             ref_selectors,
+            delay_before_ms: delay.min(30_000),
+            viewport: None,
         });
     }
 
@@ -226,6 +338,8 @@ impl RecordingWriter {
         step.duration_ms = duration_ms;
         step.page_id = page_id;
         step.page_url = page_url;
+        self.last_end_ms = Some(crate::runtime::model::now_millis());
+        self.pending_start_ms = None;
     }
 
     /// Records the terminal `finish` tool call (its arguments carry the
@@ -246,6 +360,8 @@ impl RecordingWriter {
             page_id: None,
             page_url: None,
             ref_selectors: Vec::new(),
+            delay_before_ms: 0,
+            viewport: None,
         });
     }
 
@@ -453,13 +569,16 @@ pub(crate) fn capture_ref_selectors(
     for ref_id in collect_ref_candidates(arguments) {
         for element in &snapshot.elements {
             if let Some(found) = find_element(element, &ref_id) {
+                let selector = found.selector.clone().unwrap_or_default();
+                let locator_kind = LocatorKind::classify(&selector);
                 out.push(RefSelector {
                     ref_id,
-                    selector: found.selector.clone().unwrap_or_default(),
+                    selector,
                     tag: Some(found.tag.clone()),
                     role: found.role.clone(),
                     name: found.name.clone(),
                     text: found.text.clone(),
+                    locator_kind,
                 });
                 break;
             }
@@ -480,60 +599,90 @@ pub(crate) fn apply_ref_selectors(arguments: &mut serde_json::Value, selectors: 
 
 /// Re-derives an element on a live (possibly drifted) page from a recorded
 /// semantic identity — tag plus any of text/name/role — returning its current
-/// selector. This is how replay "finds" a target the way the agent's brain
-/// would, instead of dying on a stale positional CSS selector.
+/// selector. Blueprint IR v2 scores every candidate and returns the best
+/// match (exact semantic identity wins over partial text), instead of the
+/// first tag match, so drifted pages resolve the way the agent's brain would.
 pub(crate) fn find_element_by_identity(
     elements: &[crate::automation::model::SnapshotElement],
     identity: &RefSelector,
 ) -> Option<String> {
-    for element in elements {
-        if let Some(found) = find_matching(element, identity) {
-            return found.selector.clone();
-        }
-    }
-    None
+    let mut best: Option<(i32, String)> = None;
+    collect_scored(elements, identity, &mut best);
+    best.map(|(_, selector)| selector)
 }
 
-fn find_matching<'a>(
-    element: &'a crate::automation::model::SnapshotElement,
+fn collect_scored(
+    elements: &[crate::automation::model::SnapshotElement],
     identity: &RefSelector,
-) -> Option<&'a crate::automation::model::SnapshotElement> {
-    let tag_ok = match &identity.tag {
-        Some(wanted) => element.tag.eq_ignore_ascii_case(wanted),
-        None => true,
-    };
-    let text_ok = match (&identity.text, &element.text) {
-        (Some(wanted), Some(have)) => {
-            let wanted = wanted.trim();
-            let discriminator = text_discriminator(wanted);
-            // The full recorded text is the precise match; the first-line
-            // discriminator (sender/title) is the drift-tolerant fallback for
-            // dynamic list rows whose timestamps ("1 mins ago") never replay.
-            !wanted.is_empty()
-                && (have.contains(wanted) || (!discriminator.is_empty() && have.contains(discriminator)))
+    best: &mut Option<(i32, String)>,
+) {
+    for element in elements {
+        if let Some(score) = match_score(element, identity) {
+            let selector = element.selector.clone().unwrap_or_default();
+            if selector.is_empty() {
+                continue;
+            }
+            // Prefer semantic live selectors over positional ones on ties.
+            let bonus = match LocatorKind::classify(&selector) {
+                LocatorKind::Semantic => 5,
+                LocatorKind::Css => 2,
+                LocatorKind::Positional => 0,
+            };
+            let total = score + bonus;
+            if best.as_ref().map(|(s, _)| total > *s).unwrap_or(true) {
+                *best = Some((total, selector));
+            }
         }
-        (Some(_), None) => false,
-        (None, _) => true,
-    };
-    let name_ok = match (&identity.name, &element.name) {
-        (Some(wanted), Some(have)) => have == wanted,
-        (Some(_), None) => false,
-        (None, _) => true,
-    };
-    let role_ok = match (&identity.role, &element.role) {
-        (Some(wanted), Some(have)) => have == wanted,
-        (Some(_), None) => false,
-        (None, _) => true,
-    };
-    if tag_ok && text_ok && name_ok && role_ok {
-        return Some(element);
+        collect_scored(&element.children, identity, best);
     }
-    for child in &element.children {
-        if let Some(found) = find_matching(child, identity) {
-            return Some(found);
+}
+
+/// Scores a candidate: None = no match; higher = stronger semantic identity.
+/// Role+name exact = 40, text exact = 30, discriminator = 18, tag = 10.
+fn match_score(
+    element: &crate::automation::model::SnapshotElement,
+    identity: &RefSelector,
+) -> Option<i32> {
+    if let Some(wanted) = &identity.tag {
+        if !element.tag.eq_ignore_ascii_case(wanted) {
+            return None;
         }
     }
-    None
+    let mut score = if identity.tag.is_some() { 10 } else { 0 };
+    if let Some(wanted) = &identity.role {
+        match &element.role {
+            Some(have) if have == wanted => score += 20,
+            _ => return None,
+        }
+    }
+    if let Some(wanted) = &identity.name {
+        match &element.name {
+            Some(have) if have == wanted => score += 20,
+            _ => return None,
+        }
+    }
+    if let Some(wanted) = &identity.text {
+        match &element.text {
+            Some(have) => {
+                let wanted = wanted.trim();
+                if wanted.is_empty() {
+                    return None;
+                }
+                if have.contains(wanted) {
+                    score += 30;
+                } else {
+                    let discriminator = text_discriminator(wanted);
+                    if !discriminator.is_empty() && have.contains(discriminator) {
+                        score += 18;
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            None => return None,
+        }
+    }
+    Some(score)
 }
 
 /// The stable fragment used to match an element by its recorded text. The
@@ -606,10 +755,7 @@ pub(crate) fn differing_string_pairs(
 ) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     collect_string_pairs(recorded, live, &mut pairs);
-    pairs
-        .into_iter()
-        .filter(|(old, new)| old != new)
-        .collect()
+    pairs.into_iter().filter(|(old, new)| old != new).collect()
 }
 
 fn collect_string_pairs(
@@ -825,10 +971,7 @@ mod tests {
     #[test]
     fn apply_rewrites_canonical_ref_to_selector() {
         let mut args = serde_json::json!({"target": {"ref": "el_7"}, "value": "x"});
-        apply_ref_selectors(
-            &mut args,
-            &[RefSelector::new("el_7", "button.go")],
-        );
+        apply_ref_selectors(&mut args, &[RefSelector::new("el_7", "button.go")]);
         assert_eq!(
             args,
             serde_json::json!({"target": {"selector": "button.go"}, "value": "x"})
@@ -838,17 +981,11 @@ mod tests {
     #[test]
     fn apply_rewrites_flattened_and_stringified_targets() {
         let mut args = serde_json::json!({"ref": "el_7"});
-        apply_ref_selectors(
-            &mut args,
-            &[RefSelector::new("el_7", "button.go")],
-        );
+        apply_ref_selectors(&mut args, &[RefSelector::new("el_7", "button.go")]);
         assert_eq!(args, serde_json::json!({"selector": "button.go"}));
 
         let mut args = serde_json::json!({"target": "{\"ref\":\"el_7\"}"});
-        apply_ref_selectors(
-            &mut args,
-            &[RefSelector::new("el_7", "button.go")],
-        );
+        apply_ref_selectors(&mut args, &[RefSelector::new("el_7", "button.go")]);
         assert_eq!(
             args,
             serde_json::json!({"target": "{\"selector\":\"button.go\"}"})
@@ -858,13 +995,28 @@ mod tests {
     #[test]
     fn apply_leaves_unknown_refs_and_non_targets_alone() {
         let mut args = serde_json::json!({"target": {"ref": "el_999"}, "script": "el_7"});
-        apply_ref_selectors(
-            &mut args,
-            &[RefSelector::new("el_7", "button.go")],
-        );
+        apply_ref_selectors(&mut args, &[RefSelector::new("el_7", "button.go")]);
         assert_eq!(
             args,
             serde_json::json!({"target": {"ref": "el_999"}, "script": "el_7"})
+        );
+    }
+
+    #[test]
+    fn locator_kind_prefers_semantic_hooks_over_positional_chains() {
+        assert_eq!(LocatorKind::classify("#signup-form"), LocatorKind::Semantic);
+        assert_eq!(
+            LocatorKind::classify("button[data-testid=\"join\"]"),
+            LocatorKind::Semantic
+        );
+        assert_eq!(
+            LocatorKind::classify("input[aria-label=\"Email\"]"),
+            LocatorKind::Semantic
+        );
+        assert_eq!(LocatorKind::classify("form .join-btn"), LocatorKind::Css);
+        assert_eq!(
+            LocatorKind::classify("body > main > div:nth-of-type(3) > a"),
+            LocatorKind::Positional
         );
     }
 
@@ -912,6 +1064,7 @@ mod tests {
             role: Some("button".into()),
             name: Some("join".into()),
             text: Some("Join Nairaland!".into()),
+            locator_kind: LocatorKind::Positional,
         };
         let found = find_element_by_identity(&snapshot.elements, &identity);
         assert_eq!(found.as_deref(), Some("form .join-btn"));
@@ -927,8 +1080,12 @@ mod tests {
             role: None,
             name: None,
             text: Some("Different text".into()),
+            locator_kind: LocatorKind::Semantic,
         };
-        assert_eq!(find_element_by_identity(&snapshot.elements, &identity), None);
+        assert_eq!(
+            find_element_by_identity(&snapshot.elements, &identity),
+            None
+        );
     }
 
     #[test]
@@ -961,6 +1118,7 @@ mod tests {
             role: Some("link".into()),
             name: None,
             text: Some("Nairaland Forum <noreply@nairaland.com>\nNairaland - Email Confirmation\n1 mins ago".into()),
+            locator_kind: LocatorKind::Positional,
         };
         assert_eq!(
             find_element_by_identity(&snapshot.elements, &identity).as_deref(),
@@ -1071,7 +1229,10 @@ mod tests {
         });
         let pairs = differing_string_pairs(&recorded, &live);
         assert_eq!(pairs.len(), 2); // the email + the confirmation link
-        assert!(pairs.contains(&("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())));
+        assert!(pairs.contains(&(
+            "hes.hu.l.ala@googlemail.com".into(),
+            "new.random@googlemail.com".into()
+        )));
         assert!(pairs.contains(&(
             "https://nairaland.com/register?email=hes.hu.l.ala@googlemail.com&validcode=ABC".into(),
             "https://nairaland.com/register?email=new.random@googlemail.com&validcode=XYZ".into()
@@ -1117,7 +1278,10 @@ mod tests {
         let pairs = differing_string_pairs(&recorded, &live);
         assert_eq!(
             pairs,
-            vec![("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())]
+            vec![(
+                "hes.hu.l.ala@googlemail.com".into(),
+                "new.random@googlemail.com".into()
+            )]
         );
     }
 
@@ -1131,9 +1295,15 @@ mod tests {
         });
         substitute_dynamic_values(
             &mut args,
-            &[("hes.hu.l.ala@googlemail.com".into(), "new.random@googlemail.com".into())],
+            &[(
+                "hes.hu.l.ala@googlemail.com".into(),
+                "new.random@googlemail.com".into(),
+            )],
         );
-        assert_eq!(args["url"], "https://emailnator.com/inbox#new.random@googlemail.com");
+        assert_eq!(
+            args["url"],
+            "https://emailnator.com/inbox#new.random@googlemail.com"
+        );
         assert_eq!(args["value"], "Register with new.random@googlemail.com");
         assert_eq!(args["target"]["selector"], "#email");
         assert_eq!(args["n"], 42);
@@ -1150,7 +1320,10 @@ mod tests {
             &mut args,
             &[
                 ("hes.hu.l.ala".into(), "SHORT".into()),
-                ("hes.hu.l.ala@googlemail.com".into(), "full@googlemail.com".into()),
+                (
+                    "hes.hu.l.ala@googlemail.com".into(),
+                    "full@googlemail.com".into(),
+                ),
             ],
         );
         assert_eq!(
@@ -1164,11 +1337,17 @@ mod tests {
         let mut subs: Vec<(String, String)> = Vec::new();
         merge_substitutions(
             &mut subs,
-            vec![("hes.hu.l.ala@googlemail.com".into(), "first@googlemail.com".into())],
+            vec![(
+                "hes.hu.l.ala@googlemail.com".into(),
+                "first@googlemail.com".into(),
+            )],
         );
         merge_substitutions(
             &mut subs,
-            vec![("hes.hu.l.ala@googlemail.com".into(), "second@googlemail.com".into())],
+            vec![(
+                "hes.hu.l.ala@googlemail.com".into(),
+                "second@googlemail.com".into(),
+            )],
         );
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].1, "second@googlemail.com");

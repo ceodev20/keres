@@ -136,4 +136,14 @@ impl AgentService {
     pub fn memory_clear(&self, agent_id: &str) -> Result<usize, KeresError> {
         self.runtime.memory_clear(agent_id)
     }
+
+    /// Finished-execution history management (delegated to the runtime,
+    /// which owns both the store and the running-execution guard).
+    pub fn execution_delete(&self, agent_id: &str, execution_id: &str) -> Result<bool, KeresError> {
+        self.runtime.execution_delete(agent_id, execution_id)
+    }
+
+    pub fn executions_clear(&self, agent_id: &str) -> Result<usize, KeresError> {
+        self.runtime.executions_clear(agent_id)
+    }
 }

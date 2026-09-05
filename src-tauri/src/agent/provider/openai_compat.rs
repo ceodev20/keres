@@ -580,6 +580,10 @@ mod tests {
         assert_eq!(error.code, "PROVIDER_RATE_LIMITED");
         // The provider name must appear, never the placeholder "provider".
         assert!(error.message.contains("Ollama Cloud"), "{}", error.message);
-        assert!(!error.message.contains("provider provider"), "{}", error.message);
+        assert!(
+            !error.message.contains("provider provider"),
+            "{}",
+            error.message
+        );
     }
 }

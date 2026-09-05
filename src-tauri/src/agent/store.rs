@@ -101,16 +101,15 @@ impl AgentStore {
                 KeresError::storage("unable to read agent").with_context(error.to_string())
             }
         })?;
-        let definition: AgentDefinition = serde_json::from_slice(strip_bom(&bytes)).map_err(
-            |error| {
+        let definition: AgentDefinition =
+            serde_json::from_slice(strip_bom(&bytes)).map_err(|error| {
                 KeresError::new(
                     "AGENT_INVALID",
                     crate::errors::ErrorCategory::Agent,
                     "agent data could not be read",
                 )
                 .with_context(error.to_string())
-            },
-        )?;
+            })?;
         if definition.schema_version != AGENT_SCHEMA_VERSION {
             return Err(KeresError::agent_invalid(format!(
                 "agent schema version {} is not supported (expected {AGENT_SCHEMA_VERSION})",
@@ -147,10 +146,7 @@ impl AgentStore {
             // the execution store already skips torn records the same way.
             match serde_json::from_slice::<AgentDefinition>(strip_bom(&bytes)) {
                 Ok(definition) => agents.push(definition),
-                Err(error) => log::warn!(
-                    "skipping unreadable agent {}: {error}",
-                    path.display()
-                ),
+                Err(error) => log::warn!("skipping unreadable agent {}: {error}", path.display()),
             }
         }
         agents.sort_by_key(|agent| agent.created_at_ms);
@@ -250,6 +246,61 @@ impl AgentStore {
         })
     }
 
+    /// Deletes one finished execution (record + step trace). Unknown ids
+    /// report honestly (`false`), never 404 — mirrors `memory_delete`.
+    /// Callers must refuse to delete a still-running execution.
+    pub fn delete_execution(&self, agent_id: &str, execution_id: &str) -> Result<bool, KeresError> {
+        validate_id(execution_id)?;
+        let dir = self.executions_dir(agent_id)?;
+        let record = dir.join(format!("{execution_id}.json"));
+        if !record.exists() {
+            return Ok(false);
+        }
+        std::fs::remove_file(&record).map_err(|error| {
+            KeresError::storage("unable to delete execution record").with_context(error.to_string())
+        })?;
+        let trace = dir.join(format!("{execution_id}.trace.jsonl"));
+        if trace.exists() {
+            std::fs::remove_file(&trace).map_err(|error| {
+                KeresError::storage("unable to delete execution trace")
+                    .with_context(error.to_string())
+            })?;
+        }
+        Ok(true)
+    }
+
+    /// Deletes every finished execution (records + traces) for one agent.
+    /// Returns the number of execution records removed. Compiled replay
+    /// artifacts are owned by the recordings panel and are NOT touched.
+    pub fn clear_executions(&self, agent_id: &str) -> Result<usize, KeresError> {
+        let dir = self.executions_dir(agent_id)?;
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => {
+                return Err(KeresError::storage("unable to read executions directory")
+                    .with_context(error.to_string()))
+            }
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // Trace sidecars (`<id>.trace.jsonl`) are removed with their
+            // record; only `<id>.json` files count as executions.
+            if !name.ends_with(".json") || name.ends_with(".trace.jsonl") {
+                continue;
+            }
+            let stem = name.trim_end_matches(".json");
+            let _ = std::fs::remove_file(dir.join(format!("{stem}.trace.jsonl")));
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed += 1,
+                Err(error) => log::warn!("skipping undeletable execution record {name}: {error}"),
+            }
+        }
+        Ok(removed)
+    }
+
     // --- execution traces (Stage 20, ADR-020 D4) -----------------------------
 
     /// Append handle target for the trace writer. The writer owns the file
@@ -339,8 +390,8 @@ impl AgentStore {
                     .with_context(error.to_string()))
             }
         };
-        let document: ProviderSettingsDocument =
-            serde_json::from_slice(strip_bom(&bytes)).map_err(|error| {
+        let document: ProviderSettingsDocument = serde_json::from_slice(strip_bom(&bytes))
+            .map_err(|error| {
                 KeresError::storage("provider settings are unreadable")
                     .with_context(error.to_string())
             })?;
@@ -561,6 +612,36 @@ mod tests {
     }
 
     // --- Stage 20: single-execution lookup + traces --------------------------
+
+    #[test]
+    fn delete_execution_removes_record_and_trace_and_reports_missing() {
+        let (_dir, store) = temp_store();
+        for seq in 0..2u64 {
+            let mut record =
+                ExecutionRecord::running(&format!("exec_d{seq}"), &sample("agent_del"), "goal");
+            record.status = ExecutionStatus::Completed;
+            record.finished_at_ms = 9;
+            store.save_execution(&record).unwrap();
+            let trace = store
+                .trace_path("agent_del", &format!("exec_d{seq}"))
+                .unwrap();
+            std::fs::create_dir_all(trace.parent().unwrap()).unwrap();
+            std::fs::write(&trace, b"{}\n").unwrap();
+        }
+        assert!(store.delete_execution("agent_del", "exec_d0").unwrap());
+        assert!(store.load_execution("agent_del", "exec_d0").is_err());
+        assert!(!store.trace_path("agent_del", "exec_d0").unwrap().exists());
+        // The sibling run is untouched.
+        assert!(store.load_execution("agent_del", "exec_d1").is_ok());
+        // Unknown ids report false, traversal is rejected.
+        assert!(!store.delete_execution("agent_del", "exec_missing").unwrap());
+        assert!(store.delete_execution("agent_del", "../escape").is_err());
+        // Clearing removes the rest and counts records, not trace sidecars.
+        assert_eq!(store.clear_executions("agent_del").unwrap(), 1);
+        assert!(store.list_executions("agent_del").unwrap().is_empty());
+        assert_eq!(store.clear_executions("agent_del").unwrap(), 0);
+        assert_eq!(store.clear_executions("agent_never_created").unwrap(), 0);
+    }
 
     #[test]
     fn load_execution_reads_one_specific_record() {

@@ -103,7 +103,10 @@ impl ChatMessage {
     /// An assistant turn that requested tool calls. `text` may be empty
     /// (reasoning models often return only tool calls); the calls are what
     /// the subsequent `tool_result` messages respond to.
-    pub fn assistant_with_tool_calls(text: impl Into<String>, calls: Vec<NormalizedToolCall>) -> Self {
+    pub fn assistant_with_tool_calls(
+        text: impl Into<String>,
+        calls: Vec<NormalizedToolCall>,
+    ) -> Self {
         Self {
             role: ChatRole::Assistant,
             text: text.into(),

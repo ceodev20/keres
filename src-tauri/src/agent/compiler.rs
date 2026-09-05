@@ -37,9 +37,10 @@ use crate::storage::atomic_write;
 
 /// The compiled-artifact format version. Bump + migrate on structural change
 /// (AGENTS.md §42).
-/// Bumped when the compiled-model semantics change so stale cached artifacts
-/// are regenerated rather than silently reused.
-pub const COMPILED_SCHEMA_VERSION: u32 = 2;
+/// v5 (ADR-027 Blueprint IR v2): locator regeneration prefers semantic live
+/// selectors (id / data-testid / aria-label hooks) over positional chains.
+/// Stale v4 artifacts recompile automatically.
+pub const COMPILED_SCHEMA_VERSION: u32 = 5;
 
 /// The class of a re-runnable query step: an operation whose result is a
 /// function of the live page and which therefore regenerates its values on
@@ -105,6 +106,21 @@ pub struct FlowEdge {
     /// The recorded value exactly as the consumer embedded it (the substitution
     /// key; live values are never stored in the artifact).
     pub recorded_value: String,
+    /// Static text immediately before the embedded value inside the produced
+    /// blob, for blob-embedded flows only (the produced value contained the
+    /// argument rather than being equal to it). On replay the fresh value is
+    /// extracted from the live blob between this and [`FlowEdge::anchor_after`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_before: Option<String>,
+    /// Static text immediately after the embedded value inside the produced
+    /// blob; the matching live side bounds the extracted value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_after: Option<String>,
+    /// The produced leaf was HTML-escaped (`&amp;` etc.) while the consumer
+    /// embedded the decoded form (the agent reads browser-rendered text). On
+    /// replay the live leaf is decoded the same way before substitution.
+    #[serde(default)]
+    pub html_entities: bool,
 }
 
 /// The compiled form of a recording. Declarative, versioned, re-compilable;
@@ -184,18 +200,19 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
             // username + password + email). Exact/case matches always qualify;
             // containment requires a substantial produced value so short
             // common words never create spurious edges.
-            for (from_seq, from_path, embedded, transform) in
-                matching_producers(&producers, step.seq, &arg_value)
-            {
-                let role = infer_role(&from_path, &embedded);
+            for m in matching_producers(&producers, step.seq, &arg_value) {
+                let role = infer_role(&m.from_path, &m.embedded);
                 edges.push(FlowEdge {
-                    from_seq,
+                    from_seq: m.from_seq,
                     to_seq: step.seq,
-                    from_path,
+                    from_path: m.from_path,
                     to_arg_path: arg_path.clone(),
                     role,
-                    transform,
-                    recorded_value: embedded,
+                    transform: m.transform,
+                    recorded_value: m.embedded,
+                    anchor_before: m.anchor_before,
+                    anchor_after: m.anchor_after,
+                    html_entities: m.html_entities,
                 });
             }
         }
@@ -278,7 +295,10 @@ fn collect_leaves(value: &serde_json::Value, prefix: &str, out: &mut Vec<(String
     match value {
         serde_json::Value::String(text) => {
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(text) {
-                if matches!(parsed, serde_json::Value::Object(_) | serde_json::Value::Array(_)) {
+                if matches!(
+                    parsed,
+                    serde_json::Value::Object(_) | serde_json::Value::Array(_)
+                ) {
                     collect_leaves(&parsed, prefix, out);
                     return;
                 }
@@ -313,30 +333,70 @@ fn join_path(prefix: &str, key: &str) -> String {
     }
 }
 
+/// A produced value matched to a consumer's argument: the exact shape the
+/// arguments embedded and how the live value must be normalized to match it.
+/// Blob-embedded flows also carry the static text that surrounds the value so
+/// replay can extract the fresh value from the live blob.
+#[derive(Debug, Clone, PartialEq)]
+struct ProducerMatch {
+    from_seq: u32,
+    from_path: String,
+    /// The embedded value exactly as the consumer's arguments held it.
+    embedded: String,
+    transform: Option<Transform>,
+    anchor_before: Option<String>,
+    anchor_after: Option<String>,
+    /// The produced leaf was HTML-escaped (`&amp;` etc.) and the agent used the
+    /// decoded form; the live value must be decoded the same way on replay.
+    html_entities: bool,
+}
+
 /// Every produced value (with its producer step + path) that an argument
 /// value embeds, restricted to producers that ran earlier than the consumer.
 /// The matched `(embedded, transform)` describes the exact shape in the
 /// arguments and how the live value must be normalized to match it. Exact and
 /// case-normalized matches always qualify; containment matches need a
 /// substantial produced value (≥6 chars) so short common words never create
-/// spurious edges.
+/// spurious edges. Produced leaves are HTML-decoded first (a browser renders
+/// page text before the agent reads it), so a URL stored in an email body as
+/// `&amp;validcode=` matches the `&validcode=` the agent navigated to.
 fn matching_producers(
     producers: &[(u32, Vec<(String, String)>)],
     to_seq: u32,
     arg_value: &str,
-) -> Vec<(u32, String, String, Option<Transform>)> {
+) -> Vec<ProducerMatch> {
     let mut matches = Vec::new();
     for (from_seq, leaves) in producers {
         if *from_seq >= to_seq {
             continue;
         }
-        for (path, produced) in leaves {
-            let (score, embedded) = match_score(produced, arg_value);
+        for (path, produced_raw) in leaves {
+            let produced = decode_html_entities(produced_raw);
+            let has_entities = produced != *produced_raw;
+            let (score, matched) = match_score(&produced, arg_value);
+            let Some((embedded, transform, anchors)) = matched else {
+                continue;
+            };
             let qualifies = score == 3 || score == 2 || (score == 1 && produced.len() >= 6);
             if qualifies {
-                if let Some((embedded, transform)) = embedded {
-                    matches.push((*from_seq, path.clone(), embedded, transform));
+                // Blob-embedded (reverse-containment) edges demand a strong
+                // role signal: the embedded value must be a recognizable
+                // dynamic value (email/link/code/password/username), never a
+                // common word that merely appears inside a page-text dump.
+                // Without this, "nairaland.com" sitting inside an email or URL
+                // in the blob would create spurious flows.
+                if anchors.is_some() && infer_role(path, &embedded).is_none() {
+                    continue;
                 }
+                matches.push(ProducerMatch {
+                    from_seq: *from_seq,
+                    from_path: path.clone(),
+                    embedded,
+                    transform,
+                    anchor_before: anchors.as_ref().map(|(before, _)| before.clone()),
+                    anchor_after: anchors.as_ref().map(|(_, after)| after.clone()),
+                    html_entities: has_entities,
+                });
             }
         }
     }
@@ -345,32 +405,73 @@ fn matching_producers(
 
 /// How strongly a produced leaf accounts for an argument value, returning the
 /// exact shape the arguments embedded (`embedded`) plus the transform mapping
-/// a live value onto that shape. `0` = no relationship; higher = stronger.
-fn match_score(produced: &str, arg_value: &str) -> (i32, Option<(String, Option<Transform>)>) {
+/// a live value onto that shape. The third element, when present, is the
+/// `(anchor_before, anchor_after)` static text that brackets the value inside
+/// a produced blob, enabling live extraction of blob-embedded values.
+/// `0` = no relationship; higher = stronger.
+fn match_score(
+    produced: &str,
+    arg_value: &str,
+) -> (
+    i32,
+    Option<(String, Option<Transform>, Option<(String, String)>)>,
+) {
     if produced == arg_value {
-        return (3, Some((produced.to_string(), None)));
+        return (3, Some((produced.to_string(), None, None)));
     }
-    if produced.len() >= 3
-        && arg_value.len() >= 3
-        && produced.eq_ignore_ascii_case(arg_value)
-    {
+    if produced.len() >= 3 && arg_value.len() >= 3 && produced.eq_ignore_ascii_case(arg_value) {
         let transform = if arg_value == produced.to_lowercase() {
             Transform::Lower
         } else {
             Transform::Upper
         };
-        return (2, Some((arg_value.to_string(), Some(transform))));
+        return (2, Some((arg_value.to_string(), Some(transform), None)));
     }
     if produced.len() >= 4 && arg_value.contains(produced) {
-        return (1, Some((produced.to_string(), None)));
+        return (1, Some((produced.to_string(), None, None)));
     }
     if produced.len() >= 4 {
         let encoded = url_encode(produced);
         if arg_value.contains(&encoded) {
-            return (1, Some((encoded, Some(Transform::UrlEncode))));
+            return (1, Some((encoded, Some(Transform::UrlEncode), None)));
+        }
+    }
+    // Blob-embedded value: the produced value CONTAINS the argument (a
+    // generated email, code, or link sits inside a larger page-text dump the
+    // query returned). The produced leaf is already HTML-decoded by the caller;
+    // the static text around the value anchors replay-time extraction from the
+    // live blob. Both sides must be substantial so short common words inside
+    // long page text never create spurious edges.
+    if produced.len() >= 6 && arg_value.len() >= 6 && produced.contains(arg_value) {
+        if let Some(anchors) = anchor_text(produced, arg_value) {
+            return (1, Some((arg_value.to_string(), None, Some(anchors))));
         }
     }
     (0, None)
+}
+
+/// Length of each static anchor kept around a blob-embedded value.
+const ANCHOR_LEN: usize = 24;
+
+/// The static text immediately before and after `embedded` inside `blob`,
+/// which stays constant while the dynamic value between them changes between
+/// runs. `None` when either side is empty (nothing to anchor to).
+fn anchor_text(blob: &str, embedded: &str) -> Option<(String, String)> {
+    let start = blob.find(embedded)?;
+    let before: String = blob[..start]
+        .chars()
+        .rev()
+        .take(ANCHOR_LEN)
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    let after_start = start + embedded.len();
+    let after: String = blob[after_start..].chars().take(ANCHOR_LEN).collect();
+    if before.is_empty() || after.is_empty() {
+        return None;
+    }
+    Some((before, after))
 }
 
 /// Percent-encodes a value the way a URL query string would (RFC 3986
@@ -379,13 +480,9 @@ fn url_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
         match byte {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'~' => out.push(byte as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
             _ => {
                 out.push('%');
                 out.push_str(&format!("{byte:02X}"));
@@ -393,6 +490,60 @@ fn url_encode(value: &str) -> String {
         }
     }
     out
+}
+
+/// Decodes the common HTML character entities in page text the agent reads.
+/// A browser renders these before presenting text, so a URL inside an email
+/// body arrives to the agent as `...&amp;validcode=...` and is used as
+/// `...&validcode=...`. Replay matches and extracts in the same decoded space
+/// so the freshly generated link flows verbatim like the agent used it.
+/// Identity for text without entities, so decoding is safe to apply broadly.
+pub(crate) fn decode_html_entities(text: &str) -> String {
+    if !text.contains('&') {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(chars.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '&' {
+            if let Some(relative_end) = chars[i + 1..].iter().position(|&c| c == ';') {
+                let end = i + 1 + relative_end;
+                if end + 1 - i <= 14 {
+                    let name: String = chars[i + 1..end].iter().collect();
+                    if let Some(decoded) = decode_entity_name(&name) {
+                        out.push(decoded);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Maps one HTML entity name (without the surrounding `&…;`) to its character.
+fn decode_entity_name(name: &str) -> Option<char> {
+    match name.to_ascii_lowercase().as_str() {
+        "amp" => return Some('&'),
+        "lt" => return Some('<'),
+        "gt" => return Some('>'),
+        "quot" => return Some('"'),
+        "apos" => return Some('\''),
+        "nbsp" => return Some(' '),
+        _ => {}
+    }
+    let digits = name.strip_prefix('#')?;
+    let (radix, body) = if let Some(hex) = digits.strip_prefix('x') {
+        (16, hex)
+    } else {
+        (10, digits)
+    };
+    let value = u32::from_str_radix(body, radix).ok()?;
+    char::from_u32(value)
 }
 
 /// Conservative semantic role inference from the produced value's path and
@@ -406,6 +557,9 @@ fn infer_role(path: &str, value: &str) -> Option<String> {
             && normalized_value.contains('.'))
     {
         return Some("email".into());
+    }
+    if normalized_value.starts_with("http://") || normalized_value.starts_with("https://") {
+        return Some("link".into());
     }
     if normalized_path.contains("pass")
         || normalized_path.contains("password")
@@ -424,7 +578,10 @@ fn infer_role(path: &str, value: &str) -> Option<String> {
     {
         return Some("code".into());
     }
-    if normalized_path.contains("link") || normalized_path.contains("url") || normalized_path.contains("href") {
+    if normalized_path.contains("link")
+        || normalized_path.contains("url")
+        || normalized_path.contains("href")
+    {
         return Some("link".into());
     }
     None
@@ -460,14 +617,83 @@ pub(crate) fn resolve_step_substitutions(
         let Some(live) = paths.get(&edge.from_path) else {
             continue;
         };
-        let live = apply_transform(live, edge.transform);
+        // Blob-embedded edges produced a whole containing blob; extract the
+        // fresh value from the live blob via the static anchors so the value
+        // flows, not the blob. If the anchors cannot bracket a live value the
+        // edge degrades (the recorded literal stands) rather than substituting
+        // the entire blob into a consumer that embedded only a slice of it.
+        // The live blob is HTML-decoded first because the anchors were derived
+        // from the decoded recorded blob (a URL in an email body is stored
+        // escaped as `&amp;`). Extracted values are re-validated against the
+        // edge's role so a partial token sitting inside a longer URL/email
+        // never substitutes.
+        let (live, blob_extracted) = match (&edge.anchor_before, &edge.anchor_after) {
+            (Some(before), Some(after)) => {
+                let decoded = decode_html_entities(live);
+                match extract_live_value(&decoded, before, after) {
+                    Some(value) => (value, true),
+                    None => continue,
+                }
+            }
+            _ => (live.clone(), false),
+        };
+        // Clean-leaf edges whose produced leaf was HTML-escaped (the consumer
+        // used the decoded form the agent read) must decode the live leaf too;
+        // blob-extracted values were already decoded during extraction.
+        let live = if blob_extracted {
+            live
+        } else if edge.html_entities {
+            decode_html_entities(&live)
+        } else {
+            live
+        };
+        let live = apply_transform(&live, edge.transform);
         if live != edge.recorded_value {
+            if blob_extracted {
+                if let Some(role) = &edge.role {
+                    if !value_matches_role(role, &live) {
+                        continue;
+                    }
+                }
+            }
             crate::agent::recording::merge_substitutions(
                 substitutions,
                 vec![(edge.recorded_value.clone(), live)],
             );
         }
     }
+}
+
+/// Whether an extracted live value plausibly satisfies its semantic role. Used
+/// to reject anchor-extracted values that drifted onto unrelated text (e.g. a
+/// bare domain name extracted where the recorded value was an email).
+fn value_matches_role(role: &str, value: &str) -> bool {
+    match role {
+        "email" => value.contains('@') && value.contains('.'),
+        "password" => value.len() >= 6,
+        "username" => value.len() >= 3,
+        "code" => value.len() >= 4,
+        "link" => value.starts_with("http://") || value.starts_with("https://"),
+        _ => true,
+    }
+}
+
+/// Extracts the live equivalent of a blob-embedded value. `anchor_before` and
+/// `anchor_after` are the static text immediately surrounding the recorded
+/// value inside the produced blob; the live blob re-presents the same static
+/// text around the fresh value, so the text between the first `anchor_before`
+/// and the following `anchor_after` is the live value. Length changes between
+/// runs are absorbed by the anchors. `None` when the anchors do not bracket a
+/// non-empty value (the edge then degrades to the recorded literal).
+fn extract_live_value(live_blob: &str, anchor_before: &str, anchor_after: &str) -> Option<String> {
+    let value_start = live_blob.find(anchor_before)? + anchor_before.len();
+    let rest = &live_blob[value_start..];
+    let value_end = rest.find(anchor_after)?;
+    let live_value = rest[..value_end].to_string();
+    if live_value.is_empty() {
+        return None;
+    }
+    Some(live_value)
 }
 
 // --- live-path resolution for replay ---------------------------------------
@@ -516,8 +742,7 @@ impl CompiledStore {
     pub fn save(&self, compiled: &CompiledTask) -> Result<(), KeresError> {
         let path = self.path(&compiled.recording_id)?;
         let bytes = serde_json::to_vec_pretty(compiled).map_err(|error| {
-            KeresError::storage("unable to serialize compiled task")
-                .with_context(error.to_string())
+            KeresError::storage("unable to serialize compiled task").with_context(error.to_string())
         })?;
         atomic_write(&path, &bytes)
     }
@@ -575,10 +800,12 @@ impl CompiledStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agent::recording::{RecordingStatus, RecordingWriter};
     use crate::agent::model::StepStatus;
+    use crate::agent::recording::{RecordingStatus, RecordingWriter};
 
-    fn writer_for(steps: Vec<(u32, String, serde_json::Value, Option<serde_json::Value>)>) -> TaskRecording {
+    fn writer_for(
+        steps: Vec<(u32, String, serde_json::Value, Option<serde_json::Value>)>,
+    ) -> TaskRecording {
         let mut writer = RecordingWriter::new("exec_1", "agent_1", "A", "profile_1", "goal");
         for (seq, tool, arguments, result) in steps {
             assert_eq!(seq, writer.steps_len() as u32 + 1);
@@ -731,7 +958,12 @@ mod tests {
         // selector and must not be replayed: the compiled model skips it
         // entirely so the replay follows the flow that actually worked.
         let mut writer = RecordingWriter::new("exec_1", "agent_1", "A", "profile_1", "goal");
-        writer.begin_step("evaluate", serde_json::json!({"script": "return document.querySelector('#email').value;"}), Some("page_1".into()), vec![]);
+        writer.begin_step(
+            "evaluate",
+            serde_json::json!({"script": "return document.querySelector('#email').value;"}),
+            Some("page_1".into()),
+            vec![],
+        );
         writer.complete_step(
             StepStatus::Completed,
             None,
@@ -740,7 +972,12 @@ mod tests {
             Some("page_1".into()),
             Some("https://x.test".into()),
         );
-        writer.begin_step("click", serde_json::json!({"target": {"ref": "el_1"}}), Some("page_1".into()), vec![]);
+        writer.begin_step(
+            "click",
+            serde_json::json!({"target": {"ref": "el_1"}}),
+            Some("page_1".into()),
+            vec![],
+        );
         writer.complete_step(
             StepStatus::Failed,
             Some("ELEMENT_NOT_FOUND".into()),
@@ -762,9 +999,21 @@ mod tests {
 
         let compiled = compile_recording(&recording);
         assert_eq!(compiled.stats.source_steps, 3);
-        assert_eq!(compiled.nodes.len(), 1, "only the completed query is a node");
-        assert_eq!(compiled.locators.len(), 0, "failed steps contribute no locators");
-        assert_eq!(compiled.edges.len(), 1, "the fill still consumes the produced email");
+        assert_eq!(
+            compiled.nodes.len(),
+            1,
+            "only the completed query is a node"
+        );
+        assert_eq!(
+            compiled.locators.len(),
+            0,
+            "failed steps contribute no locators"
+        );
+        assert_eq!(
+            compiled.edges.len(),
+            1,
+            "the fill still consumes the produced email"
+        );
         assert_eq!(compiled.edges[0].from_seq, 1);
         assert_eq!(compiled.edges[0].to_seq, 3);
     }
@@ -776,15 +1025,19 @@ mod tests {
         );
         assert_eq!(paths.get("name").map(String::as_str), Some("NewUser99"));
         assert_eq!(paths.get("pass").map(String::as_str), Some("A1!b2@C3#"));
-        assert_eq!(paths.get("email").map(String::as_str), Some("new@googlemail.com"));
+        assert_eq!(
+            paths.get("email").map(String::as_str),
+            Some("new@googlemail.com")
+        );
     }
 
     #[test]
     fn live_paths_handles_stringified_results() {
-        let paths = live_paths_of(
-            r#""{\"emailMatches\":[\"a@b.c\"],\"lsEmail\":\"a@b.c\"}""#,
+        let paths = live_paths_of(r#""{\"emailMatches\":[\"a@b.c\"],\"lsEmail\":\"a@b.c\"}""#);
+        assert_eq!(
+            paths.get("emailMatches.0").map(String::as_str),
+            Some("a@b.c")
         );
-        assert_eq!(paths.get("emailMatches.0").map(String::as_str), Some("a@b.c"));
         assert_eq!(paths.get("lsEmail").map(String::as_str), Some("a@b.c"));
     }
 
@@ -884,7 +1137,147 @@ mod tests {
     }
 
     #[test]
-    fn store_round_trips_and_deletes_compiled_artifacts() {        let dir = tempfile::tempdir().unwrap();
+    fn compile_blob_embedded_value_flows_to_consumer() {
+        // An evaluate returned a page-text blob containing the generated email
+        // (the emailnator "Disposable Gmail Address" dump). The blob also
+        // carries other text, so the email is not an equal leaf — the compiler
+        // must create a blob-embedded edge anchored by the surrounding text.
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return {inputs: [], matches: ['Now Available on Emailnator10 Minute Mail', 'Disposable Gmail AddressLiveAddresshes.hu.l.ala@googlemail.comGo !Domain+G']};"}),
+                Some(
+                    serde_json::json!({"inputs": [], "matches": ["Now Available on Emailnator10 Minute Mail", "Disposable Gmail AddressLiveAddresshes.hu.l.ala@googlemail.comGo !Domain+G"]}),
+                ),
+            ),
+            (
+                2,
+                "fill".into(),
+                serde_json::json!({"target": {"selector": "#mail"}, "value": "hes.hu.l.ala@googlemail.com"}),
+                Some(serde_json::json!({"ok": true})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+
+        let edge = compiled
+            .edges
+            .iter()
+            .find(|edge| edge.to_seq == 2)
+            .expect("fill must consume the blob-embedded email");
+        assert_eq!(edge.from_seq, 1);
+        assert_eq!(edge.from_path, "matches.1");
+        assert_eq!(edge.recorded_value, "hes.hu.l.ala@googlemail.com");
+        let before = edge.anchor_before.as_deref().expect("anchor before");
+        let after = edge.anchor_after.as_deref().expect("anchor after");
+        assert!(before.contains("Address"));
+        assert_eq!(after, "Go !Domain+G");
+    }
+
+    #[test]
+    fn resolve_step_substitutions_extracts_blob_embedded_live_value() {
+        // On replay the blob re-presents the fresh email (different length) in
+        // the same static surroundings; the anchor extraction must recover it
+        // and flow the fresh value, not the whole blob, into the consumer.
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return 'blob';"}),
+                Some(
+                    serde_json::json!({"inputs": [], "matches": ["Disposable Gmail AddressLiveAddresshes.hu.l.ala@googlemail.comGo !Domain+G"]}),
+                ),
+            ),
+            (
+                2,
+                "fill".into(),
+                serde_json::json!({"target": {"selector": "#mail"}, "value": "hes.hu.l.ala@googlemail.com"}),
+                Some(serde_json::json!({"ok": true})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        assert_eq!(compiled.edges.len(), 1);
+
+        let mut substitutions = Vec::new();
+        let mut live_paths = HashMap::new();
+        live_paths.insert(
+            1u32,
+            live_paths_of(r#"{"inputs":[],"matches":["Disposable Gmail AddressLiveAddressnew.fresh.99@googlemail.comGo !Domain+G"]}"#),
+        );
+        resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
+        assert!(substitutions.contains(&(
+            "hes.hu.l.ala@googlemail.com".into(),
+            "new.fresh.99@googlemail.com".into()
+        )));
+    }
+
+    #[test]
+    fn blob_embedded_edge_degrades_when_anchor_missing() {
+        // A blob-embedded edge whose anchors cannot bracket a value on replay
+        // falls back to the recorded literal (no substitution).
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return 'blob';"}),
+                Some(serde_json::json!({"matches": ["prehes.hu.l.ala@googlemail.compost"]})),
+            ),
+            (
+                2,
+                "fill".into(),
+                serde_json::json!({"target": {"selector": "#mail"}, "value": "hes.hu.l.ala@googlemail.com"}),
+                Some(serde_json::json!({"ok": true})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        assert_eq!(compiled.edges.len(), 1);
+
+        // Live blob dropped the "pre"/"post" anchors entirely: no extraction,
+        // so no substitution is learned (the recorded literal stays).
+        let mut substitutions = Vec::new();
+        let mut live_paths = HashMap::new();
+        live_paths.insert(
+            1u32,
+            live_paths_of(r#"{"matches":["other.new@googlemail.com"]}"#),
+        );
+        resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
+        assert!(substitutions.is_empty());
+    }
+
+    #[test]
+    fn blob_embedded_common_words_do_not_create_edges() {
+        // A produced blob containing a URL/email must not flow a common token
+        // like the bare domain "nairaland.com" into a consumer: without a role
+        // signal the anchor-extraction would over-extract the whole URL/email.
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return 'body';"}),
+                Some(
+                    serde_json::json!({"body": "confirm at https://www.nairaland.com/register noreply@nairaland.com"}),
+                ),
+            ),
+            (
+                2,
+                "write_file".into(),
+                serde_json::json!({"path": "creds.json", "content": "{\"site\": \"nairaland.com\"}"}),
+                Some(serde_json::json!({"ok": true})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        assert!(
+            compiled
+                .edges
+                .iter()
+                .all(|edge| edge.anchor_before.is_none()),
+            "no blob-embedded edge may flow a bare common word"
+        );
+    }
+
+    #[test]
+    fn store_round_trips_and_deletes_compiled_artifacts() {
+        let dir = tempfile::tempdir().unwrap();
         let store = CompiledStore::new(dir.path().to_path_buf());
         assert!(store.load("rec_1").unwrap().is_none());
         let recording = writer_for(vec![(
@@ -905,10 +1298,7 @@ mod tests {
 
     #[test]
     fn role_inference_is_conservative() {
-        assert_eq!(
-            infer_role("email", "x@y.test").as_deref(),
-            Some("email")
-        );
+        assert_eq!(infer_role("email", "x@y.test").as_deref(), Some("email"));
         assert_eq!(
             infer_role("registration.password", "hunter2").as_deref(),
             Some("password")
@@ -935,6 +1325,7 @@ mod tests {
                 role: Some("button".into()),
                 name: None,
                 text: Some("Join Nairaland!".into()),
+                locator_kind: crate::agent::recording::LocatorKind::Semantic,
             }],
         );
         writer.complete_step(
@@ -949,7 +1340,153 @@ mod tests {
         let recording = writer.finalize(RecordingStatus::Completed, 100);
         let compiled = compile_recording(&recording);
         assert_eq!(compiled.stats.locator_count, 1);
-        assert_eq!(compiled.locators[0].text.as_deref(), Some("Join Nairaland!"));
+        assert_eq!(
+            compiled.locators[0].text.as_deref(),
+            Some("Join Nairaland!")
+        );
         assert_eq!(compiled.locators[0].tag.as_deref(), Some("button"));
+    }
+
+    #[test]
+    fn decode_html_entities_handles_common_and_numeric_entities() {
+        assert_eq!(
+            decode_html_entities("a&amp;b&lt;c&gt;d&quot;e&#39;f&#65;&#x42;g"),
+            "a&b<c>d\"e'fABg".to_string()
+        );
+        assert_eq!(decode_html_entities("no entities here"), "no entities here");
+        assert_eq!(decode_html_entities("a&b no semicolon"), "a&b no semicolon");
+        assert_eq!(decode_html_entities("&#65;&#x42;"), "AB");
+    }
+
+    #[test]
+    fn infer_role_recognizes_urls_by_value_shape() {
+        assert_eq!(
+            infer_role(
+                "bodyText",
+                "https://www.nairaland.com/register?email=a%40b.c&validcode=XYZ"
+            )
+            .as_deref(),
+            Some("link")
+        );
+        assert_eq!(infer_role("bodyText", "http://x.test"), Some("link".into()));
+        assert_eq!(infer_role("bodyText", "nairaland.com"), None);
+    }
+
+    #[test]
+    fn compile_blob_embedded_html_escaped_link_flows_to_consumer() {
+        // The email body stores the confirmation URL HTML-escaped (`&amp;`)
+        // while the agent navigates to the decoded URL. The compiler must
+        // decode the blob so the escaped link flows to the navigate.
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return document.body.innerHTML;"}),
+                Some(serde_json::json!("Please click here to complete your registration: https://www.nairaland.com/register?email=hes.hu.l.ala%40googlemail.com&amp;validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq\n    (You must complete your registration within a few days)")),
+            ),
+            (
+                2,
+                "navigate".into(),
+                serde_json::json!({"url": "https://www.nairaland.com/register?email=hes.hu.l.ala%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        let edge = compiled
+            .edges
+            .iter()
+            .find(|edge| edge.to_seq == 2)
+            .expect("navigate must consume the HTML-escaped confirmation link");
+        assert_eq!(edge.from_seq, 1);
+        assert_eq!(edge.from_path, "");
+        assert_eq!(edge.role.as_deref(), Some("link"));
+        assert_eq!(
+            edge.recorded_value,
+            "https://www.nairaland.com/register?email=hes.hu.l.ala%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq"
+        );
+        assert!(edge.anchor_before.is_some() && edge.anchor_after.is_some());
+    }
+
+    #[test]
+    fn resolve_step_substitutions_extracts_html_escaped_live_link() {
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return document.body.innerHTML;"}),
+                Some(serde_json::json!("Please click here to complete your registration: https://www.nairaland.com/register?email=old%40googlemail.com&amp;validcode=OLDTKN\n    (You must complete your registration within a few days)")),
+            ),
+            (
+                2,
+                "navigate".into(),
+                serde_json::json!({"url": "https://www.nairaland.com/register?email=old%40googlemail.com&validcode=OLDTKN"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+
+        // Live body carries the FRESH link (longer validcode), still escaped.
+        // The JSON text `\n` decodes to a real newline, matching the recorded
+        // blob's real newline after the URL.
+        let mut substitutions = Vec::new();
+        let mut live_paths = HashMap::new();
+        live_paths.insert(
+            1u32,
+            live_paths_of(r#""Please click here to complete your registration: https://www.nairaland.com/register?email=new.fresh%40googlemail.com&amp;validcode=NEWLONGTKN0001\n    (You must complete your registration within a few days)""#),
+        );
+        resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
+        assert!(substitutions.contains(&(
+            "https://www.nairaland.com/register?email=old%40googlemail.com&validcode=OLDTKN".into(),
+            "https://www.nairaland.com/register?email=new.fresh%40googlemail.com&validcode=NEWLONGTKN0001".into()
+        )));
+    }
+
+    #[test]
+    fn compile_clean_html_escaped_leaf_flows_as_exact_decoded_edge() {
+        // The agent's step-30 script returned `nairalandMatches` — an array
+        // whose first element IS the confirmation URL (HTML-escaped `&amp;`).
+        // With the FULL structured result preserved, the leaf addresses
+        // `nairalandMatches.0` and decodes to exactly the navigate URL → a
+        // precise exact edge (no anchors, `html_entities` drives replay decode).
+        let recording = writer_for(vec![
+            (
+                1,
+                "evaluate".into(),
+                serde_json::json!({"script": "return {afterDelete: 'Delete <svg>…', nairalandMatches: ['https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&amp;validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq']};"}),
+                Some(
+                    serde_json::json!({"afterDelete": "Delete <svg>…", "nairalandMatches": ["https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&amp;validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq"]}),
+                ),
+            ),
+            (
+                2,
+                "navigate".into(),
+                serde_json::json!({"url": "https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+        ]);
+        let compiled = compile_recording(&recording);
+        let edge = compiled
+            .edges
+            .iter()
+            .find(|edge| edge.to_seq == 2)
+            .expect("navigate must consume the clean confirmation link leaf");
+        assert_eq!(edge.from_seq, 1);
+        assert_eq!(edge.from_path, "nairalandMatches.0");
+        assert!(edge.anchor_before.is_none(), "exact edge needs no anchors");
+        assert!(edge.html_entities, "leaf was HTML-escaped");
+
+        // Replay re-runs the query; the live `nairalandMatches.0` is escaped
+        // with the FRESH link; resolution decodes it and flows the decoded URL.
+        let mut substitutions = Vec::new();
+        let mut live_paths = HashMap::new();
+        live_paths.insert(
+            1u32,
+            live_paths_of(r#"{"afterDelete":"Delete <svg>…","nairalandMatches":["https://www.nairaland.com/register?email=new.fresh%40googlemail.com&amp;validcode=NEWTKNZYXWVU"]}"#),
+        );
+        resolve_step_substitutions(&mut substitutions, &compiled, 2, &live_paths);
+        assert!(substitutions.contains(&(
+            "https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq".into(),
+            "https://www.nairaland.com/register?email=new.fresh%40googlemail.com&validcode=NEWTKNZYXWVU".into()
+        )));
     }
 }

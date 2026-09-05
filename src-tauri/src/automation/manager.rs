@@ -343,6 +343,20 @@ impl AutomationManager {
                     target,
                     page,
                 )?;
+                // An explicit element target is focused first so the key lands
+                // in the intended form: bare Enter otherwise submits whatever
+                // happens to have focus (observed live: a site search box won
+                // over the registration form). The body default keeps classic
+                // Enter/Escape/Tab semantics untouched.
+                let is_body_default = matches!(
+                    target,
+                    crate::automation::model::ElementTarget::Locator {
+                        locator: crate::automation::model::Locator::Css { selector },
+                    } if selector == "body"
+                );
+                if !is_body_default {
+                    backend.focus(page, &handle)?;
+                }
                 backend.press(page, &handle, key)?;
                 Ok(None)
             }

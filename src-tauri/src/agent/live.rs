@@ -82,7 +82,8 @@ fn init_test_logger() {
 fn live_enabled() -> bool {
     if std::env::var_os("KERES_TEST_AGENT_LIVE").is_some() {
         return true;
-    }    eprintln!(
+    }
+    eprintln!(
         "skipping: set KERES_TEST_AGENT_LIVE=1 to run the live agent gates \
          (needs a resolvable Chromium)"
     );
@@ -2051,7 +2052,9 @@ fn real_agents_smoke_over_installed_stack() {
                 );
             }
             other => {
-                println!("[smoke]   NOTE: terminal status {other:?} Ã¢â‚¬â€ acceptable but review");
+                println!(
+                    "[smoke]   NOTE: terminal status {other:?} Ã¢â‚¬â€ acceptable but review"
+                );
             }
         }
     }
@@ -2456,7 +2459,9 @@ fn nairaland_login_smoke() {
             for l in lines.iter().take(20) {
                 println!("[nairaland]   {l}");
             }
-            panic!("login inputs not found Ã¢â‚¬â€ check Nairaland markup or Cloudflare still active");
+            panic!(
+                "login inputs not found Ã¢â‚¬â€ check Nairaland markup or Cloudflare still active"
+            );
         }
         // Verify login
         let snap2 =
@@ -2623,11 +2628,22 @@ fn recording_replay_over_installed_stack_repro() {
 
     match runtime.playback(&recording.recording_id, None) {
         Ok(descriptor) => {
-            eprintln!("[repro] playback accepted: exec={}", descriptor.execution_id);
-            let deadline = Instant::now() + Duration::from_secs(120);
+            eprintln!(
+                "[repro] playback accepted: exec={}",
+                descriptor.execution_id
+            );
+            // A full-task replay re-sleeps recorded waits (20-30 s each) and
+            // climbs the ~45 s element retry ladder on drifted targets: give
+            // it room well beyond the 120 s that sufficed for short repros.
+            let deadline = Instant::now() + Duration::from_secs(12 * 60);
             loop {
-                let records = store.list_executions(&recording.agent_id).unwrap_or_default();
-                if records.iter().any(|r| r.execution_id == descriptor.execution_id) {
+                let records = store
+                    .list_executions(&recording.agent_id)
+                    .unwrap_or_default();
+                if records
+                    .iter()
+                    .any(|r| r.execution_id == descriptor.execution_id)
+                {
                     let record = records
                         .iter()
                         .find(|r| r.execution_id == descriptor.execution_id)
@@ -2648,12 +2664,15 @@ fn recording_replay_over_installed_stack_repro() {
                 }
                 assert!(
                     Instant::now() < deadline,
-                    "replay did not finish within 120 s"
+                    "replay did not finish within 12 min"
                 );
                 std::thread::sleep(Duration::from_millis(200));
             }
         }
-        Err(error) => eprintln!("[repro] playback REFUSED: code={} message={}", error.code, error.message),
+        Err(error) => eprintln!(
+            "[repro] playback REFUSED: code={} message={}",
+            error.code, error.message
+        ),
     }
     runtime_manager.shutdown_all();
 }

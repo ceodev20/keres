@@ -65,10 +65,10 @@ pub enum ProviderKind {
     OllamaLocal,
     LmStudio,
     Vllm,
-    // --- Built-in local model (llama-server sidecar, ADR-023) ---------------
-    /// Keres' own optional local runtime: a tiny llama-server sidecar with
-    /// downloadable Qwen GGUF models. Keyless; the endpoint is resolved from
-    /// the SidecarManager at run time (dynamic loopback port).
+    // --- Built-in local model (retired, ADR-027) ------------------------------
+    /// Retired: the llama-server sidecar added setup/quality friction and is
+    /// no longer offered for new agents. The variant stays for parsing legacy
+    /// definitions; IPC refuses new bindings (see commands::agent).
     KeresLocal,
 }
 
@@ -159,9 +159,11 @@ impl ProviderKind {
         )
     }
 
-    /// Every provider the user may select (mock excluded). Single source of
-    /// truth for the adapter registry and status listing.
-    pub const USER_SELECTABLE: [ProviderKind; 16] = [
+    /// Every provider the user may select (mock excluded, built-in local
+    /// model retired by ADR-027 — cloud/self-hosted providers only, to remove
+    /// a second LLM-quality friction surface). Single source of truth for the
+    /// adapter registry and status listing.
+    pub const USER_SELECTABLE: [ProviderKind; 15] = [
         ProviderKind::Openai,
         ProviderKind::Anthropic,
         ProviderKind::Google,
@@ -173,12 +175,17 @@ impl ProviderKind {
         ProviderKind::Together,
         ProviderKind::Fireworks,
         ProviderKind::OllamaCloud,
-        ProviderKind::KeresLocal,
         ProviderKind::OllamaLocal,
         ProviderKind::LmStudio,
         ProviderKind::Vllm,
         ProviderKind::OpenAiCompatible,
     ];
+
+    /// Retired provider kinds that parse for legacy definitions but are
+    /// refused for new/updated agents.
+    pub fn is_retired(&self) -> bool {
+        matches!(self, ProviderKind::KeresLocal)
+    }
 
     /// Kinds served by one shared OpenAI-compatible adapter shape (one
     /// instance per kind, carrying its built-in default base URL).

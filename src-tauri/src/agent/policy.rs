@@ -105,7 +105,15 @@ pub struct ActionProfile {
 /// Unknown tools also return `None`; callers must fail closed.
 pub fn classify(tool: &str) -> Option<ActionProfile> {
     let profile = match tool {
-        "snapshot" | "screenshot" | "wait_for_load" | "scroll" | "list_tabs" => ActionProfile {
+        "snapshot" | "screenshot" | "wait_for_load" | "scroll" | "list_tabs" | "wait" => {
+            ActionProfile {
+                class: ActionClass::Observe,
+                risk: RiskLevel::Low,
+            }
+        }
+        // Semantic grounding reads the already-fetched snapshot and returns
+        // a ref: read-only like snapshot, never touches the page.
+        "find" => ActionProfile {
             class: ActionClass::Observe,
             risk: RiskLevel::Low,
         },
@@ -115,12 +123,10 @@ pub fn classify(tool: &str) -> Option<ActionProfile> {
         },
         // Tab management changes browser state like navigation; the read-only
         // listing above stays observational.
-        "click" | "fill" | "press_key" | "open_tab" | "switch_tab" | "close_tab" => {
-            ActionProfile {
-                class: ActionClass::Interact,
-                risk: RiskLevel::Medium,
-            }
-        }
+        "click" | "fill" | "press_key" | "open_tab" | "switch_tab" | "close_tab" => ActionProfile {
+            class: ActionClass::Interact,
+            risk: RiskLevel::Medium,
+        },
         "evaluate" => ActionProfile {
             class: ActionClass::Script,
             risk: RiskLevel::High,
@@ -424,6 +430,8 @@ mod tests {
             ("wait_for_load", ActionClass::Observe),
             ("scroll", ActionClass::Observe),
             ("list_tabs", ActionClass::Observe),
+            ("wait", ActionClass::Observe),
+            ("find", ActionClass::Observe),
             ("navigate", ActionClass::Navigate),
             ("click", ActionClass::Interact),
             ("fill", ActionClass::Interact),
