@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 
 import { GatewayCard } from "../components/GatewayCard";
@@ -150,7 +151,14 @@ export function Settings() {
       </div>
 
       <p className="-mt-2 text-xs text-faint" data-testid="providers-moved-note">
-        AI provider keys now live with Agents — connect them on the Agents page.
+        AI provider keys live with{" "}
+        <Link
+          to="/agents"
+          className="font-medium text-brand-600 hover:underline dark:text-brand-300"
+        >
+          Automations
+        </Link>{" "}
+        — click a connected provider to update its key, test it, or disconnect.
       </p>
 
       <div data-testid="developer-access-section">

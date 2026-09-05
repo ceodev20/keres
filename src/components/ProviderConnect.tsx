@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronRight, KeyRound, Search, Trash2 } from "lucide-react";
+import { Check, ChevronRight, KeyRound, PlugZap, Search, Trash2 } from "lucide-react";
 
-import { Badge, Button, Field, Input, Modal, StatusDot } from "./ui";
+import { Badge, Button, ConfirmDialog, Field, Input, Modal, StatusDot } from "./ui";
 import { catalogEntry, PROVIDER_CATALOG } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import type { AdapterStatus, AgentProviderKind } from "../types";
@@ -262,6 +262,250 @@ export function ConnectProviderFields({
   );
 }
 
+/**
+ * One provider's full management: save/replace key, test, endpoint URL for
+ * custom kinds, disconnect. Save and Test are SEPARATE steps on purpose —
+ * replacing a key must give explicit "saved" feedback even when the
+ * connection test itself fails (e.g. no network), so the user always knows
+ * the new key replaced the old one.
+ */
+export function ProviderManagePanel({
+  status,
+  kind,
+}: {
+  /** Present when the provider is already known (connected or errored). */
+  status?: AdapterStatus;
+  /** Required only when the provider has no status row yet (fresh pick). */
+  kind?: AgentProviderKind;
+}) {
+  const id = status?.providerId ?? kind;
+  const {
+    configureProvider,
+    testProvider,
+    setProviderBaseUrl,
+    disconnectProvider,
+    providerBusyId,
+    error,
+  } = useAgentStore();
+  const [apiKey, setApiKey] = useState("");
+  const [baseUrl, setBaseUrl] = useState("");
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [testNote, setTestNote] = useState<string | null>(null);
+  const [testOk, setTestOk] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+
+  useEffect(() => {
+    setApiKey("");
+    setBaseUrl("");
+    setSavedNote(null);
+    setTestNote(null);
+    setTestOk(false);
+  }, [id]);
+
+  if (!id) return null;
+  const entry = catalogEntry(id);
+  const configured = Boolean(status?.configured);
+  const needsUrl = Boolean(entry.needsBaseUrl);
+  const isLocal = Boolean(entry.local);
+  const busy = providerBusyId === id;
+  // Custom endpoints need BOTH a URL and a key; local runtimes need
+  // neither (an empty key stores the backend placeholder); cloud = key.
+  const canSave = isLocal
+    ? true
+    : needsUrl
+      ? baseUrl.trim().length > 0 && apiKey.trim().length > 0
+      : apiKey.trim().length > 0;
+
+  async function handleSave() {
+    setSavedNote(null);
+    setTestNote(null);
+    const target = id as AgentProviderKind;
+    if (needsUrl) {
+      const ok = await configureProvider(target, apiKey);
+      if (ok) await setProviderBaseUrl(target, baseUrl.trim());
+      if (ok) {
+        setApiKey("");
+        setSavedNote(
+          configured
+            ? "Key and endpoint saved — they replace the previous ones."
+            : "Key and endpoint saved. Test the connection below to confirm.",
+        );
+      }
+      return;
+    }
+    const ok = await configureProvider(target, isLocal ? "" : apiKey);
+    if (ok) {
+      setApiKey("");
+      setSavedNote(
+        configured
+          ? "Key saved — it replaces the previous key."
+          : "Key saved. Test the connection below to confirm it works.",
+      );
+    }
+  }
+
+  async function handleTest() {
+    setTestNote(null);
+    const line = await testProvider(id as AgentProviderKind);
+    if (!line) {
+      setTestOk(false);
+      setTestNote("No answer from the test — try again.");
+      return;
+    }
+    setTestOk(line.startsWith("Connection ready"));
+    setTestNote(line);
+  }
+
+  async function handleSaveUrl() {
+    if (!baseUrl.trim()) return;
+    await setProviderBaseUrl(id as AgentProviderKind, baseUrl.trim());
+  }
+
+  return (
+    <div className="space-y-3" data-testid={`provider-manage-panel-${id}`}>
+      {configured ? (
+        <p
+          className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-strong dark:text-success"
+          data-testid={`provider-connected-note-${id}`}
+        >
+          <Check size={13} aria-hidden="true" />
+          Connected. Paste a new key below and Save to replace it — the new key takes effect on the
+          next run.
+        </p>
+      ) : null}
+
+      {isLocal ? (
+        <p className="text-xs text-muted">
+          Keres will use this machine's {entry.label} server at its default address. Make sure it is
+          running, then Save and Test below.
+        </p>
+      ) : (
+        <Field
+          label={configured ? `New ${entry.label} API key` : `${entry.label} API key`}
+          htmlFor={`provider-key-${id}`}
+          hint={entry.keyUrl ? "Create one in your provider dashboard." : undefined}
+        >
+          <Input
+            id={`provider-key-${id}`}
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            onChange={(event) => setApiKey(event.target.value)}
+            placeholder={
+              configured ? "Paste the replacement key" : "Paste the key — stored on this machine"
+            }
+            data-testid={`provider-key-${id}`}
+          />
+        </Field>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="sm"
+          disabled={!canSave || busy}
+          onClick={() => void handleSave()}
+          data-testid={`provider-save-${id}`}
+        >
+          <KeyRound size={12} aria-hidden="true" />
+          {busy ? "Saving…" : configured ? "Save new key" : "Save key"}
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={!configured || busy}
+          onClick={() => void handleTest()}
+          data-testid={`provider-test-${id}`}
+          title={configured ? "Check the saved key against the provider" : "Save a key first"}
+        >
+          <PlugZap size={12} aria-hidden="true" />
+          {busy ? "Testing…" : "Test connection"}
+        </Button>
+        {configured && !isLocal ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setDisconnectOpen(true)}
+            data-testid={`provider-disconnect-${id}`}
+          >
+            <Trash2 size={12} aria-hidden="true" /> Disconnect
+          </Button>
+        ) : null}
+      </div>
+
+      {savedNote ? (
+        <p className="text-xs text-success-strong dark:text-success" role="status">
+          {savedNote}
+        </p>
+      ) : null}
+      {testNote ? (
+        <p
+          className={`text-xs ${testOk ? "text-success-strong dark:text-success" : "text-danger-strong dark:text-danger"}`}
+          role="status"
+          data-testid={`provider-test-result-${id}`}
+        >
+          {testNote}
+        </p>
+      ) : null}
+      {!savedNote && !testNote && error && !busy ? (
+        <p className="text-xs text-danger-strong dark:text-danger">{error}</p>
+      ) : null}
+      {status?.error ? (
+        <p className="text-xs text-danger-strong dark:text-danger">{status.error}</p>
+      ) : null}
+
+      {needsUrl ? (
+        <Field
+          label="Endpoint base URL"
+          htmlFor={`provider-url-${id}`}
+          hint="Changing the URL applies immediately to the next run."
+        >
+          <div className="flex gap-2">
+            <Input
+              id={`provider-url-${id}`}
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://your-endpoint/v1"
+              data-testid={`provider-url-${id}`}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={!baseUrl.trim() || busy}
+              onClick={() => void handleSaveUrl()}
+              data-testid={`provider-save-url-${id}`}
+            >
+              Save URL
+            </Button>
+          </div>
+        </Field>
+      ) : null}
+
+      {isLocal && configured ? (
+        <p className="text-xs text-faint">
+          {PROVIDER_CATALOG.find((candidate) => candidate.id === id)?.tagline ?? ""}
+        </p>
+      ) : null}
+
+      <ConfirmDialog
+        open={disconnectOpen}
+        onClose={() => setDisconnectOpen(false)}
+        onConfirm={() => {
+          setDisconnectOpen(false);
+          void disconnectProvider(id as AgentProviderKind);
+        }}
+        title={`Disconnect ${entry.label}?`}
+        confirmLabel="Yes, disconnect"
+        message={
+          <>
+            The saved key is removed from this machine's vault. Automations using {entry.label} will
+            not run until you connect again.
+          </>
+        }
+      />
+    </div>
+  );
+}
+
 /** Full connect flow as a modal: choose a provider → paste one key → done. */
 export function ConnectProviderModal({
   open,
@@ -273,7 +517,6 @@ export function ConnectProviderModal({
   initialKind?: AgentProviderKind | null;
 }) {
   const providers = useAgentStore((state) => state.providers);
-  const disconnectProvider = useAgentStore((state) => state.disconnectProvider);
   const [selected, setSelected] = useState<AgentProviderKind | null>(initialKind);
   const [stage, setStage] = useState<"choose" | "key">(initialKind ? "key" : "choose");
 
@@ -285,9 +528,9 @@ export function ConnectProviderModal({
   }, [open, initialKind]);
 
   const entry = selected ? catalogEntry(selected) : null;
-  const configured = selected
-    ? Boolean(providers.find((provider) => provider.providerId === selected)?.configured)
-    : false;
+  const status = selected
+    ? providers.find((provider) => provider.providerId === selected)
+    : undefined;
 
   return (
     <Modal
@@ -328,26 +571,7 @@ export function ConnectProviderModal({
 
       {stage === "key" && selected ? (
         <div className="space-y-4" data-testid="connect-stage">
-          {configured ? (
-            <p
-              className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-sm text-success-strong dark:text-success"
-              data-testid="already-connected-note"
-            >
-              <Check size={14} aria-hidden="true" /> Connected — paste a new key to replace it, or
-              disconnect below.
-            </p>
-          ) : null}
-          <ConnectProviderFields kind={selected} />
-          {configured ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void disconnectProvider(selected)}
-              data-testid="disconnect-provider"
-            >
-              <Trash2 size={12} aria-hidden="true" /> Disconnect {entry?.label}
-            </Button>
-          ) : null}
+          <ProviderManagePanel status={status} kind={selected} />
         </div>
       ) : null}
     </Modal>

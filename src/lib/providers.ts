@@ -96,12 +96,6 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     keyUrl: "https://fireworks.ai/account/api-keys",
   },
   {
-    id: "keres_local",
-    label: "Keres Local",
-    tagline: "Built-in · small model, works offline",
-    local: true,
-  },
-  {
     id: "ollama_local",
     label: "Ollama",
     tagline: "This machine · no key needed",

@@ -68,6 +68,16 @@ export function getExecutionTrace(agentId: string, executionId: string): Promise
   return invoke("agent_execution_trace", { agentId, executionId });
 }
 
+/** Deletes one finished execution (record + trace). Unknown ids → false. */
+export function deleteExecution(agentId: string, executionId: string): Promise<boolean> {
+  return invoke("agent_execution_delete", { agentId, executionId });
+}
+
+/** Deletes every finished execution for one agent. Returns the count removed. */
+export function clearExecutions(agentId: string): Promise<number> {
+  return invoke("agent_executions_clear", { agentId });
+}
+
 // --- Agent memory (Stage 21) ---------------------------------------------------
 
 export function listMemory(agentId: string): Promise<MemoryItem[]> {

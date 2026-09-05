@@ -1,6 +1,15 @@
 ﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Bot, ChevronDown, ChevronRight, Pause, Play, Square } from "lucide-react";
+import {
+  ArrowLeft,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  Pause,
+  Play,
+  Square,
+  Trash2,
+} from "lucide-react";
 
 import {
   Badge,
@@ -8,6 +17,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  ConfirmDialog,
   SectionHeader,
   StatusDot,
 } from "../components/ui";
@@ -15,10 +25,17 @@ import { ApprovalsCard } from "../components/ApprovalsCard";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { MemoryCard } from "../components/MemoryCard";
+import { RecordingsPanel } from "../components/RecordingsPanel";
 import { TasksPanel } from "../components/TasksPanel";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
-import { getAgent, getExecutionTrace, listExecutions } from "../services/agent";
+import {
+  getAgent,
+  getExecutionTrace,
+  listExecutions,
+  deleteExecution,
+  clearExecutions,
+} from "../services/agent";
 import type { AgentDefinition, ExecutionRecord, TraceEvent } from "../types";
 
 const STATUS_DOT: Record<string, "ok" | "busy" | "error" | "idle"> = {
@@ -151,6 +168,8 @@ export function AgentDetail() {
   const [expandedRun, setExpandedRun] = useState<string | null>(null);
   const [trace, setTrace] = useState<TraceEvent[] | null>(null);
   const [traceLoading, setTraceLoading] = useState(false);
+  const [deleteRunTarget, setDeleteRunTarget] = useState<ExecutionRecord | null>(null);
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   // The store starts with `loading: false` and an empty list, so the first
   // paint must not read "Automation not found" while the list is still being
   // fetched. This flips only once the initial load has settled.
@@ -257,6 +276,37 @@ export function AgentDetail() {
     if (!agentId || !goal.trim()) return;
     const ok = await run(agentId, goal.trim());
     if (ok) setGoal("");
+  }
+
+  async function handleDeleteRun(record: ExecutionRecord) {
+    if (!agentId) return;
+    try {
+      await deleteExecution(agentId, record.executionId);
+    } catch {
+      // Best-effort: refresh anyway so a torn record still disappears if
+      // the backend already removed what it could.
+    } finally {
+      if (expandedRun === record.executionId) {
+        setExpandedRun(null);
+        setTrace(null);
+      }
+      setDeleteRunTarget(null);
+      await refreshHistory();
+    }
+  }
+
+  async function handleClearHistory() {
+    if (!agentId) return;
+    try {
+      await clearExecutions(agentId);
+    } catch {
+      // Best-effort; the refresh below shows what actually remains.
+    } finally {
+      setClearConfirmOpen(false);
+      setExpandedRun(null);
+      setTrace(null);
+      await refreshHistory();
+    }
   }
 
   if (loading || (!agent && !storeSettled)) {
@@ -411,7 +461,31 @@ export function AgentDetail() {
       </Card>
 
       <Card>
-        <CardHeader title="Past runs" />
+        <CardHeader
+          title="Compiled tasks"
+          description="Every run is captured as a recording. Replay one to re-run it without the AI — no tokens, deterministic."
+        />
+        <CardBody>
+          <RecordingsPanel agents={agents} filterAgentId={agent.id} />
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Past runs"
+          actions={
+            history.length > 0 ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setClearConfirmOpen(true)}
+                data-testid="clear-history"
+              >
+                <Trash2 size={12} aria-hidden="true" /> Clear
+              </Button>
+            ) : undefined
+          }
+        />
         <CardBody>
           {loadingHistory ? (
             <p className="text-sm text-muted">Loading history...</p>
@@ -448,6 +522,16 @@ export function AgentDetail() {
                           <ChevronRight size={12} aria-hidden="true" />
                         )}
                         Steps
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Delete run from ${new Date(record.startedAtMs).toLocaleString()}`}
+                        title="Delete this run"
+                        className="inline-flex cursor-pointer items-center rounded-md px-1.5 py-1 text-faint transition-colors hover:bg-surface2 hover:text-danger-strong dark:hover:text-danger"
+                        onClick={() => setDeleteRunTarget(record)}
+                        data-testid={`delete-run-${record.executionId}`}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
                       </button>
                     </div>
                     {record.goal ? (
@@ -499,6 +583,36 @@ export function AgentDetail() {
           )}
         </CardBody>
       </Card>
+
+      <ConfirmDialog
+        open={deleteRunTarget !== null}
+        onClose={() => setDeleteRunTarget(null)}
+        onConfirm={() => {
+          if (deleteRunTarget) void handleDeleteRun(deleteRunTarget);
+        }}
+        title="Delete this run?"
+        confirmLabel="Delete run"
+        message={
+          <>
+            The run record and its step trace will be removed. Compiled replay tasks are kept —
+            delete those separately if you no longer need them.
+          </>
+        }
+      />
+
+      <ConfirmDialog
+        open={clearConfirmOpen}
+        onClose={() => setClearConfirmOpen(false)}
+        onConfirm={() => void handleClearHistory()}
+        title={`Clear ${history.length} past run${history.length === 1 ? "" : "s"}?`}
+        confirmLabel="Clear history"
+        message={
+          <>
+            Every finished run for this automation will be removed. This cannot be undone. Compiled
+            replay tasks are kept.
+          </>
+        }
+      />
     </div>
   );
 }

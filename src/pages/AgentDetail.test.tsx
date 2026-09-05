@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -103,6 +103,8 @@ vi.mock("../services/agent", () => ({
   getAgent: vi.fn(),
   getExecutionTrace: vi.fn(),
   listExecutions: vi.fn(async () => []),
+  deleteExecution: vi.fn(async () => true),
+  clearExecutions: vi.fn(async () => 1),
 }));
 
 vi.mock("../components/ApprovalsCard", () => ({
@@ -136,6 +138,41 @@ describe("AgentDetail", () => {
     Object.values(mock.state).forEach((value) => {
       if (typeof value === "function") value.mockClear();
     });
+  });
+
+  it("offers per-run delete and clear-history in Past runs", async () => {
+    mock.state.agents = [mock.agent];
+    const api = await import("../services/agent");
+    vi.mocked(api.getAgent).mockResolvedValue(mock.definition);
+    vi.mocked(api.listExecutions).mockResolvedValue([
+      {
+        executionId: "exec_1",
+        agentId: "agent_1",
+        agentName: "Price watcher",
+        goal: "check prices",
+        status: "completed",
+        steps: [],
+        startedAtMs: 1_000,
+        finishedAtMs: 2_000,
+        resultSummary: "done",
+        failure: null,
+        limitHit: null,
+      },
+    ]);
+    renderPage();
+    expect(await screen.findByTestId("run-history")).toBeInTheDocument();
+    expect(screen.getByTestId("delete-run-exec_1")).toBeInTheDocument();
+    expect(screen.getByTestId("clear-history")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("delete-run-exec_1"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete run" }));
+    await waitFor(() =>
+      expect(vi.mocked(api.deleteExecution)).toHaveBeenCalledWith("agent_1", "exec_1"),
+    );
+
+    fireEvent.click(screen.getByTestId("clear-history"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear history" }));
+    await waitFor(() => expect(vi.mocked(api.clearExecutions)).toHaveBeenCalledWith("agent_1"));
   });
 
   it("shows the agent's run panel once the store and definition arrive", async () => {

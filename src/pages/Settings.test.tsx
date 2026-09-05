@@ -1,7 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Settings } from "./Settings";
+
+function renderSettings() {
+  return render(
+    <MemoryRouter>
+      <Settings />
+    </MemoryRouter>,
+  );
+}
 
 const mock = vi.hoisted(() => {
   const config = {
@@ -87,7 +96,7 @@ describe("Settings", () => {
   });
 
   it("renders the intent-organized sections", () => {
-    render(<Settings />);
+    renderSettings();
 
     expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
     expect(screen.getByTestId("general-section")).toBeInTheDocument();
@@ -101,7 +110,7 @@ describe("Settings", () => {
   it("applies theme choice instantly through the theme store", async () => {
     const { useThemeStore } = await import("../stores/themeStore");
 
-    render(<Settings />);
+    renderSettings();
     fireEvent.click(screen.getByRole("radio", { name: "Dark theme" }));
 
     await waitFor(() => {
@@ -114,7 +123,7 @@ describe("Settings", () => {
   it("saves general changes and reports success", async () => {
     mock.updateConfig.mockResolvedValue(mock.config);
 
-    render(<Settings />);
+    renderSettings();
     const general = within(screen.getByTestId("general-section"));
     fireEvent.change(general.getByLabelText("Language"), { target: { value: "fr" } });
     fireEvent.click(general.getByRole("button", { name: "Save" }));
@@ -137,7 +146,7 @@ describe("Settings", () => {
       recoverable: true,
     });
 
-    render(<Settings />);
+    renderSettings();
     const general = within(screen.getByTestId("general-section"));
     fireEvent.click(general.getByRole("button", { name: "Save" }));
 

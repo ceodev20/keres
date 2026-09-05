@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ConnectProviderModal, ProviderGrid } from "./ProviderConnect";
+import {
+  ConnectProviderFields,
+  ConnectProviderModal,
+  ProviderGrid,
+  ProviderManagePanel,
+} from "./ProviderConnect";
 import { resetAgentStore, useAgentStore } from "../stores/agentStore";
 import type { AdapterStatus } from "../types";
 
@@ -100,15 +105,132 @@ describe("ConnectProviderModal", () => {
     Object.values(service).forEach((fn) => (fn as ReturnType<typeof vi.fn>).mockReset());
   });
 
-  it("walks choose → paste-one-key → connected for a cloud provider", async () => {
+  it("manages a cloud provider: save key, then test separately", async () => {
     render(<ConnectProviderModal open onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId("provider-choice-openrouter"));
-    const keyInput = await screen.findByTestId("connect-key-openrouter");
+    const keyInput = await screen.findByTestId("provider-key-openrouter");
+    const save = screen.getByTestId("provider-save-openrouter");
+    expect(save).toBeDisabled();
     fireEvent.change(keyInput, { target: { value: "sk-or-test" } });
+    expect(save).toBeEnabled();
+
+    service.configureProvider.mockResolvedValue(undefined);
+    service.providerStatus.mockResolvedValue([]);
+    fireEvent.click(save);
+
+    await waitFor(() =>
+      expect(service.configureProvider).toHaveBeenCalledWith("openrouter", "sk-or-test"),
+    );
+    expect(await screen.findByText(/Test the connection below/i)).toBeInTheDocument();
+    // No URL override is touched for a built-in endpoint.
+    expect(service.setProviderBaseUrl).not.toHaveBeenCalled();
+  });
+
+  it("needs only a click for a local runtime — no key field at all", async () => {
+    render(<ConnectProviderModal open initialKind="ollama_local" onClose={() => undefined} />);
+    expect(screen.queryByTestId("provider-key-ollama_local")).not.toBeInTheDocument();
+    expect(screen.getByTestId("provider-manage-panel-ollama_local")).toHaveTextContent(
+      /this machine/i,
+    );
+
+    service.configureProvider.mockResolvedValue(undefined);
+    service.providerStatus.mockResolvedValue([]);
+    fireEvent.click(screen.getByTestId("provider-save-ollama_local"));
+
+    await waitFor(() => expect(service.configureProvider).toHaveBeenCalledWith("ollama_local", ""));
+  });
+
+  it("requires URL and key before enabling save for custom endpoints", async () => {
+    render(<ConnectProviderModal open initialKind="openai_compatible" onClose={() => undefined} />);
+    const save = screen.getByTestId("provider-save-openai_compatible");
+    expect(save).toBeDisabled();
+
+    fireEvent.change(await screen.findByTestId("provider-url-openai_compatible"), {
+      target: { value: "http://127.0.0.1:8080/v1" },
+    });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByTestId("provider-key-openai_compatible"), {
+      target: { value: "k" },
+    });
+    expect(save).toBeEnabled();
+
+    service.configureProvider.mockResolvedValue(undefined);
+    service.setProviderBaseUrl.mockResolvedValue(undefined);
+    service.providerStatus.mockResolvedValue([]);
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(service.configureProvider).toHaveBeenCalledWith("openai_compatible", "k"),
+    );
+    expect(service.setProviderBaseUrl).toHaveBeenCalledWith(
+      "openai_compatible",
+      "http://127.0.0.1:8080/v1",
+    );
+  });
+});
+
+describe("ProviderManagePanel", () => {
+  beforeEach(() => {
+    resetAgentStore();
+    Object.values(service).forEach((fn) => (fn as ReturnType<typeof vi.fn>).mockReset());
+  });
+
+  function renderPanel() {
+    useAgentStore.setState({ providers: [status("anthropic", true)] });
+    return render(<ProviderManagePanel status={status("anthropic", true)} />);
+  }
+
+  it("replaces the saved key with explicit feedback", async () => {
+    renderPanel();
+    expect(screen.getByTestId("provider-connected-note-anthropic")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("provider-key-anthropic"), {
+      target: { value: "sk-new-key" },
+    });
+    service.configureProvider.mockResolvedValue(undefined);
+    service.providerStatus.mockResolvedValue([]);
+    fireEvent.click(screen.getByTestId("provider-save-anthropic"));
+    await waitFor(() =>
+      expect(service.configureProvider).toHaveBeenCalledWith("anthropic", "sk-new-key"),
+    );
+    expect(await screen.findByText(/replaces the previous key/i)).toBeInTheDocument();
+  });
+
+  it("tests the saved connection as a separate step", async () => {
+    renderPanel();
+    service.testProvider.mockResolvedValue(["a", "b"]);
+    fireEvent.click(screen.getByTestId("provider-test-anthropic"));
+    await waitFor(() => expect(service.testProvider).toHaveBeenCalledWith("anthropic"));
+    expect(await screen.findByTestId("provider-test-result-anthropic")).toHaveTextContent(
+      /Connection ready/,
+    );
+  });
+
+  it("disconnects only after confirmation", async () => {
+    renderPanel();
+    service.disconnectProvider.mockResolvedValue(undefined);
+    fireEvent.click(screen.getByTestId("provider-disconnect-anthropic"));
+    expect(service.disconnectProvider).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, disconnect" }));
+    await waitFor(() => expect(service.disconnectProvider).toHaveBeenCalledWith("anthropic"));
+  });
+});
+
+describe("ConnectProviderFields", () => {
+  beforeEach(() => {
+    resetAgentStore();
+    Object.values(service).forEach((fn) => (fn as ReturnType<typeof vi.fn>).mockReset());
+  });
+
+  it("walks paste-one-key → connected for a cloud provider (wizard inline path)", async () => {
+    render(<ConnectProviderFields kind="openrouter" />);
+    const save = screen.getByTestId("connect-save-openrouter");
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByTestId("connect-key-openrouter"), {
+      target: { value: "sk-or-test" },
+    });
 
     service.configureProvider.mockResolvedValue(undefined);
     service.testProvider.mockResolvedValue(["a", "b", "c"]);
-    fireEvent.click(screen.getByTestId("connect-save-openrouter"));
+    fireEvent.click(save);
 
     await waitFor(() =>
       expect(screen.getByTestId("connect-result-openrouter")).toHaveTextContent(
@@ -120,44 +242,8 @@ describe("ConnectProviderModal", () => {
     expect(service.setProviderBaseUrl).not.toHaveBeenCalled();
   });
 
-  it("needs only a click for a local runtime — no key field at all", async () => {
-    render(<ConnectProviderModal open initialKind="ollama_local" onClose={() => undefined} />);
-    expect(screen.queryByTestId("connect-key-ollama_local")).not.toBeInTheDocument();
-    expect(screen.getByTestId(/local-note-ollama_local/)).toHaveTextContent(/this machine/i);
-
-    service.configureProvider.mockResolvedValue(undefined);
-    service.setProviderBaseUrl.mockResolvedValue(undefined);
-    service.testProvider.mockResolvedValue(["llama3"]);
-    fireEvent.click(screen.getByTestId("connect-save-ollama_local"));
-
-    await waitFor(() => expect(service.configureProvider).toHaveBeenCalledWith("ollama_local", ""));
-    // Clears overrides so the built-in localhost endpoint applies.
-    expect(service.setProviderBaseUrl).toHaveBeenCalledWith("ollama_local", null);
-  });
-
-  it("requires an endpoint URL before enabling save for custom endpoints", async () => {
-    render(<ConnectProviderModal open initialKind="openai_compatible" onClose={() => undefined} />);
-    const save = screen.getByTestId("connect-save-openai_compatible");
-    expect(save).toBeDisabled();
-
-    fireEvent.change(await screen.findByTestId("connect-url-openai_compatible"), {
-      target: { value: "http://127.0.0.1:8080/v1" },
-    });
-    fireEvent.change(await screen.findByTestId("connect-key-openai_compatible"), {
-      target: { value: "k" },
-    });
-    expect(save).toBeEnabled();
-
-    service.configureProvider.mockResolvedValue(undefined);
-    service.testProvider.mockRejectedValue({ code: "PROVIDER_NETWORK_ERROR", message: "refused" });
-    fireEvent.click(save);
-    await waitFor(() => expect(useAgentStore.getState().error).toMatch(/refused/i));
-    // The key WAS stored — honest failure state, refresh happened.
-    expect(service.configureProvider).toHaveBeenCalled();
-  });
-
   it("keeps save disabled for a cloud provider until a key is pasted", () => {
-    render(<ConnectProviderModal open initialKind="deepseek" onClose={() => undefined} />);
+    render(<ConnectProviderFields kind="deepseek" />);
     const save = screen.getByTestId("connect-save-deepseek");
     expect(save).toBeDisabled();
     // Selecting DeepSeek alone must never attempt an empty-key connect.
@@ -165,14 +251,5 @@ describe("ConnectProviderModal", () => {
       target: { value: "sk-ds-abc123" },
     });
     expect(save).toBeEnabled();
-  });
-
-  it("shows an already-connected note and disconnects on request", async () => {
-    useAgentStore.setState({ providers: [status("anthropic", true)] });
-    render(<ConnectProviderModal open initialKind="anthropic" onClose={() => undefined} />);
-    expect(screen.getByTestId("already-connected-note")).toBeInTheDocument();
-    service.disconnectProvider.mockResolvedValue(undefined);
-    fireEvent.click(screen.getByTestId("disconnect-provider"));
-    await waitFor(() => expect(service.disconnectProvider).toHaveBeenCalledWith("anthropic"));
   });
 });

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-import { Bot, Check, ChevronLeft, ShieldCheck } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronLeft, ShieldCheck } from "lucide-react";
 
 import { Badge, Button, Field, Input, Modal, Switch, Textarea } from "./ui";
 import { ConnectProviderFields, ProviderGrid } from "./ProviderConnect";
+import { GoalTemplatePicker } from "./AgentTemplates";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import { useProfileStore } from "../stores/profileStore";
@@ -17,6 +18,117 @@ import type {
   PermissionDecision,
   RetentionPreset,
 } from "../types";
+
+/** Searchable model picker: provider model lists can be hundreds long, so a
+ * native select is unusable. A toggle button opens a listbox with a search
+ * field; typing filters by model id. Remount per provider via `key`. */
+export function ModelPicker({
+  models,
+  value,
+  onChange,
+}: {
+  models: { id: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const filtered = needle
+    ? models.filter((model) => model.id.toLowerCase().includes(needle))
+    : models;
+
+  if (models.length === 0) {
+    return (
+      <Field label="Model" htmlFor="agent-model-select">
+        <button
+          type="button"
+          id="agent-model-select"
+          disabled
+          data-testid="agent-model-select"
+          className="w-full cursor-not-allowed rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-faint"
+        >
+          No models yet — save a key above first.
+        </button>
+      </Field>
+    );
+  }
+
+  return (
+    <Field label="Model" htmlFor={open ? "agent-model-search" : "agent-model-select"}>
+      <div className="relative">
+        <button
+          type="button"
+          id="agent-model-select"
+          onClick={() => {
+            setOpen((was) => !was);
+            setQuery("");
+          }}
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          data-testid="agent-model-select"
+          className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-text focus-visible:outline-2 focus-visible:outline-brand-500"
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {value || `Choose a model… (${models.length})`}
+          </span>
+          <ChevronDown
+            size={14}
+            aria-hidden="true"
+            className={`shrink-0 text-faint transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        </button>
+        {open ? (
+          <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-line bg-surface shadow-lg">
+            {models.length > 6 ? (
+              <div className="border-b border-line p-1.5">
+                <Input
+                  id="agent-model-search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={`Search ${models.length} models…`}
+                  data-testid="agent-model-search"
+                />
+              </div>
+            ) : null}
+            <ul
+              role="listbox"
+              className="max-h-48 overflow-y-auto p-1"
+              data-testid="agent-model-list"
+            >
+              {filtered.map((model) => (
+                <li key={model.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={value === model.id}
+                    onClick={() => {
+                      onChange(model.id);
+                      setOpen(false);
+                      setQuery("");
+                    }}
+                    data-testid={`agent-model-option-${model.id}`}
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-surface2 ${
+                      value === model.id ? "font-medium text-text" : "text-muted"
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1 truncate">{model.id}</span>
+                    {value === model.id ? (
+                      <Check size={13} aria-hidden="true" className="shrink-0 text-brand-500" />
+                    ) : null}
+                  </button>
+                </li>
+              ))}
+              {filtered.length === 0 ? (
+                <li className="px-2.5 py-2 text-xs text-muted">No models match “{query}”.</li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
+      </div>
+    </Field>
+  );
+}
 
 const PRESET_CHOICES: { value: McpAccessPreset; title: string; hint: string }[] = [
   {
@@ -250,7 +362,8 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
     const goalTrimmed = firstGoal.trim();
     if (goalTrimmed) {
       const agentsAfter = useAgentStore.getState().agents;
-      const created = agentsAfter.find((a) => a.name === name.trim()) ?? agentsAfter[agentsAfter.length - 1];
+      const created =
+        agentsAfter.find((a) => a.name === name.trim()) ?? agentsAfter[agentsAfter.length - 1];
       if (created) {
         try {
           const task = await useTaskStore.getState().create({
@@ -355,6 +468,13 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                 </button>
               ))}
             </div>
+            <GoalTemplatePicker
+              onPick={(template) => {
+                setName(template.name);
+                setPreset(template.preset);
+                setFirstGoal(template.goal);
+              }}
+            />
           </div>
         ) : null}
 
@@ -380,24 +500,14 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                   ) : null}
                   {kind !== "mock" ? (
                     <>
-                      <Field label="Model" htmlFor="agent-model">
-                        <select
-                          id="agent-model"
-                          value={model}
-                          onChange={(event) => setModel(event.target.value)}
-                          className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-brand-500"
-                          data-testid="agent-model-select"
-                        >
-                          <option value="">Choose a model…</option>
-                          {(
-                            providers.find((entry_) => entry_.providerId === kind)?.models ?? []
-                          ).map((entry_) => (
-                            <option key={entry_.id} value={entry_.id}>
-                              {entry_.id}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
+                      <ModelPicker
+                        key={kind}
+                        models={
+                          providers.find((entry_) => entry_.providerId === kind)?.models ?? []
+                        }
+                        value={model}
+                        onChange={setModel}
+                      />
                       {agents.some(
                         (agent) => agent.model === model && agent.providerId === providerId,
                       ) ? (
@@ -591,8 +701,15 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                 approvalPreset
               }`}
             />
-            <div className="rounded-xl border border-line bg-surface px-3 py-3" data-testid="first-goal-section">
-              <Field label="First goal (optional)" htmlFor="wizard-first-goal" hint="If you fill this, Keres creates the first job and runs it right away — no second prompt to remember.">
+            <div
+              className="rounded-xl border border-line bg-surface px-3 py-3"
+              data-testid="first-goal-section"
+            >
+              <Field
+                label="First goal (optional)"
+                htmlFor="wizard-first-goal"
+                hint="If you fill this, Keres creates the first job and runs it right away — no second prompt to remember."
+              >
                 <Textarea
                   id="wizard-first-goal"
                   value={firstGoal}
@@ -604,19 +721,23 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
               </Field>
               {firstGoal.trim() ? (
                 <div className="mt-2">
-                  <Field label="Extra instructions for this first run (optional)" htmlFor="wizard-first-instructions">
+                  <Field
+                    label="Extra instructions for this first run (optional)"
+                    htmlFor="wizard-first-instructions"
+                  >
                     <Input
                       id="wizard-first-instructions"
                       value={firstInstructions}
                       onChange={(event) => setFirstInstructions(event.target.value)}
-                      placeholder={'e.g. "Only public pages. Don\'t submit forms."'} 
+                      placeholder={'e.g. "Only public pages. Don\'t submit forms."'}
                       data-testid="wizard-first-instructions"
                     />
                   </Field>
                 </div>
               ) : null}
               <p className="mt-2 text-xs text-faint">
-                An automation's goal is per-run — you can give it a different goal every time from its page.
+                An automation's goal is per-run — you can give it a different goal every time from
+                its page.
               </p>
             </div>
             <div className="rounded-lg bg-surface2 px-3 py-2.5" data-testid="memory-choice">
