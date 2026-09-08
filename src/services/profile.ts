@@ -41,6 +41,18 @@ export function stopProfile(profileId: string): Promise<ProfileDescriptor> {
   return invoke("profile_stop", { profileId });
 }
 
+export interface HousekeepingReport {
+  profilesScanned: number;
+  entriesRemoved: number;
+  bytesReclaimed: number;
+  skipped: number;
+}
+
+/** Reclaims regenerable browser-data caches (cookies/storage untouched). */
+export function sweepProfileCaches(): Promise<HousekeepingReport> {
+  return invoke("profiles_housekeeping_sweep");
+}
+
 /** Subscribes to profile events from the Rust profile layer. */
 export function subscribeProfileEvents(
   handler: (payload: ProfileEventPayload) => void,

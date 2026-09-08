@@ -14,6 +14,7 @@ use crate::automation::model::{
     Locator, SnapshotLimits, StorageType, UrlPattern,
 };
 use crate::errors::{ErrorCategory, KeresError, KeresErrorDto};
+use crate::human::mcp_replay::WorkflowReplayRequest;
 use crate::mcp::preset::{self, ToolTier};
 use crate::mcp::protocol::{ContentBlock, ToolCallResult};
 use crate::mcp::registry::{target_schema, ToolContext, ToolDef, ToolError};
@@ -1083,6 +1084,176 @@ fn handle_profile_stop(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallRes
     Ok(ToolCallResult::structured(&profile_summary(&profile)))
 }
 
+// --- workflow + parity handlers --------------------------------------------------
+//
+// Saved recordings as callable skills (boundaries in human::mcp_replay), plus
+// parity tools the recorder supports but MCP lacked: real double-click,
+// page activation, file upload, and OS clipboard access.
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowGetArgs {
+    recording_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowReplayArgs {
+    recording_id: String,
+    session_id: String,
+    page_id: Option<String>,
+    #[serde(default)]
+    variables: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    return_variables: Vec<String>,
+}
+
+fn handle_workflow_list(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
+    let workflows = ctx.backend.workflow_summaries().map_err(ToolError::from)?;
+    Ok(ToolCallResult::structured(
+        &json!({ "workflows": workflows }),
+    ))
+}
+
+fn handle_workflow_get(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: WorkflowGetArgs = parse_args(args)?;
+    require_non_empty(&args.recording_id, "recordingId")?;
+    let recording = ctx
+        .backend
+        .workflow_recording(&args.recording_id)
+        .map_err(ToolError::from)?;
+    let detail = serde_json::to_value(&recording)
+        .map_err(|error| ToolError::invalid_params(format!("unserializable workflow: {error}")))?;
+    Ok(ToolCallResult::structured(&detail))
+}
+
+fn handle_workflow_replay(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: WorkflowReplayArgs = parse_args(args)?;
+    require_non_empty(&args.recording_id, "recordingId")?;
+    require_non_empty(&args.session_id, "sessionId")?;
+    let outcome = ctx
+        .backend
+        .workflow_replay(WorkflowReplayRequest {
+            recording_id: args.recording_id,
+            session_id: args.session_id,
+            page_id: args.page_id,
+            variables: args.variables,
+            return_variables: args.return_variables,
+        })
+        .map_err(ToolError::from)?;
+    let payload = serde_json::to_value(&outcome)
+        .map_err(|error| ToolError::invalid_params(format!("unserializable outcome: {error}")))?;
+    Ok(ToolCallResult::structured(&payload))
+}
+
+fn handle_double_click(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    // A real double-click (dblclick event), unlike browser_click's clickCount
+    // which is only a low-level count — and ignored entirely on some engines.
+    let args: ClickArgs = parse_args(args)?;
+    let page_id = resolve_page(ctx, &args.session_id, args.page_id.as_deref())?;
+    run_operation(
+        ctx,
+        &args.session_id,
+        AutomationOperation::DoubleClick {
+            page_id,
+            target: args.target,
+        },
+    )?;
+    Ok(ToolCallResult::text("double-clicked"))
+}
+
+fn handle_activate_page(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: ClosePageArgs = parse_args(args)?;
+    ctx.backend
+        .activate_page(&args.session_id, &args.page_id)
+        .map_err(ToolError::from)?;
+    Ok(ToolCallResult::text("page activated"))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadArgs {
+    session_id: String,
+    page_id: Option<String>,
+    target: ElementTarget,
+    files: Vec<String>,
+}
+
+fn handle_upload(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: UploadArgs = parse_args(args)?;
+    if args.files.is_empty() {
+        return Err(ToolError::invalid_params("files must not be empty"));
+    }
+    // Paths are read by the browser process, never by Keres (§15: never trust
+    // frontend paths blindly). Absolute + must-exist, fail fast and honestly.
+    for file in &args.files {
+        let path = std::path::Path::new(file);
+        if !path.is_absolute() {
+            return Err(ToolError::invalid_params(format!(
+                "upload path must be absolute: {file}"
+            )));
+        }
+        if !path.is_file() {
+            return Err(ToolError::invalid_params(format!(
+                "upload path does not exist: {file}"
+            )));
+        }
+    }
+    let page_id = resolve_page(ctx, &args.session_id, args.page_id.as_deref())?;
+    let count = args.files.len();
+    run_operation(
+        ctx,
+        &args.session_id,
+        AutomationOperation::SetInputFiles {
+            page_id,
+            target: args.target,
+            files: args.files,
+        },
+    )?;
+    Ok(ToolCallResult::text(format!("uploaded {count} file(s)")))
+}
+
+fn handle_clipboard_read(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    // The session id scopes the call to a live MCP context; the clipboard
+    // itself is OS-global. Advanced tier: clipboard content is routinely
+    // secret (passwords, tokens), so reading it is privileged observation.
+    let args: SessionArgs = parse_args(args)?;
+    ctx.backend
+        .session(&args.session_id)
+        .map_err(ToolError::from)?;
+    let text = arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.get_text())
+        .map_err(|error| {
+            ToolError::from(KeresError::internal(format!(
+                "unable to read the OS clipboard: {error}"
+            )))
+        })?;
+    Ok(ToolCallResult::structured(&json!({ "text": text })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ClipboardWriteArgs {
+    session_id: String,
+    text: String,
+}
+
+fn handle_clipboard_write(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: ClipboardWriteArgs = parse_args(args)?;
+    require_non_empty(&args.text, "text")?;
+    ctx.backend
+        .session(&args.session_id)
+        .map_err(ToolError::from)?;
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(args.text))
+        .map_err(|error| {
+            ToolError::from(KeresError::internal(format!(
+                "unable to write the OS clipboard: {error}"
+            )))
+        })?;
+    Ok(ToolCallResult::text("clipboard updated"))
+}
+
 // --- schema helpers ----------------------------------------------------------
 
 fn prop_string(description: &str) -> Value {
@@ -1263,6 +1434,23 @@ pub fn build_tools() -> Vec<ToolDef> {
             ),
             handle_profile_get,
         ),
+        def(
+            "workflow_list",
+            "List saved browser workflows (recordings): id, name, profile, step count, produced variables, and fidelity warnings. Step values are never included.",
+            ToolTier::Safe,
+            object_schema(json!({}), &[]),
+            handle_workflow_list,
+        ),
+        def(
+            "workflow_get",
+            "Get one saved workflow's step structure. Fill/type/upload values are redacted; replay executes server-side with the real values.",
+            ToolTier::Safe,
+            object_schema(
+                json!({ "recordingId": prop_string("Workflow id from workflow_list.") }),
+                &["recordingId"]
+            ),
+            handle_workflow_get,
+        ),
         // --- Standard tier: interaction ----------------------------------
         def(
             "browser_open",
@@ -1302,6 +1490,35 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_close_page,
         ),
         def(
+            "browser_activate_page",
+            "Bring one page (tab) of a session to the front. This is what the recorder captures as tabSwitch.",
+            ToolTier::Standard,
+            object_schema(
+                json!({
+                    "sessionId": prop_string("Session id."),
+                    "pageId": prop_string("Page id to activate.")
+                }),
+                &["sessionId", "pageId"]
+            ),
+            handle_activate_page,
+        ),
+        def(
+            "workflow_replay",
+            "Replay a saved workflow inside an MCP-owned session of the SAME profile (refused otherwise). Deterministic fast replay: per-step resilience and restarts apply, but no model repair — the outcome reports failedStep+error for the agent to handle. `variables` seeds workflow inputs; only `returnVariables` names are returned. Workflows containing AI steps are refused.",
+            ToolTier::Standard,
+            object_schema(
+                json!({
+                    "recordingId": prop_string("Workflow id from workflow_list."),
+                    "sessionId": prop_string("MCP-owned session id from browser_open."),
+                    "pageId": prop_string("Optional page id; defaults to the session's active page."),
+                    "variables": json!({"type":"object","additionalProperties":{"type":"string"},"description":"Seeded workflow inputs ({{name}} references)."}),
+                    "returnVariables": json!({"type":"array","items":{"type":"string"},"description":"Produced variable names to return; everything else stays server-side."})
+                }),
+                &["recordingId", "sessionId"]
+            ),
+            handle_workflow_replay,
+        ),
+        def(
             "browser_navigate",
             "Navigate a page to a URL (http/https only). Returns navigation status.",
             ToolTier::Standard,
@@ -1339,13 +1556,20 @@ pub fn build_tools() -> Vec<ToolDef> {
         ),
         def(
             "browser_click",
-            "Click an element by ref or locator.",
+            "Single click an element by ref or locator. clickCount is only a low-level count, NOT a real double-click on every engine — use browser_double_click for dblclick behavior.",
             ToolTier::Standard,
             page_target_props(
                 json!({ "clickCount": json!({"type":"integer","minimum":1,"maximum":3}) }),
                 &["sessionId", "target"]
             ),
             handle_click,
+        ),
+        def(
+            "browser_double_click",
+            "Double-click an element (real dblclick event, e.g. to open/rename). This is what the recorder captures as doubleClick.",
+            ToolTier::Standard,
+            page_target_props(json!({}), &["sessionId", "target"]),
+            handle_double_click,
         ),
         def(
             "browser_fill",
@@ -1560,6 +1784,36 @@ pub fn build_tools() -> Vec<ToolDef> {
             page_props(&["sessionId"]),
             handle_network_requests,
         ),
+        def(
+            "browser_upload",
+            "Set the files of an <input type=file> element. Paths must be absolute and exist; they are read by the browser process, never by Keres.",
+            ToolTier::Advanced,
+            page_target_props(
+                json!({ "files": json!({"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute file paths."}) }),
+                &["sessionId", "target", "files"]
+            ),
+            handle_upload,
+        ),
+        def(
+            "browser_clipboard_read",
+            "Read text from the OS clipboard. Advanced tier: clipboard content is routinely secret (passwords, tokens).",
+            ToolTier::Advanced,
+            session_props(&["sessionId"]),
+            handle_clipboard_read,
+        ),
+        def(
+            "browser_clipboard_write",
+            "Write text to the OS clipboard (paste it afterwards with browser_press Control+v).",
+            ToolTier::Advanced,
+            object_schema(
+                json!({
+                    "sessionId": prop_string("Session id."),
+                    "text": prop_string("Text to place on the clipboard.")
+                }),
+                &["sessionId", "text"]
+            ),
+            handle_clipboard_write,
+        ),
         // --- Privileged tier: profile process control -----------------------
         def(
             "profile_launch",
@@ -1582,4 +1836,250 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_profile_stop,
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::McpAccessPreset;
+    use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
+    use crate::mcp::protocol::error_codes;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    fn ctx_for<'a>(
+        backend: &'a crate::mcp::test_support::FakeBackend,
+        slot: &'a Mutex<Option<String>>,
+    ) -> ToolContext<'a> {
+        ToolContext {
+            backend,
+            connection_id: "test-connection",
+            preset: McpAccessPreset::FullyAutomate,
+            action_slot: slot,
+        }
+    }
+
+    fn target_args(target_selector: &str) -> Value {
+        json!({
+            "sessionId": "s1",
+            "target": { "type": "locator", "locator": { "type": "css", "selector": target_selector } }
+        })
+    }
+
+    #[test]
+    fn double_click_uses_the_dedicated_op_not_click_count() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let result = handle_double_click(&ctx, target_args("#ok"));
+        assert!(result.is_ok());
+        let executed = backend.executed.lock().expect("executed poisoned");
+        assert_eq!(executed.len(), 1);
+        assert!(matches!(
+            &executed[0],
+            AutomationOperation::DoubleClick { target, .. }
+                if matches!(target, ElementTarget::Locator { locator: Locator::Css { selector } } if selector == "#ok")
+        ));
+    }
+
+    #[test]
+    fn activate_page_delegates_to_the_backend() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let result =
+            handle_activate_page(&ctx, json!({ "sessionId": "s1", "pageId": "s1_page_1" }));
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn upload_rejects_relative_and_missing_paths() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let relative = handle_upload(
+            &ctx,
+            json!({
+                "sessionId": "s1",
+                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                "files": ["relative/report.pdf"]
+            }),
+        );
+        assert_eq!(
+            relative.expect_err("relative path").code,
+            error_codes::INVALID_PARAMS
+        );
+        let missing = handle_upload(
+            &ctx,
+            json!({
+                "sessionId": "s1",
+                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                "files": ["C:\\keres-test-missing\\report.pdf"]
+            }),
+        );
+        assert_eq!(
+            missing.expect_err("missing file").code,
+            error_codes::INVALID_PARAMS
+        );
+        let empty = handle_upload(
+            &ctx,
+            json!({
+                "sessionId": "s1",
+                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                "files": []
+            }),
+        );
+        assert_eq!(
+            empty.expect_err("empty files").code,
+            error_codes::INVALID_PARAMS
+        );
+        // Nothing reached the browser on any rejection path.
+        assert!(backend
+            .executed
+            .lock()
+            .expect("executed poisoned")
+            .is_empty());
+    }
+
+    #[test]
+    fn upload_accepts_an_existing_absolute_file() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let file = tempfile::NamedTempFile::new().expect("temp file");
+        let path = file.path().to_string_lossy().to_string();
+        let result = handle_upload(
+            &ctx,
+            json!({
+                "sessionId": "s1",
+                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                "files": [path.clone()]
+            }),
+        );
+        assert!(result.is_ok());
+        let executed = backend.executed.lock().expect("executed poisoned");
+        assert!(matches!(
+            &executed[0],
+            AutomationOperation::SetInputFiles { files, .. } if files == &vec![path]
+        ));
+    }
+
+    #[test]
+    fn clipboard_write_rejects_empty_text_without_touching_the_clipboard() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let error = handle_clipboard_write(&ctx, json!({ "sessionId": "s1", "text": "   " }))
+            .expect_err("empty text");
+        assert_eq!(error.code, error_codes::INVALID_PARAMS);
+        // Live clipboard paths are deliberately untested: asserting them
+        // would read or clobber the developer's real OS clipboard.
+    }
+
+    fn canned_workflow() -> HumanRecording {
+        HumanRecording {
+            schema_version: 2,
+            recording_id: "hrec_tools".to_string(),
+            name: "Tools".to_string(),
+            profile_id: "profile_demo".to_string(),
+            engine: None,
+            status: "completed".to_string(),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            duration_ms: 3,
+            steps: vec![HumanStep {
+                seq: 1,
+                kind: HumanStepKind::Fill,
+                label: None,
+                selector: Some("#pw".to_string()),
+                locator: None,
+                tag: None,
+                role: None,
+                name: None,
+                text: None,
+                value: Some("s3cret".to_string()),
+                url: None,
+                variable: None,
+                attribute: None,
+                key: None,
+                condition: None,
+                resilience: None,
+                page_url: None,
+                meta: BTreeMap::new(),
+            }],
+            ai_fix_budget: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn workflow_list_and_get_serve_canned_recordings() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        backend
+            .workflows
+            .lock()
+            .expect("workflows poisoned")
+            .push(canned_workflow());
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let listed = handle_workflow_list(&ctx, json!({})).expect("list");
+        let text = structured_text(&listed);
+        assert!(text.contains("hrec_tools"));
+        assert!(!text.contains("s3cret"));
+        let detail =
+            handle_workflow_get(&ctx, json!({ "recordingId": "hrec_tools" })).expect("get");
+        let detail_text = structured_text(&detail);
+        assert!(detail_text.contains("[redacted]"));
+        assert!(!detail_text.contains("s3cret"));
+        let missing = handle_workflow_get(&ctx, json!({ "recordingId": "hrec_nope" }))
+            .expect_err("unknown id");
+        assert_eq!(missing.code, error_codes::INTERNAL_ERROR);
+        assert_eq!(
+            missing.data.as_ref().expect("structured error")["code"],
+            "HUMAN_RECORDING_NOT_FOUND"
+        );
+    }
+
+    #[test]
+    fn workflow_replay_maps_backend_errors_onto_json_rpc() {
+        let backend = crate::mcp::test_support::FakeBackend::default();
+        let slot = Mutex::new(None);
+        let ctx = ctx_for(&backend, &slot);
+        let error = handle_workflow_replay(
+            &ctx,
+            json!({ "recordingId": "hrec_tools", "sessionId": "s1" }),
+        )
+        .expect_err("fake backend cannot replay");
+        assert_eq!(error.code, error_codes::INTERNAL_ERROR);
+    }
+
+    fn structured_text(result: &ToolCallResult) -> String {
+        result
+            .content
+            .iter()
+            .filter_map(|block| block.text.clone())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    #[test]
+    fn new_tools_carry_the_documented_tiers() {
+        let tiers: std::collections::HashMap<&str, ToolTier> = build_tools()
+            .into_iter()
+            .map(|tool| (tool.name, tool.tier))
+            .collect();
+        for (name, tier) in [
+            ("workflow_list", ToolTier::Safe),
+            ("workflow_get", ToolTier::Safe),
+            ("workflow_replay", ToolTier::Standard),
+            ("browser_double_click", ToolTier::Standard),
+            ("browser_activate_page", ToolTier::Standard),
+            ("browser_upload", ToolTier::Advanced),
+            ("browser_clipboard_read", ToolTier::Advanced),
+            ("browser_clipboard_write", ToolTier::Advanced),
+        ] {
+            assert_eq!(tiers.get(name), Some(&tier), "{name}");
+        }
+        assert_eq!(tiers.len(), 47);
+    }
 }

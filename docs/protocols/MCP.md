@@ -1,8 +1,9 @@
 # Keres Browser — MCP
 
-**Version:** 1.1  
+**Version:** 1.2  
 **Status:** Implemented (Stage 11 — see `api/MCP_API.md` and `decisions/ADR-011-native-mcp.md`)  
 **Date:** August 2026
+**Changelog:** 1.2 adds `workflow_list` / `workflow_get` / `workflow_replay` (recorded workflows as callable skills), `browser_double_click`, `browser_activate_page`, `browser_upload`, `browser_clipboard_read` / `browser_clipboard_write`, and MCP-capture fidelity warnings. All additive; no existing tool changed.
 
 ---
 
@@ -251,6 +252,14 @@ click({
 ```
 
 Selectors and element references should be handled consistently across engines.
+
+Concrete interaction tools also include `browser_double_click` (a real
+`dblclick` event — `browser_click`'s `clickCount` is only a low-level count
+and is not a double-click on every engine), `browser_activate_page` (bring a
+tab to the front, Standard tier), `browser_upload` (set an
+`<input type=file>`; absolute, must-exist paths read by the browser process;
+Advanced tier), and `browser_clipboard_read` / `browser_clipboard_write`
+(OS clipboard text; Advanced tier — clipboard content is routinely secret).
 
 ---
 
@@ -763,6 +772,38 @@ screenshot
 ```
 
 Keres remains the execution layer.
+
+Recorded workflows are callable skills over the same interface, so an agent
+replays what is already known instead of re-driving every step:
+
+```text
+workflow_list        # Safe: id, name, profile, step count, variables, warnings (never values)
+workflow_get         # Safe: full step structure with fill/type/upload values redacted
+workflow_replay      # Standard: server-side replay inside an MCP-owned session
+```
+
+`workflow_replay` boundaries:
+
+- The session must be MCP-owned and its profile must match the recording's
+  profile; anything else is refused, never silently adopted.
+- Deterministic fast replay: per-step resilience and restarts apply, but no
+  model repair — the outcome reports `completed/total`, `failedStep` +
+  `error`, `repaired/skipped/restarted` counts, and the recording's fidelity
+  warnings for the agent to work with.
+- `variables` seeds workflow inputs; only the names listed in
+  `returnVariables` are returned — extracted values leave the runtime solely
+  through that explicit allow-list.
+- Workflows containing AI steps are refused (they need a provider-wired
+  desktop replay).
+
+MCP auto-record fidelity: runs driven over MCP are saved as replayable
+recordings. Pure observers (snapshots, reads) are skipped silently;
+state-changing ops with no step form (cookies, storage, routes, dialogs, raw
+evaluates, unbound text/keys) are declared as `warnings` on the saved run,
+which is then marked `partial` even when the session closed cleanly. History
+moves fold to plain-navigate steps tagged `foldedFrom: back|forward|reload`;
+a multi-click via `clickCount >= 2` is captured as a real `doubleClick` step;
+page-level key batches replay as targetless `press` steps.
 
 ---
 

@@ -9,7 +9,9 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use crate::automation::capabilities::AutomationCapabilities;
 use crate::automation::model::{ActionResult, AutomationRequest};
-use crate::errors::KeresError;
+use crate::errors::{ErrorCategory, KeresError};
+use crate::human::mcp_replay::{WorkflowReplayOutcome, WorkflowReplayRequest, WorkflowSummary};
+use crate::human::recording::HumanRecording;
 use crate::mcp::backend::ToolBackend;
 use crate::profile::model::{
     ProfileDescriptor, ProfileEngine, ProfileEnvironment, ProfileNetwork, ProfileState,
@@ -236,6 +238,10 @@ impl ToolBackend for GatewayFakeBackend {
         Ok(())
     }
 
+    fn activate_page(&self, _session_id: &str, _page_id: &str) -> Result<(), KeresError> {
+        Ok(())
+    }
+
     fn cancel_action(&self, action_id: &str) -> Result<(), KeresError> {
         self.cancelled
             .lock()
@@ -281,6 +287,27 @@ impl ToolBackend for GatewayFakeBackend {
             }
             None => Err(KeresError::profile_not_found(profile_id)),
         }
+    }
+
+    fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {
+        Ok(Vec::new())
+    }
+
+    fn workflow_recording(&self, recording_id: &str) -> Result<HumanRecording, KeresError> {
+        Err(KeresError::new(
+            "HUMAN_RECORDING_NOT_FOUND",
+            ErrorCategory::Agent,
+            format!("human recording '{recording_id}' was not found"),
+        ))
+    }
+
+    fn workflow_replay(
+        &self,
+        _request: WorkflowReplayRequest,
+    ) -> Result<WorkflowReplayOutcome, KeresError> {
+        Err(KeresError::internal(
+            "workflow replay needs the production backend",
+        ))
     }
 
     fn execute_automation(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 
-import { Bot, Check, ChevronDown, ChevronLeft, ShieldCheck } from "lucide-react";
+import { Bot, Check, ChevronLeft, ShieldCheck } from "lucide-react";
 
 import { Badge, Button, Field, Input, Modal, Switch, Textarea } from "./ui";
 import { ConnectProviderFields, ProviderGrid } from "./ProviderConnect";
 import { GoalTemplatePicker } from "./AgentTemplates";
+import { ModelPicker } from "./ModelPicker";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import { useProfileStore } from "../stores/profileStore";
@@ -19,116 +20,8 @@ import type {
   RetentionPreset,
 } from "../types";
 
-/** Searchable model picker: provider model lists can be hundreds long, so a
- * native select is unusable. A toggle button opens a listbox with a search
- * field; typing filters by model id. Remount per provider via `key`. */
-export function ModelPicker({
-  models,
-  value,
-  onChange,
-}: {
-  models: { id: string }[];
-  value: string;
-  onChange: (id: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
-  const filtered = needle
-    ? models.filter((model) => model.id.toLowerCase().includes(needle))
-    : models;
-
-  if (models.length === 0) {
-    return (
-      <Field label="Model" htmlFor="agent-model-select">
-        <button
-          type="button"
-          id="agent-model-select"
-          disabled
-          data-testid="agent-model-select"
-          className="w-full cursor-not-allowed rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-faint"
-        >
-          No models yet — save a key above first.
-        </button>
-      </Field>
-    );
-  }
-
-  return (
-    <Field label="Model" htmlFor={open ? "agent-model-search" : "agent-model-select"}>
-      <div className="relative">
-        <button
-          type="button"
-          id="agent-model-select"
-          onClick={() => {
-            setOpen((was) => !was);
-            setQuery("");
-          }}
-          aria-expanded={open}
-          aria-haspopup="listbox"
-          data-testid="agent-model-select"
-          className="flex w-full items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-left text-sm text-text focus-visible:outline-2 focus-visible:outline-brand-500"
-        >
-          <span className="min-w-0 flex-1 truncate">
-            {value || `Choose a model… (${models.length})`}
-          </span>
-          <ChevronDown
-            size={14}
-            aria-hidden="true"
-            className={`shrink-0 text-faint transition-transform ${open ? "rotate-180" : ""}`}
-          />
-        </button>
-        {open ? (
-          <div className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-line bg-surface shadow-lg">
-            {models.length > 6 ? (
-              <div className="border-b border-line p-1.5">
-                <Input
-                  id="agent-model-search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder={`Search ${models.length} models…`}
-                  data-testid="agent-model-search"
-                />
-              </div>
-            ) : null}
-            <ul
-              role="listbox"
-              className="max-h-48 overflow-y-auto p-1"
-              data-testid="agent-model-list"
-            >
-              {filtered.map((model) => (
-                <li key={model.id}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={value === model.id}
-                    onClick={() => {
-                      onChange(model.id);
-                      setOpen(false);
-                      setQuery("");
-                    }}
-                    data-testid={`agent-model-option-${model.id}`}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors hover:bg-surface2 ${
-                      value === model.id ? "font-medium text-text" : "text-muted"
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">{model.id}</span>
-                    {value === model.id ? (
-                      <Check size={13} aria-hidden="true" className="shrink-0 text-brand-500" />
-                    ) : null}
-                  </button>
-                </li>
-              ))}
-              {filtered.length === 0 ? (
-                <li className="px-2.5 py-2 text-xs text-muted">No models match “{query}”.</li>
-              ) : null}
-            </ul>
-          </div>
-        ) : null}
-      </div>
-    </Field>
-  );
-}
+/** Shared searchable model picker (re-exported for existing imports). */
+export { ModelPicker } from "./ModelPicker";
 
 const PRESET_CHOICES: { value: McpAccessPreset; title: string; hint: string }[] = [
   {
@@ -170,11 +63,11 @@ const APPROVAL_CHOICES: { value: ApprovalPreset; title: string; hint: string }[]
 const PURPOSE_SUGGESTIONS = [
   { name: "Page watcher", preset: "observe_only" as McpAccessPreset },
   { name: "Form assistant", preset: "browse_and_interact" as McpAccessPreset },
-  { name: "Automation worker", preset: "fully_automate" as McpAccessPreset },
+  { name: "Workflow runner", preset: "fully_automate" as McpAccessPreset },
 ];
 
 const STEPS = ["Purpose", "AI", "Browser", "Permissions", "Review"] as const;
-/** Goal is per-run, not baked into the automation — we optionally seed the first job. */
+/** Goal is per-run, not baked into the agent — we optionally seed the first job. */
 
 export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { agents, providers, loadProviders, create, busyId } = useAgentStore();
@@ -353,12 +246,12 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
     };
     const ok = await create(request);
     if (!ok) {
-      setError(useAgentStore.getState().error ?? "Could not create the automation.");
+      setError(useAgentStore.getState().error ?? "Could not create the agent.");
       return;
     }
     // Couple as single entity: if the user typed a first goal, seed the
-    // first job under the newly created automation so the flow feels like
-    // one object. Failure to seed is non-fatal — the automation exists.
+    // first job under the newly created agent so the flow feels like
+    // one object. Failure to seed is non-fatal — the agent exists.
     const goalTrimmed = firstGoal.trim();
     if (goalTrimmed) {
       const agentsAfter = useAgentStore.getState().agents;
@@ -377,7 +270,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
           });
           if (task) await useTaskStore.getState().run(task.id);
         } catch {
-          // Job seeding is best-effort; the automation was already created.
+          // Job seeding is best-effort; the agent was already created.
         }
       }
     }
@@ -392,7 +285,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
       title={
         <span className="flex items-center gap-2">
           <Bot size={15} className="text-brand-500" aria-hidden="true" />
-          New automation · step {step + 1} of {STEPS.length} — {STEPS[step]}
+          New agent · step {step + 1} of {STEPS.length} — {STEPS[step]}
         </span>
       }
       footer={
@@ -415,7 +308,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
               </Button>
             ) : (
               <Button size="sm" disabled={busyId === "new"} onClick={() => void submit()}>
-                {busyId === "new" ? "Creating..." : "Create automation"}
+                {busyId === "new" ? "Creating..." : "Create agent"}
               </Button>
             )}
           </div>
@@ -434,7 +327,7 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
 
         {step === 0 ? (
           <div className="space-y-4">
-            <Field label="What is this automation for?" htmlFor="agent-name">
+            <Field label="What is this agent for?" htmlFor="agent-name">
               <Input
                 id="agent-name"
                 value={name}
@@ -502,6 +395,8 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                     <>
                       <ModelPicker
                         key={kind}
+                        idPrefix="agent-model"
+                        emptyHint="No models yet — save a key above first."
                         models={
                           providers.find((entry_) => entry_.providerId === kind)?.models ?? []
                         }
@@ -736,8 +631,8 @@ export function AgentWizard({ open, onClose }: { open: boolean; onClose: () => v
                 </div>
               ) : null}
               <p className="mt-2 text-xs text-faint">
-                An automation's goal is per-run — you can give it a different goal every time from
-                its page.
+                An agent's goal is per-run — you can give it a different goal every time from its
+                page.
               </p>
             </div>
             <div className="rounded-lg bg-surface2 px-3 py-2.5" data-testid="memory-choice">

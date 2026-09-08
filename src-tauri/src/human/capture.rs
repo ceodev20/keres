@@ -66,6 +66,65 @@ pub fn capture_script() -> String {
     return parts.join(" > ");
   }
 
+  // Implicit ARIA role from the tag itself. Most real-world elements
+  // (plain <button>, <a href>, <input placeholder=...>) carry no explicit
+  // role attribute, so without this the recorder could only ever emit
+  // brittle CSS paths for them. Mirrors defaultRole() in the replay
+  // finder (engines/protocol/js.rs) — keep the two in sync.
+  function implicitRole(el) {
+    if (!el || !el.tagName) return null;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "button") return "button";
+    if (tag === "a") return "link";
+    if (tag === "textarea") return "textbox";
+    if (tag === "select") return "combobox";
+    if (tag === "img") return "img";
+    if (tag === "label") return "label";
+    if (tag === "h1" || tag === "h2" || tag === "h3" ||
+        tag === "h4" || tag === "h5" || tag === "h6") return "heading";
+    if (tag === "input") {
+      const ty = ((el.getAttribute && el.getAttribute("type")) || "").toLowerCase();
+      if (ty === "checkbox") return "checkbox";
+      if (ty === "radio") return "radio";
+      if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset") return "button";
+      return "textbox";
+    }
+    return null;
+  }
+  // Best-effort accessible name: aria-label wins, then the associated
+  // <label>, then author-provided names (name/placeholder/alt), then the
+  // visible value of button-type inputs, then title. The replay finder
+  // matches names against this same set — keep the two in sync.
+  function accessibleName(el) {
+    if (!el || !el.getAttribute) return null;
+    const aria = el.getAttribute("aria-label");
+    if (aria && aria.trim()) return aria.trim().slice(0, 80);
+    try {
+      if (el.id && document.querySelector) {
+        const lab = document.querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
+        if (lab) {
+          const lt = ((lab.innerText || lab.textContent) || "").trim();
+          if (lt) return lt.slice(0, 80);
+        }
+      }
+    } catch (_) {}
+    const named = el.getAttribute("name");
+    if (named && named.trim()) return named.trim().slice(0, 80);
+    const ph = el.getAttribute("placeholder");
+    if (ph && ph.trim()) return ph.trim().slice(0, 80);
+    const alt = el.getAttribute("alt");
+    if (alt && alt.trim()) return alt.trim().slice(0, 80);
+    const tag = (el.tagName || "").toLowerCase();
+    const ty = (el.getAttribute("type") || "").toLowerCase();
+    if ((tag === "input" && (ty === "submit" || ty === "button" || ty === "reset")) ||
+        (tag === "button" && !((el.innerText || el.textContent) || "").trim())) {
+      const val = (el.value || "").trim();
+      if (val) return val.slice(0, 80);
+    }
+    const title = el.getAttribute("title");
+    if (title && title.trim()) return title.trim().slice(0, 80);
+    return null;
+  }
   function push(kind, el, extra) {
     try {
       // Suppressed while the recorder mirrors an Add-tool step live OR while the
@@ -75,8 +134,10 @@ pub fn capture_script() -> String {
         kind,
         selector: el ? cssPath(el) : null,
         tag: el ? el.tagName.toLowerCase() : null,
-        role: el ? (el.getAttribute("role") || null) : null,
-        name: el ? (el.getAttribute("aria-label") || el.getAttribute("name") || null) : null,
+        role: el ? (el.getAttribute("role") || implicitRole(el)) : null,
+        name: el ? accessibleName(el) : null,
+        testId: el && el.getAttribute ? (el.getAttribute("data-testid") || el.getAttribute("data-test-id") || null) : null,
+        placeholder: el && el.getAttribute ? (el.getAttribute("placeholder") || null) : null,
         text: el ? ((el.innerText || el.textContent || "").trim().slice(0, 200) || null) : null,
         pageUrl: location.href,
         ts: Date.now(),
@@ -189,8 +250,10 @@ pub fn extract_preview_script(selector: &str, attribute: &str) -> String {
   if (!el) return JSON.stringify({{ ok: false, error: "not found" }});
   let value = "";
   const attr = {:?};
-  if (attr === "text") value = (el.innerText || el.textContent || "").trim();
-  else if (attr === "value") value = el.value !== undefined ? el.value : "";
+  const tag = (el.tagName || "").toUpperCase();
+  const isField = tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT";
+  if (attr === "value" || (attr === "text" && isField)) value = el.value !== undefined ? el.value : "";
+  else if (attr === "text") value = (el.innerText || el.textContent || "").trim();
   else if (attr === "href") value = el.href || el.getAttribute("href") || "";
   else value = el.getAttribute(attr) || "";
   return JSON.stringify({{ ok: true, value: String(value).slice(0, 4000), tag: el.tagName.toLowerCase(), text: (el.innerText || "").trim().slice(0,200) }});

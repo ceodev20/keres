@@ -29,8 +29,14 @@ export function replayHumanDraft(
   profileId: string,
   steps: import("../types").HumanStep[],
   name?: string | null,
+  aiFixBudget?: number | null,
 ): Promise<HumanPlaybackResult> {
-  return invoke("human_recording_replay_draft", { profileId, steps, name: name ?? null });
+  return invoke("human_recording_replay_draft", {
+    profileId,
+    steps,
+    name: name ?? null,
+    aiFixBudget: aiFixBudget ?? null,
+  });
 }
 
 export function getCaptureScript(): Promise<string> {
@@ -49,7 +55,11 @@ export function getHighlightScript(selector: string): Promise<string> {
   return invoke("human_recording_highlight_script", { selector });
 }
 
-export function aiClean(request: { rawText: string; prompt: string; format: string }): Promise<string> {
+export function aiClean(request: {
+  rawText: string;
+  prompt: string;
+  format: string;
+}): Promise<string> {
   return invoke("human_ai_clean", { request });
 }
 
@@ -63,10 +73,16 @@ export function aiRun(request: {
   return invoke("human_ai_run", { request });
 }
 
-export function filePreview(path: string): Promise<{ path: string; name: string; format: string; content: string }> {
+export function filePreview(
+  path: string,
+): Promise<{ path: string; name: string; format: string; content: string }> {
   return invoke("human_file_preview", { path });
 }
 
-export function saveExtractFile(request: { content: string; format: string; filename?: string | null }): Promise<{ path: string; bytes: number }> {
+export function saveExtractFile(request: {
+  content: string;
+  format: string;
+  filename?: string | null;
+}): Promise<{ path: string; bytes: number }> {
   return invoke("human_save_extract_file", { request });
 }

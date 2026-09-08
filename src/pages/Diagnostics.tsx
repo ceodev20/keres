@@ -5,6 +5,7 @@ import {
   Copy,
   Cpu,
   Download,
+  HardDrive,
   RotateCcw,
   TriangleAlert,
 } from "lucide-react";
@@ -24,7 +25,7 @@ import {
   type BadgeTone,
 } from "../components/ui";
 import { getConfig } from "../services/ipc";
-import { listProfiles } from "../services/profile";
+import { listProfiles, sweepProfileCaches, type HousekeepingReport } from "../services/profile";
 import { getMetricsSnapshot, getRuntimeBidiStatus, getRuntimeCdpStatus } from "../services/runtime";
 import { useEngineStore } from "../stores/engineStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
@@ -71,6 +72,74 @@ function formatUptime(ms: number | null): string {
   if (hours > 0) return `${hours}h ${minutes % 60}m`;
   if (minutes > 0) return `${minutes}m ${seconds % 60}s`;
   return `${seconds}s`;
+}
+
+function formatBytes(bytes: number): string {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let value = bytes;
+  let unit = units[0];
+  for (const next of units.slice(1)) {
+    if (value < 1024) break;
+    value /= 1024;
+    unit = next;
+  }
+  return unit === "B" ? `${bytes} B` : `${value.toFixed(1)} ${unit}`;
+}
+
+/**
+ * Browser-data cache housekeeping. Browsers accumulate gigabytes of
+ * regenerable caches while running; the sweep removes allowlisted cache
+ * names only — cookies, storage, sessions, and preferences are never
+ * touched. Also runs automatically at startup.
+ */
+function StorageCard() {
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState<HousekeepingReport | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  async function handleSweep() {
+    setBusy(true);
+    setFailed(false);
+    try {
+      setReport(await sweepProfileCaches());
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card data-testid="storage-card">
+      <CardBody className="flex flex-wrap items-center gap-3 py-3.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface2 text-muted">
+          <HardDrive size={16} aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-text">Browser caches</p>
+          <p className="mt-0.5 text-xs text-muted" data-testid="storage-result">
+            {failed
+              ? "Cleanup failed — try again."
+              : report
+                ? report.entriesRemoved === 0
+                  ? `Checked ${report.profilesScanned} profile${report.profilesScanned === 1 ? "" : "s"} — nothing to clean.`
+                  : `Reclaimed ${formatBytes(report.bytesReclaimed)} from ${report.profilesScanned} profile${report.profilesScanned === 1 ? "" : "s"}.`
+                : "Remove regenerable browser caches. Logins, history, and settings are kept."}
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={busy}
+          onClick={() => void handleSweep()}
+          data-testid="storage-sweep"
+        >
+          <RotateCcw size={12} aria-hidden="true" />
+          {busy ? "Cleaning…" : "Clean now"}
+        </Button>
+      </CardBody>
+    </Card>
+  );
 }
 
 export function Diagnostics() {
@@ -162,6 +231,8 @@ export function Diagnostics() {
 
       {engineError ? <Banner message={engineError} onDismiss={clearEngineError} /> : null}
       {error ? <Banner message={error} onDismiss={clearError} /> : null}
+
+      <StorageCard />
 
       <Card data-testid="runtime-launcher">
         <CardBody>

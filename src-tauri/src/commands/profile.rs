@@ -144,3 +144,31 @@ pub fn profile_stop(
         )
         .map_err(Into::into)
 }
+
+/// Reclaims regenerable browser-data caches across all profiles (allowlist-
+/// only; cookies, storage, sessions, and preferences are never touched).
+/// Returns what was reclaimed. Global maintenance: gated on ProfileUpdate
+/// with no single-profile scope, so viewers cannot trigger it.
+#[tauri::command]
+pub async fn profiles_housekeeping_sweep(
+    state: State<'_, AppState>,
+) -> Result<crate::profile::housekeeping::HousekeepingReport, KeresErrorDto> {
+    let enterprise = state.enterprise.clone();
+    let profiles = state.profiles.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "profiles.housekeeping_sweep",
+            Permission::ProfileUpdate,
+            None,
+            None,
+            || Ok(profiles.housekeeping_sweep()),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "profiles housekeeping sweep task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}

@@ -356,6 +356,20 @@ pub fn run() {
                 );
             }
 
+            // Reclaim regenerable browser-data caches (allowlist-only; user
+            // data never touched). Best-effort and logged, like the orphan
+            // sweep above — a busy machine otherwise fills its disk with
+            // Chromium/Gecko caches and metrics logs until builds fail.
+            let cache_report = profile::housekeeping::sweep_profile_caches(&storage.profiles_dir);
+            if !cache_report.is_empty() {
+                log::info!(
+                    "startup cache sweep: {} profiles, {} entries, reclaimed {}",
+                    cache_report.profiles_scanned,
+                    cache_report.entries_removed,
+                    profile::housekeeping::format_bytes(cache_report.bytes_reclaimed),
+                );
+            }
+
             let config_manager = ConfigManager::new(storage.config_file.clone());
             let config = config_manager.load()?;
 
@@ -365,6 +379,11 @@ pub fn run() {
             let runtime = build_runtime(app.handle(), &engines);
             let sessions = build_sessions(app.handle(), &runtime);
             let automation = build_automation(app.handle(), &sessions);
+            // Saved-workflow store is needed by the MCP backend (workflow_*
+            // tools), so it is built before the backend below.
+            let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
+                storage.human_recordings_dir.clone(),
+            ));
             let environment_runtime = runtime.clone();
             let environments = Arc::new(EnvironmentManager::new(
                 EnvironmentRepository::new(storage.profiles_dir.clone()),
@@ -395,6 +414,7 @@ pub fn run() {
                 sessions: Arc::clone(&sessions),
                 profiles: Arc::clone(&profiles),
                 automation: Arc::clone(&automation),
+                human_recordings: Arc::clone(&human_recordings),
             });
             let mcp_tokens = Arc::new(TokenService::new(
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
@@ -475,9 +495,20 @@ pub fn run() {
             let compiled = Arc::new(agent::compiler::CompiledStore::new(
                 storage.recordings_dir.clone(),
             ));
-            let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
-                storage.human_recordings_dir.clone(),
-            ));
+            // Human recordings store is built earlier (MCP backend needs it).
+            // MCP workflow capture: runs driven by external agents (MCP/API
+            // sessions) are recorded as replayable human recordings. The
+            // capture subscribes to session events and the automation
+            // pipeline feeds it finished ops; both are best-effort.
+            let mcp_capture = human::mcp_capture::McpCapture::new(
+                Arc::clone(&sessions),
+                Arc::clone(&human_recordings),
+            );
+            sessions.events().subscribe(Box::new({
+                let capture = Arc::clone(&mcp_capture);
+                move |event: &session::events::SessionEvent| capture.on_session_event(event)
+            }));
+            automation.set_mcp_capture(mcp_capture);
             let tasks = build_tasks(
                 app.handle(),
                 storage.tasks_dir.clone(),
@@ -616,6 +647,7 @@ pub fn run() {
             commands::profile::profile_delete,
             commands::profile::profile_launch,
             commands::profile::profile_stop,
+            commands::profile::profiles_housekeeping_sweep,
             commands::environment::environment_get,
             commands::environment::environment_regenerate,
             commands::environment::environment_update,

@@ -1300,7 +1300,8 @@ export type HumanStepKind =
   | "setVariable"
   | "restart";
 
-export type ConditionSource = "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
+export type ConditionSource =
+  "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
 export type ConditionOperator =
   | "contains"
   | "equals"
@@ -1323,6 +1324,16 @@ export interface HumanCondition {
   thenDo?: string | null;
 }
 
+/** What a step does when its target can't be found at replay time. Shown in
+ * the UI as plain language ("If this step gets stuck…"). */
+export type OnStuck = "auto" | "noAi" | "stop";
+
+export interface StepResilience {
+  onStuck?: OnStuck;
+  skipIfMissing?: boolean;
+  settleBeforeMs?: number;
+}
+
 export interface HumanStep {
   seq: number;
   kind: HumanStepKind;
@@ -1339,6 +1350,7 @@ export interface HumanStep {
   attribute?: string | null;
   key?: string | null;
   condition?: HumanCondition | null;
+  resilience?: StepResilience | null;
   pageUrl?: string | null;
   meta: Record<string, string>;
 }
@@ -1354,6 +1366,16 @@ export interface HumanRecording {
   updatedAtMs: number;
   durationMs: number;
   steps: HumanStep[];
+  /** Cap on scoped AI fixes per replay. Absent = default (5); 0 = no AI repairs. */
+  aiFixBudget?: number | null;
+  /** Fidelity notes from capture pipelines (e.g. MCP auto-record): state-changing ops with no replayable form. Non-empty means replay may diverge where listed ops mattered. */
+  warnings?: string[];
+}
+
+export interface HumanPlaybackAssist {
+  stepSeq: number;
+  kind: string;
+  detail: string;
 }
 
 export interface HumanPlaybackResult {
@@ -1362,6 +1384,8 @@ export interface HumanPlaybackResult {
   failedStep: number | null;
   error: string | null;
   variables: Record<string, string>;
+  aiFixes?: HumanPlaybackAssist[];
+  restarts?: number;
 }
 
 // --- Task recordings (recording/playback) ------------------------------------

@@ -16,7 +16,7 @@ const MODELS = [
 
 describe("ModelPicker", () => {
   it("shows a disabled hint when the provider has no models yet", () => {
-    render(<ModelPicker models={[]} value="" onChange={() => undefined} />);
+    render(<ModelPicker idPrefix="agent-model" models={[]} value="" onChange={() => undefined} />);
     const toggle = screen.getByTestId("agent-model-select");
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveTextContent(/No models yet/);
@@ -24,7 +24,7 @@ describe("ModelPicker", () => {
 
   it("opens the list, searches a large pool, and selects", () => {
     const onChange = vi.fn();
-    render(<ModelPicker models={MODELS} value="" onChange={onChange} />);
+    render(<ModelPicker idPrefix="agent-model" models={MODELS} value="" onChange={onChange} />);
     fireEvent.click(screen.getByTestId("agent-model-select"));
     expect(screen.getByTestId("agent-model-search")).toBeInTheDocument();
     expect(screen.getByTestId("agent-model-list").children).toHaveLength(MODELS.length);
@@ -40,7 +40,9 @@ describe("ModelPicker", () => {
   });
 
   it("says so honestly when nothing matches", () => {
-    render(<ModelPicker models={MODELS} value="" onChange={() => undefined} />);
+    render(
+      <ModelPicker idPrefix="agent-model" models={MODELS} value="" onChange={() => undefined} />,
+    );
     fireEvent.click(screen.getByTestId("agent-model-select"));
     fireEvent.change(screen.getByTestId("agent-model-search"), { target: { value: "zzz" } });
     expect(screen.getByText(/No models match/)).toBeInTheDocument();
@@ -48,7 +50,12 @@ describe("ModelPicker", () => {
 
   it("marks the current value and skips the search box for tiny lists", () => {
     render(
-      <ModelPicker models={MODELS.slice(0, 2)} value="gemma4:31b" onChange={() => undefined} />,
+      <ModelPicker
+        idPrefix="agent-model"
+        models={MODELS.slice(0, 2)}
+        value="gemma4:31b"
+        onChange={() => undefined}
+      />,
     );
     expect(screen.getByTestId("agent-model-select")).toHaveTextContent("gemma4:31b");
     fireEvent.click(screen.getByTestId("agent-model-select"));
@@ -57,5 +64,36 @@ describe("ModelPicker", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("offers an explicit Auto row that resolves to no preference", () => {
+    const onChange = vi.fn();
+    render(
+      <ModelPicker
+        idPrefix="human-model"
+        allowAuto
+        models={MODELS.slice(0, 2)}
+        value=""
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByTestId("human-model-select")).toHaveTextContent(/Auto/);
+    fireEvent.click(screen.getByTestId("human-model-select"));
+    fireEvent.click(screen.getByTestId("human-model-option-auto"));
+    expect(onChange).toHaveBeenCalledWith("");
+  });
+
+  it("offers Auto even when the provider reports no models", () => {
+    render(
+      <ModelPicker
+        idPrefix="human-model"
+        allowAuto
+        models={[]}
+        value=""
+        onChange={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("human-model-select"));
+    expect(screen.getByTestId("human-model-option-auto")).toBeInTheDocument();
   });
 });

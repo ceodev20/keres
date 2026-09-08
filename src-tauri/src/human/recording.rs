@@ -27,6 +27,8 @@ use crate::storage::atomic_write;
 pub const HUMAN_RECORDING_SCHEMA_VERSION: u32 = 2;
 
 /// Where an `If` condition reads its left value from.
+/// Snake-case on the wire; camelCase aliases accepted because the UI sends
+/// `pageUrl`/`pageTitle` (a missing-alias mismatch silently broke If steps).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConditionSource {
@@ -37,22 +39,28 @@ pub enum ConditionSource {
     /// System clipboard content (live at replay time).
     Clipboard,
     /// Current page URL.
+    #[serde(alias = "pageUrl")]
     PageUrl,
     /// Current page title.
+    #[serde(alias = "pageTitle")]
     PageTitle,
     /// A literal constant string.
     Constant,
 }
 
 /// How the left value is compared to the right value.
+/// Snake-case on the wire; camelCase aliases accepted for the same reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ConditionOperator {
     Contains,
     Equals,
+    #[serde(alias = "notContains")]
     NotContains,
+    #[serde(alias = "notEquals")]
     NotEquals,
     Exists,
+    #[serde(alias = "notExists")]
     NotExists,
     Visible,
     Hidden,
@@ -88,6 +96,63 @@ pub struct HumanCondition {
     pub then_do: Option<String>,
 }
 
+/// What a step should do when its target cannot be found at replay time.
+/// Presented in the UI as plain language ("If this step gets stuck…"), never
+/// as this enum. Additive (all fields serde-defaulted): old recordings behave
+/// as `Auto` — deterministic relocation first, one scoped AI fix, then an
+/// honest stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum OnStuck {
+    /// Try hard deterministically, then one scoped AI fix (budgeted), then stop.
+    #[default]
+    Auto,
+    /// Try hard deterministically only — never spend model calls on this step.
+    NoAi,
+    /// Fail immediately with a clear message — no relocation, no AI.
+    Stop,
+}
+
+/// Per-step resilience options. Everything is optional/additive so recordings
+/// saved before this existed replay unchanged (all defaults).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepResilience {
+    /// What to do when the step's target cannot be found. Default `Auto`.
+    #[serde(default)]
+    pub on_stuck: OnStuck,
+    /// When true, a missing target skips the step instead of failing the run
+    /// (e.g. "dismiss the popup if it's there"). Default false.
+    #[serde(default)]
+    pub skip_if_missing: bool,
+    /// Extra settle pause before the step runs (ms, clamped 0–10_000).
+    /// Covers pages that mount content late. Default 0.
+    #[serde(default)]
+    pub settle_before_ms: u64,
+}
+
+impl Default for StepResilience {
+    fn default() -> Self {
+        Self {
+            on_stuck: OnStuck::Auto,
+            skip_if_missing: false,
+            settle_before_ms: 0,
+        }
+    }
+}
+
+impl StepResilience {
+    /// Effective options for a step: explicit values win, everything else is
+    /// the default. Never fails — resilience must not break old recordings.
+    pub fn effective(step: &HumanStep) -> StepResilience {
+        step.resilience.clone().unwrap_or_default()
+    }
+}
+
+/// How many scoped AI fixes a replay may spend before it stops and asks for
+/// help. `None` (old recordings) means the default.
+pub const DEFAULT_AI_FIX_BUDGET: u32 = 5;
+
 /// One step in a human recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,10 +162,13 @@ pub struct HumanStep {
     /// Human-readable label shown in the step strip.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// CSS selector captured at record time (primary).
+    /// CSS selector captured at record time. Replay tries the structured
+    /// locator first and falls back to this; steps without one replay on
+    /// this alone, exactly as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selector: Option<String>,
-    /// Structured locator (role/text/testId) — fallback when CSS drifts.
+    /// Structured locator (role/text/testId) — tried first at replay, with
+    /// the recorded CSS selector as the fallback when it misses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locator: Option<Locator>,
     /// Semantic identity snapshot for regeneration (tag/role/name/text).
@@ -130,6 +198,11 @@ pub struct HumanStep {
     /// Condition for If/wait steps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<HumanCondition>,
+    /// Resilience options ("if this step gets stuck…"). `None` = defaults
+    /// (try hard, one scoped AI fix, honest stop). Additive — old recordings
+    /// without this field replay unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resilience: Option<StepResilience>,
     /// Page URL at record time (diagnostics).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_url: Option<String>,
@@ -197,6 +270,18 @@ pub struct HumanRecording {
     pub updated_at_ms: u64,
     pub duration_ms: u64,
     pub steps: Vec<HumanStep>,
+    /// Cap on scoped AI fixes per replay (`None` = default of 5). `Some(0)`
+    /// disables AI repairs for the whole run. Additive — old recordings replay
+    /// with the default budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_fix_budget: Option<u32>,
+    /// Fidelity notes attached by capture pipelines (currently MCP capture):
+    /// state-changing browser ops that have no replayable step form
+    /// (cookies, storage, raw evaluates, dialogs …). A non-empty list means
+    /// the recording is an approximation — replays run but may diverge where
+    /// the listed ops mattered. Additive — old recordings load with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 #[cfg(test)]
@@ -215,9 +300,16 @@ impl HumanRecording {
             updated_at_ms: now,
             duration_ms: 0,
             steps: Vec::new(),
+            ai_fix_budget: None,
+            warnings: Vec::new(),
         }
     }
+}
 
+impl HumanRecording {
+    /// Names of variables this recording produces (extract/ai/read/setVariable
+    /// targets, including comma-separated multi-var). Used by the recorder UI
+    /// and by MCP `workflow_list` summaries.
     pub fn variable_names(&self) -> Vec<String> {
         let mut names = Vec::new();
         for step in &self.steps {
@@ -373,6 +465,8 @@ mod tests {
             created_at_ms: 0,
             updated_at_ms: 0,
             duration_ms: 0,
+            ai_fix_budget: None,
+            warnings: Vec::new(),
             steps: vec![
                 HumanStep {
                     seq: 1,
@@ -390,6 +484,7 @@ mod tests {
                     attribute: None,
                     key: None,
                     condition: None,
+                    resilience: None,
                     page_url: None,
                     meta: Default::default(),
                 },
@@ -409,6 +504,7 @@ mod tests {
                     attribute: None,
                     key: None,
                     condition: None,
+                    resilience: None,
                     page_url: None,
                     meta: Default::default(),
                 },
@@ -438,6 +534,7 @@ mod tests {
             attribute: None,
             key: None,
             condition: None,
+            resilience: None,
             page_url: None,
             meta: Default::default(),
         });
@@ -447,5 +544,18 @@ mod tests {
         assert_eq!(loaded.steps.len(), 1);
         assert!(store.delete(&r.recording_id).unwrap());
         assert!(!store.delete(&r.recording_id).unwrap());
+    }
+
+    #[test]
+    fn condition_camel_case_aliases_parse() {
+        // The UI sends pageUrl/notContains; the wire stays snake_case.
+        // A missing alias made every If with a "not" operator fail to load.
+        let raw = r#"{"source":"pageUrl","operator":"notContains","expected":"x"}"#;
+        let c: HumanCondition = serde_json::from_str(raw).unwrap();
+        assert_eq!(c.source, ConditionSource::PageUrl);
+        assert_eq!(c.operator, ConditionOperator::NotContains);
+        let raw2 = r#"{"source":"element","operator":"notEquals","expected":"y"}"#;
+        let c2: HumanCondition = serde_json::from_str(raw2).unwrap();
+        assert_eq!(c2.operator, ConditionOperator::NotEquals);
     }
 }

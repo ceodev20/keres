@@ -12,8 +12,16 @@ interface HumanRecordingStore {
   load: () => Promise<void>;
   save: (recording: HumanRecording) => Promise<HumanRecording | null>;
   remove: (recordingId: string) => Promise<boolean>;
-  replay: (recordingId: string, profileId?: string | null) => Promise<import("../types").HumanPlaybackResult | null>;
-  replayDraft: (profileId: string, steps: import("../types").HumanStep[], name?: string | null) => Promise<import("../types").HumanPlaybackResult | null>;
+  replay: (
+    recordingId: string,
+    profileId?: string | null,
+  ) => Promise<import("../types").HumanPlaybackResult | null>;
+  replayDraft: (
+    profileId: string,
+    steps: import("../types").HumanStep[],
+    name?: string | null,
+    aiFixBudget?: number | null,
+  ) => Promise<import("../types").HumanPlaybackResult | null>;
   clearError: () => void;
 }
 
@@ -75,11 +83,16 @@ export const useHumanRecordingStore = create<HumanRecordingStore>((set) => ({
     }
   },
 
-  replayDraft: async (profileId, steps, name) => {
+  replayDraft: async (profileId, steps, name, aiFixBudget) => {
     const draftId = `draft_${Date.now()}`;
     set({ busyId: draftId, error: null });
     try {
-      const result = await api.replayHumanDraft(profileId, steps, name ?? null);
+      const result = await api.replayHumanDraft(
+        profileId,
+        steps,
+        name ?? null,
+        aiFixBudget ?? null,
+      );
       set({ busyId: null });
       return result;
     } catch (cause) {

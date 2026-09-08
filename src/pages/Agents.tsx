@@ -1,5 +1,5 @@
 ﻿import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
 
 import { AgentWizard } from "../components/AgentWizard";
@@ -58,15 +58,18 @@ function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind | null
 }
 
 /**
- * Unified Automations page.
+ * Workflows page (route stays `/agents` for existing links).
  *
- * Previously this was two confusing tabs — Agents and Tasks — each with its
- * own goal prompt. Now there is ONE entity: an automation = (AI + profile +
- * permissions). You give it a goal when you run it (in its detail page).
- * Tasks are just that automation's job history, surfaced inline and in detail,
- * with no duplicate prompt.
+ * Two ways to automate, ordered by reliability:
+ * 1. Recorded workflows — show Keres once by using a browser, replay forever
+ *    (deterministic, ~free). This is the primary story.
+ * 2. AI agents — give a goal in plain words for exploratory work. Every
+ *    finished run can be kept as a replayable recording, so one-off agent
+ *    work becomes tomorrow's reliable workflow.
+ * Job history lives with each agent; recordings live in one list above.
  */
 export function Agents() {
+  const navigate = useNavigate();
   const { agents, running, loading, load, initAgentEvents, loadProviders, providersLoading } =
     useAgentStore();
   const tasks = useTaskStore((state) => state.tasks);
@@ -106,7 +109,7 @@ export function Agents() {
   }, [load, initAgentEvents, loadProviders, initTaskEvents, loadTasks]);
 
   if (loading && agents.length === 0) {
-    return <LoadingState label="Loading automations..." />;
+    return <LoadingState label="Loading workflows..." />;
   }
 
   const hasAny = agents.length > 0;
@@ -115,12 +118,22 @@ export function Agents() {
   return (
     <div className="space-y-5">
       <SectionHeader
-        title="Automations"
-        description="An automation is one AI + one browser profile + what it's allowed to do. Open it, give it a goal, run — Keres keeps the history and retries."
+        title="Workflows"
+        description="Show Keres once — replay forever. Record a workflow by using a browser, replay it any time, and let AI step in when a page changes."
         actions={
-          <Button size="sm" onClick={() => setWizardOpen(true)} data-testid="open-agent-wizard">
-            New automation
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void navigate("/profiles")}
+              data-testid="record-workflow-link"
+            >
+              Record a workflow
+            </Button>
+            <Button size="sm" onClick={() => setWizardOpen(true)} data-testid="open-agent-wizard">
+              New agent
+            </Button>
+          </div>
         }
       />
 
@@ -142,97 +155,90 @@ export function Agents() {
         </Card>
       ) : null}
 
-      {hasAny || anyConnected ? (
-        <div className="flex items-center justify-between gap-2">
-          <ProviderChips onManage={openProviderModal} />
-          {tasks.length > 0 ? (
-            <span className="text-xs text-faint" data-testid="jobs-count">
-              {tasks.length} job{tasks.length === 1 ? "" : "s"} total
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
-      {hasAny ? (
-        <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="agent-grid">
-          {agents.map((agent) => {
-            const isRunning = running.some((entry) => entry.agentId === agent.id);
-            const jobCount = jobsByAgent.get(agent.id) ?? 0;
-            const expanded = expandedId === agent.id;
-            return (
-              <li key={agent.id} className="flex flex-col gap-2">
-                <AgentCard
-                  agent={agent}
-                  running={isRunning}
-                  jobCount={jobCount}
-                  expanded={expanded}
-                  onToggleHistory={() => setExpandedId(expanded ? null : agent.id)}
-                  onDelete={() => setDeleteTarget(agent)}
-                />
-                {expanded ? (
-                  <div className="rounded-xl border border-line bg-surface2/50 p-3">
-                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-faint">
-                      Jobs for {agent.name}
-                    </p>
-                    <TasksPanel agents={agents} filterAgentId={agent.id} compact />
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <EmptyState
-          icon={<Bot size={20} aria-hidden="true" />}
-          title="No automations yet"
-          description="Create one — choose the AI, the browser profile, and what it may do. You'll give it a goal each time you run it."
-          action={
-            <Button size="sm" onClick={() => setWizardOpen(true)}>
-              Create your first automation
-            </Button>
-          }
-        />
-      )}
-
-      {/* Single global history (no prompt) — useful once the user has many automations. */}
-      {hasAny && tasks.length > 0 ? (
-        <section className="space-y-3 pt-1">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">Recent jobs</h2>
-          {tasksLoading ? (
-            <p className="text-sm text-muted">Loading history...</p>
-          ) : (
-            <TasksPanel agents={agents} compact={false} />
-          )}
-        </section>
-      ) : null}
-
-      <section className="space-y-3 pt-1">
+      {/* 1 — Recorded workflows: the reliable default. */}
+      <section className="space-y-3" data-testid="workflows-section">
         <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">
-          Human recordings
+          Recorded workflows
         </h2>
         <p className="text-xs text-muted">
-          Flows you recorded by using a browser — Extract saves text as {"{{var}}"}, If waits for
-          content, replay works without the AI.
+          Open any profile, hit Record, and use the browser normally — clicks, typing, and picks
+          become steps. Replay them any time without AI; AI steps in automatically where you allow
+          it.
         </p>
         <HumanRecordingsPanel />
       </section>
 
-      <section className="pt-2">
-        <Card>
-          <div className="flex items-start gap-3 px-5 py-4">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface2 text-muted">
-              <Bot size={16} aria-hidden="true" />
-            </span>
-            <div>
-              <p className="text-sm font-medium text-text">One prompt, one place</p>
-              <p className="mt-0.5 text-xs text-muted">
-                Each run starts from the automation's detail page — type the goal there and watch it
-                happen. History and retries live with that same automation, so there's no second
-                prompt to wonder about.
-              </p>
-            </div>
+      {/* 2 — AI agents: for exploratory work. Finished runs can be kept as recordings above. */}
+      <section className="space-y-3 pt-1" data-testid="agents-section">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">AI agents</h2>
+        <p className="text-xs text-muted">
+          An agent is one AI + one browser profile + what it's allowed to do. Open it, give it a
+          goal, run — history and retries stay with the agent.
+        </p>
+        {hasAny || anyConnected ? (
+          <div className="flex items-center justify-between gap-2">
+            <ProviderChips onManage={openProviderModal} />
+            {tasks.length > 0 ? (
+              <span className="text-xs text-faint" data-testid="jobs-count">
+                {tasks.length} job{tasks.length === 1 ? "" : "s"} total
+              </span>
+            ) : null}
           </div>
-        </Card>
+        ) : null}
+
+        {hasAny ? (
+          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="agent-grid">
+            {agents.map((agent) => {
+              const isRunning = running.some((entry) => entry.agentId === agent.id);
+              const jobCount = jobsByAgent.get(agent.id) ?? 0;
+              const expanded = expandedId === agent.id;
+              return (
+                <li key={agent.id} className="flex flex-col gap-2">
+                  <AgentCard
+                    agent={agent}
+                    running={isRunning}
+                    jobCount={jobCount}
+                    expanded={expanded}
+                    onToggleHistory={() => setExpandedId(expanded ? null : agent.id)}
+                    onDelete={() => setDeleteTarget(agent)}
+                  />
+                  {expanded ? (
+                    <div className="rounded-xl border border-line bg-surface2/50 p-3">
+                      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-faint">
+                        Jobs for {agent.name}
+                      </p>
+                      <TasksPanel agents={agents} filterAgentId={agent.id} compact />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <EmptyState
+            icon={<Bot size={20} aria-hidden="true" />}
+            title="No agents yet"
+            description="Create one — choose the AI, the browser profile, and what it may do. You'll give it a goal each time you run it."
+            action={
+              <Button size="sm" onClick={() => setWizardOpen(true)}>
+                Create your first agent
+              </Button>
+            }
+          />
+        )}
+
+        {hasAny && tasks.length > 0 ? (
+          <div className="space-y-3 pt-1">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">
+              Recent jobs
+            </h3>
+            {tasksLoading ? (
+              <p className="text-sm text-muted">Loading history...</p>
+            ) : (
+              <TasksPanel agents={agents} compact={false} />
+            )}
+          </div>
+        ) : null}
       </section>
 
       <AgentWizard open={wizardOpen} onClose={() => setWizardOpen(false)} />
@@ -253,9 +259,9 @@ export function Agents() {
           if (deleteTarget) void useAgentStore.getState().remove(deleteTarget.id);
           setDeleteTarget(null);
         }}
-        title={`Delete ${deleteTarget?.name ?? "automation"}?`}
-        confirmLabel="Delete automation"
-        message={<>The automation and its run history will be removed. Profiles are not touched.</>}
+        title={`Delete ${deleteTarget?.name ?? "agent"}?`}
+        confirmLabel="Delete agent"
+        message={<>The agent and its run history will be removed. Profiles are not touched.</>}
       />
     </div>
   );

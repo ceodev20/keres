@@ -497,8 +497,8 @@ export function ProviderManagePanel({
         confirmLabel="Yes, disconnect"
         message={
           <>
-            The saved key is removed from this machine's vault. Automations using {entry.label} will
-            not run until you connect again.
+            The saved key is removed from this machine's vault. Agents using {entry.label} will not
+            run until you connect again.
           </>
         }
       />

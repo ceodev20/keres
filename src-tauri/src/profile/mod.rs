@@ -7,6 +7,7 @@
 
 pub mod errors;
 pub mod events;
+pub mod housekeeping;
 pub mod manager;
 pub mod model;
 pub mod repository;

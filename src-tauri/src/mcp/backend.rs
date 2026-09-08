@@ -10,6 +10,10 @@ use std::sync::Arc;
 use crate::automation::capabilities::AutomationCapabilities;
 use crate::automation::model::{ActionResult, AutomationRequest};
 use crate::errors::KeresError;
+use crate::human::mcp_replay::{
+    self, WorkflowReplayOutcome, WorkflowReplayRequest, WorkflowSummary,
+};
+use crate::human::recording::{HumanRecording, HumanRecordingStore};
 use crate::profile::manager::ProfileManager;
 use crate::profile::model::ProfileDescriptor;
 use crate::session::manager::SessionManager;
@@ -31,6 +35,8 @@ pub trait ToolBackend: Send + Sync {
     fn pages(&self, session_id: &str) -> Result<Vec<PageModel>, KeresError>;
     fn create_page(&self, session_id: &str) -> Result<PageModel, KeresError>;
     fn close_page(&self, session_id: &str, page_id: &str) -> Result<(), KeresError>;
+    /// Brings one page of a session to the front (recorder `tabSwitch`).
+    fn activate_page(&self, session_id: &str, page_id: &str) -> Result<(), KeresError>;
     /// Best-effort cooperative cancellation of a running action (MCP
     /// `notifications/cancelled` maps onto this).
     fn cancel_action(&self, action_id: &str) -> Result<(), KeresError>;
@@ -39,6 +45,18 @@ pub trait ToolBackend: Send + Sync {
     fn profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn launch_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
+
+    /// Saved-workflow metadata (values never included) for `workflow_list`.
+    fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError>;
+    /// One saved workflow with secret-bearing step values redacted, for
+    /// `workflow_get`. Replay executes server-side with the real values.
+    fn workflow_recording(&self, recording_id: &str) -> Result<HumanRecording, KeresError>;
+    /// Server-side workflow replay inside an MCP-owned session, for
+    /// `workflow_replay`. Enforces session ownership + profile match.
+    fn workflow_replay(
+        &self,
+        request: WorkflowReplayRequest,
+    ) -> Result<WorkflowReplayOutcome, KeresError>;
 
     fn execute_automation(&self, request: AutomationRequest) -> Result<ActionResult, KeresError>;
     fn automation_capabilities(
@@ -52,6 +70,7 @@ pub struct ManagerToolBackend {
     pub sessions: Arc<SessionManager>,
     pub profiles: Arc<ProfileManager>,
     pub automation: Arc<crate::automation::manager::AutomationManager>,
+    pub human_recordings: Arc<HumanRecordingStore>,
 }
 impl ToolBackend for ManagerToolBackend {
     fn list_sessions(&self) -> Vec<SessionDescriptor> {
@@ -88,6 +107,10 @@ impl ToolBackend for ManagerToolBackend {
         self.sessions.close_page(session_id, page_id)
     }
 
+    fn activate_page(&self, session_id: &str, page_id: &str) -> Result<(), KeresError> {
+        self.sessions.activate_page(session_id, page_id)
+    }
+
     fn cancel_action(&self, action_id: &str) -> Result<(), KeresError> {
         self.automation.cancel(action_id)
     }
@@ -106,6 +129,33 @@ impl ToolBackend for ManagerToolBackend {
 
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError> {
         self.profiles.stop(profile_id)
+    }
+
+    fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {
+        Ok(self
+            .human_recordings
+            .list()?
+            .iter()
+            .map(mcp_replay::summarize)
+            .collect())
+    }
+
+    fn workflow_recording(&self, recording_id: &str) -> Result<HumanRecording, KeresError> {
+        Ok(mcp_replay::redacted_detail(
+            &self.human_recordings.load(recording_id)?,
+        ))
+    }
+
+    fn workflow_replay(
+        &self,
+        request: WorkflowReplayRequest,
+    ) -> Result<WorkflowReplayOutcome, KeresError> {
+        mcp_replay::run_workflow(
+            &self.automation,
+            &self.sessions,
+            &self.human_recordings,
+            &request,
+        )
     }
 
     fn execute_automation(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {

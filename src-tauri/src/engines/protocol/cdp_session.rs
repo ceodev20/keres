@@ -176,6 +176,13 @@ impl CdpSession {
     /// Resolves a locator to a stable CSS selector. Resolving to a selector
     /// (rather than a CDP object id) makes element actions robust across
     /// navigation and free of object-id lifetime issues.
+    ///
+    /// When the main frame has no match, direct child frames are tried in
+    /// tree order and the first hit comes back as a frame-scoped handle
+    /// (every action path already evaluates those in the frame's isolated
+    /// world). Without this, any content rendered inside an iframe — e.g. a
+    /// mail body in an embedded viewer — is unaddressable even though the
+    /// locator matches it there.
     fn resolve_element_selector(
         &self,
         target_id: &str,
@@ -183,10 +190,38 @@ impl CdpSession {
     ) -> Result<String, KeresError> {
         let expression = js::resolve_selector_expression(locator);
         let value = self.evaluate_value(target_id, &expression)?;
-        value
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| KeresError::element_not_found("the locator did not match an element"))
+        if let Some(selector) = value.as_str() {
+            return Ok(selector.to_string());
+        }
+        if let Some(handle) = self.resolve_in_child_frames(target_id, &expression) {
+            return Ok(handle);
+        }
+        Err(KeresError::element_not_found(
+            "the locator did not match an element",
+        ))
+    }
+
+    /// Tries the (already built) resolve expression in each direct child
+    /// frame, first hit wins. Failures per frame are skipped, never fatal:
+    /// a missing or cross-origin frame simply doesn't match.
+    fn resolve_in_child_frames(&self, target_id: &str, expression: &str) -> Option<String> {
+        let frames = self.list_frames(target_id).ok()?;
+        let main_id = frames
+            .iter()
+            .find(|f| f.parent_id.is_none())
+            .map(|f| &f.frame_id);
+        for frame in frames
+            .iter()
+            .filter(|f| Some(&f.frame_id) != main_id && f.parent_id.as_ref() == main_id)
+        {
+            let value = self
+                .evaluate_value_in_world(target_id, &frame.frame_id, expression)
+                .ok()?;
+            if let Some(selector) = value.as_str() {
+                return Some(encode_frame_handle(&frame.frame_id, selector));
+            }
+        }
+        None
     }
 
     /// Returns (or lazily creates) the isolated-world execution context for a

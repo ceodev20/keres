@@ -171,7 +171,7 @@ export function AgentDetail() {
   const [deleteRunTarget, setDeleteRunTarget] = useState<ExecutionRecord | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   // The store starts with `loading: false` and an empty list, so the first
-  // paint must not read "Automation not found" while the list is still being
+  // paint must not read "Agent not found" while the list is still being
   // fetched. This flips only once the initial load has settled.
   const [storeSettled, setStoreSettled] = useState(false);
   const activityRef = useRef<HTMLUListElement>(null);
@@ -310,17 +310,17 @@ export function AgentDetail() {
   }
 
   if (loading || (!agent && !storeSettled)) {
-    return <LoadingState label="Loading automation..." />;
+    return <LoadingState label="Loading agent..." />;
   }
   if (!agent) {
     return (
       <EmptyState
         icon={<Bot size={20} aria-hidden="true" />}
-        title="Automation not found"
+        title="Agent not found"
         description="It may have been deleted."
         action={
           <Link to="/agents" className="text-sm font-medium text-brand-600 dark:text-brand-300">
-            Back to automations
+            Back to workflows
           </Link>
         }
       />
@@ -338,7 +338,7 @@ export function AgentDetail() {
         to="/agents"
         className="inline-flex items-center gap-1.5 text-sm text-muted transition-colors hover:text-text"
       >
-        <ArrowLeft size={14} aria-hidden="true" /> Automations
+        <ArrowLeft size={14} aria-hidden="true" /> Workflows
       </Link>
 
       <SectionHeader title={agent.name} description={agent.description || undefined} />
@@ -451,7 +451,7 @@ export function AgentDetail() {
       <MemoryCard agent={agent} />
 
       <Card>
-        <CardHeader title="Jobs for this automation" />
+        <CardHeader title="Jobs for this agent" />
         <CardBody>
           <p className="mb-3 text-xs text-muted">
             Every run becomes a job with retries and history — no separate task prompt to manage.
@@ -608,7 +608,7 @@ export function AgentDetail() {
         confirmLabel="Clear history"
         message={
           <>
-            Every finished run for this automation will be removed. This cannot be undone. Compiled
+            Every finished run for this agent will be removed. This cannot be undone. Compiled
             replay tasks are kept.
           </>
         }

@@ -377,8 +377,9 @@ pub fn human_ai_run(
         output_vars_raw
     };
     let status = state.agents.providers().status();
-    let chosen = request
-        .provider
+    let provider_hint = crate::human::playback::normalize_provider_hint(request.provider.clone());
+    let model_hint = crate::human::playback::normalize_provider_hint(request.model.clone());
+    let chosen = provider_hint
         .as_ref()
         .and_then(|id| {
             status
@@ -388,70 +389,68 @@ pub fn human_ai_run(
         })
         .or_else(|| status.iter().find(|s| s.configured).cloned());
 
-    let mut output: String = String::new();
     let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
 
-    if let Some(cfg) = chosen {
-        let model = request.model.clone().unwrap_or_else(|| {
-            cfg.models
-                .first()
-                .map(|m| m.id.clone())
-                .unwrap_or_else(|| "gpt-4o-mini".to_string())
-        });
-        if let Ok(conn) = state
-            .agents
-            .providers()
-            .connection_for_run(cfg.provider_id, &model)
-        {
-            if let Ok(adapter) = state.agents.providers().adapter(cfg.provider_id) {
-                let system = "You are a helper for Keres recorder. Respond ONLY with the requested value(s). If asked for multiple variables, return a JSON object mapping names to values. No markdown.";
-                let user = format!("Variables available: {}\nTask: {}\nIf multiple outputs requested ({}), return JSON like {{\"var1\":\"value1\"}}. Otherwise return just the value.",
-                    serde_json::to_string(&request.variables).unwrap_or_else(|_| "{}".to_string()),
-                    prompt,
-                    if output_vars.is_empty() { "one" } else { output_vars.as_str() });
-                let req = crate::agent::provider::ChatRequest {
-                    model: model.clone(),
-                    system: system.to_string(),
-                    messages: vec![crate::agent::provider::ChatMessage::user(user)],
-                    tools: Vec::new(),
-                    max_tokens: 2000,
-                    temperature: Some(0.7),
-                    timeout_secs: Some(45),
-                };
-                if let Ok(resp) = adapter.complete(&conn, req) {
-                    if let Some(text) = resp.text {
-                        let mut cleaned = text.trim().to_string();
-                        if cleaned.starts_with("```") {
-                            if let Some(start) = cleaned.find('\n') {
-                                cleaned = cleaned[start + 1..].to_string();
-                            }
-                            if let Some(end) = cleaned.rfind("```") {
-                                cleaned = cleaned[..end].to_string();
-                            }
-                            cleaned = cleaned.trim().to_string();
-                        }
-                        output = cleaned;
-                    }
-                }
-            }
+    let Some(cfg) = chosen else {
+        // No provider connected: pause loudly instead of echoing the prompt.
+        // An echo looks like a result and silently corrupts the workflow.
+        return Err(
+            KeresError::invalid_argument(crate::human::playback::AI_PROVIDER_REQUIRED_MSG).into(),
+        );
+    };
+    let model = model_hint.unwrap_or_else(|| {
+        cfg.models
+            .first()
+            .map(|m| m.id.clone())
+            .unwrap_or_else(|| "gpt-4o-mini".to_string())
+    });
+    let conn = state
+        .agents
+        .providers()
+        .connection_for_run(cfg.provider_id, &model)
+        .map_err(|e| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "could not connect to the AI provider: {}",
+                e.message
+            )))
+        })?;
+    let adapter = state
+        .agents
+        .providers()
+        .adapter(cfg.provider_id)
+        .map_err(KeresErrorDto::from)?;
+    let system = "You are a helper for Keres recorder. Respond ONLY with the requested value(s). If asked for multiple variables, return a JSON object mapping names to values. No markdown.";
+    let user = format!("Variables available: {}\nTask: {}\nIf multiple outputs requested ({}), return JSON like {{\"var1\":\"value1\"}}. Otherwise return just the value.",
+        serde_json::to_string(&request.variables).unwrap_or_else(|_| "{}".to_string()),
+        prompt,
+        if output_vars.is_empty() { "one" } else { output_vars.as_str() });
+    let req = crate::agent::provider::ChatRequest {
+        model: model.clone(),
+        system: system.to_string(),
+        messages: vec![crate::agent::provider::ChatMessage::user(user)],
+        tools: Vec::new(),
+        max_tokens: 2000,
+        temperature: Some(0.2),
+        timeout_secs: Some(45),
+    };
+    let resp = adapter.complete(&conn, req).map_err(|e| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "AI call failed: {}",
+            e.message
+        )))
+    })?;
+    let mut output = resp.text.unwrap_or_default().trim().to_string();
+    if output.starts_with("```") {
+        if let Some(start) = output.find('\n') {
+            output = output[start + 1..].to_string();
         }
+        if let Some(end) = output.rfind("```") {
+            output = output[..end].to_string();
+        }
+        output = output.trim().to_string();
     }
-
     if output.is_empty() {
-        // Heuristic fallback (no AI configured / failure) so preview still works
-        let lower = prompt.to_lowercase();
-        if lower.contains("username") && lower.contains("password") {
-            output = format!(
-                "{{\"username\":\"user_{}\",\"password\":\"P@ss{}\"}}",
-                1, 1001
-            );
-        } else if lower.contains("username") {
-            output = "user_1001".to_string();
-        } else if lower.contains("password") {
-            output = "P@ss1001!".to_string();
-        } else {
-            output = prompt.clone();
-        }
+        return Err(KeresError::internal("AI returned an empty result").into());
     }
 
     // Distribute into vars
@@ -580,12 +579,50 @@ pub fn human_file_preview(path: String) -> Result<FilePreviewResponse, KeresErro
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AiFixDto {
+    pub step_seq: u32,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HumanPlaybackResultDto {
     pub completed: usize,
     pub total: usize,
     pub failed_step: Option<u32>,
     pub error: Option<String>,
     pub variables: std::collections::HashMap<String, String>,
+    /// Where AI (or a resilience option) intervened: repaired selectors and
+    /// skipped optional steps. Empty for runs that needed no help.
+    #[serde(default)]
+    pub ai_fixes: Vec<AiFixDto>,
+    /// How many times the run restarted from step 1.
+    #[serde(default)]
+    pub restarts: usize,
+}
+
+fn to_playback_dto(
+    result: crate::human::playback::HumanPlaybackResult,
+    total: usize,
+) -> HumanPlaybackResultDto {
+    HumanPlaybackResultDto {
+        completed: result.completed,
+        total,
+        failed_step: result.failed_step,
+        error: result.error,
+        variables: result.variables,
+        restarts: result.restarts,
+        ai_fixes: result
+            .ai_fixes
+            .into_iter()
+            .map(|f| AiFixDto {
+                step_seq: f.step_seq,
+                kind: f.kind,
+                detail: f.detail,
+            })
+            .collect(),
+    }
 }
 
 #[tauri::command]
@@ -719,6 +756,7 @@ pub async fn human_recording_replay(
             &session_id_clone,
             &page_id_clone,
             Some(ai_manager),
+            &std::collections::HashMap::new(),
         )
     })
     .await
@@ -739,31 +777,21 @@ pub async fn human_recording_replay(
 
     if let Some(step) = result.failed_step {
         log::info!(
-            "human replay: finished completed={} failed_step={} error={:?}",
+            "human replay: finished completed={} failed_step={} error={:?} assists={}",
             result.completed,
             step,
-            result.error
+            result.error,
+            result.ai_fixes.len()
         );
-        Ok(HumanPlaybackResultDto {
-            completed: result.completed,
-            total,
-            failed_step: Some(step),
-            error: result.error,
-            variables: result.variables,
-        })
+        Ok(to_playback_dto(result, total))
     } else {
         log::info!(
-            "human replay: finished completed={}/{} OK",
+            "human replay: finished completed={}/{} OK assists={}",
             result.completed,
-            total
-        );
-        Ok(HumanPlaybackResultDto {
-            completed: result.completed,
             total,
-            failed_step: None,
-            error: None,
-            variables: result.variables,
-        })
+            result.ai_fixes.len()
+        );
+        Ok(to_playback_dto(result, total))
     }
 }
 
@@ -774,6 +802,7 @@ pub async fn human_recording_replay_draft(
     profileId: String,
     steps: Vec<crate::human::recording::HumanStep>,
     name: Option<String>,
+    aiFixBudget: Option<u32>,
 ) -> Result<HumanPlaybackResultDto, KeresErrorDto> {
     let profile_id = profileId;
     log::info!(
@@ -801,6 +830,8 @@ pub async fn human_recording_replay_draft(
         created_at_ms: crate::runtime::model::now_millis(),
         updated_at_ms: crate::runtime::model::now_millis(),
         duration_ms: 0,
+        ai_fix_budget: aiFixBudget,
+        warnings: Vec::new(),
         steps: steps
             .into_iter()
             .enumerate()
@@ -898,6 +929,7 @@ pub async fn human_recording_replay_draft(
             &session_id_clone,
             &page_id_clone,
             Some(ai_manager),
+            &std::collections::HashMap::new(),
         )
     })
     .await
@@ -913,30 +945,20 @@ pub async fn human_recording_replay_draft(
     }
     if let Some(step) = result.failed_step {
         log::info!(
-            "human draft replay: finished completed={} failed_step={} error={:?}",
+            "human draft replay: finished completed={} failed_step={} error={:?} assists={}",
             result.completed,
             step,
-            result.error
+            result.error,
+            result.ai_fixes.len()
         );
-        Ok(HumanPlaybackResultDto {
-            completed: result.completed,
-            total,
-            failed_step: Some(step),
-            error: result.error,
-            variables: result.variables,
-        })
+        Ok(to_playback_dto(result, total))
     } else {
         log::info!(
-            "human draft replay: finished completed={}/{} OK",
+            "human draft replay: finished completed={}/{} OK assists={}",
             result.completed,
-            total
-        );
-        Ok(HumanPlaybackResultDto {
-            completed: result.completed,
             total,
-            failed_step: None,
-            error: None,
-            variables: result.variables,
-        })
+            result.ai_fixes.len()
+        );
+        Ok(to_playback_dto(result, total))
     }
 }

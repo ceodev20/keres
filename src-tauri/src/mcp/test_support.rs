@@ -12,7 +12,11 @@ use std::sync::Mutex;
 use crate::automation::capabilities::AutomationCapabilities;
 use crate::automation::model::{ActionResult, AutomationOperation, AutomationRequest};
 use crate::config::McpAccessPreset;
-use crate::errors::KeresError;
+use crate::errors::{ErrorCategory, KeresError};
+use crate::human::mcp_replay::{
+    self, WorkflowReplayOutcome, WorkflowReplayRequest, WorkflowSummary,
+};
+use crate::human::recording::HumanRecording;
 use crate::mcp::backend::ToolBackend;
 use crate::profile::model::ProfileDescriptor;
 use crate::runtime::model::Engine;
@@ -32,6 +36,8 @@ pub struct FakeBackend {
     pub cancelled: Mutex<Vec<String>>,
     /// Sessions reported by `list_sessions`.
     pub owned_session_ids: Mutex<Vec<String>>,
+    /// Saved workflows served by `workflow_list` / `workflow_get`.
+    pub workflows: Mutex<Vec<HumanRecording>>,
 }
 
 impl Default for FakeBackend {
@@ -41,6 +47,7 @@ impl Default for FakeBackend {
             executed: Mutex::new(Vec::new()),
             cancelled: Mutex::new(Vec::new()),
             owned_session_ids: Mutex::new(vec!["s1".to_string()]),
+            workflows: Mutex::new(Vec::new()),
         }
     }
 }
@@ -123,6 +130,10 @@ impl ToolBackend for FakeBackend {
         Ok(())
     }
 
+    fn activate_page(&self, _session_id: &str, _page_id: &str) -> Result<(), KeresError> {
+        Ok(())
+    }
+
     fn cancel_action(&self, action_id: &str) -> Result<(), KeresError> {
         self.cancelled
             .lock()
@@ -145,6 +156,44 @@ impl ToolBackend for FakeBackend {
 
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError> {
         Err(KeresError::profile_not_found(profile_id))
+    }
+
+    fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {
+        Ok(self
+            .workflows
+            .lock()
+            .expect("workflows poisoned")
+            .iter()
+            .map(mcp_replay::summarize)
+            .collect())
+    }
+
+    fn workflow_recording(&self, recording_id: &str) -> Result<HumanRecording, KeresError> {
+        self.workflows
+            .lock()
+            .expect("workflows poisoned")
+            .iter()
+            .find(|recording| recording.recording_id == recording_id)
+            .map(mcp_replay::redacted_detail)
+            .ok_or_else(|| {
+                KeresError::new(
+                    "HUMAN_RECORDING_NOT_FOUND",
+                    ErrorCategory::Agent,
+                    format!("human recording '{recording_id}' was not found"),
+                )
+            })
+    }
+
+    fn workflow_replay(
+        &self,
+        _request: WorkflowReplayRequest,
+    ) -> Result<WorkflowReplayOutcome, KeresError> {
+        // Server-side replay needs the real managers; hermetic tests cover
+        // the pure replay logic (guards, redaction, var filtering) in
+        // human::mcp_replay and the handler error mapping here.
+        Err(KeresError::internal(
+            "workflow replay needs the production backend",
+        ))
     }
 
     fn execute_automation(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {

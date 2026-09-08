@@ -74,31 +74,78 @@ type HashMap<K, V> = std::collections::HashMap<K, V>;
 /// timeout therefore turned first connects into flaky failures â€” and each
 /// leaked attempt consumed one of Firefox's scarce active sessions ("Maximum
 /// number of active sessions" on the next try). Retry the establishment
-/// command a bounded number of times; only a response timeout retries, every
-/// other error (or the session cap itself) fails immediately.
-const SESSION_NEW_ATTEMPTS: u32 = 3;
-const SESSION_NEW_RETRY_GAP: std::time::Duration = std::time::Duration::from_millis(800);
+/// command a bounded number of times with backoff inside a total budget
+/// (kept under the session layer's handshake ceiling). Timeouts, refused /
+/// closed connections, and agent-not-ready error responses retry; the
+/// session-cap error ("Maximum number of active sessions") fails
+/// immediately, and a failed `session.new` holds no session so retries
+/// cannot leak slots.
+const SESSION_NEW_MAX_ATTEMPTS: u32 = 10;
+const SESSION_NEW_BUDGET: std::time::Duration = std::time::Duration::from_secs(75);
+const SESSION_NEW_FIRST_GAP: std::time::Duration = std::time::Duration::from_secs(1);
+const SESSION_NEW_MAX_GAP: std::time::Duration = std::time::Duration::from_secs(8);
 
 fn establish_session(client: &ProtocolClient) -> Result<Value, KeresError> {
     new_with_retry(|| client.command("session.new", serde_json::json!({ "capabilities": {} })))
+}
+
+/// True for establishment failures worth retrying: timeouts, refused/closed
+/// connections, and agent-not-ready error responses. The session-cap error is
+/// terminal — retrying it only burns the budget one slot at a time.
+fn retryable_session_new_error(error: &KeresError) -> bool {
+    if error.code == "ENGINE_BIDI_SESSION_FAILED"
+        && error.message.contains("Maximum number of active sessions")
+    {
+        return false;
+    }
+    matches!(
+        error.code,
+        "ENGINE_BIDI_RESPONSE_TIMEOUT"
+            | "ENGINE_BIDI_CONNECT_FAILED"
+            | "ENGINE_BIDI_SESSION_FAILED"
+    )
 }
 
 fn new_with_retry<F>(mut send: F) -> Result<Value, KeresError>
 where
     F: FnMut() -> Result<Value, KeresError>,
 {
+    new_with_retry_budget(
+        &mut send,
+        SESSION_NEW_MAX_ATTEMPTS,
+        SESSION_NEW_BUDGET,
+        SESSION_NEW_FIRST_GAP,
+    )
+}
+
+fn new_with_retry_budget<F>(
+    send: &mut F,
+    max_attempts: u32,
+    budget: std::time::Duration,
+    first_gap: std::time::Duration,
+) -> Result<Value, KeresError>
+where
+    F: FnMut() -> Result<Value, KeresError>,
+{
+    let started = std::time::Instant::now();
+    let mut gap = first_gap;
     let mut last: Option<KeresError> = None;
-    for attempt in 1..=SESSION_NEW_ATTEMPTS {
+    for attempt in 1..=max_attempts {
         match send() {
             Ok(value) => return Ok(value),
-            Err(error) if error.code == "ENGINE_BIDI_RESPONSE_TIMEOUT" => {
+            Err(error) if retryable_session_new_error(&error) => {
+                if started.elapsed() + gap >= budget {
+                    return Err(error);
+                }
                 log::warn!(
                     target: "keres::engines::protocol",
-                    "bidi session.new attempt {attempt}/{} timed out; retrying",
-                    SESSION_NEW_ATTEMPTS
+                    "bidi session.new attempt {attempt}/{max_attempts} failed ({}); retrying in {} ms",
+                    error.code,
+                    gap.as_millis(),
                 );
                 last = Some(error);
-                std::thread::sleep(SESSION_NEW_RETRY_GAP);
+                std::thread::sleep(gap);
+                gap = (gap * 2).min(SESSION_NEW_MAX_GAP);
             }
             Err(error) => return Err(error),
         }
@@ -179,6 +226,13 @@ impl BidiSession {
     }
 
     /// Resolves a locator to a stable CSS selector.
+    ///
+    /// When the page's own context has no match, direct child browsing
+    /// contexts are tried in tree order and the first hit comes back as a
+    /// frame-scoped handle (every action path already evaluates those in
+    /// the child context). Without this, any content rendered inside an
+    /// iframe — e.g. a mail body in an embedded viewer — is unaddressable
+    /// even though the locator matches it there.
     fn resolve_element_selector(
         &self,
         context: &str,
@@ -186,10 +240,60 @@ impl BidiSession {
     ) -> Result<String, KeresError> {
         let expression = js::resolve_selector_expression(locator);
         let value = self.evaluate_value(context, &expression)?;
-        value
-            .as_str()
-            .map(str::to_string)
-            .ok_or_else(|| KeresError::element_not_found("the locator did not match an element"))
+        if let Some(selector) = value.as_str() {
+            return Ok(selector.to_string());
+        }
+        if let Some(handle) = self.resolve_in_child_contexts(context, &expression) {
+            return Ok(handle);
+        }
+        Err(KeresError::element_not_found(
+            "the locator did not match an element",
+        ))
+    }
+
+    /// Tries the (already built) resolve expression in each direct child
+    /// browsing context, first hit wins. Per-context failures are skipped,
+    /// never fatal.
+    fn resolve_in_child_contexts(&self, context: &str, expression: &str) -> Option<String> {
+        let tree = self
+            .client
+            .command(
+                "browsingContext.getTree",
+                serde_json::json!({ "maxDepth": 2 }),
+            )
+            .ok()?;
+        let contexts = tree.get("contexts").and_then(|v| v.as_array())?;
+        // Children of the page's own top context when it is listed;
+        // otherwise every listed child (the page may itself be nested).
+        let mut children: Vec<&serde_json::Value> = Vec::new();
+        for top in contexts {
+            if top.get("context").and_then(|v| v.as_str()) == Some(context) {
+                children.extend(
+                    top.get("children")
+                        .and_then(|v| v.as_array())
+                        .map(|items| items.iter().collect::<Vec<_>>())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        if children.is_empty() {
+            for top in contexts {
+                children.extend(
+                    top.get("children")
+                        .and_then(|v| v.as_array())
+                        .map(|items| items.iter().collect::<Vec<_>>())
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        for child in children {
+            let child_id = child.get("context").and_then(|v| v.as_str())?;
+            let value = self.evaluate_value(child_id, expression).ok()?;
+            if let Some(selector) = value.as_str() {
+                return Some(encode_frame_handle(child_id, selector));
+            }
+        }
+        None
     }
 
     fn element_rect(
@@ -489,61 +593,91 @@ impl crate::engines::protocol::BrowserSession for BidiSession {
     }
 
     fn list_pages(&self) -> Result<Vec<NativePage>, KeresError> {
-        let result = self.client.command(
-            "browsingContext.getTree",
-            serde_json::json!({ "maxDepth": 1 }),
-        )?;
-        let contexts = result
-            .get("contexts")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        Ok(contexts
-            .into_iter()
-            .filter_map(|context| {
-                let native_id = context.get("context")?.as_str()?.to_string();
-                Some(NativePage {
-                    native_id,
-                    url: context
-                        .get("url")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    title: context
-                        .get("title")
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                })
-            })
-            .collect())
+        // getTree races tab churn (fresh-profile startup bursts open/close
+        // tabs mid-list) and occasionally answers with an error instead of a
+        // tree. Retry briefly: a census is read-only, so retrying is safe,
+        // and it keeps a transient blip from ever reaching the caller.
+        let mut last_error: Option<KeresError> = None;
+        for attempt in 1..=3 {
+            match self.client.command(
+                "browsingContext.getTree",
+                serde_json::json!({ "maxDepth": 1 }),
+            ) {
+                Ok(result) => {
+                    let contexts = result
+                        .get("contexts")
+                        .and_then(|v| v.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    return Ok(contexts
+                        .into_iter()
+                        .filter_map(|context| {
+                            let native_id = context.get("context")?.as_str()?.to_string();
+                            Some(NativePage {
+                                native_id,
+                                url: context
+                                    .get("url")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                                title: context
+                                    .get("title")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or_default()
+                                    .to_string(),
+                            })
+                        })
+                        .collect());
+                }
+                Err(error) => {
+                    log::debug!(
+                        target: "keres::engines::protocol",
+                        "bidi getTree attempt {attempt}/3 failed ({}); retrying",
+                        error.code,
+                    );
+                    last_error = Some(error);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            KeresError::engine_bidi_session_failed("browsingContext.getTree failed")
+        }))
     }
 
     fn create_page(&self) -> Result<NativePage, KeresError> {
+        // New tabs open in the BACKGROUND. A foreground create hangs some
+        // Gecko-family builds headless (Camoufox 152 never answers
+        // `{type: tab}` but answers `{type: tab, background: true}`
+        // immediately — likely a focus deadlock with no visible window), and
+        // background creation never steals focus anywhere else either.
+        // Callers that need the tab frontmost activate it explicitly.
         let result = self.client.command(
             "browsingContext.create",
-            serde_json::json!({ "type": "tab" }),
+            serde_json::json!({ "type": "tab", "background": true }),
         )?;
-        let context = result.get("context").cloned().unwrap_or_default();
-        let native_id = context
+        // The spec returns the new id FLAT (`{"context": "<id>", ...}`), not
+        // nested under a second `context` key — the old code read a nested
+        // object that never exists, so every BiDi tab creation failed.
+        let native_id = result
             .get("context")
             .and_then(|v| v.as_str())
             .ok_or_else(|| {
                 KeresError::engine_bidi_session_failed("browsingContext.create returned no context")
             })?
             .to_string();
+        // Re-read the tree so the new page carries its real url/title like
+        // every other listing path; fall back to a blank entry if it is not
+        // visible yet.
+        if let Ok(pages) = self.list_pages() {
+            if let Some(found) = pages.into_iter().find(|p| p.native_id == native_id) {
+                return Ok(found);
+            }
+        }
         Ok(NativePage {
             native_id,
-            url: context
-                .get("url")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
-            title: context
-                .get("title")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default()
-                .to_string(),
+            url: String::new(),
+            title: String::new(),
         })
     }
 
@@ -1742,39 +1876,98 @@ mod tests {
     #[test]
     fn session_new_retries_response_timeouts_then_succeeds() {
         let mut calls = 0;
-        let result = new_with_retry(|| {
+        let mut send = || {
             calls += 1;
             if calls < 3 {
                 Err(timeout_error())
             } else {
                 Ok(serde_json::json!({ "sessionId": "s1" }))
             }
-        });
+        };
+        let result = new_with_retry_budget(
+            &mut send,
+            10,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_millis(1),
+        );
         assert_eq!(calls, 3);
         assert_eq!(result.unwrap()["sessionId"], "s1");
     }
 
     #[test]
-    fn session_new_gives_up_after_the_bounded_attempts() {
+    fn session_new_retries_cold_start_failures_then_succeeds() {
+        // Cold RemoteAgent: refused connection, then "not created", then OK.
         let mut calls = 0;
-        let result = new_with_retry(|| {
+        let mut send = || {
+            calls += 1;
+            match calls {
+                1 => Err(KeresError::engine_bidi_connect_failed("refused")),
+                2 => Err(KeresError::engine_bidi_session_failed(
+                    "session not created",
+                )),
+                _ => Ok(serde_json::json!({ "sessionId": "s1" })),
+            }
+        };
+        let result = new_with_retry_budget(
+            &mut send,
+            10,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_millis(1),
+        );
+        assert_eq!(calls, 3);
+        assert_eq!(result.unwrap()["sessionId"], "s1");
+    }
+
+    #[test]
+    fn session_new_gives_up_when_the_budget_is_spent() {
+        let mut calls = 0;
+        let mut send = || {
             calls += 1;
             Err(timeout_error())
-        });
-        assert_eq!(calls, SESSION_NEW_ATTEMPTS);
+        };
+        let result = new_with_retry_budget(
+            &mut send,
+            10,
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_millis(1),
+        );
+        assert!(calls >= 1);
         assert_eq!(result.unwrap_err().code, "ENGINE_BIDI_RESPONSE_TIMEOUT");
     }
 
     #[test]
-    fn session_new_fails_immediately_on_non_timeout_errors() {
+    fn session_new_gives_up_after_the_bounded_attempts() {
+        let mut calls = 0;
+        let mut send = || {
+            calls += 1;
+            Err(timeout_error())
+        };
+        let result = new_with_retry_budget(
+            &mut send,
+            3,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_millis(1),
+        );
+        assert_eq!(calls, 3);
+        assert_eq!(result.unwrap_err().code, "ENGINE_BIDI_RESPONSE_TIMEOUT");
+    }
+
+    #[test]
+    fn session_cap_fails_immediately_without_hammering() {
         // The Firefox session cap must NOT be hammered with retries.
         let mut calls = 0;
-        let result = new_with_retry(|| {
+        let mut send = || {
             calls += 1;
             Err(KeresError::engine_bidi_session_failed(
                 "Maximum number of active sessions",
             ))
-        });
+        };
+        let result = new_with_retry_budget(
+            &mut send,
+            10,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_millis(1),
+        );
         assert_eq!(calls, 1);
         assert_eq!(result.unwrap_err().code, "ENGINE_BIDI_SESSION_FAILED");
     }

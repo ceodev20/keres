@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Activity,
-  Bot as BotIcon,
   ChevronDown,
   Command,
   Home,
@@ -11,6 +10,7 @@ import {
   Settings2,
   TerminalSquare,
   Video,
+  Workflow as WorkflowIcon,
 } from "lucide-react";
 
 import { useAppBootstrap } from "../hooks/useAppBootstrap";
@@ -27,7 +27,7 @@ import { Toaster } from "./ui";
 const PRIMARY_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
-  { to: "/agents", label: "Automations", icon: BotIcon, end: false },
+  { to: "/agents", label: "Workflows", icon: WorkflowIcon, end: false },
   { to: "/activity", label: "Activity", icon: Activity, end: false },
 ];
 

@@ -183,22 +183,22 @@ describe("AgentDetail", () => {
     expect(screen.getByText("Price watcher")).toBeInTheDocument();
   });
 
-  it("never flashes 'Automation not found' while the store is still loading", () => {
+  it("never flashes 'Agent not found' while the store is still loading", () => {
     // The store starts with loading=true and an empty list (fresh visit).
     mock.state.loading = true;
     mock.state.agents = [];
     renderPage();
-    expect(screen.queryByText(/Automation not found/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Loading automation/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Agent not found/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Loading agent/i)).toBeInTheDocument();
   });
 
-  it("shows 'Automation not found' only after loading has settled", async () => {
+  it("shows 'Agent not found' only after loading has settled", async () => {
     mock.state.loading = false;
     mock.state.agents = [];
     vi.mocked((await import("../services/agent")).getAgent).mockRejectedValue(
       new Error("not found"),
     );
     renderPage();
-    await waitFor(() => expect(screen.getByText(/Automation not found/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Agent not found/i)).toBeInTheDocument());
   });
 });

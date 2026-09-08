@@ -54,11 +54,10 @@ function isActive(status: TaskStatus): boolean {
 }
 
 /**
- * History-only view: an automation (agent) is the single entity the user
- * configures; its runs/jobs live here. There is intentionally NO second
- * prompt input here — the one prompt lives on the automation's run panel
- * (AgentDetail + quick run on the card). This resolves the "two prompts
- * doing the same thing" confusion.
+ * History-only view: an agent is the single entity the user configures; its
+ * runs/jobs live here. There is intentionally NO second prompt input here —
+ * the one prompt lives on the agent's run panel (AgentDetail + quick run on
+ * the card). This resolves the "two prompts doing the same thing" confusion.
  */
 export function TasksPanel({
   agents,
@@ -66,7 +65,7 @@ export function TasksPanel({
   compact = false,
 }: {
   agents: AgentSummary[];
-  /** When set, show only tasks for this automation. */
+  /** When set, show only tasks for this agent. */
   filterAgentId?: string | null;
   compact?: boolean;
 }) {
@@ -93,7 +92,7 @@ export function TasksPanel({
     return { active: activeTasks, finished: finishedTasks, drafts: draftTasks };
   }, [visible]);
 
-  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "automation";
+  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "agent";
 
   if (loading && visible.length === 0) {
     return <p className="px-1 text-sm text-muted">Loading history...</p>;
@@ -103,7 +102,7 @@ export function TasksPanel({
   if (compact && visible.length === 0) {
     return (
       <p className="rounded-lg bg-surface2 px-3 py-2 text-xs text-muted">
-        No jobs yet — run this automation with a goal and history will appear here.
+        No jobs yet — run this agent with a goal and history will appear here.
       </p>
     );
   }
@@ -112,8 +111,8 @@ export function TasksPanel({
     <div className="space-y-4" data-testid="tasks-panel">
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
-          Jobs are runs of an automation. Give an automation a goal on its page — Keres keeps retries
-          and history here.
+          Jobs are runs of an agent. Give an agent a goal on its page — Keres keeps retries and
+          history here.
         </p>
       )}
 
@@ -171,11 +170,11 @@ export function TasksPanel({
       {visible.length === 0 ? (
         <EmptyState
           icon={<ListChecks size={20} aria-hidden="true" />}
-          title={filterAgentId ? "No jobs for this automation yet" : "No jobs yet"}
+          title={filterAgentId ? "No jobs for this agent yet" : "No jobs yet"}
           description={
             filterAgentId
-              ? "Run this automation with a goal — Keres keeps retries and history here."
-              : "Runs of your automations will appear here with retries and history."
+              ? "Run this agent with a goal — Keres keeps retries and history here."
+              : "Runs of your agents will appear here with retries and history."
           }
         />
       ) : null}
@@ -189,7 +188,7 @@ export function TasksPanel({
         }}
         title={`Delete "${deleteTarget?.name ?? "job"}"?`}
         confirmLabel="Delete job"
-        message={<>The job and its attempt history will be removed. Automations are not touched.</>}
+        message={<>The job and its attempt history will be removed. Agents are not touched.</>}
       />
     </div>
   );

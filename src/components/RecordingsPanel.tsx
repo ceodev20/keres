@@ -45,7 +45,7 @@ export function RecordingsPanel({
   filterAgentId,
 }: {
   agents: AgentSummary[];
-  /** When set, show only recordings for this automation. */
+  /** When set, show only recordings for this agent. */
   filterAgentId?: string | null;
 }) {
   const { recordings, loading, load, error, activeReplays } = useRecordingStore();
@@ -85,7 +85,7 @@ export function RecordingsPanel({
     [recordings, filterAgentId],
   );
 
-  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "automation";
+  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "agent";
 
   if (loading && visible.length === 0) {
     return <p className="px-1 text-sm text-muted">Loading recordings...</p>;
@@ -105,8 +105,8 @@ export function RecordingsPanel({
           title={filterAgentId ? "No compiled tasks yet" : "No compiled tasks yet"}
           description={
             filterAgentId
-              ? "Run this automation with a goal — its recorded steps are compiled here and can be replayed without the AI."
-              : "Every run of an automation is compiled into a replayable recording here."
+              ? "Run this agent with a goal — its recorded steps are compiled here and can be replayed without the AI."
+              : "Every run of an agent is compiled into a replayable recording here."
           }
         />
       ) : (

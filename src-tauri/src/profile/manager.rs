@@ -84,6 +84,14 @@ impl ProfileManager {
         *self.launch_gate.write().expect("launch gate lock poisoned") = Some(gate);
     }
 
+    /// Cache housekeeping across all managed profiles: reclaims regenerable
+    /// browser-data caches (see `profile::housekeeping`). Allowlist-only and
+    /// best-effort — user data is never touched. Runs at startup and on
+    /// demand through IPC.
+    pub fn housekeeping_sweep(&self) -> crate::profile::housekeeping::HousekeepingReport {
+        crate::profile::housekeeping::sweep_profile_caches(self.repository.root())
+    }
+
     /// Runs the installed launch-policy gate, if any. Policy refusals are
     /// structured `POLICY_VIOLATION` errors — never silent reroutes.
     fn enforce_launch_policy(&self, profile_id: &str, engine: Engine) -> Result<(), KeresError> {

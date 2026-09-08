@@ -113,7 +113,7 @@ describe("Agents", () => {
 
   it("shows the empty state and loads agents on mount", async () => {
     renderPage();
-    expect(screen.getByText(/No automations yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No agents yet/i)).toBeInTheDocument();
     await waitFor(() => expect(mock.state.load).toHaveBeenCalled());
     expect(mock.state.initAgentEvents).toHaveBeenCalled();
   });

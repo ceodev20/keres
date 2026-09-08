@@ -38,6 +38,11 @@ pub struct AutomationManager {
     events: Arc<AutomationEventBus>,
     refs: Mutex<HashMap<String, Arc<ElementRefRegistry>>>,
     running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// MCP workflow capture (attached once at startup). Records successful
+    /// ops on MCP/API sessions as replayable human recordings. `None` in
+    /// tests and harnesses that don't wire it — the pipeline never depends
+    /// on it.
+    mcp_capture: Mutex<Option<Arc<crate::human::mcp_capture::McpCapture>>>,
 }
 
 /// Records the end-to-end wall time of one automation operation when the
@@ -61,7 +66,35 @@ impl AutomationManager {
             events,
             refs: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
+            mcp_capture: Mutex::new(None),
         })
+    }
+
+    /// Attaches the MCP workflow capture. Called once at startup; the
+    /// capture subscribes to session events separately.
+    pub fn set_mcp_capture(&self, capture: Arc<crate::human::mcp_capture::McpCapture>) {
+        *self.mcp_capture.lock().expect("mcp capture lock poisoned") = Some(capture);
+    }
+
+    /// Feeds a finished op to the MCP capture (no-op unless attached and the
+    /// session is an MCP session). `Ref` targets resolve to their locator
+    /// first — refs die with the live session and are useless at replay.
+    fn capture_mcp_op(&self, session_id: &str, op: &AutomationOperation, succeeded: bool) {
+        let capture = self
+            .mcp_capture
+            .lock()
+            .expect("mcp capture lock poisoned")
+            .clone();
+        let Some(capture) = capture else {
+            return;
+        };
+        let ref_locator = match op_target(op) {
+            Some((page_id, ElementTarget::Ref { ref_id })) => {
+                self.refs_for(session_id).resolve(ref_id, page_id).ok()
+            }
+            _ => None,
+        };
+        capture.record_op(session_id, op, succeeded, ref_locator.as_ref());
     }
 
     /// The automation event bus, for interface layers that fan events out
@@ -152,6 +185,13 @@ impl AutomationManager {
             }
             Err(error) => (ActionStatus::Failed, None, Some(error.to_dto())),
         };
+        // MCP workflow capture: successful ops on MCP sessions become replay
+        // steps. Best-effort — never affects the returned result.
+        self.capture_mcp_op(
+            &request.session_id,
+            &request.operation,
+            status == ActionStatus::Completed,
+        );
 
         if let AutomationOperation::Navigate { page_id, url, .. } = &request.operation {
             match status {
@@ -932,6 +972,7 @@ impl AutomationManager {
             let result = self.run_operation(session_id, &batch_action.operation, cancel);
             match result {
                 Ok(data) => {
+                    self.capture_mcp_op(session_id, &batch_action.operation, true);
                     results.push(ActionResult::completed(action_id, started, Some(data)));
                 }
                 Err(error) => {
@@ -1093,6 +1134,37 @@ fn page_origin(
         .ok()
         .and_then(|value| value.as_str().map(str::to_string))
         .unwrap_or_default()
+}
+
+/// The (page, target) of a target-bearing op, for MCP capture ref
+/// resolution. Returns `None` for ops without an element target.
+fn op_target(op: &AutomationOperation) -> Option<(&str, &ElementTarget)> {
+    match op {
+        AutomationOperation::Click {
+            page_id, target, ..
+        }
+        | AutomationOperation::DoubleClick { page_id, target }
+        | AutomationOperation::Fill {
+            page_id, target, ..
+        }
+        | AutomationOperation::TypeText {
+            page_id, target, ..
+        }
+        | AutomationOperation::Press {
+            page_id, target, ..
+        }
+        | AutomationOperation::SelectOption {
+            page_id, target, ..
+        }
+        | AutomationOperation::Check { page_id, target }
+        | AutomationOperation::Uncheck { page_id, target }
+        | AutomationOperation::Hover { page_id, target }
+        | AutomationOperation::ScrollIntoView { page_id, target }
+        | AutomationOperation::SetInputFiles {
+            page_id, target, ..
+        } => Some((page_id.as_str(), target)),
+        _ => None,
+    }
 }
 
 fn operation_name(operation: &AutomationOperation) -> &'static str {

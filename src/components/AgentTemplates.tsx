@@ -3,7 +3,7 @@ import type { McpAccessPreset } from "../types";
 /**
  * One-click goal templates (ADR-027 UX defriction).
  *
- * "Choose, don't configure": each template seeds the automation name, the
+ * "Choose, don't configure": each template seeds the agent name, the
  * permission preset, and the first goal — including the proven emailnator →
  * nairaland registration flow. The user still reviews everything in the
  * wizard; nothing runs without their confirmation.

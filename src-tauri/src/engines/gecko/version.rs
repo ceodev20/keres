@@ -11,17 +11,42 @@ use crate::engines::common::version_probe::{run_version_probe, VERSION_PROBE_TIM
 use crate::errors::KeresError;
 
 /// Extracts the first `digits[.digits...]` sequence (2+ parts) from a
-/// `--version` style string such as `Mozilla Firefox 153.0.4`.
+/// `--version` style string such as `Mozilla Firefox 153.0.4`. Prerelease
+/// suffixes are stripped: `Camoufox Camoufox 152.0.4-beta.28` yields
+/// `152.0.4` (the `-beta.28` tail is distribution metadata, not part of the
+/// compatibility version). Without this, Camoufox's `--version` output never
+/// parses and the variant reports invalid.
 pub fn parse_version(output: &str) -> Option<String> {
     for token in output.split_whitespace() {
-        let trimmed = token.trim_matches(|c: char| !(c.is_ascii_digit() || c == '.'));
-        let parts: Vec<&str> = trimmed.split('.').collect();
-        if parts.len() >= 2
-            && parts
-                .iter()
-                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
-        {
-            return Some(parts.join("."));
+        let Some(digit_start) = token.find(|c: char| c.is_ascii_digit()) else {
+            continue;
+        };
+        let rest = &token[digit_start..];
+        let bytes = rest.as_bytes();
+        let mut parts = 0;
+        let mut end = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let num_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if num_start == i {
+                break;
+            }
+            parts += 1;
+            end = i;
+            if i < bytes.len() && bytes[i] == b'.' {
+                if i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            break;
+        }
+        if parts >= 2 {
+            return Some(rest[..end].to_string());
         }
     }
     None
@@ -64,6 +89,22 @@ mod tests {
     #[test]
     fn rejects_single_part_tokens() {
         assert_eq!(parse_version("Mozilla 142"), None);
+    }
+
+    #[test]
+    fn strips_prerelease_suffix() {
+        assert_eq!(
+            parse_version("Camoufox Camoufox 152.0.4-beta.28").as_deref(),
+            Some("152.0.4")
+        );
+    }
+
+    #[test]
+    fn strips_parenthesized_build_metadata() {
+        assert_eq!(
+            parse_version("Mozilla Firefox 155.0.1 (x86_64)").as_deref(),
+            Some("155.0.1")
+        );
     }
 
     #[test]

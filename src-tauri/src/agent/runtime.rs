@@ -59,11 +59,7 @@ use crate::agent::recording::{
 /// Test-only policy/specialist imports: the hermetic suite pins moved items
 /// through `super::*`; production code reaches them via the Runner.
 #[cfg(test)]
-use crate::agent::run_guardrails::{
-    is_probe_tool, FailurePolicy, GuardVerdict, ProbePolicy, SamePagePolicy, StallPolicy,
-};
-#[cfg(test)]
-use crate::agent::specialists::{is_interacting_tool, TaskPhase, NAVIGATE_FALLTHROUGH_TURNS};
+use crate::agent::run_guardrails::{FailurePolicy, ProbePolicy, SamePagePolicy, StallPolicy};
 use crate::agent::state::{can_transition, ExecutionPhase};
 use crate::agent::store::AgentStore;
 use crate::agent::tools;

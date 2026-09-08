@@ -639,10 +639,29 @@ fn collect_scored(
 
 /// Scores a candidate: None = no match; higher = stronger semantic identity.
 /// Role+name exact = 40, text exact = 30, discriminator = 18, tag = 10.
+///
+/// An identity with NO semantic signal at all (no tag/role/name/text — e.g.
+/// a bare positional selector) must never match: scoring it against every
+/// element returns whichever element the snapshot lists first (a decoy div,
+/// the body), and the "regenerated" step then acts on a stranger element.
+/// Observed live: a fill regenerated onto `div#decoy`, whose native setter
+/// call threw Illegal invocation.
 fn match_score(
     element: &crate::automation::model::SnapshotElement,
     identity: &RefSelector,
 ) -> Option<i32> {
+    let has_text_signal = identity
+        .text
+        .as_ref()
+        .map(|t| !t.trim().is_empty())
+        .unwrap_or(false);
+    if identity.tag.is_none()
+        && identity.role.is_none()
+        && identity.name.is_none()
+        && !has_text_signal
+    {
+        return None;
+    }
     if let Some(wanted) = &identity.tag {
         if !element.tag.eq_ignore_ascii_case(wanted) {
             return None;
@@ -1081,6 +1100,27 @@ mod tests {
             name: None,
             text: Some("Different text".into()),
             locator_kind: LocatorKind::Semantic,
+        };
+        assert_eq!(
+            find_element_by_identity(&snapshot.elements, &identity),
+            None
+        );
+    }
+
+    #[test]
+    fn find_element_by_identity_rejects_empty_identity() {
+        // A bare positional selector with no tag/role/name/text must not
+        // match the first element in the snapshot (observed live: a fill
+        // regenerated onto an unrelated div, whose setter call then threw).
+        let snapshot = snapshot_with("el_1", "#decoy");
+        let identity = RefSelector {
+            ref_id: "el_9".into(),
+            selector: "input.does-not-exist".into(),
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+            locator_kind: LocatorKind::Positional,
         };
         assert_eq!(
             find_element_by_identity(&snapshot.elements, &identity),

@@ -146,6 +146,7 @@ const mock = vi.hoisted(() => {
     bidi,
     descriptor,
     listProfiles: vi.fn(),
+    sweepProfileCaches: vi.fn(),
     getConfig: vi.fn(),
     state: {
       runtimes: [] as RuntimeDescriptor[],
@@ -208,6 +209,7 @@ vi.mock("../stores/sessionStore", () => ({
 
 vi.mock("../services/profile", () => ({
   listProfiles: mock.listProfiles,
+  sweepProfileCaches: mock.sweepProfileCaches,
 }));
 
 vi.mock("../services/ipc", () => ({
@@ -297,6 +299,7 @@ describe("Diagnostics", () => {
       mock.engineState.clearError,
       mock.sessionState.load,
       mock.listProfiles,
+      mock.sweepProfileCaches,
       mock.getConfig,
     ].forEach((fn) => fn.mockReset());
     mock.engineState.descriptors = {};
@@ -313,6 +316,32 @@ describe("Diagnostics", () => {
     renderPage();
     expect(screen.getByLabelText("Engine")).toHaveValue("chromium");
     expect(screen.getByText(/No runtimes yet/)).toBeInTheDocument();
+  });
+
+  it("sweeps browser caches from the storage card and reports reclaimed bytes", async () => {
+    renderPage();
+    expect(screen.getByTestId("storage-card")).toBeInTheDocument();
+    mock.sweepProfileCaches.mockResolvedValue({
+      profilesScanned: 3,
+      entriesRemoved: 12,
+      bytesReclaimed: 2 * 1024 * 1024 * 1024,
+      skipped: 0,
+    });
+    fireEvent.click(screen.getByTestId("storage-sweep"));
+    await waitFor(() => expect(mock.sweepProfileCaches).toHaveBeenCalledTimes(1));
+    expect(await screen.findByTestId("storage-result")).toHaveTextContent(/2\.0 GiB/);
+  });
+
+  it("reports honestly when there is nothing to clean", async () => {
+    renderPage();
+    mock.sweepProfileCaches.mockResolvedValue({
+      profilesScanned: 2,
+      entriesRemoved: 0,
+      bytesReclaimed: 0,
+      skipped: 0,
+    });
+    fireEvent.click(screen.getByTestId("storage-sweep"));
+    expect(await screen.findByTestId("storage-result")).toHaveTextContent(/nothing to clean/);
   });
 
   it("creates a runtime from the form", async () => {

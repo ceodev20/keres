@@ -1,4 +1,4 @@
-﻿//! Session Manager (Stage 9).
+//! Session Manager (Stage 9).
 //!
 //! Owns active sessions and pages. Engine-agnostic: it talks to the browser
 //! through the [`BrowserSession`] protocol adapters and never depends on CDP or
@@ -429,7 +429,19 @@ impl SessionManager {
             .lock()
             .unwrap()
             .create_page()
-            .map_err(|error| self.browser_op_failed(&entry, "create page", error))?;
+            .map_err(|error| {
+                // A failed tab mutation must not fail the session: the other
+                // tabs stay usable, and the caller reports the failure honestly.
+                // (Observed live: a restart closing an already-vanished churn tab
+                // killed the whole session, turning every later step into
+                // SESSION_INTERRUPTED.) Only a crashed runtime kills sessions.
+                log::warn!(
+                    "session {} create page failed ({}); session stays alive",
+                    entry.session_id,
+                    error.message
+                );
+                error
+            })?;
         let page = PageModel {
             page_id: allocate_page_id(),
             session_id: session_id.to_string(),
@@ -440,6 +452,25 @@ impl SessionManager {
             created_at_ms: now_millis(),
         };
         let mut model = entry.model.lock().unwrap();
+        // create_page is the one push path that cannot assume freshness: a
+        // lifecycle event for the same native can win the race and register
+        // the tab first. Deduplicate — two page ids over one native sends
+        // later steps at a destroyed duplicate ("context not found").
+        let created_native = page.native_id.clone();
+        if let Some(existing) = model
+            .pages
+            .iter()
+            .find(|known| known.native_id == created_native)
+            .cloned()
+        {
+            log::info!(
+                "session {} create page: native {} already tracked as {}; reusing",
+                entry.session_id,
+                existing.native_id,
+                existing.page_id
+            );
+            return Ok(existing);
+        }
         model.pages.push(page.clone());
         model.touch();
         drop(model);
@@ -463,12 +494,22 @@ impl SessionManager {
                 .ok_or_else(|| KeresError::page_not_found(page_id))?;
             page.native_id.clone()
         };
+        // Closing is advisory: a tab that is already gone (churn) must not
+        // take the session down with it — see create_page above. The error
+        // still reaches the caller; the tab leaves the model either way.
         entry
             .browser
             .lock()
             .unwrap()
             .close_page(&native_id)
-            .map_err(|error| self.browser_op_failed(&entry, "close page", error))?;
+            .map_err(|error| {
+                log::warn!(
+                    "session {} close page failed ({}); session stays alive",
+                    entry.session_id,
+                    error.message
+                );
+                error
+            })?;
         let mut model = entry.model.lock().unwrap();
         model.pages.retain(|page| page.page_id != page_id);
         model.touch();
@@ -493,33 +534,60 @@ impl SessionManager {
                 .ok_or_else(|| KeresError::page_not_found(page_id))?;
             page.native_id.clone()
         };
+        // Activation is a courtesy (bring the working tab forward), never a
+        // reason to kill the session — see create_page above.
         entry
             .browser
             .lock()
             .unwrap()
             .activate_page(&native_id)
-            .map_err(|error| self.browser_op_failed(&entry, "activate page", error))?;
+            .map_err(|error| {
+                log::warn!(
+                    "session {} activate page failed ({}); session stays alive",
+                    entry.session_id,
+                    error.message
+                );
+                error
+            })?;
         Ok(())
     }
 
     // --- lifecycle helpers -------------------------------------------------
 
     /// Refreshes the page list from the browser and reconciles the model, so
-    /// tabs the browser opened on its own become tracked pages and pages closed
-    /// out-of-band are dropped.
+    /// tabs the browser opened on its own become tracked pages. Removal of
+    /// closed tabs belongs to explicit close_page and destroyed-context
+    /// lifecycle events (see below), never to the census itself.
+    ///
+    /// Reconciliation only ADDS and UPDATES, never drops: a census that
+    /// transiently misses a live tab (target-list flap mid-navigation,
+    /// Gecko startup churn) must not delete it — the next census re-adding
+    /// it under a FRESH page id orphans every in-flight reference and sends
+    /// later steps at the wrong tab (observed live: replay ops landing on a
+    /// blank stray tab after a flap). Removal belongs to the precise paths:
+    /// explicit close_page and destroyed-context lifecycle events.
+    ///
+    /// A failed census NEVER fails the session: tab churn (fresh-profile
+    /// startup bursts, tabs opening/closing mid-list) and transient protocol
+    /// blips make listing flaky — especially BiDi getTree — and killing a
+    /// healthy session over a stale page list turned every later operation
+    /// into SESSION_INTERRUPTED. Callers keep working on the last known
+    /// pages; a truly dead browser surfaces honestly at the next operation
+    /// (connect failure) and through the runtime monitors.
     fn sync_pages(&self, entry: &Arc<SessionEntry>) -> Result<Vec<PageModel>, KeresError> {
-        let native_pages = entry
-            .browser
-            .lock()
-            .unwrap()
-            .list_pages()
-            .map_err(|error| self.browser_op_failed(entry, "list pages", error))?;
+        let native_pages = match entry.browser.lock().unwrap().list_pages() {
+            Ok(pages) => pages,
+            Err(error) => {
+                log::warn!(
+                    "session {} page sync failed ({}); keeping last known pages",
+                    entry.session_id,
+                    error.message
+                );
+                let model = entry.model.lock().unwrap();
+                return Ok(model.pages.clone());
+            }
+        };
         let mut model = entry.model.lock().unwrap();
-        model.pages.retain(|page| {
-            native_pages
-                .iter()
-                .any(|native| native.native_id == page.native_id)
-        });
         for native in &native_pages {
             if let Some(page) = model
                 .pages
@@ -555,24 +623,11 @@ impl SessionManager {
             .ok_or_else(|| KeresError::session_not_found(session_id))
     }
 
-    /// Maps a browser operation failure onto the session state. A dead
-    /// connection means the session is interrupted; there is no silent
-    /// auto-restore (recovery boundaries in the Stage 9 plan).
-    fn browser_op_failed(
-        &self,
-        entry: &Arc<SessionEntry>,
-        operation: &str,
-        error: KeresError,
-    ) -> KeresError {
-        log::warn!(
-            "session {} {operation} failed: {}",
-            entry.session_id,
-            error.message
-        );
-        self.mark_failed(entry, &format!("{operation} failed: {}", error.message));
-        error
-    }
-
+    /// Marks the session failed after the browser runtime itself died
+    /// (crashed/stopped). Tab-level operation failures (create/close/
+    /// activate/list) never come here — they are reported to the caller
+    /// while the session stays alive, because killing a healthy session
+    /// over one bad tab turned every later step into SESSION_INTERRUPTED.
     fn mark_failed(&self, entry: &Arc<SessionEntry>, reason: &str) {
         let mut model = entry.model.lock().unwrap();
         if matches!(model.state, SessionState::Closed | SessionState::Failed) {
@@ -880,20 +935,26 @@ fn remove_page(
 ) {
     let Some(native_id) = native_id else { return };
     let mut model = entry.model.lock().unwrap();
-    let Some(page_id) = model
+    // Remove EVERY entry over the native: duplicates (create/event races)
+    // must not leave a dangling twin pointing at the destroyed context —
+    // later steps would address it and die with "context not found".
+    let removed: Vec<String> = model
         .pages
         .iter()
-        .find(|page| page.native_id == native_id)
+        .filter(|page| page.native_id == native_id)
         .map(|page| page.page_id.clone())
-    else {
+        .collect();
+    if removed.is_empty() {
         return;
-    };
-    model.pages.retain(|page| page.page_id != page_id);
+    }
+    model.pages.retain(|page| page.native_id != native_id);
     model.touch();
-    bus.publish(SessionEvent::PageClosed {
-        session_id: session_id.to_string(),
-        page_id,
-    });
+    for page_id in removed {
+        bus.publish(SessionEvent::PageClosed {
+            session_id: session_id.to_string(),
+            page_id,
+        });
+    }
 }
 
 fn update_page(

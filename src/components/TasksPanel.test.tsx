@@ -101,14 +101,14 @@ describe("TasksPanel", () => {
     expect(mock.state.initTaskEvents).toHaveBeenCalled();
   });
 
-  it("is history-only: no duplicate prompt, creation lives on the automation", () => {
+  it("is history-only: no duplicate prompt, creation lives on the agent", () => {
     renderPanel();
     expect(screen.queryByTestId("task-create-goal")).toBeNull();
     expect(screen.queryByTestId("task-run-now")).toBeNull();
-    expect(screen.getByText(/Jobs are runs of an automation/i)).toBeInTheDocument();
+    expect(screen.getByText(/Jobs are runs of an agent/i)).toBeInTheDocument();
   });
 
-  it("filters by automation when filterAgentId is set", () => {
+  it("filters by agent when filterAgentId is set", () => {
     mock.state.tasks = [
       mock.task({ id: "t1", agentId: "agent_1" }),
       mock.task({ id: "t2", agentId: "agent_2" }),

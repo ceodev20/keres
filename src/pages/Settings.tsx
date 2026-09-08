@@ -156,7 +156,7 @@ export function Settings() {
           to="/agents"
           className="font-medium text-brand-600 hover:underline dark:text-brand-300"
         >
-          Automations
+          Workflows
         </Link>{" "}
         — click a connected provider to update its key, test it, or disconnect.
       </p>

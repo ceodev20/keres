@@ -52,6 +52,37 @@ fn locator_finder(arg_json: String) -> String {
   const arg = {arg_json};
   const all = (sel) => Array.from(document.querySelectorAll(sel));
   const textOf = (el) => (el.innerText || el.textContent || "").trim();
+  // A match on the WRONG element is worse than no match: the action
+  // "succeeds" on a hidden ancestor or decoy and replay silently does
+  // nothing (or clicks a stranger link). So every fuzzy strategy below
+  // ranks candidates instead of returning the first DOM-order hit:
+  // visible beats hidden, exact beats substring, interactive tags beat
+  // containers, tighter text beats longer text, DOM order only breaks ties.
+  const isVisible = (el) => {{
+    try {{
+      if (!el.getClientRects || el.getClientRects().length === 0) return false;
+      const st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden") return false;
+      return true;
+    }} catch (_) {{ return true; }}
+  }};
+  const interactive = (el) => {{
+    const t = el.tagName.toLowerCase();
+    return (t === "a" || t === "button" || t === "input" || t === "textarea" || t === "select") ? 0 : 1;
+  }};
+  // Lowest score wins. Exact text always outranks substring matches.
+  const rankText = (value, exact, candidates) => {{
+    const scored = [];
+    for (const el of candidates) {{
+      const text = textOf(el);
+      const isExact = text === value;
+      if (exact ? !isExact : text.indexOf(value) === -1) continue;
+      scored.push([isVisible(el) ? 0 : 1, isExact ? 0 : 1, interactive(el), text.length, el]);
+    }}
+    if (scored.length === 0) return null;
+    scored.sort((a, b) => (a[0]-b[0]) || (a[1]-b[1]) || (a[2]-b[2]) || (a[3]-b[3]));
+    return scored[0][4];
+  }};
   const defaultRole = (el) => {{
     const t = el.tagName.toLowerCase();
     if (t === "button") return "button";
@@ -77,27 +108,43 @@ fn locator_finder(arg_json: String) -> String {
       return result.singleNodeValue;
     }}
     case "text": {{
-      const candidates = all("a,button,span,p,div,label,h1,h2,h3,h4,h5,h6,input,textarea,select,[role],td,li");
-      for (const el of candidates) {{
-        const text = textOf(el);
-        if (arg.exact ? text === arg.value : text.indexOf(arg.value) !== -1) return el;
-      }}
-      return null;
+      return rankText(arg.value, arg.exact === true, all("a,button,span,p,div,label,h1,h2,h3,h4,h5,h6,input,textarea,select,[role],td,li"));
     }}
     case "role": {{
-      const candidates = all("[role],a,button,input,textarea,select,label");
-      for (const el of candidates) {{
-        const role = el.getAttribute("role") || defaultRole(el);
-        if (role === arg.role) {{
-          if (arg.name) {{
-            const name = el.getAttribute("aria-label") || textOf(el) || el.value || "";
-            if (name.indexOf(arg.name) !== -1) return el;
-          }} else {{
-            return el;
-          }}
-        }}
+      const cands = [];
+      for (const el of all("[role],a,button,input,textarea,select,label")) {{
+        if ((el.getAttribute("role") || defaultRole(el)) === arg.role) cands.push(el);
       }}
-      return null;
+      if (cands.length === 0) return null;
+      if (!arg.name) {{
+        // No name: first VISIBLE element with the role, never a hidden one
+        // when a visible one exists.
+        cands.sort((a, b) => (isVisible(a) ? 0 : 1) - (isVisible(b) ? 0 : 1));
+        return cands[0];
+      }}
+      // Rank by the same accessible-name set the recorder captures
+      // (aria-label, text, name, placeholder, alt, title). The live `value`
+      // is a name ONLY for button-type inputs (submit/button/reset, or a
+      // textless <button>) — for text fields the value is user data that
+      // changes on every fill, and treating it as identity poisons the
+      // locator the moment the field is filled (re-runs and restarts stop
+      // matching their own field).
+      const scored = [];
+      for (const el of cands) {{
+        const tagL = el.tagName.toLowerCase();
+        const ty = (el.getAttribute("type") || "").toLowerCase();
+        const buttonish = (tagL === "input" && (ty === "submit" || ty === "button" || ty === "reset"))
+          || (tagL === "button" && !textOf(el));
+        const name = el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")
+          || el.getAttribute("placeholder") || el.getAttribute("alt")
+          || el.getAttribute("title") || (buttonish ? (el.value || "") : "") || "";
+        const isExact = name === arg.name;
+        if (!isExact && name.indexOf(arg.name) === -1) continue;
+        scored.push([isVisible(el) ? 0 : 1, isExact ? 0 : 1, name.length, el]);
+      }}
+      if (scored.length === 0) return null;
+      scored.sort((a, b) => (a[0]-b[0]) || (a[1]-b[1]) || (a[2]-b[2]));
+      return scored[0][3];
     }}
     case "label": {{
       const labels = all("label");
@@ -344,6 +391,8 @@ pub fn fill_expression() -> &'static str {
     r#"(function(sel, value) {
   const el = document.querySelector(sel);
   if (!el) return null;
+  const t = el.tagName;
+  if (t !== "INPUT" && t !== "TEXTAREA" && t !== "SELECT") return false;
   el.focus();
   const proto = el instanceof HTMLTextAreaElement
     ? HTMLTextAreaElement.prototype
@@ -390,6 +439,7 @@ pub fn select_option_expression() -> &'static str {
     r#"(function(sel, values) {
   const el = document.querySelector(sel);
   if (!el) return null;
+  if (el.tagName !== "SELECT") return false;
   const wanted = Array.isArray(values) ? values : [values];
   for (const opt of Array.from(el.options)) {
     if (wanted.indexOf(opt.value) !== -1 || wanted.indexOf(opt.text) !== -1) opt.selected = true;
@@ -404,9 +454,27 @@ pub fn scroll_into_view_expression() -> &'static str {
     r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; el.scrollIntoView({ behavior: "instant", block: "center" }); return true; })"#
 }
 
-/// Expression reading visible text.
+/// Expression reading visible text. When the matched element is itself a
+/// frame, its same-origin document's body text is what a reader sees — an
+/// `<iframe>` element has no text of its own, so without this branch
+/// extracting "the email body" from an embedded viewer is impossible.
+/// Cross-origin frames (and empty ones) yield null: an honest miss that the
+/// fallback chain can continue from, never fabricated text.
 pub fn get_text_expression() -> &'static str {
-    r#"(function(sel) { const el = document.querySelector(sel); if (!el) return null; return (el.innerText || el.textContent || "").trim(); })"#
+    r#"(function(sel) {
+  const el = document.querySelector(sel);
+  if (!el) return null;
+  const tag = el.tagName;
+  if (tag === "IFRAME" || tag === "FRAME") {
+    try {
+      const doc = el.contentDocument;
+      if (!doc || !doc.body) return null;
+      const text = ((doc.body.innerText || doc.body.textContent) || "").trim();
+      return text === "" ? null : text;
+    } catch (_) { return null; }
+  }
+  return (el.innerText || el.textContent || "").trim();
+})"#
 }
 
 pub fn get_attribute_expression() -> &'static str {

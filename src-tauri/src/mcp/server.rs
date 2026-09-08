@@ -507,10 +507,13 @@ mod tests {
     use super::*;
     use crate::automation::capabilities::AutomationCapabilities;
     use crate::automation::model::{ActionResult, AutomationOperation, AutomationRequest};
+    use crate::human::mcp_replay::{WorkflowReplayOutcome, WorkflowReplayRequest, WorkflowSummary};
+    use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
     use crate::mcp::test_support::{core_with_backend, FakeBackend};
     use crate::profile::model::ProfileDescriptor;
     use crate::runtime::model::Engine;
     use crate::session::model::{PageModel, SessionDescriptor, SessionOwner, SessionPermissions};
+    use std::collections::BTreeMap;
     use std::sync::mpsc;
 
     fn core_with(preset: McpAccessPreset) -> Arc<ServerCore> {
@@ -528,7 +531,11 @@ mod tests {
 
     // Standard hermetic initializer: initialize + notifications/initialized.
     fn setup(preset: McpAccessPreset) -> (Arc<ServerCore>, String) {
-        let core = core_with(preset);
+        setup_with(preset, FakeBackend::default())
+    }
+
+    fn setup_with(preset: McpAccessPreset, backend: FakeBackend) -> (Arc<ServerCore>, String) {
+        let core = core_with_backend(backend, preset);
         let body = serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {
@@ -787,6 +794,9 @@ mod tests {
             fn close_page(&self, _s: &str, _p: &str) -> Result<(), KeresError> {
                 Ok(())
             }
+            fn activate_page(&self, _s: &str, _p: &str) -> Result<(), KeresError> {
+                Ok(())
+            }
             fn cancel_action(&self, action_id: &str) -> Result<(), KeresError> {
                 let _ = self.cancel_seen.send(action_id.to_string());
                 Ok(())
@@ -802,6 +812,24 @@ mod tests {
             }
             fn stop_profile(&self, p: &str) -> Result<ProfileDescriptor, KeresError> {
                 Err(KeresError::profile_not_found(p))
+            }
+            fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {
+                Ok(Vec::new())
+            }
+            fn workflow_recording(&self, id: &str) -> Result<HumanRecording, KeresError> {
+                Err(KeresError::new(
+                    "HUMAN_RECORDING_NOT_FOUND",
+                    crate::errors::ErrorCategory::Agent,
+                    format!("human recording '{id}' was not found"),
+                ))
+            }
+            fn workflow_replay(
+                &self,
+                _request: WorkflowReplayRequest,
+            ) -> Result<WorkflowReplayOutcome, KeresError> {
+                Err(KeresError::internal(
+                    "workflow replay needs the production backend",
+                ))
             }
             fn execute_automation(
                 &self,
@@ -933,5 +961,259 @@ mod tests {
         let (core, session) = setup(McpAccessPreset::ObserveOnly);
         let response = call(&core, Some(&session), "time/travel", serde_json::json!({}));
         assert_eq!(response["error"]["code"], error_codes::METHOD_NOT_FOUND);
+    }
+
+    fn canned_workflow() -> HumanRecording {
+        let fill = HumanStep {
+            seq: 1,
+            kind: HumanStepKind::Fill,
+            label: None,
+            selector: Some("#pw".to_string()),
+            locator: None,
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+            value: Some("s3cret".to_string()),
+            url: None,
+            variable: None,
+            attribute: None,
+            key: None,
+            condition: None,
+            resilience: None,
+            page_url: None,
+            meta: BTreeMap::new(),
+        };
+        let extract = HumanStep {
+            seq: 2,
+            kind: HumanStepKind::Extract,
+            label: None,
+            selector: Some("#link".to_string()),
+            locator: None,
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+            value: None,
+            url: None,
+            variable: Some("confirmation".to_string()),
+            attribute: None,
+            key: None,
+            condition: None,
+            resilience: None,
+            page_url: None,
+            meta: BTreeMap::new(),
+        };
+        HumanRecording {
+            schema_version: 2,
+            recording_id: "hrec_workflow".to_string(),
+            name: "Checkout".to_string(),
+            profile_id: "profile_demo".to_string(),
+            engine: None,
+            status: "completed".to_string(),
+            created_at_ms: 1,
+            updated_at_ms: 2,
+            duration_ms: 3,
+            steps: vec![fill, extract],
+            ai_fix_budget: None,
+            warnings: vec!["setCookie has no replayable form".to_string()],
+        }
+    }
+
+    fn backend_with_workflow() -> FakeBackend {
+        let backend = FakeBackend::default();
+        backend
+            .workflows
+            .lock()
+            .expect("workflows poisoned")
+            .push(canned_workflow());
+        backend
+    }
+
+    fn call_text(core: &Arc<ServerCore>, session: &str, name: &str, arguments: Value) -> Value {
+        let response = call(
+            core,
+            Some(session),
+            "tools/call",
+            serde_json::json!({ "name": name, "arguments": arguments }),
+        );
+        let content = response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text content");
+        serde_json::from_str(content).expect("payload json")
+    }
+
+    #[test]
+    fn workflow_and_parity_tools_follow_tier_filtering() {
+        let (core, session) = setup(McpAccessPreset::ObserveOnly);
+        let listed = call(&core, Some(&session), "tools/list", serde_json::json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"workflow_list"));
+        assert!(names.contains(&"workflow_get"));
+        assert!(!names.contains(&"workflow_replay"));
+        assert!(!names.contains(&"browser_double_click"));
+
+        let (core, session) = setup(McpAccessPreset::BrowseAndInteract);
+        let listed = call(&core, Some(&session), "tools/list", serde_json::json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"workflow_replay"));
+        assert!(names.contains(&"browser_double_click"));
+        assert!(names.contains(&"browser_activate_page"));
+        assert!(!names.contains(&"browser_upload"));
+        assert!(!names.contains(&"browser_clipboard_read"));
+
+        let (core, session) = setup(McpAccessPreset::FullyAutomate);
+        let listed = call(&core, Some(&session), "tools/list", serde_json::json!({}));
+        let names: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"browser_upload"));
+        assert!(names.contains(&"browser_clipboard_read"));
+        assert!(names.contains(&"browser_clipboard_write"));
+    }
+
+    #[test]
+    fn workflow_list_reports_summaries_without_values() {
+        let (core, session) = setup_with(McpAccessPreset::ObserveOnly, backend_with_workflow());
+        let payload = call_text(&core, &session, "workflow_list", serde_json::json!({}));
+        let workflows = payload["workflows"].as_array().expect("workflows");
+        assert_eq!(workflows.len(), 1);
+        assert_eq!(workflows[0]["recordingId"], "hrec_workflow");
+        assert_eq!(workflows[0]["steps"], 2);
+        assert_eq!(
+            workflows[0]["variables"],
+            serde_json::json!(["confirmation"])
+        );
+        assert_eq!(workflows[0]["warnings"].as_array().unwrap().len(), 1);
+        // Summaries carry metadata only — the fill secret must not appear
+        // anywhere in the payload.
+        assert!(!payload.to_string().contains("s3cret"));
+    }
+
+    #[test]
+    fn workflow_get_redacts_step_values_but_keeps_structure() {
+        let (core, session) = setup_with(McpAccessPreset::ObserveOnly, backend_with_workflow());
+        let payload = call_text(
+            &core,
+            &session,
+            "workflow_get",
+            serde_json::json!({ "recordingId": "hrec_workflow" }),
+        );
+        let steps = payload["steps"].as_array().expect("steps");
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0]["value"], "[redacted]");
+        assert_eq!(steps[0]["selector"], "#pw");
+        assert_eq!(steps[1]["variable"], "confirmation");
+        assert!(!payload.to_string().contains("s3cret"));
+    }
+
+    #[test]
+    fn workflow_get_unknown_id_surfaces_not_found() {
+        let (core, session) = setup(McpAccessPreset::ObserveOnly);
+        let response = call(
+            &core,
+            Some(&session),
+            "tools/call",
+            serde_json::json!({
+                "name": "workflow_get",
+                "arguments": { "recordingId": "hrec_nope" }
+            }),
+        );
+        assert_eq!(response["error"]["code"], error_codes::INTERNAL_ERROR);
+        assert_eq!(
+            response["error"]["data"]["code"],
+            "HUMAN_RECORDING_NOT_FOUND"
+        );
+    }
+
+    #[test]
+    fn workflow_replay_without_production_backend_is_an_honest_error() {
+        let (core, session) =
+            setup_with(McpAccessPreset::BrowseAndInteract, backend_with_workflow());
+        let response = call(
+            &core,
+            Some(&session),
+            "tools/call",
+            serde_json::json!({
+                "name": "workflow_replay",
+                "arguments": { "recordingId": "hrec_workflow", "sessionId": "s1" }
+            }),
+        );
+        assert_eq!(response["error"]["code"], error_codes::INTERNAL_ERROR);
+        assert_eq!(response["error"]["data"]["code"], "INTERNAL_ERROR");
+    }
+
+    #[test]
+    fn double_click_and_activate_page_answer_on_standard_preset() {
+        let (core, session) = setup(McpAccessPreset::BrowseAndInteract);
+        let locator = serde_json::json!({
+            "sessionId": "s1",
+            "target": { "type": "locator", "locator": { "type": "css", "selector": "#ok" } }
+        });
+        let doubled = call(
+            &core,
+            Some(&session),
+            "tools/call",
+            serde_json::json!({ "name": "browser_double_click", "arguments": locator }),
+        );
+        assert_eq!(doubled["result"]["content"][0]["text"], "double-clicked");
+        let activated = call(
+            &core,
+            Some(&session),
+            "tools/call",
+            serde_json::json!({
+                "name": "browser_activate_page",
+                "arguments": { "sessionId": "s1", "pageId": "s1_page_1" }
+            }),
+        );
+        assert_eq!(activated["result"]["content"][0]["text"], "page activated");
+    }
+
+    #[test]
+    fn upload_and_clipboard_are_denied_below_fully_automate() {
+        let (core, session) = setup(McpAccessPreset::BrowseAndInteract);
+        for (name, arguments) in [
+            (
+                "browser_upload",
+                serde_json::json!({
+                    "sessionId": "s1",
+                    "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                    "files": ["C:\\tmp\\a.txt"]
+                }),
+            ),
+            (
+                "browser_clipboard_read",
+                serde_json::json!({ "sessionId": "s1" }),
+            ),
+            (
+                "browser_clipboard_write",
+                serde_json::json!({ "sessionId": "s1", "text": "hi" }),
+            ),
+        ] {
+            let denied = call(
+                &core,
+                Some(&session),
+                "tools/call",
+                serde_json::json!({ "name": name, "arguments": arguments }),
+            );
+            assert_eq!(
+                denied["error"]["code"],
+                error_codes::PERMISSION_DENIED,
+                "{name}"
+            );
+        }
     }
 }
