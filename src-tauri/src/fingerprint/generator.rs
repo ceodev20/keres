@@ -164,6 +164,30 @@ const DESKTOP_DISPLAYS: &[DisplayRow] = &[
     },
     DisplayRow {
         device_class: "desktop",
+        width: 1536,
+        height: 864,
+        dpr: 1.25,
+    },
+    DisplayRow {
+        device_class: "desktop",
+        width: 1440,
+        height: 900,
+        dpr: 1.0,
+    },
+    DisplayRow {
+        device_class: "desktop",
+        width: 1920,
+        height: 1200,
+        dpr: 1.0,
+    },
+    DisplayRow {
+        device_class: "desktop",
+        width: 2560,
+        height: 1080,
+        dpr: 1.0,
+    },
+    DisplayRow {
+        device_class: "desktop",
         width: 2560,
         height: 1440,
         dpr: 1.25,
@@ -185,6 +209,18 @@ const LAPTOP_DISPLAYS: &[DisplayRow] = &[
     },
     DisplayRow {
         device_class: "laptop",
+        width: 1440,
+        height: 900,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "laptop",
+        width: 1536,
+        height: 864,
+        dpr: 1.25,
+    },
+    DisplayRow {
+        device_class: "laptop",
         width: 1920,
         height: 1080,
         dpr: 1.25,
@@ -193,6 +229,12 @@ const LAPTOP_DISPLAYS: &[DisplayRow] = &[
         device_class: "laptop",
         width: 2560,
         height: 1600,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "laptop",
+        width: 3024,
+        height: 1964,
         dpr: 2.0,
     },
 ];
@@ -261,8 +303,13 @@ fn to_architecture(host_arch: &str) -> String {
 fn available_height(row: &DisplayRow) -> u32 {
     match row.height {
         2160 => 2090,
+        1964 => 1894,
         1600 => 1540,
         1440 => 1390,
+        1200 => 1160,
+        1080 => 1040,
+        900 => 860,
+        864 => 824,
         768 => 728,
         _ => row.height - 40,
     }
@@ -326,11 +373,16 @@ impl EnvironmentGenerator {
         };
         let memory_class = if logical_cores >= 8 { "high" } else { "medium" };
 
-        // The default locale is stable and predictable (en-US) so the browser
-        // UI language never surprises a user. Locale diversity remains
-        // available through the environment editor, where choosing a language
-        // keeps the timezone region coherent with it.
-        let locale = &LOCALE_PACKS[0];
+        // Locale: Standard stays on a stable, predictable default (en-US) so
+        // the browser UI language never surprises a user. Private draws a
+        // coherent locale/timezone pair from the seed so each Private profile
+        // looks like a different real device — critical for multi-account
+        // separation. Either way locale and timezone always agree by region.
+        let locale: &LocalePack = if preset == ProfileEnvironment::Private {
+            rng.pick(LOCALE_PACKS)
+        } else {
+            &LOCALE_PACKS[0]
+        };
         let font_list: Vec<String> = if preset == ProfileEnvironment::Private {
             COMMON_FONTS.iter().map(|font| font.to_string()).collect()
         } else {

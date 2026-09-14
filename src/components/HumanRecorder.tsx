@@ -12,6 +12,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Repeat,
   RotateCcw,
   Save,
   Sparkles,
@@ -34,6 +35,7 @@ import {
   getDrainScript,
   saveExtractFile,
 } from "../services/humanRecording";
+import type { MaterializedStep } from "../services/humanRecording";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
@@ -92,6 +94,8 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   write: Save,
   setVariable: Save,
   restart: RotateCcw,
+  loop: Repeat,
+  loopEnd: Square,
 };
 
 function toDisplayValue(step: DraftStep): string {
@@ -127,6 +131,12 @@ function toDisplayValue(step: DraftStep): string {
   if (step.kind === "setVariable" && step.variable)
     return `Set "${step.variable}" = ${step.value ?? ""}`;
   if (step.kind === "restart") return "Restart from step 1 (closes tabs opened by this run)";
+  if (step.kind === "loop") {
+    if (step.condition)
+      return `Repeat while ${step.condition.expected || "condition"} (${step.condition.operator})`;
+    return `Repeat ${step.meta?.["times"] ?? "?"}×`;
+  }
+  if (step.kind === "loopEnd") return "End repeat";
   return (
     step.value ?? (step.locator || step.selector ? formatLocator(step) : null) ?? step.url ?? ""
   );
@@ -380,6 +390,18 @@ export function HumanRecorder({
     },
     [addStepRaw, draft],
   );
+  const wrapAddSteps = useCallback(
+    (list: DraftStep[]) => {
+      for (const step of list) {
+        if (step.kind === "extract" && step.variable && step.text)
+          draft.setVarValue(step.variable!, step.text);
+        if (step.kind === "setVariable" && step.variable && step.value)
+          draft.setVarValue(step.variable!, step.value);
+      }
+      draft.addSteps(list);
+    },
+    [draft],
+  );
 
   // When the If builder is open we suppress auto-capture so only manually
   // picked then-do actions are added. We broadcast window.__keresIfBuilding
@@ -625,6 +647,27 @@ export function HumanRecorder({
     if (showLogic) {
       toast("error", "Close the If builder first");
       return;
+    }
+    // Repeat blocks must balance — the backend stops honestly too, but
+    // catching it here names the fix before a browser even launches.
+    {
+      let depth = 0;
+      for (const s of steps) {
+        if (s.kind === "loop") depth += 1;
+        if (s.kind === "loopEnd") {
+          depth -= 1;
+          if (depth < 0) break;
+        }
+      }
+      if (depth !== 0) {
+        toast(
+          "error",
+          depth > 0
+            ? "A Repeat step has no End repeat — add one after the steps to repeat."
+            : "An End repeat step has no Repeat — remove it or add the Repeat first.",
+        );
+        return;
+      }
     }
     setReplaying(true);
     try {
@@ -1046,10 +1089,14 @@ export function HumanRecorder({
       {showAi ? (
         <AiSheet
           onAdd={wrapAddStep}
+          onAddSteps={wrapAddSteps}
           onClose={() => setShowAi(false)}
           variables={variables}
           varValues={draft.varValues}
           setVarValues={draft.setVarValues}
+          profileId={profileId}
+          sessionId={sessionId ?? null}
+          pageId={activePageId ?? null}
         />
       ) : null}
       {showLogic ? (
@@ -1150,6 +1197,7 @@ export function HumanRecorder({
           varValues={draft.varValues}
           setVarValues={draft.setVarValues}
           draft={draft}
+          profileId={profileId}
           onSubmit={(s) => {
             draft.updateStep(editingStep.seq, { ...s, seq: editingStep.seq });
             toast("success", "Step updated");
@@ -1177,6 +1225,7 @@ function EditStepSheet({
   draft,
   onSubmit,
   onClose,
+  profileId,
 }: {
   step: DraftStep;
   sessionId: string | null;
@@ -1188,6 +1237,7 @@ function EditStepSheet({
   draft: ReturnType<typeof useHumanRecorderDraft.getState>;
   onSubmit: (s: DraftStep) => void;
   onClose: () => void;
+  profileId: string;
 }) {
   const shared = { onAdd: onSubmit, onClose, variables, draft, initial: step };
   switch (step.kind) {
@@ -1198,7 +1248,16 @@ function EditStepSheet({
     case "write":
       return <WriteFileSheet {...shared} />;
     case "ai":
-      return <AiSheet {...shared} varValues={varValues} setVarValues={setVarValues} />;
+      return (
+        <AiSheet
+          {...shared}
+          varValues={varValues}
+          setVarValues={setVarValues}
+          profileId={profileId}
+          sessionId={sessionId}
+          pageId={pageId}
+        />
+      );
     case "if":
       return <LogicSheet {...shared} sessionId={sessionId} pageId={pageId} />;
     default:
@@ -1321,6 +1380,8 @@ function AddStepSheet({
     "upload",
     "screenshot",
     "restart",
+    "loop",
+    "loopEnd",
   ];
   const [kind, setKind] = useState<HumanStepKind>(initial?.kind ?? "tabOpen");
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -1347,6 +1408,22 @@ function AddStepSheet({
         : "",
   );
   const [key, setKey] = useState(initial?.key ?? "");
+  // Repeat-block editing: count mode (times) or while mode (compact
+  // condition over a variable / page URL / title / constant).
+  const [loopMode, setLoopMode] = useState<"count" | "while">(
+    initial?.kind === "loop" && initial?.condition ? "while" : "count",
+  );
+  const [loopTimes, setLoopTimes] = useState(initial?.meta?.["times"] ?? "3");
+  const [loopSource, setLoopSource] = useState<HumanCondition["source"]>(
+    initial?.condition?.source ?? "variable",
+  );
+  const [loopOperator, setLoopOperator] = useState<HumanCondition["operator"]>(
+    initial?.condition?.operator ?? "equals",
+  );
+  const [loopExpected, setLoopExpected] = useState(initial?.condition?.expected ?? "");
+  const [loopCheckVar, setLoopCheckVar] = useState(
+    initial?.condition?.source === "variable" ? (initial?.condition?.selector ?? "") : "",
+  );
   const [tag, setTag] = useState(
     initial?.kind === "tabOpen" ? (initial?.value ?? initial?.meta?.tag ?? "") : "",
   );
@@ -1840,6 +1917,96 @@ function AddStepSheet({
             <span className="text-xs text-muted">seconds (sleep)</span>
           </div>
         ) : null}
+        {kind === "loop" ? (
+          <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
+            <div className="flex gap-4 text-xs">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={loopMode === "count"}
+                  onChange={() => setLoopMode("count")}
+                  className="accent-brand-500"
+                />
+                Repeat N times
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={loopMode === "while"}
+                  onChange={() => setLoopMode("while")}
+                  className="accent-brand-500"
+                />
+                Repeat while
+              </label>
+            </div>
+            {loopMode === "count" ? (
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder="Times — e.g. 3"
+                  value={loopTimes}
+                  onChange={(e) => setLoopTimes(e.target.value.replace(/[^\d]/g, ""))}
+                  className="w-28"
+                />
+                <span className="text-xs text-muted">times (1–1000)</span>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Repeat while source"
+                  value={loopSource}
+                  onChange={(e) => setLoopSource(e.target.value as HumanCondition["source"])}
+                  className="rounded-xl border border-line bg-surface px-2 py-2 text-xs"
+                >
+                  <option value="variable">saved value</option>
+                  <option value="pageUrl">page URL</option>
+                  <option value="pageTitle">page title</option>
+                  <option value="constant">text</option>
+                </select>
+                {loopSource === "variable" ? (
+                  <select
+                    aria-label="Repeat while variable"
+                    value={loopCheckVar}
+                    onChange={(e) => setLoopCheckVar(e.target.value)}
+                    className="max-w-32 rounded-xl border border-line bg-surface px-2 py-2 text-xs"
+                  >
+                    <option value="">value…</option>
+                    {variables.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
+                <select
+                  aria-label="Repeat while operator"
+                  value={loopOperator}
+                  onChange={(e) => setLoopOperator(e.target.value as HumanCondition["operator"])}
+                  className="rounded-xl border border-line bg-surface px-2 py-2 text-xs"
+                >
+                  <option value="equals">equals</option>
+                  <option value="notEquals">is not</option>
+                  <option value="contains">contains</option>
+                  <option value="notContains">omits</option>
+                </select>
+                <Input
+                  placeholder="Expected value"
+                  value={loopExpected}
+                  onChange={(e) => setLoopExpected(e.target.value)}
+                  className="w-32"
+                />
+              </div>
+            )}
+            <p className="text-[11px] text-faint">
+              Steps between this Repeat and its End repeat run in order, then repeat. Add both steps
+              and drag the repeated steps between them.
+            </p>
+          </div>
+        ) : null}
+        {kind === "loopEnd" ? (
+          <p className="text-xs text-muted">
+            Closes the nearest Repeat above it. Unmatched ends stop the replay with an explanation.
+          </p>
+        ) : null}
         {TARGET_KINDS.has(kind) ? (
           <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
             <p className="text-xs font-medium text-text">If this step gets stuck</p>
@@ -2103,8 +2270,33 @@ function AddStepSheet({
                 }
                 const waitMs =
                   kind === "wait" ? String(Math.round((Number(value) || 1) * 1000)) : null;
+                const loopTimesClean =
+                  kind === "loop" && loopMode === "count"
+                    ? String(Math.min(1000, Math.max(1, Number(loopTimes) || 3)))
+                    : null;
+                const loopCondition: HumanCondition | null =
+                  kind === "loop" && loopMode === "while"
+                    ? {
+                        source: loopSource,
+                        selector: loopSource === "variable" ? loopCheckVar || loopExpected : null,
+                        locator: null,
+                        attribute: null,
+                        operator: loopOperator,
+                        expected: loopExpected,
+                        timeoutMs: 0,
+                        elseAction: null,
+                        thenDo: null,
+                      }
+                    : null;
                 const nonDefaultResilience = onStuck !== "auto" || skipIfMissing || settle;
                 const step = newStep(kind, {
+                  label:
+                    kind === "loop" && loopMode === "count"
+                      ? `Repeat ${loopTimesClean}×`
+                      : kind === "loop"
+                        ? `Repeat while ${loopExpected || "condition"}`
+                        : undefined,
+                  condition: kind === "loop" ? loopCondition : null,
                   selector: pick?.selector || initial?.selector || null,
                   // Semantic-first: replay tries this before the CSS record.
                   // A fresh pick wins; otherwise the existing locator survives.
@@ -2137,16 +2329,20 @@ function AddStepSheet({
                         ? { variable: selectedVar || "" }
                         : kind === "wait"
                           ? { ms: waitMs ?? "1000", seconds: value || "1" }
-                          : pick?.href
-                            ? { href: pick.href }
-                            : kind === "tabSwitch" || kind === "tabClose"
-                              ? {
-                                  target: value,
-                                  ...(tabOptions.find((o) => o.value === value)?.url
-                                    ? { targetUrl: tabOptions.find((o) => o.value === value)!.url }
-                                    : {}),
-                                }
-                              : {},
+                          : kind === "loop" && loopTimesClean
+                            ? { times: loopTimesClean }
+                            : pick?.href
+                              ? { href: pick.href }
+                              : kind === "tabSwitch" || kind === "tabClose"
+                                ? {
+                                    target: value,
+                                    ...(tabOptions.find((o) => o.value === value)?.url
+                                      ? {
+                                          targetUrl: tabOptions.find((o) => o.value === value)!.url,
+                                        }
+                                      : {}),
+                                  }
+                                : {},
                 });
                 onAdd(step);
                 const mirrored =
@@ -3755,19 +3951,30 @@ function WriteFileSheet({
 
 function AiSheet({
   onAdd,
+  onAddSteps,
   onClose,
   variables,
   varValues,
   setVarValues,
   initial,
+  profileId,
+  sessionId,
+  pageId,
 }: {
   onAdd: (s: DraftStep) => void;
+  /** Bulk insert for materialized AI steps (one update, unique seqs). */
+  onAddSteps?: (list: DraftStep[]) => void;
   onClose: () => void;
   variables: string[];
   varValues: Record<string, string>;
   setVarValues: (m: Record<string, string>) => void;
   /** Edit mode: prefill from this step; submitting updates instead of adding. */
   initial?: DraftStep | null;
+  /** Profile in context (local-data questions answer about it). */
+  profileId: string;
+  /** Live recorder page: unlocks page tools in preview (same as replay). */
+  sessionId: string | null;
+  pageId: string | null;
 }) {
   const isEdit = !!initial;
   const [prompt, setPrompt] = useState(initial?.value ?? "");
@@ -3780,13 +3987,21 @@ function AiSheet({
   const [newVar, setNewVar] = useState("");
   const [provider, setProvider] = useState<string>(initial?.meta?.["provider"] ?? "");
   const [model, setModel] = useState<string>(initial?.meta?.["model"] ?? "");
+  const [allowDeletes, setAllowDeletes] = useState(
+    (initial?.meta?.["allowDestructive"] ?? "").toLowerCase() === "true",
+  );
   const [providers, setProviders] = useState<AdapterStatus[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [inputValues, setInputValues] = useState<Record<string, string>>(varValues);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<null | { output: string; vars: Record<string, string> }>(
-    null,
-  );
+  const [result, setResult] = useState<null | {
+    output: string;
+    vars: Record<string, string>;
+    connectorCalls?: string[];
+    pageAttached: boolean;
+    pageAttachNote?: string | null;
+    materializedSteps?: MaterializedStep[];
+  }>(null);
   const [error, setError] = useState<string | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const insertIntoPrompt = useCallback(
@@ -3892,6 +4107,10 @@ function AiSheet({
         provider,
         model,
         outputVars: effectiveOutputs,
+        allowDestructive: allowDeletes,
+        profileId,
+        sessionId,
+        pageId,
       });
       setResult(res);
       if (Object.keys(res.vars).length) setVarValues(res.vars);
@@ -3912,20 +4131,28 @@ function AiSheet({
       }
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
-        <p className="text-xs text-muted">
-          Describe what the AI should figure out, in plain words. Mention a{" "}
-          <strong>saved value</strong> to feed the AI something you extracted, and name{" "}
-          <strong>answers</strong> for what it should produce — later steps can use those answers.
-          Replay pauses here if no AI provider is connected.
-        </p>
+        <div className="space-y-1 rounded-xl border border-line bg-surface2/50 p-3 text-xs text-muted">
+          <p className="font-medium text-text">Just describe what you want — no setup needed.</p>
+          <ul className="list-inside list-disc space-y-0.5">
+            <li>
+              The AI already sees every saved value, your connected services, and saved files. With
+              the recorder browser open it can also see and drive the page.
+            </li>
+            <li>
+              Try: “Summarize the inbox and send it to #sales” · “How many orders are saved?” ·
+              “Read the total — if it is over 100, go to step 5”.
+            </li>
+            <li>To jump somewhere on a condition, ask plainly — no If step needed.</li>
+          </ul>
+        </div>
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-text">Tell the AI what to do</p>
             <span className="text-[11px] text-faint">
-              {promptTokens.length
-                ? `Uses ${promptTokens.length} saved value${promptTokens.length === 1 ? "" : "s"}`
-                : "No saved values mentioned"}
+              {variables.length
+                ? `Sees ${variables.length} saved value${variables.length === 1 ? "" : "s"} automatically`
+                : "No saved values yet — answers from page and services"}
             </span>
           </div>
           <textarea
@@ -3933,12 +4160,15 @@ function AiSheet({
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             rows={4}
-            placeholder='e.g. "Summarize the page text into an answer" or "Pick the cheapest flight under $200"'
+            placeholder="Summarize the inbox and send it to #sales"
             className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           />
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs font-medium text-text">
-              Feed it a saved value
+              Pin a saved value (optional)
+              <span className="block text-[11px] font-normal text-faint">
+                Only if you want to force one into the prompt.
+              </span>
               <select
                 value=""
                 onChange={(e) => {
@@ -4144,6 +4374,22 @@ function AiSheet({
           </p>
         ) : null}
 
+        <label className="flex cursor-pointer items-start gap-2 text-xs text-muted">
+          <input
+            type="checkbox"
+            checked={allowDeletes}
+            onChange={(e) => setAllowDeletes(e.target.checked)}
+            className="mt-0.5 accent-brand-500"
+          />
+          <span>
+            Allow this step to delete things
+            <span className="block text-[11px] text-faint">
+              Reads and ordinary actions always run. This only unlocks delete-type actions (trash,
+              remove) in connected services and saved files.
+            </span>
+          </span>
+        </label>
+
         <Button
           variant="secondary"
           size="sm"
@@ -4165,6 +4411,24 @@ function AiSheet({
             <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface px-3 py-2 font-mono text-[11px] text-muted">
               {result.output}
             </pre>
+            {!result.pageAttached ? (
+              <p className="text-[11px] text-faint">
+                Preview ran page-blind — page actions like opening sites resolve during replay.{" "}
+                {result.pageAttachNote ?? "Open the recorder browser and preview again."}
+              </p>
+            ) : null}
+            {result.connectorCalls?.length ? (
+              <div className="space-y-1">
+                <p className="text-[11px] font-medium text-muted">Used your connected services:</p>
+                <ul className="space-y-0.5">
+                  {result.connectorCalls.map((call, i) => (
+                    <li key={i} className="font-mono text-[11px] text-muted">
+                      {call}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             {Object.keys(result.vars).length ? (
               <div className="flex flex-wrap gap-1.5">
                 {Object.entries(result.vars).map(([k, v]) => (
@@ -4187,6 +4451,35 @@ function AiSheet({
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
+          {result?.materializedSteps?.length && !isEdit ? (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                const steps = (result.materializedSteps ?? []).map((ms) =>
+                  newStep(ms.kind as HumanStepKind, {
+                    url: ms.url ?? null,
+                    selector: ms.selector ?? null,
+                    locator: (ms.locator as Locator) ?? null,
+                    value: ms.value ?? null,
+                    key: ms.key ?? null,
+                    meta: { ...(ms.meta ?? {}), origin: "ai" },
+                    variable: ms.variable ?? null,
+                    attribute: ms.attribute ?? null,
+                  }),
+                );
+                if (onAddSteps) onAddSteps(steps);
+                else for (const s of steps) onAdd(s);
+                toast(
+                  "success",
+                  `Added ${steps.length} steps from the AI run — replay runs them directly, no model needed`,
+                );
+                onClose();
+              }}
+              title="Insert the AI's demonstrated actions as plain replay steps (deterministic — no model, no tokens on replay). Shown only when every action converted losslessly; judgment calls (conditions, services) still need the AI step."
+            >
+              {`Add ${result.materializedSteps.length} step${result.materializedSteps.length === 1 ? "" : "s"} instead`}
+            </Button>
+          ) : null}
           <Button
             variant="primary"
             disabled={!prompt.trim()}
@@ -4203,6 +4496,7 @@ function AiSheet({
               const meta: Record<string, string> = {};
               if (provider) meta["provider"] = provider;
               if (model) meta["model"] = model;
+              if (allowDeletes) meta["allowDestructive"] = "true";
               if (result?.output) meta["preview"] = result.output.slice(0, 200);
               onAdd(
                 newStep("ai", {

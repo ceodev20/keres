@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, CircleCheck, Copy, Play, Trash2, Loader2 } from "lucide-react";
+import {
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  CircleCheck,
+  Copy,
+  Play,
+  Trash2,
+  Loader2,
+} from "lucide-react";
 
 import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
+import { ScheduleRecordingDialog } from "./ScheduleRecordingDialog";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 
-import { formatLocator } from "../lib/humanFlow";
+import { KIND_LABEL, formatLocator } from "../lib/humanFlow";
 import { useProfileStore } from "../stores/profileStore";
 import type { HumanRecording } from "../types";
 
@@ -78,6 +88,7 @@ function HumanRecordingRow({
   onDelete: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [showSchedule, setShowSchedule] = useState(false);
   const busy = useHumanRecordingStore((s) => s.busyId) === recording.recordingId;
   const [replayResult, setReplayResult] = useState<null | {
     completed: number;
@@ -210,6 +221,17 @@ function HumanRecordingRow({
               </button>
               <button
                 type="button"
+                onClick={() => setShowSchedule(true)}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
+                aria-label="Schedule replays"
+                title="Schedule replays"
+                data-testid={`human-schedule-${recording.recordingId}`}
+              >
+                <CalendarClock size={14} />
+              </button>
+              <button
+                type="button"
                 onClick={() => {
                   setShowCopy((v) => !v);
                   if (!showCopy) setCopyTarget("");
@@ -278,7 +300,7 @@ function HumanRecordingRow({
                   <CircleCheck size={13} className="mt-0.5 shrink-0 text-success" />
                   <div className="min-w-0 flex-1">
                     <p className="font-medium text-text">
-                      {step.seq}. {step.kind === "ai" ? "AI decides" : step.kind}
+                      {step.seq}. {KIND_LABEL[step.kind] ?? step.kind}
                       {step.variable ? (
                         <span className="ml-2 rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] text-brand-600">
                           {step.variable}
@@ -299,6 +321,11 @@ function HumanRecordingRow({
           ) : null}
         </div>
       </Card>
+      <ScheduleRecordingDialog
+        recording={recording}
+        open={showSchedule}
+        onClose={() => setShowSchedule(false)}
+      />
     </li>
   );
 }

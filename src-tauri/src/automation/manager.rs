@@ -1057,6 +1057,18 @@ impl AutomationManager {
             .clone()
     }
 
+    /// Resolves a snapshot ref to its stable locator for AI-action capture:
+    /// refs die with navigation, so only a live ref converts into a replay
+    /// step — `None` means "skip this action, it has no stable form".
+    pub(crate) fn resolve_ref_locator(
+        &self,
+        session_id: &str,
+        page_id: &str,
+        ref_id: &str,
+    ) -> Option<Locator> {
+        self.refs_for(session_id).resolve(ref_id, page_id).ok()
+    }
+
     fn finish_action(
         &self,
         session_id: &str,

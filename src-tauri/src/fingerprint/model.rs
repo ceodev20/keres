@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::profile::model::ProfileEnvironment;
 
 pub const ENVIRONMENT_SCHEMA_VERSION: u32 = 1;
-pub const ENVIRONMENT_GENERATOR_VERSION: u32 = 1;
+pub const ENVIRONMENT_GENERATOR_VERSION: u32 = 2;
 
 /// Current unix timestamp in milliseconds. Local to this module so the
 /// fingerprint layer never depends on the runtime layer.

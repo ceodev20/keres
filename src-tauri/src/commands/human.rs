@@ -335,6 +335,145 @@ pub fn human_save_extract_file(
     })
 }
 
+/// Truncated id for logs and user-facing notes: correlatable, useless to replay.
+fn short_id(id: &str) -> String {
+    let head: String = id.chars().take(6).collect();
+    format!("{head}…")
+}
+
+/// Picks the page preview falls back to inside one session: the page the
+/// user is looking at (Active first — background tabs are usually Ready —
+/// then Ready) wins over session order. Browser UI pages (new-tab,
+/// settings, …) are never picked: CDP cannot drive them and every op would
+/// fail with a confusing session error. Same rule as the AI-step drift
+/// guard. Pure, unit-tested.
+pub(crate) fn prefer_live_page_id(pages: &[crate::session::model::PageModel]) -> Option<String> {
+    use crate::session::model::{is_privileged_page_url, PageState};
+    let drivable = |page: &&crate::session::model::PageModel| !is_privileged_page_url(&page.url);
+    pages
+        .iter()
+        .filter(drivable)
+        .find(|page| page.state == PageState::Active)
+        .or_else(|| {
+            pages
+                .iter()
+                .filter(drivable)
+                .find(|page| matches!(page.state, PageState::Ready | PageState::Active))
+        })
+        .or_else(|| pages.iter().filter(drivable).next())
+        .map(|page| page.page_id.clone())
+}
+
+/// Self-provisions a recorder session for preview when the profile's browser
+/// is running but nothing is attached to it (fresh launch: no session exists
+/// until someone creates one). Creates one user-owned session on the
+/// profile's active runtime and binds its visible drivable page. Returns
+/// `None` when there is no running runtime, no profile in context, no open
+/// drivable page, or provisioning fails — the caller then stays honestly
+/// page-blind. Never tears anything down; never opens tabs.
+fn provision_preview_page(
+    runtimes: &crate::runtime::manager::RuntimeManager,
+    sessions: &crate::session::manager::SessionManager,
+    profile_id: Option<&str>,
+) -> Option<(String, String)> {
+    let profile_id = profile_id.map(str::trim).filter(|id| !id.is_empty())?;
+    let runtime = runtimes.find_active_runtime_for_profile(profile_id)?;
+    let session = sessions
+        .create_session(
+            &runtime.runtime_id,
+            crate::session::model::SessionOwner::User { id: None },
+        )
+        .ok()?;
+    let pages = sessions.list_pages(&session.session_id).ok()?;
+    let page_id = prefer_live_page_id(&pages)?;
+    log::info!(
+        "human preview: self-provisioned session on runtime {} (profile had no attached session)",
+        runtime.runtime_id
+    );
+    Some((session.session_id, page_id))
+}
+
+/// Fallback page for preview when the editor sends no (or stale) ids but a
+/// live browser sits open: the visible page of any Running runtime, skipping
+/// closed/failed sessions. Same reuse policy as replay (existing sessions
+/// are reused, never torn down) — preview and replay then agree even when
+/// the editor and the browser disagree about which page is current.
+fn fallback_live_page(
+    runtimes: &crate::runtime::manager::RuntimeManager,
+    sessions: &crate::session::manager::SessionManager,
+) -> Option<(String, String)> {
+    let running: Vec<String> = runtimes
+        .list_runtimes()
+        .into_iter()
+        .filter(|runtime| runtime.state == crate::runtime::state::RuntimeState::Running)
+        .map(|runtime| runtime.runtime_id)
+        .collect();
+    for descriptor in sessions.list_sessions() {
+        if !running.contains(&descriptor.runtime_id) {
+            continue;
+        }
+        if matches!(
+            descriptor.state,
+            crate::session::model::SessionState::Closed
+                | crate::session::model::SessionState::Failed
+        ) {
+            continue;
+        }
+        if let Ok(pages) = sessions.list_pages(&descriptor.session_id) {
+            if let Some(page_id) = prefer_live_page_id(&pages) {
+                return Some((descriptor.session_id.clone(), page_id));
+            }
+        }
+    }
+    None
+}
+
+/// Decides whether preview gets page tools, with the concrete reason either
+/// way — a bare true/false left users guessing which half was broken (no
+/// session from the recorder? session unreachable? page closed?). Pure,
+/// unit-tested; ids travel truncated.
+pub(crate) fn preview_page_note(
+    requested: Option<(&str, &str)>,
+    pages: Result<Vec<String>, String>,
+) -> (bool, Option<String>) {
+    let Some((session_id, page_id)) = requested else {
+        return (
+            false,
+            Some(
+                "no usable live page — open a real website page in the profile browser \
+                  (a blank new-tab page cannot be driven) and preview again"
+                    .to_string(),
+            ),
+        );
+    };
+    match pages {
+        Err(error) => (
+            false,
+            Some(format!(
+                "could not reach the recorder session {} ({}) — relaunch the profile browser",
+                short_id(session_id),
+                error.chars().take(120).collect::<String>()
+            )),
+        ),
+        Ok(live) if live.is_empty() => (
+            false,
+            Some(
+                "the recorder session has no open pages — open a page in the profile browser, \
+                 then preview again"
+                    .to_string(),
+            ),
+        ),
+        Ok(live) if live.iter().any(|id| id == page_id) => (true, None),
+        Ok(live) => (
+            false,
+            Some(format!(
+                "that recorder page is not open ({} live) — switch the recorder to an open page",
+                live.len()
+            )),
+        ),
+    }
+}
+
 #[derive(Debug, serde::Deserialize)]
 pub struct AiRunRequest {
     pub prompt: String,
@@ -345,6 +484,22 @@ pub struct AiRunRequest {
     pub model: Option<String>,
     /// Comma-separated output variable names (for distribution hints).
     pub output_vars: Option<String>,
+    /// Preview-side copy of the step's delete toggle (`meta.allowDestructive`).
+    /// Absent (old callers) means off — the safe default travels, not the flag.
+    #[serde(default)]
+    pub allow_destructive: Option<bool>,
+    /// Profile in context (for local-data questions). Absent = machine-wide
+    /// counts only.
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    /// Live recorder session + page: when both name a real open page, the
+    /// preview gets the same page tools as replay (the user is watching
+    /// that browser, so acting there is no surprise). Otherwise preview
+    /// stays page-blind and says so.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub page_id: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -352,107 +507,248 @@ pub struct AiRunRequest {
 pub struct AiRunResponse {
     pub output: String,
     pub vars: std::collections::HashMap<String, String>,
+    /// One entry per connector call the preview made (`kind — detail`),
+    /// so the step editor can show what the AI touched. Empty for
+    /// text-only answers.
+    #[serde(default)]
+    pub connector_calls: Vec<String>,
+    /// True when the preview named a real open recorder page and offered
+    /// page tools. False = page-blind (no live session): the UI says so
+    /// instead of letting the model pretend.
+    pub page_attached: bool,
+    /// Concrete reason when `page_attached` is false (which half failed:
+    /// no session from the recorder, session unreachable, page closed).
+    /// Absent when attached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_attach_note: Option<String>,
+    /// Replay steps materialized from the AI's own browser actions
+    /// (navigate/click/fill/press/scroll/switch + one page extract for a
+    /// single answer). Present only when conversion is lossless — every call
+    /// browser-kind with a stable form, no jumps, answers preserved —
+    /// otherwise empty and the run stays AI-driven.
+    #[serde(default)]
+    pub materialized_steps: Vec<crate::human::playback::MaterializedStep>,
 }
 
 /// Runs the AI once against a prompt (with recorder variables substituted) so
-/// the user can preview results before committing an AI step. Never writes.
+/// the user can preview results before committing an AI step. Service and
+/// file calls run exactly as they would on replay; page tools run too when
+/// the editor names the live recorder page (otherwise preview stays
+/// page-blind and says so). Preview and replay share
+/// [`crate::human::playback::run_recorder_ai_step`], so a step that works
+/// in one works in the other.
 #[tauri::command]
-pub fn human_ai_run(
+pub async fn human_ai_run(
     state: State<'_, AppState>,
     request: AiRunRequest,
 ) -> Result<AiRunResponse, KeresErrorDto> {
-    let prompt_raw = request.prompt.trim().to_string();
-    if prompt_raw.is_empty() {
+    // Async (never blocking): the model round-trips plus tool calls take
+    // seconds, and a sync command would freeze the window ("Not responding").
+    // Everything blocking runs on a worker below; only pure validation here.
+    if request.prompt.trim().is_empty() {
         return Err(KeresError::invalid_argument("prompt is required").into());
     }
-    // Substitute {{var}} placeholders with provided values
-    let mut prompt = prompt_raw.clone();
-    for (k, v) in &request.variables {
-        prompt = prompt.replace(&format!("{{{{{k}}}}}"), v);
-    }
-    let output_vars_raw = request.output_vars.clone().unwrap_or_default();
-    let output_vars = if output_vars_raw.trim().is_empty() {
-        "output".to_string()
-    } else {
-        output_vars_raw
-    };
-    let status = state.agents.providers().status();
-    let provider_hint = crate::human::playback::normalize_provider_hint(request.provider.clone());
-    let model_hint = crate::human::playback::normalize_provider_hint(request.model.clone());
-    let chosen = provider_hint
-        .as_ref()
-        .and_then(|id| {
-            status
-                .iter()
-                .find(|s| s.provider_id.as_str() == id.as_str() && s.configured)
-                .cloned()
-        })
-        .or_else(|| status.iter().find(|s| s.configured).cloned());
-
-    let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-
-    let Some(cfg) = chosen else {
-        // No provider connected: pause loudly instead of echoing the prompt.
-        // An echo looks like a result and silently corrupts the workflow.
-        return Err(
-            KeresError::invalid_argument(crate::human::playback::AI_PROVIDER_REQUIRED_MSG).into(),
+    let providers = state.agents.providers();
+    let composio = state.composio.clone();
+    let storage = state.storage.clone();
+    let automation = state.automation.clone();
+    let sessions = state.sessions.clone();
+    let runtimes = state.runtime.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Substitute {{var}} placeholders with provided values
+        let mut prompt = request.prompt.trim().to_string();
+        for (k, v) in &request.variables {
+            prompt = prompt.replace(&format!("{{{{{k}}}}}"), v);
+        }
+        let output_vars_raw = request.output_vars.clone().unwrap_or_default();
+        let output_vars = if output_vars_raw.trim().is_empty() {
+            "output".to_string()
+        } else {
+            output_vars_raw
+        };
+        if !providers.status().iter().any(|s| s.configured) {
+            // No provider connected: pause loudly instead of echoing the prompt.
+            // An echo looks like a result and silently corrupts the workflow.
+            return Err(KeresError::invalid_argument(
+                crate::human::playback::AI_PROVIDER_REQUIRED_MSG,
+            ));
+        }
+        let provider_hint =
+            crate::human::playback::normalize_provider_hint(request.provider.clone());
+        let model_hint = crate::human::playback::normalize_provider_hint(request.model.clone());
+        // Preview is user-started, so the step's calls are user-authorized —
+        // same standing as on replay. A live recorder page (when the editor
+        // names a real open one) unlocks the same page tools as replay;
+        // otherwise preview stays page-blind and says exactly why.
+        let requested = request
+            .session_id
+            .as_deref()
+            .zip(request.page_id.as_deref());
+        let requested_live: Option<(String, String, Result<Vec<String>, String>)> =
+            requested.map(|(session_id, page_id)| {
+                let live = sessions.list_pages(session_id).map(|pages| {
+                    pages
+                        .iter()
+                        .map(|page| page.page_id.clone())
+                        .collect::<Vec<_>>()
+                });
+                (
+                    session_id.to_string(),
+                    page_id.to_string(),
+                    live.map_err(|e| e.to_string()),
+                )
+            });
+        let requested_valid = matches!(
+            &requested_live,
+            Some((_session_id, page_id, Ok(live))) if live.iter().any(|id| id == page_id)
         );
-    };
-    let model = model_hint.unwrap_or_else(|| {
-        cfg.models
-            .first()
-            .map(|m| m.id.clone())
-            .unwrap_or_else(|| "gpt-4o-mini".to_string())
-    });
-    let conn = state
-        .agents
-        .providers()
-        .connection_for_run(cfg.provider_id, &model)
-        .map_err(|e| {
-            KeresErrorDto::from(KeresError::internal(format!(
-                "could not connect to the AI provider: {}",
-                e.message
-            )))
-        })?;
-    let adapter = state
-        .agents
-        .providers()
-        .adapter(cfg.provider_id)
-        .map_err(KeresErrorDto::from)?;
-    let system = "You are a helper for Keres recorder. Respond ONLY with the requested value(s). If asked for multiple variables, return a JSON object mapping names to values. No markdown.";
-    let user = format!("Variables available: {}\nTask: {}\nIf multiple outputs requested ({}), return JSON like {{\"var1\":\"value1\"}}. Otherwise return just the value.",
-        serde_json::to_string(&request.variables).unwrap_or_else(|_| "{}".to_string()),
-        prompt,
-        if output_vars.is_empty() { "one" } else { output_vars.as_str() });
-    let req = crate::agent::provider::ChatRequest {
-        model: model.clone(),
-        system: system.to_string(),
-        messages: vec![crate::agent::provider::ChatMessage::user(user)],
-        tools: Vec::new(),
-        max_tokens: 2000,
-        temperature: Some(0.2),
-        timeout_secs: Some(45),
-    };
-    let resp = adapter.complete(&conn, req).map_err(|e| {
-        KeresErrorDto::from(KeresError::internal(format!(
-            "AI call failed: {}",
-            e.message
-        )))
-    })?;
-    let mut output = resp.text.unwrap_or_default().trim().to_string();
-    if output.starts_with("```") {
-        if let Some(start) = output.find('\n') {
-            output = output[start + 1..].to_string();
-        }
-        if let Some(end) = output.rfind("```") {
-            output = output[..end].to_string();
-        }
-        output = output.trim().to_string();
-    }
-    if output.is_empty() {
-        return Err(KeresError::internal("AI returned an empty result").into());
-    }
+        // Editor ids win when valid; otherwise any live page (a running
+        // browser the user can see) rather than a page-blind preview; and
+        // when nothing is attached at all, self-provision a recorder session
+        // on the profile's running browser — a freshly launched profile has
+        // no session until something creates one, and the preview must not
+        // punish the user for that. Later previews reuse the session via the
+        // fallback above (same reuse policy as replay).
+        let live_page: Option<(String, String)> = if requested_valid {
+            let (session_id, page_id, _) = requested_live.clone().expect("checked");
+            Some((session_id, page_id))
+        } else {
+            fallback_live_page(&runtimes, &sessions).or_else(|| {
+                provision_preview_page(&runtimes, &sessions, request.profile_id.as_deref())
+            })
+        };
+        let (page_attached, page_attach_note) = match (&requested_live, &live_page) {
+            (_, Some(_)) => (true, None),
+            (None, None) => preview_page_note(None, Ok(vec![])),
+            (Some((session_id, page_id, live)), None) => {
+                let live = match live {
+                    Ok(ids) => Ok(ids.clone()),
+                    Err(error) => Err(error.clone()),
+                };
+                preview_page_note(Some((session_id.as_str(), page_id.as_str())), live)
+            }
+        };
+        let ctx = crate::human::playback::RecorderAiContext {
+            ai: &providers,
+            composio: Some(composio.as_ref()),
+            automation: live_page.as_ref().map(|_| &*automation),
+            sessions: Some(sessions.as_ref()),
+            session_id: live_page
+                .as_ref()
+                .map(|(session_id, _)| session_id.as_str()),
+            page_id: live_page.as_ref().map(|(_, page_id)| page_id.as_str()),
+            storage: Some(&storage),
+            profile_id: request.profile_id.as_deref(),
+        };
+        let outcome = crate::human::playback::run_recorder_ai_step(
+            &ctx,
+            &prompt,
+            &output_vars,
+            &request.variables,
+            provider_hint,
+            model_hint,
+            0,
+            0.2,
+            request.allow_destructive.unwrap_or(false),
+            None,
+        );
+        let vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let Some(output) = outcome.text.filter(|text| !text.trim().is_empty()) else {
+            // Surface the step's own failure note (which providers failed
+            // and how) PLUS the calls it actually made, so the dialog shows
+            // the whole story (navigate → snapshot → …) instead of shrugging.
+            // Records are text-only excerpts: no secrets, no page content.
+            // Per-call cap (not just a total): a 200-char snapshot outcome
+            // must not eat the calls after it — the tail is the diagnosis.
+            let trace: String = outcome
+                .records
+                .iter()
+                .map(|record| {
+                    format!(
+                        "{} — {}",
+                        record.kind,
+                        record.detail.chars().take(100).collect::<String>()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" | ")
+                .chars()
+                .take(1500)
+                .collect();
+            let reason = outcome
+                .error
+                .unwrap_or_else(|| "AI returned an empty result".to_string());
+            let message = if trace.is_empty() {
+                reason
+            } else {
+                format!("{reason} Calls made: {trace}")
+            };
+            return Err(KeresError::internal(message));
+        };
+        let connector_calls = outcome
+            .records
+            .iter()
+            .map(|record| format!("{} — {}", record.kind, record.detail))
+            .collect();
+        // Step materialization ("Add N steps instead"): lossless-only gate
+        // (no jumps, no gaps, answers preserved) — otherwise the run stays
+        // AI-driven rather than replaying half a flow.
+        let record_kinds: Vec<String> = outcome
+            .records
+            .iter()
+            .map(|record| record.kind.clone())
+            .collect();
+        let materialized_steps = crate::human::playback::materialization_gate(
+            outcome.goto_seq,
+            &record_kinds,
+            &outcome.actions,
+            &output_vars,
+            &output,
+        );
+        Ok((
+            output,
+            vars,
+            connector_calls,
+            page_attached,
+            page_attach_note,
+            output_vars,
+            materialized_steps,
+        ))
+    })
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("preview panicked: {e}"))))?
+    .map(
+        |(
+            output,
+            mut vars,
+            connector_calls,
+            page_attached,
+            page_attach_note,
+            output_vars,
+            materialized_steps,
+        )| {
+            distribute_preview_vars(&output, &output_vars, &mut vars);
+            AiRunResponse {
+                output,
+                vars,
+                connector_calls,
+                page_attached,
+                page_attach_note,
+                materialized_steps,
+            }
+        },
+    )
+    .map_err(KeresErrorDto::from)
+}
 
+/// Splits preview output across the declared output names (same rules as
+/// the recorder's own distribution): JSON objects unwrap by key, CSV splits
+/// by position, anything else fills the single declared name. Pure.
+fn distribute_preview_vars(
+    output: &str,
+    output_vars: &str,
+    vars: &mut std::collections::HashMap<String, String>,
+) {
     // Distribute into vars
     let trimmed = output.trim().to_string();
     if output_vars.contains(',') {
@@ -507,8 +803,6 @@ pub fn human_ai_run(
             vars.insert(name.to_string(), value);
         }
     }
-
-    Ok(AiRunResponse { output, vars })
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -748,6 +1042,10 @@ pub async fn human_recording_replay(
     let session_id_clone = session.session_id.clone();
     let page_id_clone = page_id.clone();
     let ai_manager = state.agents.providers();
+    // "AI decides" steps can reach connected external services (Composio):
+    // replay is user-started, so the step's calls are user-authorized.
+    let composio = state.composio.clone();
+    let storage = state.storage.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
             &recording_clone,
@@ -757,6 +1055,8 @@ pub async fn human_recording_replay(
             &page_id_clone,
             Some(ai_manager),
             &std::collections::HashMap::new(),
+            Some(composio),
+            Some(storage),
         )
     })
     .await
@@ -921,6 +1221,10 @@ pub async fn human_recording_replay_draft(
     let session_id_clone = session.session_id.clone();
     let page_id_clone = page_id.clone();
     let ai_manager = state.agents.providers();
+    // Same connector access as saved-recording replay: a draft's "AI
+    // decides" steps may use connected external services.
+    let composio = state.composio.clone();
+    let storage = state.storage.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
             &recording_clone,
@@ -930,6 +1234,8 @@ pub async fn human_recording_replay_draft(
             &page_id_clone,
             Some(ai_manager),
             &std::collections::HashMap::new(),
+            Some(composio),
+            Some(storage),
         )
     })
     .await
@@ -960,5 +1266,96 @@ pub async fn human_recording_replay_draft(
             result.ai_fixes.len()
         );
         Ok(to_playback_dto(result, total))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prefer_live_page_id, preview_page_note};
+
+    #[test]
+    fn page_attach_names_the_failing_half() {
+        // No session from the recorder at all.
+        let (attached, note) = preview_page_note(None, Ok(vec![]));
+        assert!(!attached);
+        assert!(note.expect("note").contains("usable live page"));
+        // Session unreachable (engine down, id stale, ...).
+        let (attached, note) = preview_page_note(
+            Some(("sess_abcdef123456", "page_1")),
+            Err("SESSION_GONE: unknown session".to_string()),
+        );
+        assert!(!attached);
+        let note = note.expect("note");
+        assert!(note.contains("sess_a"));
+        assert!(!note.contains("sess_abcdef123456"));
+        // Session alive but empty / page closed.
+        let (attached, note) = preview_page_note(Some(("s", "p")), Ok(vec![]));
+        assert!(!attached);
+        assert!(note.expect("note").contains("no open pages"));
+        let (attached, note) = preview_page_note(
+            Some(("s", "p9")),
+            Ok(vec!["p1".to_string(), "p2".to_string()]),
+        );
+        assert!(!attached);
+        assert!(note.expect("note").contains("2 live"));
+        // Exact match attaches with no note.
+        let (attached, note) = preview_page_note(
+            Some(("s", "p2")),
+            Ok(vec!["p1".to_string(), "p2".to_string()]),
+        );
+        assert!(attached);
+        assert!(note.is_none());
+    }
+
+    #[test]
+    fn prefer_live_page_id_chooses_the_visible_tab() {
+        use crate::session::model::{PageModel, PageState};
+        let page = |id: &str, state: PageState| PageModel {
+            page_id: id.to_string(),
+            session_id: "s".to_string(),
+            native_id: "n".to_string(),
+            url: format!("https://example.com/{id}"),
+            title: id.to_string(),
+            state,
+            created_at_ms: 0,
+        };
+        // The visible tab wins over session order, even when it is not
+        // first (a hand-opened tab rarely is pages[0]).
+        let pages = vec![
+            page("blank", PageState::Created),
+            page("nairaland", PageState::Active),
+            page("other", PageState::Ready),
+        ];
+        assert_eq!(prefer_live_page_id(&pages).as_deref(), Some("nairaland"));
+        // No visible tab: first, like before. None: no pages.
+        let pages = vec![page("a", PageState::Loading), page("b", PageState::Created)];
+        assert_eq!(prefer_live_page_id(&pages).as_deref(), Some("a"));
+        let empty: Vec<PageModel> = vec![];
+        assert!(prefer_live_page_id(&empty).is_none());
+    }
+
+    #[test]
+    fn prefer_live_page_id_skips_privileged_pages() {
+        use crate::session::model::{PageModel, PageState};
+        let page = |id: &str, url: &str, state: PageState| PageModel {
+            page_id: id.to_string(),
+            session_id: "s".to_string(),
+            native_id: "n".to_string(),
+            url: url.to_string(),
+            title: id.to_string(),
+            state,
+            created_at_ms: 0,
+        };
+        // An Active new-tab must NOT win over a Ready website: CDP cannot
+        // drive browser UI pages, so parking there fails every op.
+        let pages = vec![
+            page("nt", "chrome://newtab/", PageState::Active),
+            page("site", "https://example.com/", PageState::Ready),
+        ];
+        assert_eq!(prefer_live_page_id(&pages).as_deref(), Some("site"));
+        // Only privileged pages: no usable page (the caller says to open a
+        // real page instead of attaching to an undrivable one).
+        let pages = vec![page("nt", "chrome://newtab/", PageState::Active)];
+        assert!(prefer_live_page_id(&pages).is_none());
     }
 }

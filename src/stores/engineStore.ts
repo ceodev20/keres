@@ -62,6 +62,11 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
     try {
       const result = await installEngine(engine);
       await get().loadAll(true);
+      // A successful install lands on the latest version, so any previous
+      // update-check result for this engine is stale.
+      const updates = { ...get().updates };
+      delete updates[engine];
+      set({ updates });
       return result;
     } catch (cause) {
       set({ error: toKeresError(cause).message });

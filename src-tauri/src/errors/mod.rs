@@ -439,6 +439,18 @@ impl KeresError {
         )
     }
 
+    /// A schedule definition failed validation. The message is human-readable
+    /// (what is wrong + what to do next); it never contains page content.
+    pub fn schedule_invalid(message: impl Into<String>) -> Self {
+        Self::new("SCHEDULE_INVALID", ErrorCategory::Task, message)
+    }
+
+    /// A schedule control was refused for the task's current state (e.g.
+    /// pausing a task with no schedule).
+    pub fn schedule_state_invalid(detail: impl Into<String>) -> Self {
+        Self::new("SCHEDULE_STATE_INVALID", ErrorCategory::Task, detail)
+    }
+
     /// The referenced agent cannot start a new run right now.
     #[allow(dead_code)]
     pub fn task_agent_unavailable(reason: impl std::fmt::Display) -> Self {
@@ -516,6 +528,99 @@ impl KeresError {
     #[allow(dead_code)]
     pub fn audit_write_failed(message: impl Into<String>) -> Self {
         Self::new("AUDIT_WRITE_FAILED", ErrorCategory::Enterprise, message)
+    }
+
+    // --- Stage 25: external connectors (Composio integration boundary) -----
+    // Connector errors use normalized Keres codes (CONNECTOR_ARCHITECTURE
+    // §75) under the Enterprise category: connectors are governed by the
+    // enterprise permission/resource model, and no new error category is
+    // introduced for one integration. Messages never contain key material,
+    // tokens, or provider credentials.
+
+    /// No Composio API key is configured. The user must connect first.
+    pub fn connector_not_configured() -> Self {
+        Self::new(
+            "CONNECTOR_NOT_CONFIGURED",
+            ErrorCategory::Enterprise,
+            "external integrations are not connected yet; add a Composio API key in Settings → Integrations",
+        )
+    }
+
+    /// The Composio API key was rejected, or a connected account needs
+    /// re-authentication. Never includes the key itself.
+    pub fn connector_auth_required(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_AUTH_REQUIRED",
+            ErrorCategory::Enterprise,
+            format!("the external connection needs attention: {detail}"),
+        )
+    }
+
+    /// The connector/account refused the action (policy, scope, ownership).
+    pub fn connector_permission_denied(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_PERMISSION_DENIED",
+            ErrorCategory::Enterprise,
+            format!("the external service refused this action: {detail}"),
+        )
+    }
+
+    /// The provider is rate limiting. Carries a retry hint, never a secret.
+    pub fn connector_rate_limited(retry_after_secs: Option<u64>) -> Self {
+        let message = match retry_after_secs {
+            Some(secs) => {
+                format!("the external service is rate limiting requests; retry after {secs}s")
+            }
+            None => "the external service is rate limiting requests".to_string(),
+        };
+        Self::new("CONNECTOR_RATE_LIMITED", ErrorCategory::Enterprise, message)
+    }
+
+    /// The connector call timed out. Safe to retry idempotent operations.
+    pub fn connector_timeout(operation: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_TIMEOUT",
+            ErrorCategory::Enterprise,
+            format!("the external service did not respond in time ({operation})"),
+        )
+    }
+
+    /// Network-level failure reaching Composio or the provider.
+    pub fn connector_network_error(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_NETWORK_ERROR",
+            ErrorCategory::Enterprise,
+            format!("could not reach the external service: {detail}"),
+        )
+    }
+
+    /// The request itself was invalid (unknown tool, bad arguments, missing
+    /// account). Retrying without changes will not help.
+    pub fn connector_invalid_request(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_INVALID_REQUEST",
+            ErrorCategory::Enterprise,
+            format!("the external integration request was invalid: {detail}"),
+        )
+    }
+
+    /// The referenced connector, account, toolkit, or tool does not exist.
+    pub fn connector_not_found(what: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_NOT_FOUND",
+            ErrorCategory::Enterprise,
+            format!("{what} does not exist"),
+        )
+    }
+
+    /// The provider failed for its own reasons (5xx, unexpected payload).
+    /// Provider internals stay in diagnostic context, never user-facing.
+    pub fn connector_provider_error(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "CONNECTOR_PROVIDER_ERROR",
+            ErrorCategory::Enterprise,
+            format!("the external service failed: {detail}"),
+        )
     }
 
     pub fn to_dto(&self) -> KeresErrorDto {

@@ -158,25 +158,22 @@ describe("Profiles", () => {
     fireEvent.click(screen.getByTestId("open-wizard"));
 
     const dialog = screen.getByTestId("modal");
-    expect(within(dialog).getByTestId("wizard-step-purpose")).toBeInTheDocument();
+    expect(within(dialog).getByTestId("wizard-step-name")).toBeInTheDocument();
 
-    // Step 1 — purpose defaults are preselected; continue.
+    // Step 1 — just a name.
+    fireEvent.change(within(dialog).getByTestId("wizard-name"), {
+      target: { value: "Personal" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 
-    // Step 2 — browser choice presents all four options including Camoufox.
+    // Step 2 — browser choice presents all four options including Camoufox,
+    // plus the two identity presets.
     expect(within(dialog).getByText("Camoufox")).toBeInTheDocument();
     expect(within(dialog).getByText("Hardened Firefox variant")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-
-    // Step 3 — identity presets.
     expect(within(dialog).getByTestId("identity-private")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 
-    // Step 4 — connection.
-    expect(within(dialog).getByTestId("connection-direct")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-
-    // Step 5 — review + advanced disclosure.
+    // Step 3 — review.
     expect(within(dialog).getByTestId("wizard-step-review")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create profile" }));
 
@@ -186,24 +183,30 @@ describe("Profiles", () => {
         engine: "automatic",
         environment: "standard",
         network: { mode: "direct", proxy: null, dnsMode: "automatic" },
-        headless: false,
       }),
     );
   });
 
-  it("selecting a client project suggests Camoufox and Private", async () => {
+  it("selecting Private suggests Camoufox pairing hint", async () => {
     renderPage();
     fireEvent.click(screen.getByTestId("open-wizard"));
 
     const dialog = screen.getByTestId("modal");
-    fireEvent.click(within(dialog).getByTestId("purpose-client"));
+    fireEvent.change(within(dialog).getByTestId("wizard-name"), {
+      target: { value: "Client A" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 
-    const camoufoxCard = within(dialog).getByTestId("browser-camoufox");
-    expect(camoufoxCard).toHaveAttribute("aria-pressed", "true");
-
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(within(dialog).getByTestId("identity-private"));
+    fireEvent.click(within(dialog).getByTestId("browser-camoufox"));
+    expect(within(dialog).getByTestId("browser-camoufox")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("warns in review when the chosen browser is not installed", async () => {
@@ -213,10 +216,11 @@ describe("Profiles", () => {
     fireEvent.click(screen.getByTestId("open-wizard"));
 
     const dialog = screen.getByTestId("modal");
-    fireEvent.click(within(dialog).getByTestId("purpose-client"));
+    fireEvent.change(within(dialog).getByTestId("wizard-name"), {
+      target: { value: "Client A" },
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByTestId("browser-camoufox"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 
     expect(within(dialog).getByTestId("wizard-engine-missing")).toHaveTextContent(

@@ -14,6 +14,16 @@ use crate::errors::KeresError;
 /// How long we wait for `--version` before giving up on a candidate.
 pub const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// Hides the probe's window on Windows. Version probes are background work:
+/// they must never flash a console (or any transient) window while the user
+/// is launching or browsing. `CREATE_NO_WINDOW` is a no-op for the version
+/// text itself; output piping is unaffected.
+#[cfg(windows)]
+fn hide_probe_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    command.creation_flags(0x0800_0000);
+}
+
 /// Runs a version probe with a hard timeout, killing the process if it
 /// overruns, and parses the combined output with `parse`.
 pub fn run_version_probe(
@@ -22,6 +32,8 @@ pub fn run_version_probe(
     parse: impl Fn(&str) -> Option<String>,
 ) -> Result<String, KeresError> {
     let executable = command.get_program().to_string_lossy().into_owned();
+    #[cfg(windows)]
+    hide_probe_window(command);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| {
         KeresError::engine_runtime_invalid(format!("unable to run {executable}: {error}"))

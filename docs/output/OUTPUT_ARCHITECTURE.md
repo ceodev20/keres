@@ -2,7 +2,7 @@ OUTPUT_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: Agent Output & Notification Architecture
-Status: Planning
+Status: Partially Implemented (Stage 25: task-result delivery through Composio with decoupled delivery records/retries/events; PWA push, digests, notification profiles deferred)
 Version: 1.0
 
 ---

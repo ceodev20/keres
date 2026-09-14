@@ -67,26 +67,13 @@ export const IDENTITY_PRESETS: IdentityPresetChoice[] = [
   {
     id: "standard",
     label: "Standard",
-    description: "Balanced identity generated from your machine's characteristics.",
+    description:
+      "Balanced everyday identity. Each profile gets its own unique, coherent fingerprint generated from a fresh seed.",
   },
   {
     id: "private",
     label: "Private",
-    description: "Stronger identity protection. Pairs best with Camoufox.",
-  },
-  {
-    id: "automation",
-    label: "Automation",
-    description: "Tuned for scripted control and stable selectors.",
-  },
-  {
-    id: "developer",
-    label: "Developer",
-    description: "Relaxed protections for local development work.",
-  },
-  {
-    id: "custom",
-    label: "Custom",
-    description: "Fine-tune individual identity settings after creating the profile.",
+    description:
+      "Stronger coherence and automation-signal reduction. Each profile still gets its own unique fingerprint. Pairs best with Camoufox.",
   },
 ];

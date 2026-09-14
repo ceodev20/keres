@@ -18,6 +18,10 @@ use crate::tasks::model::{
     AttemptRecord, ExecutionTarget, OutputPolicy, TaskConstraints, TaskDefinition, TaskPriority,
     TaskRetryPolicy, TASK_SCHEMA_VERSION,
 };
+use crate::tasks::schedule::{
+    MissedRunPolicy, MonthDayPolicy, Schedule, ScheduleKind, MAX_CATCH_UP_DEFAULT,
+    MISFIRE_GRACE_MS_DEFAULT, SCHEDULE_SCHEMA_VERSION,
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +39,10 @@ pub struct CreateTaskRequest {
     pub priority: Option<TaskPriority>,
     #[serde(default)]
     pub output_policy: Option<OutputPolicy>,
+    /// Stage 25 external delivery (Slack, email, … via Composio).
+    /// `None` = Keres-only. Validated with the definition.
+    #[serde(default)]
+    pub delivery: Option<crate::tasks::delivery::TaskDelivery>,
     #[serde(default)]
     pub execution_target: Option<ExecutionTarget>,
     #[serde(default)]
@@ -68,6 +76,77 @@ pub struct TaskRetryRequest {
     pub backoff_ms: u64,
 }
 
+/// Authoring half of a [`Schedule`]: everything the user chooses. Runtime
+/// fields (`next_run_at`, triggers, counts) are scheduler-owned and never
+/// accepted over IPC.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleRequest {
+    pub kind: ScheduleKind,
+    /// IANA timezone name (e.g. `"Africa/Lagos"`), preserved verbatim.
+    pub timezone: String,
+    /// Wall-clock offset in minutes from `Intl.DateTimeFormat`; drives v1
+    /// arithmetic while the name preserves future DST correctness.
+    pub utc_offset_minutes: i32,
+    #[serde(default)]
+    pub run_at_ms: Option<u64>,
+    #[serde(default)]
+    pub hour: Option<u8>,
+    #[serde(default)]
+    pub minute: Option<u8>,
+    #[serde(default)]
+    pub days_of_week: Vec<u8>,
+    #[serde(default)]
+    pub day_of_month: Option<u8>,
+    #[serde(default)]
+    pub month_policy: Option<MonthDayPolicy>,
+    #[serde(default)]
+    pub interval_ms: Option<u64>,
+    #[serde(default)]
+    pub cron_expr: Option<String>,
+    #[serde(default)]
+    pub start_at_ms: Option<u64>,
+    #[serde(default)]
+    pub end_at_ms: Option<u64>,
+    #[serde(default)]
+    pub missed_policy: Option<MissedRunPolicy>,
+    #[serde(default)]
+    pub misfire_grace_ms: Option<u64>,
+    #[serde(default)]
+    pub max_catch_up: Option<u32>,
+}
+
+impl From<ScheduleRequest> for Schedule {
+    fn from(request: ScheduleRequest) -> Self {
+        Self {
+            kind: request.kind,
+            timezone: request.timezone,
+            utc_offset_minutes: request.utc_offset_minutes,
+            run_at_ms: request.run_at_ms,
+            hour: request.hour,
+            minute: request.minute,
+            days_of_week: request.days_of_week,
+            day_of_month: request.day_of_month,
+            month_policy: request.month_policy.unwrap_or_default(),
+            interval_ms: request.interval_ms,
+            anchor_ms: None, // assigned at setup for Interval kinds
+            cron_expr: request.cron_expr,
+            start_at_ms: request.start_at_ms,
+            end_at_ms: request.end_at_ms,
+            missed_policy: request.missed_policy.unwrap_or_default(),
+            misfire_grace_ms: request.misfire_grace_ms.unwrap_or(MISFIRE_GRACE_MS_DEFAULT),
+            max_catch_up: request.max_catch_up.unwrap_or(MAX_CATCH_UP_DEFAULT),
+            paused: false,
+            next_run_at_ms: None,
+            last_triggered_at_ms: None,
+            last_occurrence_id: None,
+            pending_occurrence: None,
+            trigger_count: 0,
+            schema_version: SCHEDULE_SCHEMA_VERSION,
+        }
+    }
+}
+
 fn default_max_attempts() -> u32 {
     crate::tasks::model::MAX_ATTEMPTS_DEFAULT
 }
@@ -88,6 +167,9 @@ impl From<CreateTaskRequest> for TaskDefinition {
             instructions: request.instructions,
             priority: request.priority.unwrap_or_default(),
             output_policy: request.output_policy.unwrap_or_default(),
+            delivery: request
+                .delivery
+                .filter(|delivery| !delivery.channels.is_empty()),
             execution_target: request.execution_target.unwrap_or_default(),
             constraints: request
                 .constraints
@@ -99,7 +181,8 @@ impl From<CreateTaskRequest> for TaskDefinition {
             }),
             depends_on: request.depends_on,
             recording_id: request.recording_id,
-            schedule_id: None,
+            schedule: None,
+            deprecated_schedule_id: None,
             status: crate::tasks::model::TaskStatus::Draft,
             version: 1,
             created_at_ms: now,
@@ -252,8 +335,36 @@ pub async fn task_validate(
         .map_err(Into::into)
 }
 
-/// Validates (DRAFT → READY) then queues. This is "Run now" — the only
-/// trigger until the Stage 24 scheduler arrives.
+/// Validates (DRAFT → READY) without queueing. This is the arming step for
+/// tasks that gain their trigger later — e.g. scheduled tasks.
+#[tauri::command]
+pub async fn task_activate(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.activate",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.activate(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task activate task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Validates (DRAFT → READY) then queues. This is the manual "Run now"
+/// trigger; scheduled triggers arrive through the Stage 24 scanner.
 #[tauri::command]
 pub async fn task_run(
     state: State<'_, AppState>,
@@ -278,7 +389,8 @@ pub async fn task_run(
             }
             crate::tasks::model::TaskStatus::Completed
             | crate::tasks::model::TaskStatus::Failed
-            | crate::tasks::model::TaskStatus::Cancelled => {
+            | crate::tasks::model::TaskStatus::Cancelled
+            | crate::tasks::model::TaskStatus::Expired => {
                 tasks.rearm(&task_id)?;
             }
             _ => {}
@@ -462,4 +574,210 @@ pub async fn task_attempt_get(
             )))
         })?
         .map_err(Into::into)
+}
+
+/// Delivery history for one task, oldest first. Records are decoupled from
+/// task status: a COMPLETED task may still show a FAILED delivery.
+#[tauri::command]
+pub async fn task_deliveries(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<Vec<crate::tasks::delivery::DeliveryRecord>, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    tauri::async_runtime::spawn_blocking(move || tasks.deliveries(&task_id))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "task deliveries task panicked: {error}"
+            )))
+        })?
+        .map_err(Into::into)
+}
+
+// --- Stage 24: schedules ----------------------------------------------------
+// Schedule controls edit the definition's WHEN half, so they guard as
+// TaskUpdate like every other definition edit (ADR-024 D7: the RBAC matrix
+// is unchanged in this stage).
+
+/// Attaches (or replaces) a schedule and arms the task: READY → SCHEDULED.
+#[tauri::command]
+pub async fn task_set_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+    schedule: ScheduleRequest,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.set",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.set_schedule(&task_id, Schedule::from(schedule)),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task set schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Removes the schedule: SCHEDULED/DISABLED → READY. History is kept.
+#[tauri::command]
+pub async fn task_clear_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.clear",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.clear_schedule(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task clear schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Freezes the schedule in place (kept, ignored by the scanner).
+#[tauri::command]
+pub async fn task_pause_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.pause",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.pause_schedule(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task pause schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Unfreezes the schedule, recomputing the next run from now.
+#[tauri::command]
+pub async fn task_resume_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.resume",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.resume_schedule(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task resume schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Switches the schedule off while retaining it: SCHEDULED → DISABLED.
+#[tauri::command]
+pub async fn task_disable_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.disable",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.disable_schedule(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task disable schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Switches a retained schedule back on: DISABLED → SCHEDULED.
+#[tauri::command]
+pub async fn task_enable_schedule(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<TaskDefinition, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    let tasks = state.tasks.clone();
+    let enterprise = state.enterprise.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        enterprise.guarded(
+            "task.schedule.enable",
+            Permission::TaskUpdate,
+            Some(ResourceKind::Task),
+            Some(&task_id),
+            || tasks.enable_schedule(&task_id),
+        )
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task enable schedule task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Read-only preview of upcoming runs, computed by the same engine the
+/// scanner uses. Unguarded like other task reads.
+#[tauri::command]
+pub async fn task_schedule_preview(
+    schedule: ScheduleRequest,
+    count: Option<usize>,
+) -> Result<Vec<u64>, KeresErrorDto> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::tasks::TaskManager::preview_schedule(&Schedule::from(schedule), count.unwrap_or(5))
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "task schedule preview task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
 }

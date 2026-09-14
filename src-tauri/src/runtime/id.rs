@@ -16,6 +16,7 @@ static TASK_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
 static HUMAN_RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
+static DELIVERY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
     std::time::SystemTime::now()
@@ -120,6 +121,14 @@ pub fn next_recording_id() -> String {
 pub fn next_human_recording_id() -> String {
     let counter = HUMAN_RECORDING_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("hrec_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique delivery id (Stage 25). One delivery is one channel's
+/// handoff for one attempt; ids are independent of task/attempt ids, and the
+/// idempotency key (`attempt:channel`) — not this id — guards duplicates.
+pub fn next_delivery_id() -> String {
+    let counter = DELIVERY_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("del_{}_{counter}", timestamp_millis())
 }
 
 #[cfg(test)]

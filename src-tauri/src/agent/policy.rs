@@ -75,6 +75,10 @@ pub enum ActionClass {
     /// Always asks regardless of preset — only an explicit override can
     /// loosen it (ADR-022 D6 spirit; see `ApprovalPreset::base`).
     OsInput,
+    /// Call an external service through a connector (Stage 25, Composio).
+    /// Side effects happen outside the browser entirely, so High-risk
+    /// connector actions ask under every preset except Autonomous.
+    Connector,
 }
 
 impl ActionClass {
@@ -87,6 +91,7 @@ impl ActionClass {
             ActionClass::File => "file",
             ActionClass::Clipboard => "clipboard",
             ActionClass::OsInput => "os_input",
+            ActionClass::Connector => "connector",
         }
     }
 }
@@ -151,6 +156,20 @@ pub fn classify(tool: &str) -> Option<ActionProfile> {
             class: ActionClass::OsInput,
             risk: RiskLevel::Critical,
         },
+        // Connector discovery only reads the tool catalog: observational.
+        "composio_list_tools" => ActionProfile {
+            class: ActionClass::Connector,
+            risk: RiskLevel::Low,
+        },
+        // Connector execution is High by construction: the static tool name
+        // cannot tell a catalog read from an external send, so the engine
+        // assumes an external side effect and asks (CONNECTOR_ARCHITECTURE
+        // §36–37; AGENT_PERMISSIONS §91). Only an explicit per-class
+        // override or the Autonomous preset loosens this.
+        "composio_execute" => ActionProfile {
+            class: ActionClass::Connector,
+            risk: RiskLevel::High,
+        },
         _ => return None,
     };
     Some(profile)
@@ -187,6 +206,12 @@ impl ApprovalPreset {
             (ApprovalPreset::Balanced, ActionClass::Clipboard) if risk >= RiskLevel::High => {
                 Decision::Ask
             }
+            // External side effects ask under Balanced: a send/delete in a
+            // third-party service is not routine browsing. Discovery (Low)
+            // still runs autonomously.
+            (ApprovalPreset::Balanced, ActionClass::Connector) if risk >= RiskLevel::High => {
+                Decision::Ask
+            }
             (ApprovalPreset::Balanced, _) => Decision::Allow,
             (
                 ApprovalPreset::Safe,
@@ -216,6 +241,8 @@ pub struct ClassOverrides {
     pub clipboard: Option<Decision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub os_input: Option<Decision>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector: Option<Decision>,
 }
 
 impl ClassOverrides {
@@ -228,6 +255,7 @@ impl ClassOverrides {
             ActionClass::File => self.file,
             ActionClass::Clipboard => self.clipboard,
             ActionClass::OsInput => self.os_input,
+            ActionClass::Connector => self.connector,
         }
     }
 
@@ -239,6 +267,7 @@ impl ClassOverrides {
             || self.file.is_some()
             || self.clipboard.is_some()
             || self.os_input.is_some()
+            || self.connector.is_some()
     }
 }
 
@@ -450,6 +479,8 @@ mod tests {
             ("os_click", ActionClass::OsInput),
             ("os_type", ActionClass::OsInput),
             ("os_key", ActionClass::OsInput),
+            ("composio_list_tools", ActionClass::Connector),
+            ("composio_execute", ActionClass::Connector),
         ] {
             let profile = classify(tool).unwrap_or_else(|| panic!("{tool} unclassified"));
             assert_eq!(profile.class, expected_class, "{tool}");
@@ -471,6 +502,11 @@ mod tests {
         assert_eq!(classify("clipboard_read").unwrap().risk, RiskLevel::High);
         assert_eq!(classify("clipboard_write").unwrap().risk, RiskLevel::Medium);
         assert_eq!(classify("os_click").unwrap().risk, RiskLevel::Critical);
+        assert_eq!(
+            classify("composio_list_tools").unwrap().risk,
+            RiskLevel::Low
+        );
+        assert_eq!(classify("composio_execute").unwrap().risk, RiskLevel::High);
     }
 
     #[test]
@@ -506,8 +542,18 @@ mod tests {
             ApprovalPreset::Safe.base(OsInput, RiskLevel::Critical),
             Decision::Ask
         );
+        // Safe: external effects always ask, whatever the risk.
+        assert_eq!(
+            ApprovalPreset::Safe.base(Connector, RiskLevel::Low),
+            Decision::Ask
+        );
+        assert_eq!(
+            ApprovalPreset::Safe.base(Connector, RiskLevel::High),
+            Decision::Ask
+        );
         // Balanced: routine interaction and clipboard writes run; scripts,
         // clipboard reads (High: users paste secrets), and OS input ask.
+        // Connector discovery runs; connector execution asks.
         assert_eq!(
             ApprovalPreset::Balanced.base(Interact, RiskLevel::Medium),
             Decision::Allow
@@ -528,8 +574,18 @@ mod tests {
             ApprovalPreset::Balanced.base(OsInput, RiskLevel::Critical),
             Decision::Ask
         );
+        assert_eq!(
+            ApprovalPreset::Balanced.base(Connector, RiskLevel::Low),
+            Decision::Allow
+        );
+        assert_eq!(
+            ApprovalPreset::Balanced.base(Connector, RiskLevel::High),
+            Decision::Ask
+        );
         // Autonomous: everything inside the ceiling runs…
-        for class in [Observe, Navigate, Interact, Script, File, Clipboard] {
+        for class in [
+            Observe, Navigate, Interact, Script, File, Clipboard, Connector,
+        ] {
             assert_eq!(
                 ApprovalPreset::Autonomous.base(class, RiskLevel::Critical),
                 Decision::Allow

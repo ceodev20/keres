@@ -56,9 +56,19 @@ Prefer:
 Environment
 [ Standard ]
 [ Private ]
-[ Automation ]
-[ Developer ]
 ```
+
+Agent creation likewise offers exactly two modes with names deliberately
+distinct from profile environments to avoid confusion:
+
+```text
+Agent
+[ Helper ]
+[ Observer ]
+```
+
+Helper can browse and interact; Observer is read-only. No goal templates,
+purpose suggestions, or extra presets are shown during creation.
 
 over exposing many low-level settings.
 

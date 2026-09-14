@@ -22,6 +22,11 @@ pub const CHROMIUM_LAUNCH_ARGS: &[&str] = &[
     "--no-service-autorun",
     "--no-pings",
     "--disable-default-apps",
+    // Never offer session restore after an unclean shutdown (crash, taskkill,
+    // orphan cleanup). The restore bubble can resurrect stale windows on top
+    // of the fresh launch — a visible flash-then-close before the real window
+    // settles. Keres owns crash recovery through explicit relaunch instead.
+    "--disable-session-crashed-bubble",
     // `--disable-gpu` forces software rendering. On machines with no usable GPU
     // (VMs, remote/headless hosts, basic display adapters) the GPU process
     // crashes at startup or when a heavy page loads, which takes down the whole
@@ -107,6 +112,7 @@ mod tests {
             "--disable-background-networking",
             "--disable-component-update",
             "--disable-gpu",
+            "--disable-session-crashed-bubble",
             "--renderer-process-limit=2",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=9222",

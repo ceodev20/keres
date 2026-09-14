@@ -201,24 +201,31 @@ Install Keres
     ↓
 Create Profile
     ↓
-Choose Environment
+Choose Environment [ Standard | Private ]
     ↓
 Launch
     ↓
 Browse
 ```
 
+Each profile receives its own unique fingerprint, so managing different
+accounts in different profiles keeps their browser environments distinct.
+
 AI workflow:
 
 ```text
-Enable AI Access
+Create Agent
     ↓
-Authorize Agent
+Choose Mode [ Helper | Observer ]
     ↓
-Select Profiles
+Select Profile
     ↓
 Agent Controls Browser
 ```
+
+Agent mode names are deliberately distinct from profile environments to avoid
+confusion. Helper can interact; Observer is read-only. No templates or extra
+presets are shown during agent creation.
 
 Technical configuration should remain hidden unless explicitly requested.
 

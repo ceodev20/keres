@@ -79,8 +79,20 @@ mod tests {
             .collect();
         // Reviewed capability surface: core + log defaults, plus the dialog
         // plugin needed by the Human Recorder's real OS file browser for
-        // Read/Write file tools. Anything beyond this requires an explicit
-        // security review (AGENTS §20).
-        assert_eq!(names, vec!["core:default", "log:default", "dialog:default"]);
+        // Read/Write file tools, plus the single opener:allow-open-url grant
+        // (Stage 25: Tauri blocks new windows, so Composio sign-in links
+        // need the system browser; least privilege — NOT the opener default
+        // set, so no reveal-in-explorer; the frontend only opens https).
+        // Anything beyond this requires an explicit security review
+        // (AGENTS §20).
+        assert_eq!(
+            names,
+            vec![
+                "core:default",
+                "log:default",
+                "dialog:default",
+                "opener:allow-open-url"
+            ]
+        );
     }
 }

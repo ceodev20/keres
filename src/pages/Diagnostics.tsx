@@ -223,6 +223,7 @@ export function Diagnostics() {
             checking={checking[item] ?? false}
             rollingBack={rollingBack[item] ?? false}
             onCheckUpdate={() => void checkUpdate(item)}
+            onUpdate={() => void install(item)}
             onRollback={() => void rollback(item)}
             onDismissUpdate={() => clearUpdate(item)}
           />
@@ -364,6 +365,7 @@ function EngineBanner({
   checking,
   rollingBack,
   onCheckUpdate,
+  onUpdate,
   onRollback,
   onDismissUpdate,
 }: {
@@ -377,12 +379,14 @@ function EngineBanner({
   checking: boolean;
   rollingBack: boolean;
   onCheckUpdate: () => void;
+  onUpdate: () => void;
   onRollback: () => void;
   onDismissUpdate: () => void;
 }) {
   const notCompatible = compatible === false;
   const missing = source === "none";
   const managed = source === "managed";
+  const updateAvailable = updateInfo?.updateAvailable === true;
   return (
     <Card data-testid={`engine-banner-card-${engine}`}>
       <CardBody className="flex flex-wrap items-center gap-3 py-3.5">
@@ -430,6 +434,17 @@ function EngineBanner({
           </Button>
         ) : managed ? (
           <>
+            {updateAvailable ? (
+              <Button
+                size="sm"
+                disabled={installing || checking}
+                onClick={onUpdate}
+                data-testid="engine-update"
+              >
+                <Download size={13} aria-hidden="true" />
+                {installing ? "Updating..." : `Update to ${updateInfo?.latestVersion}`}
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="secondary"

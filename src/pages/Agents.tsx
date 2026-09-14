@@ -2,7 +2,6 @@
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
 
-import { AgentWizard } from "../components/AgentWizard";
 import { ConnectProviderModal } from "../components/ProviderConnect";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { TasksPanel } from "../components/TasksPanel";
@@ -11,6 +10,7 @@ import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
+import { useProfileStore } from "../stores/profileStore";
 import { useTaskStore } from "../stores/taskStore";
 import type { AgentProviderKind, AgentSummary, ApprovalPreset, McpAccessPreset } from "../types";
 
@@ -76,7 +76,6 @@ export function Agents() {
   const tasksLoading = useTaskStore((state) => state.loading);
   const initTaskEvents = useTaskStore((state) => state.initTaskEvents);
   const loadTasks = useTaskStore((state) => state.load);
-  const [wizardOpen, setWizardOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AgentSummary | null>(null);
   const [manageKind, setManageKind] = useState<AgentProviderKind | null>(null);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
@@ -106,6 +105,9 @@ export function Agents() {
     void loadProviders();
     void initTaskEvents();
     void loadTasks();
+    // The Setup step needs the profile registry; without this a user coming
+    // straight to Agents sees an empty list with Continue locked.
+    void useProfileStore.getState().load();
   }, [load, initAgentEvents, loadProviders, initTaskEvents, loadTasks]);
 
   if (loading && agents.length === 0) {
@@ -124,14 +126,10 @@ export function Agents() {
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              variant="secondary"
               onClick={() => void navigate("/profiles")}
               data-testid="record-workflow-link"
             >
               Record a workflow
-            </Button>
-            <Button size="sm" onClick={() => setWizardOpen(true)} data-testid="open-agent-wizard">
-              New agent
             </Button>
           </div>
         }
@@ -218,10 +216,10 @@ export function Agents() {
           <EmptyState
             icon={<Bot size={20} aria-hidden="true" />}
             title="No agents yet"
-            description="Create one — choose the AI, the browser profile, and what it may do. You'll give it a goal each time you run it."
+            description="Agents are created automatically when you schedule a workflow — record one above and Keres handles the rest."
             action={
-              <Button size="sm" onClick={() => setWizardOpen(true)}>
-                Create your first agent
+              <Button size="sm" onClick={() => void navigate("/profiles")}>
+                Record a workflow
               </Button>
             }
           />
@@ -240,8 +238,6 @@ export function Agents() {
           </div>
         ) : null}
       </section>
-
-      <AgentWizard open={wizardOpen} onClose={() => setWizardOpen(false)} />
 
       <ConnectProviderModal
         open={providerModalOpen}

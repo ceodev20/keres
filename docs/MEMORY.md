@@ -1,671 +1,1628 @@
-# Keres — Project Memory
+Worked for 11s
 
-> Working memory for AI coding agents, maintained like a session memory file.
-> Read this before starting work; update it whenever the project state meaningfully changes.
+Absolutely. I’d update it to reflect Stage 23 as the current completed stage and replace the old, overly fragmented post-Stage-23 roadmap with the simpler productization path we just agreed on.
 
----
+Keres Browser — Development Stages
 
-## Project
-
-**Keres Browser** — a local-first browser runtime platform: isolated browser profiles,
-Chromium/Gecko runtimes, per-profile network configuration, automation, native MCP,
-AI-agent control.
-
-- Product vision: `docs/PRODUCT.md`
-- Master roadmap: `stages/STAGES.md`
+Version: 2.0
+Date: August 2026
+Status: Active Development
 
 ---
 
-## Current State
+1. Development Philosophy
 
-| Field        | Value                                   |
-| ------------ | --------------------------------------- |
-| Stage        | **Stage 23 — Task System** (implemented; ADR-024) |
-| Stage plan   | `stages/stage23.md`                     |
-| Next stage   | Stage 24 — Scheduler (`SCHEDULER_ARCHITECTURE.md`; schedules rejected until then) |
-| Code present | Stage 1 foundation + runtime layer (`runtime/` incl. `metrics.rs` + `SecurityCounters` + `AgentCounters`) + profile system (`profile/`, schema v3) + engine layer (`engines/core/` + `engines/protocol/` + `engines/chromium/` + `engines/gecko/` + `engines/common/` (incl. `resolution_cache.rs`, `readiness.rs`, `integrity.rs`, `updates.rs`) + `engines/gecko/camoufox/`) + fingerprint layer (`fingerprint/`) + network layer (`network/`) + session layer (`session/`) + automation layer (`automation/`) + native MCP layer (`mcp/`) + Automation Gateway (`gateway/`) + `@keres/playwright` + `keres-playwright` Python client + Compatibility Lab (`lab/`) + Perf gates (`perf/`) + security baseline guards (`security_baseline.rs`, test-only) + updates layer (`updates/` — minisign-verified updater, config schema v4) + release + SDK publish workflows + enterprise layer (`enterprise/`, ADR-018) + agent layer (`agent/` — model/store/provider/tools/permissions/policy/approvals/runtime (incl. `state.rs` phase machine + `trace.rs`, ADR-019+020+022)/service/events + `memory/` (model/repo, ADR-021) + **recording/playback (`agent/recording.rs` — TaskRecording/RecordingWriter/RecordingStore + runtime playback + `RecordingRunner` + `recording_*` IPC, ADR-025) + replay compiler (`agent/compiler.rs` — CompiledTask/compile_recording/CompiledStore `recordings/<id>.compiled.json`, ADR-026)**) + **task layer (`tasks/` — model/state/store/validation/runner/manager/live, ADR-024)** |
-| Verified     | **1192 Rust tests hermetic green** (+2 vs 1190) **+ 222 web TS tests**; fmt + clippy `--all-targets -D warnings` green; typecheck/lint/prettier green. LIVE agent task **FULLY COMPLETED** with the user's deepseek agent (emailnator multi-tab Nairaland registration, 338s/57 steps, credentials saved — see Key Decisions). **LIVE recording→playback verified over real Chromium** (`KERES_TEST_REAL_AGENTS=1`): a scripted agent run compiles a recording, then `AgentRuntime::playback` re-executes the same step stream LLM-free; a generated-value flow proves the replay writes the FRESH value (compiler edge evaluate→write_file, live `690296` ≠ recorded `424242`). **Replay robustness round (ADR-026 §Replay robustness) live-verified against the real emailnator recording (`rec_1788034401664_1`, 54 steps)**: replay progressed step 6 → step 34-46 of the executed flow after (a) `--disable-gpu` + `--renderer-process-limit=2` (the GPU process crashed on this GPU-less VM and took the browser down mid-run — the "ads blocking clicks" the user saw), (b) failed/denied recording steps are skipped, (c) overlay-obstructed clicks fall back to DOM clicks, (d) drift-tolerant identity matching + generous re-derivation snapshots, (e) escalating wait-retry (~45s) + navigation-abort retry + page-context diagnostics, (f) `FlowEdge.recorded_value` = exact embedded shape + `Transform::UrlEncode` (URL-encoded emails now flow into query strings; case-transformed consumers now resolve). Fresh temp email flows into the nairaland fill and the open_tab activation URL on replay. Remaining step-34/35 failures are email-arrival timing + the memory-starved host (0.25 GB free), not deterministic bugs — the interpreter retries + diagnoses honestly. **Recordings UI shipped** ("Compiled tasks" panel on Automations + per-agent, expandable steps, LLM-free replay with progress + outcome toasts). CDP + BiDi both native. Ollama Cloud on weekly free-tier limit. |
+Keres is a local-first browser runtime and autonomous agent platform.
 
----
+Keres should not attempt to rebuild infrastructure that already exists.
 
-## Key Decisions Log
+«Do not rebuild what already exists. Integrate the layers we have already designed, then add the next capability.»
 
-| Date      | Decision                                                     |
-| --------- | ------------------------------------------------------------ |
-| 2026-08   | **Replay Compiler (ADR-026) — value flow + locator regeneration**: playback of a literal step stream replays the values the agent compiled (a fresh temp email would never flow into the form). `agent::compiler::compile_recording` is a pure offline pass → declarative `CompiledTask` at `recordings/<id>.compiled.json` (raw recording stays authoritative; JSON is data, the Rust interpreter is the conditional engine). (1) **Value flow** — classify steps into re-runnable queries (evaluate/snapshot/read_table/read_file/list_tabs) vs actions; extract each query's expression + produced string leaves (unquoting stringified-JSON evaluate results); every produced value a later action embedded becomes a `FlowEdge` (exact / case-normalized with recorded `transform` / containment, len≥6). Replay re-runs each query, reads the live value at the recorded path, and flows it into consuming actions instead of the compiled literal. (2) **Locator regeneration** — `RefSelector` now carries semantic identity (tag/role/name/text) captured at record time; a replayed action that fails `ELEMENT_NOT_FOUND` re-snapshots the live page, finds the element by identity, retries once. (3) **Fallback ladder** per step: compiler edges → positional result diff → recorded literal + deviation. Compiled artifacts are re-compilable; `recording_delete` also removes the `.compiled.json`. LIVE-proven over real Chromium (`KERES_TEST_AGENT_LIVE=1`): deterministic recording evaluate→write_file replay wrote the FRESH code (`690296` vs recorded `424242`, log: "applied dynamic value substitution(s)"); on the real emailnator recording the fresh temp email flows into the Nairaland fill (step 25 learn → step 28 substitute). MockAdapter gained `with_response` (closure responder). Gates: 1188 Rust green, clippy clean. |
-| 2026-08   | **Replay robustness round (real emailnator replay: step 6 → step 34-46)**: user re-recorded the emailnator task and the LLM-free replay died at step 6 with `ELEMENT_STALE` — the browser's GPU process was crashing (GPU-less VM: only "Microsoft Basic/Remote Display Adapter"), and the heavy ad page + memory-starved host (2 GB, 0.25 GB free) made it intermittent. Fixes: (1) **engine launch flags** — `--disable-gpu` (software rendering; GPU process no longer spawns) + `--renderer-process-limit=2` (bounded renderer count; site isolation stays enabled; documented in `launcher.rs`). (2) **failed/denied recording steps are skipped** (replay + compiler follow only the completed flow; a failed step has no selector and only reproduces its failure). (3) **overlay-obstructed clicks (CDP)** — `is_covered_expression` (`elementFromPoint`) + scroll-into-view + re-check + DOM-click fallback, so ad banners/cookie bars can't silently steal coordinate clicks. (4) **drift-tolerant identity matching** — first-line sender/title discriminator when the full recorded text (with volatile "1 mins ago" timestamps) no longer matches. (5) **wait-retry** — escalating poll intervals (~45 s total, 10 attempts, re-derivation each attempt) bridge the recording's natural pauses (the agent waited 12-23 s for the inbound email) that replay runs far ahead of; transient `ERR_ABORTED` navigation aborts get a small retry; final failure logs the live URL + a body-text excerpt. (6) **`FlowEdge.recorded_value` = the exact embedded shape** + `Transform::UrlEncode`: URL-encoded emails (`%40`) now flow into query-string args (open_tab activation URL), and case-transformed consumers finally resolve (the stored key kept the original case, so the lowercase-embedded value was never replaced). `COMPILED_SCHEMA_VERSION` bumped to 2 (stale artifacts recompile). Gates: **1192 Rust green** (+2 compiler tests incl. URL-encode), clippy clean, 222 web green. Remaining: emailnator email-arrival timing + host RAM — the replay now reaches 34-46 of 41 executed steps and retries/diagnoses honestly instead of dying at step 6. |
-| 2026-08   | **Task Recording + LLM-free Playback (ADR-025)**: every agent execution now compiles a full-fidelity recording (`agent/recording.rs`): each tool call's exact args + exact result + page context + stable CSS selectors for every snapshot ref (refs never survive sessions; selectors do). Persisted always at `<data>/recordings/<id>.json`, tagged completed/partial. `AgentRuntime::playback` re-executes the step stream through the SAME `invoke_tool` dispatch (permission engine, workspace/tab/browser) — no LLM. Page ids map onto the fresh session by creation/URL identity (open_tab/switch_tab/close_tab replay); ref targets rewrite to selectors (incl. stringified-JSON targets); result drift logs as deviation, a genuinely failed step aborts; Ask fails closed in replay mode (no human in a scheduled loop). Scheduler seam: `TaskDefinition.execution_target = Recording` + `recording_id`, `TaskRunner::start_recording`, production `RecordingRunner`; `recording_list/get/delete/replay` IPC. Recording + ref-capture + rewrite + store unit tests; LIVE record→replay verified over real Chromium. Gates: **1166 Rust green**, clippy clean. |
-| 2026-08   | **Emailnator multi-tab Nairaland registration — FULL SUCCESS + 4 fixes**: ran the exact `opencode_input.txt` prompt live (emailnator temp email + two tabs + Cloudflare rules + save credentials). It failed fast initially and exposed: (1) **FALSE SUCCESS** — the deterministic auto-click completion declared "task complete" after ONE auto-click (an emailnator "Generate New" press) → a 15-second run that did nothing. `is_terminal_click_goal()` now gates that path: only short, single-line, single-click goals auto-complete; multi-step goals (create/register/save/fill/tab/…) run until the model finishes. (2) **INFINITE RE-CLICK** — snapshot ref ids regenerate every observation, so the once-only ref guard never matched and the auto clicker re-clicked the same button forever; `auto_click_eligible()` now keys on the stable matched GOAL PHRASE too. (3) **TAB TOOLS WERE ADVERTISED BUT MISSING** — the system prompt told agents to use open_tab/switch_tab/list_tabs/close_tab and policy classified them, but they were NOT in the catalog → agents fell back to window.open (blocked) and DOM-injection. Implemented all four as session-level tools through the Permission Engine (list_tabs=Observe/Low, others=Interact/Medium): open_tab(url?) creates a page and navigates it (via SessionManager create_page/list_pages/close_page which already existed), switch_tab moves the active page, close_tab closes and re-focuses, list_tabs returns {pageId,url,title}. (4) **Stringified JSON targets** — the model sometimes sends `{"target": "{\"ref\": \"el_...\"}"}`; parse_target now unquotes JSON-string targets. Also added env-gated `[agent-dbg]` turn/result tracing. RESULT: agent completed the full task live — `sl.yn8.834.7@googlemail.com` via emailnator, email submitted to nairaland via `form.submit()` (no Cloudflare), confirmation link extracted from the emailnator inbox iframe, `KwesiAgyeman24` registered (`/?m=3416084`, "Welcome"), credentials saved to `nairaland_credentials_1.txt` (338s/57 steps). Gates: **1153 Rust green**, clippy `-D warnings` clean. Agent limits bumped for this task (maxSteps 100, maxToolCalls 300, maxRuntimeMs 30 min). BiDi test agent temporarily renamed "Bidi Worker" so allowlist "automation worker" matches only the CDP agent. |
-| 2026-08   | **CDP + BiDi native with agents; fill/press_key fixed (nairaland login smoke)**: user's goal "visit nairaland, login (Katelyn543687/…), scroll to bottom" via deepseek agent. First CDP run already completed (fill worked). Then a Camoufox/BiDi agent (agent_1787981058483_2, profile_1787356770208_0) PANICKED the session event forwarder: `debug_assert_eq!(adapter.engine(), entry.engine)` failed "left: Gecko, right: Camoufox" — the BiDi adapter reports Gecko, but Camoufox is a Gecko-FAMILY engine; the invariant is protocol-level. Fixed with `protocol_for(engine)` (cdp/bidi) + pinned test; session_forwarder asserts protocol family now. (2) **fill on React sites**: `fill_expression` set `el.value` directly, which framework-controlled inputs ignore (React/Angular track the descriptor) → silent stale fill. Now uses the native value setter via `getOwnPropertyDescriptor` (input/textarea/select) before dispatching input+change. (3) **press_key was broken**: it targeted a `__body__` ref that is NEVER registered with the session ref registry → every press_key died `ELEMENT_STALE`. Now presses on the always-present `body` via a CSS locator (focus = last-interacted element). All three proven LIVE: BOTH the chromium (CDP) and camoufox (BiDi) deepseek agents complete logout → login → scroll on nairaland (press_key completed 20 ms; fill completed on both; the BiDi run shows 1-2 transient model wrong-target fill misses it self-corrects — model behavior, not a backend bug). Gates: **1150 Rust green** (+3 tests), clippy `-D warnings` clean. BiDi/camoufox firefox-internal console noise (SearchService recordType, GFX IPC close) is harmless. |
-| 2026-08   | **DeepSeek smoke PASSED + tool_calls pairing fix**: with the user's deepseek key added ("Automation worker" → provider=deepseek, model=deepseek-v4-flash), the live smoke FAILED after navigate with `PROVIDER_REQUEST_REJECTED`. Direct probe of the stored key proved the key + model were fine (GET /models → deepseek-v4-flash/v4-pro/v4-flash-vision-exp; POST completion → 200, but a REASONING model: `content` empty, output rides `reasoning_content`). Added an env-gated `[provider-dbg]` (prints status+body on non-200, KERES_TEST_REAL_AGENTS only) which captured the real error: DeepSeek HTTP 400 `"Messages with role 'tool' must be a response to a preceding message with 'tool_calls'"`. ROOT CAUSE: the runtime replayed assistant turns as PLAIN TEXT only, so every tool result after the first had no preceding assistant `tool_calls` (OpenAI/Gemma tolerated it; DeepSeek validates strictly). FIX: (1) `ChatMessage` now carries `tool_calls: Vec<NormalizedToolCall>` + `assistant_with_tool_calls()`; (2) runtime pushes assistant-with-tool_calls after model turns (empty text allowed — reasoning models), the deterministic auto-action path synthesizes the assistant turn its tool_result must follow, and the history-budget trim skips orphaned leading tool results so compaction never splits a pair; (3) ALL THREE adapters now emit the calls — OpenAI-compatible `assistant.tool_calls`, Anthropic `tool_use` blocks, Gemini `functionCall` parts (same latent bug fixed everywhere). Rerun: agent navigated uitestingplayground + /classattr, screenshot+click completed, ran ~10 min → TimedOut (acceptable); handle_dialog steps were `AGENT_APPROVAL_EXPIRED` (approval policy + no human in an unattended run — by design). Also fixed 5 PRE-EXISTING clippy warnings (interpreter.rs useless format!/conversion, live.rs needless lifetimes). Gates: **1147 Rust tests green** (+3 runtime tests), clippy `-D warnings` clean. |
-| 2026-08   | **Stage 22 UX fix round (opencode_input.txt)**: (1) "Add provider" on the Automations page deep-linked to one provider (`connected[0]` → the user's Google Gemini) instead of the chooser — it now ALWAYS opens the full provider list (choose stage); the modal's open state is owned separately (`providerModalOpen`) so `initialKind=null` = list, while a connected chip still deep-links to its key form (Agents.tsx). (2) `ConnectProviderFields` enabled Save with an EMPTY key for cloud providers → every "just picked DeepSeek, clicked save" attempt failed with "API key must be 1–4096 characters" and the provider never got added — `canSave` now requires a real key for cloud providers (local runtimes still keyless; custom endpoints still URL-gated). Backend already supports ALL 16 catalog kinds (`ProviderKind::USER_SELECTABLE`), so any valid key now connects. (3) AgentDetail flashed "Automation not found" on every "Open & run" click because the store starts `loading:false` + empty agents → the first paint looked like a dead link; added `storeSettled` so the not-found state renders only after the initial load settles. (4) Buttons/selects/summaries had no pointer cursor — global `button:not(:disabled), [role=button]:not(:disabled), select:not(:disabled), summary { cursor:pointer }` in index.css (Aurora UX). (5) Diagnostics/Settings nav felt slow because `engine_discover` re-probed browser binaries on EVERY page mount (chromium/gecko/camoufox `--version` probes, uncached in the status path) — engineStore now discovers once per session and reuses descriptors (install/rollback force-refresh), and Diagnostics renders instantly (dropped the `loading && runtimes.length===0` full-page LoadingState gate). Browser "pops up and closes": root-caused to automation runs launching the profile browser then stopping on fast-failing runs (rate-limit/empty-key) — expected lifecycle, not a crash. Frontend gates: 216 web TS tests green (+3: Agents add-provider-opens-list, ProviderConnect cloud-key-required, AgentDetail not-found-flash) + 1 skipped; tsc/eslint/prettier/vite build clean. NOTE: this box has 2 GB RAM + NO page file — running vitest needs the tauri dev chain stopped first (spawn UNKNOWN otherwise). |
-| 2026-08   | **Stage 22 UX fix round (opencode_input.txt)**: (1) "Add provider" on the Automations page deep-linked to one provider (`connected[0]` → the user's Google Gemini) instead of the chooser — it now ALWAYS opens the full provider list (choose stage); the modal's open state is owned separately (`providerModalOpen`) so `initialKind=null` = list, while a connected chip still deep-links to its key form (Agents.tsx). (2) `ConnectProviderFields` enabled Save with an EMPTY key for cloud providers → every "just picked DeepSeek, clicked save" attempt failed with "API key must be 1–4096 characters" and the provider never got added — `canSave` now requires a real key for cloud providers (local runtimes still keyless; custom endpoints still URL-gated). Backend already supports ALL 16 catalog kinds (`ProviderKind::USER_SELECTABLE`), so any valid key now connects. (3) AgentDetail flashed "Automation not found" on every "Open & run" click because the store starts `loading:false` + empty agents → the first paint looked like a dead link; added `storeSettled` so the not-found state renders only after the initial load settles. (4) Buttons/selects/summaries had no pointer cursor — global `button:not(:disabled), [role=button]:not(:disabled), select:not(:disabled), summary { cursor:pointer }` in index.css (Aurora UX). (5) Diagnostics/Settings nav felt slow because `engine_discover` re-probed browser binaries on EVERY page mount (chromium/gecko/camoufox `--version` probes, uncached in the status path) — engineStore now discovers once per session and reuses descriptors (install/rollback force-refresh), and Diagnostics renders instantly (dropped the `loading && runtimes.length===0` full-page LoadingState gate). Browser "pops up and closes": root-caused to automation runs launching the profile browser then stopping on fast-failing runs (rate-limit/empty-key) — expected lifecycle, not a crash. Frontend gates: 216 web TS tests green (+3: Agents add-provider-opens-list, ProviderConnect cloud-key-required, AgentDetail not-found-flash) + 1 skipped; tsc/eslint/prettier/vite build clean. NOTE: this box has 2 GB RAM + NO page file — running vitest needs the tauri dev chain stopped first (spawn UNKNOWN otherwise). |
-| 2026-08   | **gemma4/ollama_cloud click-loop + rate-limit fixes (opencode_input.txt)**: root causes of "click failed ×49 then limit reached" on the uitestingplayground goal: (1) gemma sends `{"target":{"ref_id":"el_..."}}` — `parse_target` only knew `ref`/`selector`/`element`, so EVERY click died `IPC_INVALID_ARGUMENT` (0-3 ms). Now aliases `ref_id`/`refId`/`element_id`/`elementId`/`element` + `css`/`css_selector` (tools.rs); (2) the stall-breaker never fired because the unchanged-marker alternates with the full render (streak max 1) — added a SEPARATE consecutive-same-tool failure breaker: directive injected at 3, honest early finish at 6 (runtime.rs); (3) Ollama Cloud free-tier throttles bursts with 429 for tens of seconds — 429 now rides a DEDICATED budget of 3 escalating 10 s backoffs (max 30 s) instead of insta-failing; PROVIDER_RATE_LIMITED is retryable (runtime.rs). Diagnostics: `[smoke-dbg]` now echoes raw tool args when operation build fails (env-gated `KERES_TEST_REAL_AGENTS`). Live real-agent smoke (probe + Automation worker/gemma4) proved navigation/snapshot fine; agent phase was blocked by the ollama 429 quota (retry worked — 55 s of backoff before giving up). **CORRECTION: the 429 is a WEEKLY usage limit** ("you (ceoticket2142) have reached your weekly usage limit" via direct probe of the stored key) — NOT hourly; the playground can't run on ollama_cloud until it resets or the plan is upgraded. "DEPRECATED_ENDPOINT" in logs = Chromium GCM `registration_request.cc` noise (chrome-internal, harmless), NOT a Keres error. **Dev-profile fix**: default full debuginfo produced a 1.3 GB `keres_lib.lib` + multi-hundred-MB PDBs that could not link on a small dev drive (LNK1318 / no space) — `[profile.dev] debug = "line-tables-only"` (Cargo.toml); target dir shrank 9.4 GB→3.7 GB. Tests: **1142 Rust hermetic green** (+15: `small_model_ref_alias_shapes_parse`, `repeated_tool_failures_direct_then_finish_honestly`, `different_tool_or_success_resets_the_failure_streak`, `rate_limited_provider_error_retries_then_succeeds`, BOM tests). App rebuilt + relaunched (vite :1420). |
-| 2026-08   | **Stage 23 — Task System (ADR-024)**: durable `TaskDefinition` (schema v1, `<data>/tasks/<id>/task.json`) ≠ `AttemptRecord` (`attempts/att_*.json`) — task survives attempts, attempts are immutable history pinning task version + exact composed prompt (goal + optional instructions). Tasks carry NO permission policy by construction (run strictly under the agent's Stage 22 policy — no second evaluator). Dispatch through a `TaskRunner` seam over `AgentService` (no second runtime); `MAX_RUNNING_TASKS=2` under the agent runtime's own caps. Lifecycle = stage-doc set v1 (DRAFT/READY/QUEUED/RUNNING/PAUSED/CANCELLING/RETRYING/COMPLETED/FAILED/CANCELLED) with an exhaustive pinned transition table; terminal states re-open ONLY via explicit re-arm (Run-again = rearm→queue→fresh numbered attempt). Queue = the set of QUEUED tasks rebuilt from disk, priority-ordered then FIFO; retry backoff is a timer, NOT a scheduler (Stage 24 owns "when"; schedule_id refused until then). Deterministic recovery: persisted RUNNING/Paused tasks record live attempts honestly as INTERRUPTED and re-apply the retry policy — never silently completed. Retryable = network/model/browser/profile-unavailable; permission/policy/validation/cancel never retry. Single "Agents & Tasks" tabbed page (coupled UI); `task://event` carries ids/statuses only. IPC enterprise-guarded via pre-declared `ResourceKind::Task`/Permissions (zero RBAC changes). MCP `-32003` stays reserved. |
-| 2026-08   | **Round 4 — small-model mode ("Rust as hands, model as brain")**: deterministic scaffolding in `RunContext::observe` (unchanged pages → marker + always-visible top-14 interactive ref digest; interactive-first rendering); goal-intent matcher (pure Rust `goal_target_phrases`/`goal_click_target` → unique confident element) feeding model hints AND a **deterministic click executor** (`plan_auto_action`/`note_auto_action` LoopIo seams: loop executes the click through the normal permission/audit/step pipeline when policy allows; once-per-ref; ASK→human, DENY→never); **stall breaker** (3 unchanged turns → act-or-finish directive; 6 → honest partial_success finish); **lite mode** for windows ≤16k (browser tools + finish only — 0.5B couldn't pick navigate among ~20 — compressed specs, compact force-a-tool-call prompt, 512-token cap, temp 0.1 global); sidecar `--jinja` + `-c 16384` + declared 16384; schemeless URLs auto-https; snapshot NO LONGER backend pre-filters interactive/visible (returned ZERO elements in headless — the root cause of every "didn't click"); observe retries null snapshots. LIVE-proven on the user's real agents (`KERES_TEST_REAL_AGENTS=1` real-appdata harness): keres_local qwen0.5b auto-clicked Google's Sign in (`click completed`); gemma4 → Completed with 10 successful clicks. Gates: 1086 Rust green (+11), clippy/fmt clean. Env caveat: this host's DNS to Google flakes (net error -2). |
-| 2026-08   | **Round 3 (merged: wizard UX + workspace tools + Keres Local)**: (1) ProviderGrid gained a `detail` slot so AgentWizard shows connect-fields + model picker directly under the selected tile (no more model select at the grid bottom). (2) Workspace tools (`agent/workspace.rs`, deps csv/calamine/rust_xlsxwriter/arboard/enigo): list_files/read_file/write_file/read_table/write_table sandboxed to `<agents>/<id>/workspace/` (traversal/symlink-proof, 5 MB/500-entry/200-row caps; xlsx read+write); clipboard_write/read (arboard); os_click/os_type/os_key (enigo, Windows-first). Unlike memory they pass through the Permission Engine (new ActionClass file/clipboard/os_input + risk-refined preset bases: Safe files ALLOW, Balanced clipboard-write ALLOW + clipboard-read ASK, os_input ASK under EVERY preset incl autonomous — only an explicit override loosens). `request_approval` refactored into shared `await_approval` binding canonical JSON for local actions (browser path unchanged); workspaces ride the same audit funnel. (3) Keres Local (ADR-023): keyless `keres_local` provider served by a llama-server sidecar (Qwen2.5-0.5B ~380 MB + 1.5B ~1 GB optional, CPU AVX2); mirror manifest with pinned sha256, fail-closed streaming verify; `sidecar/` module = manifest+acquisition (reuses engines/common) + SidecarManager (lazy auto-start on run, warm reuse, restart-on-model-mismatch, /health bounded wait, tree-kill in shutdown order beside MCP/gateway); dynamic loopback port (no static default); preflight LOCAL_MODEL_NOT_INSTALLED; wizard lists only installed models. IPC sidecar_status/install/start/stop; Agents-page BuiltInAiCard (Install runtime + per-model download, Start/Stop, size-honest copy). |
-| 2026-08   | **Stage 22 permissions/HITL (ADR-022)**: CEILING+OVERLAY — MCP preset stays the capability ceiling (Stage 19 delegation intact, pinned parity tests unchanged); NEW ApprovalPolicy{preset: safe|balanced|autonomous, overrides, domains} serde-defaulted onto AgentDefinition schema v1 (default Balanced). Deterministic pure-fn evaluator, fixed order domain→override→preset; tool-level risk classes observe/navigate/interact/script (semantic message.send NOT claimed — honest limitation); domain rules subdomain-aware, blocked wins, non-empty allowed denies rest; unknown class ⇒ ASK. Enforcement centralized in RunContext::invoke_tool AFTER tier gate — loop core only gained pause gates + extended is_permission_denial (AGENT_POLICY_*/AGENT_APPROVAL_* prefixes ⇒ Denied steps). Approvals: SHA-256 canonical op hash binding, single-use atomic decide (replay ⇒ APPROVAL_NOT_FOUND), fixed 5-min TTL, ≤12 requests/exec spiral cap, wait = min(TTL, remaining wall clock) sliced 50 ms cancel-responsive; post-approve RE-HASH + FRESH policy eval (policy-turned-deny refuses despite approval). State machine now PRODUCES the reserved states: ExecutingTool→WaitingForPermission (around the wait), Running|ProcessingResult→Paused (loop safe points; in-flight waits finish first — documented); exits pinned WFP/Paused⇒Running. Stop authority: cancel() force-resolves pending approvals via registry sweep + cancels the registered current_action id (invoke_tool sets action_id=Some(agent-<exec>-<seq>)); shutdown_all quieter. Audit: PermissionAudit trait seam; prod sink closes over EnterpriseManager.record_event into the existing JSONL store; previews (300-char, secret-screened via long-run redaction) live ONLY in the in-memory request/UI — never traced/logged/audited. Counters += approvalsRequested/granted/denied/expired/pauses/emergencyStops. IPC agent_pause/resume/approvals_list/approval_decide (guarded AgentExecute); MCP -32003 stays RESERVED (interactive client approvals deferred to Stage 23+). Wizard Permissions step = access level + approval choice + advanced drawer (per-class overrides + domain lists); ApprovalsCard on agent page; Pause/Resume beside Stop in run panel. |
-| 2026-08   | **Stage 20 agent execution (ADR-020)**: explicit `ExecutionPhase` machine in `agent/state.rs` (Initializing/Running/WaitingForModel/ExecutingTool/ProcessingResult/Recovering; WaitingForPermission+Paused RESERVED for Stage 22 — defined, unreachable, dead_code-documented) with total `can_transition` table pinned exhaustively; invalid transitions log-warn + retain. `ExecutionStatus::timed_out` distinct from `limit_reached`. ONE shared retry budget (`maxRetries` d2/c10, `retryDelayMs` d1000/c30000 on ExecutionLimits w/ serde defaults so v1 definitions parse) covering provider trio + SESSION_INTERRUPTED + ENGINE_BIDI_RESPONSE_TIMEOUT; capped exponential backoff (max 10 s, 50 ms cancel slices); session interruptions get one page-re-resolution reconnect out of the same budget; browser actions NEVER auto-retried. Timeout layers: ChatRequest.timeout_secs = min(120 s, remaining) threaded into all 3 adapters; wait_for_load = min(remaining, 15 s); post-call overrun checks → timed_out. Observation levels standard|minimal on definition; context budget = declared window −4096 reserve (fallback 12k, ceiling 32k, floor 2k), chars/4 estimate, oldest-first trim into "[earlier steps summarized]" marker, identical consecutive observations collapse to "[observation unchanged]"; usage tokens → metrics. Traces: `agent/trace.rs` TraceEvent (structurally sanitized — no free-text field, pinned test) + TraceWriter JSONL `<data>/agents/<id>/executions/<exec>.trace.jsonl` written DURING run (crash ⇒ partial truth); single emit funnel mirrors bus events→trace so they cannot drift; prune newest 20/agent; IPC `agent_execution_get`/`agent_execution_trace`. `MAX_CONCURRENT_EXECUTIONS=3` internal const → EXECUTION_LIMIT_REACHED. `AgentCounters` (12 incl token sums) in `metrics_snapshot.agents`. Completion VALIDATED: finish(success=true) with zero completed steps + any failure ⇒ partial_success. Loop core extracted behind `LoopIo` trait (RunContext=production, FakeIo=hermetic tests byte-identical behavior). Denied pipeline denials: automation execute returns Ok(Failed{error:PERMISSION_DENIED}) NOT Err — invoke_tool re-raises the denial code so steps classify `denied` honestly. Live-gate fix: session cfg(test) connect ceiling was 200 ms which strangled env-gated REAL-browser gates — now returns production 90 s when KERES_TEST_AGENT_LIVE=1; run live gates with `--test-threads=1` (two Chromes at once OOM/starves this box). |
-| 2026-08   | **Stage 19 agents (ADR-019)**: definition (`agent.json` schema v1, deny_unknown_fields) vs runtime state strictly separated; executions persist as records ONLY when finished (crash leaves no fake record). Provider seam `ProviderAdapter` (list_models/known_models/complete) with normalized ChatRequest/ChatResponse/NormalizedToolCall; adapters = OpenAI-compatible (+custom base URL for Ollama/vLLM/LM Studio), Anthropic (`x-api-key`, tool_result blocks), Gemini (`x-goog-api-key`, functionResponse parts), Mock (test-only; IPC refuses binding). Keys in keyring `ai::<provider>`; base URLs in non-secret `<data>/agents/providers.json`; capability table exact-match→wildcard→conservative fallback; preflight refuses models without declared tool-calling. Permission presets REUSE `mcp::preset::session_permissions` (delegation = no drift); agent tools each build exactly ONE AutomationOperation with tier pinned == `operation_tier`; tools above live preset are filtered from the catalog AND denied by the pipeline. Runtime: one worker thread per execution (cancel+done AtomicBool pair, registry swept lazily); preflight → profiles.launch (Stage 18 gate inherited) → Agent-owner session → bounded observe(snapshot)→model→tools loop; finish() tool ends runs (success flag → completed vs partial_success; prose-only answer = partial_success); limits checked before every external call; ONE retry for PROVIDER_NETWORK_ERROR/TIMEOUT/UNAVAILABLE only; failures classify into FailureCategory. History compaction keeps tail + "[earlier steps summarized]". Events on `agent://event` carry ids/status/durations ONLY. Shutdown order: mcp/gateway stop → agents.shutdown_all (bounded wait for persistence) → sessions → runtime. UI: /agents grid + /agents/:id run panel (goal box, Start/Stop, live feed, history table), AgentWizard (Purpose→AI→Profile→Permissions→Review + advanced limits drawer), Settings AiProvidersCard (key→keyring, Test connection, advanced base URL), sidebar "Agents", Home planned-placeholder replaced with link. Old stage19.md ("Cloud & Payment Gateway") archived to docs/cloud/CLOUD_PAYMENT_GATEWAY_PLAN.md — stale numbering from a pre-roadmap draft; stage20–22.md are also stale drafts (Agent Core/Runtime/Memory at wrong numbers) and need the same treatment before Stage 20 starts. |
-| 2026-08   | **run-detached.ps1** (repo root): detached long-command runner using Win32_Process.Create (cmd /c wrapper writes log + .done marker under %TEMP%\opencode) so shells return instantly; -Status tails. NOTE: cmd /c quote-stripping breaks quoted multi-word commands — pass plain token sequences via -CmdArgs. gates-frontend.ps1 chains npm lint→typecheck→format:check→test→build with stop-on-fail for detached runs. |
-| 2026-08   | **Provider live gate** `agent/provider/live.rs`: KERES_TEST_PROVIDER_LIVE=1 + _KEY/_BASE_URL/_MODEL drives the real OpenAiCompatAdapter (list_models + one 16-token completion); skipped otherwise, key read from env only and never printed. Used to diagnose a user-supplied xAI key: adapter + raw probe both got HTTP 403 → PROVIDER_AUTH_FAILED normalization proven against a live 403; key itself was invalid/revoked. Gateway `concurrency_cap_returns_server_busy` can stall >60s ONLY when the full suite runs stacked with other heavy gates (thread starvation); passes in 0.14 s in isolation — never run cargo test + clippy + vitest concurrently on this box. |
-| 2026-08   | **Stage 18 enterprise (ADR-018)**: LOCAL primitives only — no remote management claims; personal-by-default bootstrap (`org_personal`/`ws_personal`/`user_local` Owner, idempotent every startup); ownership in a CENTRALIZED registry (`enterprise/resources.json`) so profile schema stays v3 and portable exports stay org-clean; identity model-only (one provisioned local user; `Actor::User(id)` + `Authorizer` seam make non-member denials testable today); RBAC fail-closed with a role→permission matrix pinned by test; policies enforced at three seams — `LaunchPolicy` trait inside ProfileManager.launch (covers MCP-driven launches too, judged on the RESOLVED engine), `guarded()` IPC wrapper + async enforce/audit pairs, settings pins via serialized-config leaf diff (`SETTINGS_PINNED`, parent pins block nested); audit = append-only JSONL `<data>/enterprise/audit/events-YYYYMMDD.jsonl` (daily UTC rotation via std-only civil-date math, size-capped segments, 30-file retention, SENSITIVE_KEYS metadata filter, torn-line tolerance with skipped counts) recording ACTUAL outcomes incl. denials. UI: AuditLog on Diagnostics is the ONLY visible surface. Config stays v4. |
-| 2026-08   | Stack: Tauri 2 + React 19 + TypeScript + Vite + Tailwind v4 + Zustand + react-router v7. |
-| 2026-08   | Config: JSON at `<app_data>/config/config.json` with `schemaVersion`, atomic writes, migration hook. |
-| 2026-08   | Logging: `tauri-plugin-log` with rotating file + stdout + webview; redaction of sensitive keys applied to every message. |
-| 2026-08   | Errors: structured `KeresError` (code/category/context/recoverability) serialized over IPC as `KeresErrorDto`; frontend maps unknowns to `IPC_UNEXPECTED`. |
-| 2026-08   | Storage: foundation is directories only (no DB) — profile DB deferred to Stage 3. |
-| 2026-08   | Security: minimal capabilities (`core:default`, `log:default`); no shell/fs exposure; validate all IPC inputs. |
-| 2026-08   | Identifier: `com.keres.browser`. Windows bundles: MSI + NSIS. |
-| 2026-08   | Runtime: engine-neutral `RuntimeProvider` trait; dev `DummyProvider` is `#[cfg(debug_assertions)]`-gated and never ships. |
-| 2026-08   | Process mgmt: `std::process` + platform tree-kill (`taskkill /T /F` / `kill -pid`); no new crates; only tracked processes controllable. |
-| 2026-08   | Runtime events: in-process `EventBus` + Tauri emit on `runtime://event`; engine-independent. |
-| 2026-08   | Resource limits: internal typed `ResourceLimits` (no config schema change); count validation only until real engines. |
-| 2026-08   | Profiles: per-profile JSON metadata at `profiles/<id>/metadata/profile.json`; atomic writes; no DB this stage. |
-| 2026-08   | Profile IDs: generated `profile_<millis>_<counter>`, strict `[a-z0-9_]` charset (traversal-proof); names are labels only. |
-| 2026-08   | Profile status derived from runtime registry, never persisted; `runtime_create` validates profile binding. |
-| 2026-08   | Profile ops serialized per-profile via mutex map; delete refused while active unless forced. |
-| 2026-08   | Profile events on `profile://event`; payloads carry IDs only (never cookies/tokens). |
-| 2026-08   | Profile errors under `Profile` category: `PROFILE_NOT_FOUND/ACTIVE/LOCKED/DATA_MISSING/DATA_CORRUPTED/INVALID_PROFILE`. |
-| 2026-08   | Engine: real `ChromiumProvider` behind `RuntimeProvider`; resolution order env override → managed → system. |
-| 2026-08   | Acquisition: explicit `engine_install` downloads Chrome for Testing; the CfT JSON API no longer publishes SHA-256 digests, so integrity = zip CRC-32 during extraction + extracted binary must exist; spawn never downloads. |
-| 2026-08   | System discovery: Windows version from registry (`reg.exe query <hive>\<product>\BLBeacon /v version`, hives `HKCU\Software`/`HKLM\Software`/`WOW6432Node`, product `Google\Chrome`/`Microsoft\Edge`) because a running Chrome can hang `--version` forever; `detect_version` remains the fallback (non-Windows/Chromium). |
-| 2026-08   | Engine errors under `Engine` category (see `ERROR_HANDLING.md`); version probe has hard 3 s timeout (`VERSION_PROBE_TIMEOUT`). |
-| 2026-08   | Managed layout `<runtime_dir>/chromium/{versions,scratch}`; profile runtimes use profile `browser_data_dir`; scratch cleaned on stop. |
-| 2026-08   | Proxy-mode profiles refused at launch (`NETWORK_PROXY_NOT_SUPPORTED`) until Stage 8; no silent direct fallback. |
-| 2026-08   | CDP status-only in Stage 4: `/json/version` readiness + short-lived WS `Browser.getVersion` (`runtime_cdp_status`). |
-| 2026-08   | Async runtime ops (`runtime_start/restart`, `profile_launch`, `engine_install`) run via `tauri::async_runtime::spawn_blocking`. |
-| 2026-08   | Gecko engine behind `RuntimeProvider`; resolution `KERES_GECKO_PATH` → managed → system Firefox; same per-launch source reporting as Chromium. |
-| 2026-08   | Gecko managed acquisition = Windows-only **MSI administrative extraction** (`msiexec /a /qn /norestart TARGETDIR=...`, exit 0/3010 = success, 300 s timeout). **Mozilla publishes no Windows `.zip`** — supersedes the original zip plan; see `ADR-004`. |
-| 2026-08   | Latest Firefox version from `product-details.mozilla.org/1.0/firefox_versions.json` (`LATEST_FIREFOX_VERSION`); MSI at `ftp.mozilla.org/pub/firefox/releases/<v>/win64/en-US/Firefox Setup <v>.msi` (space in filename). Admin extraction nests app under `core/`; executable found by bounded scan (≤4 depth) for `firefox.exe` + sibling `browser/omni.ja`, shallowest wins. |
-| 2026-08   | Gecko launch flags (proven): `--profile <dir> -no-remote --remote-debugging-port <port> [-headless] <startup_url>`, `MOZ_CRASHREPORTER_DISABLE=1`. Profile-bound runtimes use profile `browser_data_dir` + allowlisted `user.js`; scratch cleaned on stop. |
-| 2026-08   | BiDi status-only in Stage 5: Firefox exposes **only** a WS at `ws://127.0.0.1:<port>/session` (no HTTP `/json/version`); readiness = TCP connect (`runtime/health.rs` branches on `endpoint.protocol`); session **ends when the connection closes** (no `session.end`); commands sent one at a time awaiting each response (flooding drops responses). |
-| 2026-08   | `engine_status`/`engine_install` take an `engine` param; new `runtime_bidi_status` command; `ENGINE_NOT_SUPPORTED` removed; BiDi error codes added; `EngineStatus`/`EngineInstallResult`/`RuntimeSource`/`ResolvedExecutable` moved to `engines/mod.rs`; shared helpers in `engines/common/` (archive/download/ports/process/version_probe/test_support). |
-| 2026-08   | Managed Gecko layout `<runtime_dir>/gecko/{manifest.json, downloads/, versions/, scratch/}` mirroring Chromium. |
-| 2026-08   | Frontend engine store now per-engine: `status: Partial<Record<Engine, EngineStatus>>`, `load(engine)`/`loadAll()`/`install(engine)`; Runtimes page shows one banner per engine + protocol-aware endpoint probe (`cdp`→`runtime_cdp_status`, `bidi`→`runtime_bidi_status`). |
-| 2026-08   | Engine layer Stage 6: `engines/core/` (registry, selection, capabilities, compatibility, config, descriptor, diagnostics, events, mapping, contract, dependency, manager, browser) + `engines/protocol/` (CDP/BiDi adapters). `Engines` struct → `EngineRegistry` (ordered Chromium → Gecko, `register_into`); automatic selection prefers Chromium → Gecko among usable engines; **explicit engine choice is never silently switched** (`ENGINE_INCOMPATIBLE`/runtime error instead); compatibility enforced before launch (`ensure_launchable`); capability matrix additive + honest (`network_control` Unsupported for both engines until Stage 8 — Gecko corrected from over-claim). |
-| 2026-08   | Protocol abstraction is status-only in Stage 6: `BrowserProtocol` + normalized `ProtocolStatus` (engine/protocol/version/userAgent/pages); `runtime_cdp_status`/`runtime_bidi_status` both return it via `adapter_for`; sessions/subscriptions → `ENGINE_FEATURE_UNSUPPORTED` until Stage 9; common browser abstractions (`core/browser.rs`) + `BrowserEventKind` are type-foundation only (`allow(dead_code)` until Stages 9–10). |
-| 2026-08   | New commands `engine_discover` (batch `EngineDescriptor[]`) + `engine_diagnostics` (standardized, no profile/session data); `engine_status`/`EngineStatus` retained for single-engine view. New errors `ENGINE_INCOMPATIBLE`/`ENGINE_FEATURE_UNSUPPORTED`/`ENGINE_PROTOCOL_UNSUPPORTED`. Frontend engine store now loads via batch `discoverEngines()`; Runtimes banners show descriptor source/version/compatibility; endpoint probe renders unified `ProtocolStatus`. See `decisions/ADR-005-engine-architecture.md`. |
-| 2026-08   | `engines/common/test_support.rs::EnvGuard` now holds a reentrant per-thread global env lock (static `Mutex` + `thread_local` held flag) — fixes the parallel env-override flake where a momentarily-unset env var let system discovery resolve the *real* installed Chrome/Firefox and broke hermetic force-failure tests. |
-| 2026-08   | Fingerprint (Stage 7): environment generated deterministically at profile-create (seed → generator → validated model → persist `profiles/<id>/environment.json`), carried into the runtime as an engine-neutral `EnvironmentManifest` in `RuntimeConfig`; each engine provider translates it via its own module (`engines/chromium/environment.rs` args, `engines/gecko/environment.rs` prefs) — a documented deviation from the planning `fingerprint/adapters/` layout (AGENTS.md §8). |
-| 2026-08   | Fingerprint model: `EnvironmentModel` (schema v1) with coherent browser/os/display/graphics/canvas/fonts/locale/timezone/hardware/media/behavior; `ENVIRONMENT_SCHEMA_VERSION=1`/`ENVIRONMENT_GENERATOR_VERSION=1`; `migrate()` accepts only v1 today; seed = 16-hex from nanos+pid+counter via FNV-1a + SplitMix64 (std-only, **no `rand` crate**); deterministic regeneration for same seed+generator. |
-| 2026-08   | Fingerprint identity: generator mirrors host OS platform (never claims another physical OS); `browser.family` from profile engine (Automatic|Chromium→"chromium", Gecko→"gecko"); identity version targets `149.0.0.0`/`153.0.0` are informational and audited against the resolved runtime. Coherence: locale↔timezone region agreement via 20 `LOCALE_PACKS`; laptop ~20%; `available_height` heuristic; memory class from cores. |
-| 2026-08   | Fingerprint lifecycle: generation is internal to profile-create (rollback deletes the file on failure); regeneration/update are explicit + user-confirmed and refused while a runtime is active (`ENVIRONMENT_LOCKED`); `manifest_for_launch` generates on demand only for pre-Stage-7 legacy profiles (`ENVIRONMENT_NOT_FOUND`), never silently mutates existing identity; history (max 50 entries) in-memory. |
-| 2026-08   | Fingerprint IPC: `environment_get/regenerate/update/validate/audit` in `commands/environment.rs`; `EnvironmentDescriptor` is IPC-safe (**seed excluded**); `EnvironmentUpdateRequest`/`DisplayUpdate` `deny_unknown_fields`; validation codes `ENV_INVALID_*`/`ENV_WARN_*`; audit `AuditStatus` consistent/warning/unsupported/unknown with honest engine resolution. |
-| 2026-08   | Fingerprint capability honesty (Stage 7): Chromium `browser_identity`/`locale` supported, `timezone`/`display` partial, `graphics`/`canvas`/`fonts`/`audio` unsupported; Gecko `browser_identity`/`locale` supported, `timezone`/`display`/`canvas`/`fonts` partial (canvas/fonts via `privacy.resistFingerprinting`, private preset only), `graphics`/`audio` unsupported. Patched runtimes upgrade these later (ADR-006). |
-| 2026-08   | Fingerprint errors: `Fingerprint` category + `ENVIRONMENT_NOT_FOUND/GENERATION_FAILED/INVALID/DATA_CORRUPTED/UNSUPPORTED_VALUE/LOCKED`; writes are atomic (temp + rename); `ValidationReport`/`EnvironmentAudit`/`EnvironmentDescriptor` serialize for Tauri IPC (validators use `String` codes, not `&'static str`, to satisfy serde lifetimes). |
-| 2026-08   | Fork strategy (ADR-006): adopt open-source patched runtimes over in-house patches — Camoufox (MPL-2.0) for Gecko, clearest MIT/BSD Chromium patch set (CloakBrowser/Fortress/Clearcote review); license review mandatory; patches through a versioned pipeline (`build/CHROMIUM_PATCH_PIPELINE.md`, pinned `UPSTREAM_REVISION`, single-surface patches, monthly rebase); first Keres-owned Chromium patches = MaskConfig-style manifest reader + `navigator.webdriver` source patch only (full surface is Stage 13); patched runtimes are honest engine variants, never silent protocol substitutions; Camoufox rides Juggler so the stock BiDi contract must be validated before commit. |
-| 2026-08   | Fingerprint frontend (minimal, Stage 7): types/service (`services/environment.ts`)/store (`stores/environmentStore.ts`) mirroring the profile pattern; Profiles page renders an environment summary card (browser, system, screen, locale, timezone, canvas + audit status line) with a confirmed **Regenerate** action; `ENVIRONMENT_NOT_FOUND` renders a muted "launch will create one" note; full env UX is Stage 14. |
-| 2026-08   | Stage 7A surfaces: `media` (audio/video device flags) and `behavior` (navigator_webdriver) added to `EnvironmentModel`→manifest/descriptor/validator/audit; new capability keys `CAP_FINGERPRINT_MEDIA` + `CAP_FINGERPRINT_BEHAVIOR`. |
-| 2026-08   | Stage 7A stock hardening: Chromium webdriver is native — `--enable-automation` when `navigator_webdriver=true`, else `--disable-blink-features=AutomationControlled` (no JS shims). Gecko `private` preset applies the coherent set `privacy.resistFingerprinting` + `privacy.fingerprintingProtection` (+ `overrides` explicitly empty = default protection set, Mozilla guidance) — never in isolation; stock Gecko emits NO webdriver pref (BiDi forces `true`; reported honestly, never a silent no-op). |
-| 2026-08   | Stage 7A Camoufox variant: new `Engine::Camoufox` (serde `"camoufox"`) + `ProfileEngine::Camoufox` (explicit only; Automatic stays Chromium→Gecko); registered in the engine registry (provider/manager/capabilities; discovery order Chromium → Gecko → Camoufox). Gecko-family identity (`family="gecko"`, `GECKO_IDENTITY_VERSION`); BiDi protocol (`adapter_for` → BidiAdapter; `CAMOUFOX_PROTOCOL="bidi"`). Compatibility floor 128; new error `ENGINE_VARIANT_UNAVAILABLE`. **Explicit Camoufox request that cannot be resolved = hard error, never silent stock downgrade** (ADR-007; refines ADR-006 §5 "→ stock Gecko" tail). |
-| 2026-08   | Stage 7A Camoufox mechanics (verified from source, not assumed): masking document is delivered via **`CAMOU_CONFIG`** env var (chunked `CAMOU_CONFIG_1..N`, UTF-8-safe splits, 16k chunks near Windows per-variable limit) — NOT `MASKING_CONFIG`; config keys are flat colon-namespaced (`screen.*`, `navigator.language`, `locale:*`, `timezone`, `os`, `fonts`, `mediaDevices:{enabled,micros,webcams}`, `webGl:{renderer,vendor}`); provider writes only base Gecko prefs (stock env prefs would fight C++ masking); acquisition = GitHub release `.zip` with `sha256:` digest verification (via `sha2`), assets `camoufox-<ver>-<win|lin|mac>.<arch>.zip`, API `api.github.com/repos/daijro/camoufox/releases/latest`. |
-| 2026-08   | Stage 7A capability honesty: Camoufox `fingerprint.canvas/fonts/graphics/audio/media/browser_identity/locale/timezone/display` all `Supported` (C++-layer masking via `CAMOU_CONFIG`), `fingerprint.behavior` `Unsupported` (`navigator.webdriver` always false → disclosure not representable), `extensions`/`network_control` `Unsupported`. Audit family check accepts Camoufox↔"gecko" as Consistent; behavior audit notes the always-false limitation. |
-| 2026-08   | Stage 7A docs/ADR: `decisions/ADR-007-engine-variant-and-hardening-policy.md` (honest-variant resolution + detection-claims boundary + hardening matrix acceptance); ADR-006 extended; `stages/STAGES.md` lists Stage 7A; `stage7a.md` Implemented; `engines/gecko/camoufox/README.md` Foundation → **Integrated** (live BiDi validation gate still pending); hardening matrix in `ENGINE_COMPATIBILITY.md` §6A (Controlled / HonestNoFalseSignal cells); `ERROR_HANDLING.md`/`GECKO.md`/`CHROMIUM.md`/`FINGERPRINT_ARCHITECTURE.md`/`RUNTIME_API.md` updated; TS `Engine` union includes `"camoufox"`. |
-| 2026-08   | Stage 8 network module: `network/` created — `model` (`NetworkState` SCREAMING_SNAKE_CASE, `NetworkStatus`/`NetworkTestResult` camelCase, never carry URLs/userinfo), `validation` (`validate_host` accepts hostname/IPv4/IPv6, port 1–65535), `proxy` (`parse_proxy_url` + `build_proxy_url` with IPv6 bracket handling + credential escaping), `state` (`NetworkStateMap` transitions + events, timeout→Degraded), `events` (`NetworkEvent` tagged, Tauri channel `network://event`), `health` (ureq probe through resolved proxy; timeout via error-chain `io::ErrorKind::TimedOut`; 407/ProxyUnauthorized→auth failed), `credential_store` (`CredentialStore` trait: keyring production backend + `#[cfg(test)]` in-memory fake), `manager` (`NetworkManager`: status/test/resolve_proxy/store_credentials/clear_credentials/on_configured/delete_profile), `errors` (Network category + 8 codes). |
-| 2026-08   | Stage 8 profile schema v2: `ProfileNetwork { mode, proxy: Option<ProxyConfig>, dnsMode: "automatic" }`; `ProxyConfig { protocol, host, port, auth }`; `ProxyAuth` `{type:"none"}` or `{type:"credentials",credentialId}` (`rename_all=camelCase`, tagged); migration v1→v2 adds direct default; legacy v1 proxy → clear `NETWORK_CONFIGURATION_INVALID` at launch. `ProxyProtocol` Display + validate. `ProfileManager` gained `Arc<NetworkManager>` + `resolve_engine_preference`; `create/update` validate network; `launch` resolves proxy via `NetworkManager::resolve_proxy` (fail-safe: never silent direct). |
-| 2026-08   | Stage 8 credentials: OS **keyring** via `keyring` crate (`service="com.keres.browser"`, features `apple-native`/`windows-native`/`linux-native` — 3.x has **no default features**). Profiles store only `credential_id`; secrets never in profile JSON, runtime config, IPC, or logs. `credential_set`/`credential_clear` commands; `NetworkManager::delete_profile` removes keyring entry on profile delete. |
-| 2026-08   | Stage 8 engine adapters: Chromium → `--proxy-server=<url>` (credentials embedded when configured) via `resolve_proxy`; Gecko/Camoufox → `network.proxy.*` prefs (`network.proxy.type=1`, `no_proxies_on=""`, http/ssl or socks prefs + `socks_version=5` + `socks_remote_dns=true`) in `engines/gecko/network.rs::network_prefs` threaded through `write_profile_prefs`; **Gecko/Camoufox refuse authenticated proxies at launch** (`NETWORK_PROXY_UNSUPPORTED`, no reliable pref). New capability keys `CAP_NETWORK_CONTROL` + `CAP_NETWORK_PROXY_{HTTP,HTTPS,SOCKS5,AUTH}`; AUTH Supported only on Chromium. |
-| 2026-08   | Stage 8 network test: `ureq` (existing dep, `socks-proxy` feature) probes a fixed URL through the resolved proxy — verifies the Keres→proxy path only (in-browser test is Stages 9–10). `NetworkManager::test` records state + emits `NETWORK_TEST_STARTED/COMPLETED`; direct profiles get a direct probe. DNS automatic-only (`dnsMode` reserved, no behavior/UI). |
-| 2026-08   | Stage 8 IPC/wiring: commands `network_get`/`network_validate`/`network_test`/`credential_set`/`credential_clear` in `commands/network.rs` (test + credential ops off the UI thread via spawn_blocking where blocking); `AppState.network: Arc<NetworkManager>` + `build_network(app, credentials)` helper (KeyringCredentialStore, NetworkEventBus → Tauri emit on `network://event`); `profile_delete` also calls `state.network.delete_profile`. Rust log redaction += `proxy_url`, `proxy-server`, `proxy_username`. Cargo deps: `keyring` 3, `ureq` 2 with `socks-proxy`. |
-| 2026-08   | Stage 8 frontend: types (`ProxyProtocol`, `ProxyAuth`, `ProxyConfig`, `DnsMode`, `NetworkState`, `NetworkStatus`, `NetworkTestResult`, `CredentialSetRequest/Response`, `NetworkEventPayload`; `ProfileNetwork` += proxy/dnsMode); `services/network.ts` (invoke wrappers + `subscribeNetworkEvents` on `network://event`); `stores/networkStore.ts` (per-profile status cache, test, saveNetwork via profile update, credential save/clear, `initNetworkEvents`); `components/NetworkCard.tsx` (mode/type/host/port/auth form, Test connection, status line, gecko-auth warning, keyring note — mirrors EnvironmentCard); Profiles page renders the card + shows proxy type in the row label; `src/lib/redact.ts` += `proxy_url`, `proxy-server`, `proxy_username`. |
-| 2026-08   | **SOCKS5 auth bridge** (`network/socks_bridge.rs`): browser-facing local SOCKS5 listener (no-auth) that authenticates to the upstream proxy (RFC 1929) and relays the tunnel. Lives in the engine providers via a shared `SocksBridgeMap` (NOT `NetworkManager`): `resolve_proxy_url` keeps the credentialed URL; the provider's `resolve(runtime_id, proxy_url)` starts a bridge for credentialed SOCKS5 and returns `socks5://127.0.0.1:<port>`; bridges cached keyed by runtime_id and stopped in `provider.cleanup` (all stop paths). Used by Chromium, Gecko, and Camoufox alike — the Gecko engines previously refused all authenticated proxies; authenticated HTTP/HTTPS still refuses (`NETWORK_PROXY_UNSUPPORTED`) because Firefox has no headless credential path. |
-| 2026-08   | Bridge protocol correctness: upstream greeting offers `[05 02 00 02]` (no-auth + user/pass, upstream chooses); CONNECT success reply consumes the **full BND.ADDR + BND.PORT** (6/18 bytes IPv4/IPv6, 1+len+2 domain) — earlier code misparsed ATYP from `response[2]` and skipped the port bytes, leaking stale bytes into the relayed TLS stream (the real "rolling pages" cause). `connect_timeout` leaves the socket **non-blocking on Windows** (Rust std quirk) → `set_nonblocking(false)` restored, else the relay's blocking reads fail with WSAEWOULDBLOCK (10035). Relay threads half-close (`Shutdown::Write`) instead of `Shutdown::Both` so a torn-down direction can't truncate the reverse flow. Accepted streams forced blocking too. |
-| 2026-08   | Locale default: `fingerprint/generator.rs` now always uses `LOCALE_PACKS[0]` (en-US + `America/New_York`) instead of `rng.pick(...)` — this was why the user's browser launched in Chinese. `generation_is_deterministic_for_same_seed` flake fixed by normalizing created/updated timestamps. |
-| 2026-08   | Infobar fix: stock Chromium already reports `navigator.webdriver=false` on a plain launch, so `--disable-blink-features=AutomationControlled` was redundant AND triggers Chrome's "unsupported command line flag" infobar. Removed from `engines/chromium/environment.rs`; only `--enable-automation` (webdriver=true) remains. Verified empirically with real chrome.exe. |
-| 2026-08   | `environment.json` BOM corruption: PowerShell 5.1 `Set-Content -Encoding UTF8` wrote a UTF-8 BOM that `serde_json` rejects → "environment data could not be read". BOM stripped; user's environment now en-US (was corrupted to a random locale). Never write these files via PowerShell `Set-Content -Encoding UTF8`. |
-| 2026-08   | Stage 9 session layer: top-level `session/` (`model` SessionModel/SessionOwner/SessionPermissions/SessionCapabilities/PageModel + `errors` ErrorCategory::Session + `events` SessionEvent + `manager` SessionManager) + protocol sessions in `engines/protocol/` (`session.rs` `BrowserSession` trait + `session_for`; `client.rs` shared persistent `ProtocolClient`; `cdp_session.rs` Chromium browser-level CDP; `bidi_session.rs` **shared by Gecko and Camoufox**). One active session per running runtime (`SESSION_ALREADY_EXISTS`); sessions are transient/in-memory. |
-| 2026-08   | Session protocol design: commands sent **one at a time** and awaited (BiDi drops flooded commands); background reader/writer task keeps events flowing; `ProtocolClient` maps protocol-specific errors; `close()` is graceful. `tokio` features `macros`+`sync` added (already transitive; made explicit). Event forwarder runs on a dedicated std thread (`blocking_recv`) — no Tauri async runtime dependency in the manager. |
-| 2026-08   | Session ownership defaults: `User`/`System` full control; `Agent`/`Task`/`ApiClient` read+observe only (central auth grants more later; AGENTS.md §19). Capabilities honest per engine: `webdriverDisclosure` only Chromium; `webdriverValue` true/true/false (Chromium/Gecko/Camoufox — Camoufox always false). |
-| 2026-08   | Session recovery boundary: `RuntimeStopped`/`RuntimeFailed` → close sessions; `RuntimeCrashed` → `Interrupted→Failed` (no silent auto-restore). Subsequent ops on a failed session report `SESSION_INTERRUPTED`, not "already closed". Profile lock reused (one runtime per profile already enforced). |
-| 2026-08   | Session IPC: `commands/session.rs` (`session_create/get/list/close`, `session_pages`, `session_create_page/close_page`, `session_permissions_for_owner`); network ops off the UI thread via `spawn_blocking`; events on `session://event`. Frontend: `services/session.ts`, `stores/sessionStore.ts`, `components/SessionSection.tsx` on the Runtimes page (minimal; full UX Stage 14). |
-| 2026-08   | Stage 9 tests: manager hermetic via injected `SessionFactory` + a test provider returning a running runtime with an endpoint; 25 new Rust (521) + 7 new TS (55). `cargo fmt`/clippy `-D warnings`/`cargo check --release`/npm lint/typecheck/format/test/build all green. New `decisions/ADR-009-session-architecture.md`; `docs/architecture/SESSION_ARCHITECTURE.md`; `api/SESSION_API.md` → Implemented. |
-| 2026-08   | Stage 10 automation layer: top-level `automation/` (model, errors, capabilities, events, refs, waits, manager) + `AutomationBackend` implemented by `CdpSession` (per-target CDP flattened sessions) and `BidiSession` (**shared Gecko + Camoufox**). `session_for` now returns `Box<dyn AutomationSession>` (`BrowserSession + AutomationBackend`); `SessionManager` gains `automation_context`/`resolve_native_page`/`with_backend`. |
-| 2026-08   | Stage 10 operations: full typed `AutomationOperation` enum executed through `AutomationManager::execute` pipeline (session→permission→capability→input→execute→normalize→event). Element targeting = locator (css/xpath/text/role/label/placeholder/test_id) **and** ephemeral snapshot refs (`el_...` → stable CSS path, page-scoped, TTL, invalidated on navigation → `ELEMENT_STALE`). Operation outcomes are structured `ActionResult`s (status/data/error). |
-| 2026-08   | Stage 10 permissions: `SessionPermission` += `AutomationNavigate/Input/Screenshot/Snapshot/Evaluate/Cookies/Storage/Downloads/NetworkObserve`; owners default User/System full, Agent/Task/ApiClient observation-only (snapshot + network observe) until central auth (AGENTS.md §19). |
-| 2026-08   | Stage 10 capabilities honest per engine (`AutomationCapabilities::for_engine`): Chromium full core set + `network_observe`; Gecko/Camoufox (shared BiDi) core set without network observe; downloads observation + network interception deferred (`CAPABILITY_UNSUPPORTED` — never silent fallback). |
-| 2026-08   | Stage 10 waits/cancellation: waits poll with explicit deadlines (`poll_until`) and cooperative `interrupt` checks; `cancel(action_id)` sets a flag checked at each safe point → `ACTION_CANCELLED`. Batch sequential stop-on-first-failure → `BatchResult`. URL policy default http/https + `about:blank` (`INVALID_URL` otherwise). |
-| 2026-08   | Stage 10 IPC/frontend: `commands/automation.rs` (`automation_execute`/`automation_capabilities`/`automation_open_dialogs`/`automation_cancel`), `automation://event` channel, `AppState.automation`; `AutomationConsole` per page row in `SessionSection` (URL bar, snapshot refs with Click/Fill, screenshot preview, evaluate box, error banner). |
-| 2026-08   | Stage 10 live contract: `engines/common/live_automation.rs::run_automation_contract` (navigate → inject form → fill → click → evaluate → snapshot → screenshot → cookies) gated by `KERES_TEST_CHROMIUM=1`/`KERES_TEST_GECKO=1`/`KERES_TEST_CAMOUFOX=1`; skipped, never fake-success. New `decisions/ADR-010-automation-api.md`; `AUTOMATION_ARCHITECTURE.md`/`AUTOMATION_API.md` → Implemented. |
-| 2026-08   | Stage 10 live-fix round (user-reported: CDP probe hung, navigation timeout, snapshot script error): (1) `runtime_cdp_status`/`runtime_bidi_status` were `async` commands running blocking HTTP/WS probes on the Tauri async runtime → wrapped in `spawn_blocking` (probe "Probing..." hang). (2) `js::page_state_expression()` was missing the trailing `()` IIFE invocation, so `Runtime.evaluate`/`script.evaluate` returned the *function object* (`type:"function"`, value `{}`) → `wait_for_load` never saw `readyState` and timed out. (3) CDP `Runtime.callFunctionOn` with a node objectId was unreliable (`el.focus is not a function`); switched element resolution to **stable CSS selectors** (`resolve_selector_expression` = locator find + `cssPath`) and rewrote every element action to re-find by selector inside the same evaluated expression — no objectId/sharedId lifetime issues, identical on CDP + BiDi. (4) Role locator bug: the arg builder put the role in `value` while the finder read `arg.role` → role/name locators never matched; arg now built per-strategy (role/name, value/exact). (5) Firefox BiDi `input.performActions` pointer synthesis does not emit `click` events in this build → BiDi element `click`/`double_click` use the DOM click (`click_expression`/`double_click_expression`); coordinate pointer ops (move/down/up/wheel) stay real input. (6) BiDi `script.evaluate` returns type-tagged serialized values (objects = `[["k",{type,value}]]` pairs, arrays/values tagged) → added `bidi_remote_to_json` so all results are plain JSON (snapshots/storage were empty); `evaluate_value` now also sets `maxObjectDepth:100`. (7) `wait_for_load` retries transient evaluate errors (context destroyed during navigation) instead of failing. (8) snapshot collector hardened: guards `document.body||documentElement` null and caps recursion depth. Live contract now passes on **real Chromium and Gecko** (Camoufox gated, shares BiDi path). |
-| 2026-08   | Stage 11 MCP core: hand-rolled minimal protocol (`mcp/protocol.rs`, pinned `2025-06-18`, spec fallback negotiation) over a transport-independent `ServerCore` (`mcp/server.rs`) — zero new crates; `rmcp` documented as escape hatch. Tool surface = 39 tiered tools (`Safe<Standard<Advanced<Privileged>`) that are thin wrappers over `SessionManager`/`ProfileManager`/`AutomationOperation`; hermetic via the `ToolBackend` seam (`mcp/backend.rs`) + `test_support.rs::FakeBackend`. |
-| 2026-08   | Stage 11 transports: in-app loopback HTTP (`http.rs`: hand-rolled HTTP/1.1 on tokio TcpListener, `127.0.0.1` only, POST JSON mode + DELETE session + honest 405 for deferred SSE, chunked rejected, body/header caps, auth gates every method incl initialize, handlers in spawn_blocking) + stdio proxy (`stdio_proxy.rs`: `keres --mcp-stdio` branches BEFORE Tauri/logging so stdout is pure JSON-RPC; faithful forwarder; endpoint discovery env `KERES_MCP_ENDPOINT` → `<data_dir>/mcp/endpoint.json`; token from keyring directly; unreachable server → synthesized error preserving request id; EOF → DELETE then exit 0). |
-| 2026-08   | Stage 11 authorization: access preset is a USER choice in Settings (`observe_only` / `browse_and_interact`(default) / `fully_automate`), never client-selectable; tier filtered at tools/list AND enforced at tools/call (-32001). Preset→permissions via new `SessionManager::create_session_with_permissions` (explicit injection overriding ApiClient observation defaults — user-authorized policy, AGENTS §19). Observe baseline = snapshot+screenshot+network metadata; Browse adds navigate/input/session/page control; Fully adds evaluate/cookies/storage/downloads. Per-profile/per-agent ACLs stay Stage 23. |
-| 2026-08   | Stage 11 auth: bearer token generated with repo std-only entropy (nanos+pid+counter+ASLR anchor → FNV/SplitMix64 → 32 hex), stored via existing keyring `CredentialStore` (`com.keres.browser` / id `mcp::local`), constant-time compare, cache warmed at start so verify never hits keyring per request; rotation invalidates clients immediately; reveal is an explicit IPC action. Tokens never logged (`token`/`authorization` already redacted) and never in config/command lines/tool results. Residual same-user-keyring risk documented honestly (ADR-011 §5). |
-| 2026-08   | Stage 11 semantics: MCP errors map to stable codes — -32001 PERMISSION_DENIED, -32002 CAPABILITY_UNSUPPORTED (incl. Camoufox network-observation honesty), -32003 APPROVAL_REQUIRED (reserved, Stage 23), -32004 SERVER_BUSY (concurrency cap 4), everything else -32000 carrying the full KeresErrorDto under `data`. Disconnect policy: removing/closing a connection cooperatively cancels its registered in-flight actions (pre-allocated action ids mapped to request ids; `notifications/cancelled` reaches them mid-flight); sessions persist (owned by app, not transport). |
-| 2026-08   | Stage 11 tool details: optional `pageId` defaults to first ready page; snapshot refs (`el_...`) usable as click/fill targets unchanged; get_url/get_title use ZERO-element snapshots (stay available without evaluate permission); press w/o target = KeyDown+KeyUp batch; enum args parsed leniently (raw then UPPERCASE — `network_idle` special serde spelling preserved); profile summaries expose id/name/engine/status only (never paths/network config); browser_open refuses to adopt desktop-user sessions (privilege guard) and attaches idempotently to MCP-owned ones; explicit engine variants never silently downgrade (`ENGINE_VARIANT_UNAVAILABLE` passes through). |
-| 2026-08   | Stage 11 wiring/config: config schema v1→v2 (`McpSettings{enabled:true,port:9378,default_preset}`, additive `#[serde(default)]` + migration); `mcp_app.rs::McpState.apply_settings` idempotent (preset always; listener start/stop/migrate; endpoint.json publish/clear); commands `mcp_status/configure/rotate_token/reveal_token` (spawn_blocking); stop runs first in ExitRequested before sessions/runtime shutdown; frontend `McpCard` in Settings (status+URL+connections, enable toggle, 3-preset choice grid, advanced drawer with port/show-copy-rotate token/stdio snippet) + `services/mcp.ts` + `stores/mcpStore.ts`. |
-| 2026-08   | Storage hygiene: `cargo clean` removed 10.4 GB of build artifacts at user request (project back to ~155 MB); target regenerates on next build. |
-| 2026-08   | **Stage 16 security baseline (ADR-016)**: engine downloads fail-closed where upstream publishes digests (Camoufox — no usable sha256 ⇒ refused *before download*; digest shape-validated 64-hex); ALL engines record an integrity ledger in `manifest.json` (`artifactSha256`/`sourceHost`/`verifiedAgainst: release-digest\|self-recorded` via `engines/common/integrity.rs` — self-recorded is tamper EVIDENCE, never called verification); strict webview CSP (`tauri.conf.json` csp + dev-only devCsp, guarded by `security_baseline.rs` which also freezes capabilities at `["core:default","log:default"]`); security counters (auth failures ×2 + permission denials) in metrics → `metrics_snapshot.security` → Diagnostics readout; redaction lists are a cross-language CONTRACT (Rust+TS tests assert identical 18-key lists incl. `camou_config`); startup URLs bounded ≤2048; dependency audits = local gates only. |
-| 2026-08   | **Camoufox live gates were silently skipping forever** — provider tests built providers over throwaway tempdirs so the managed install was never resolvable; fixed via `live_runtime_dir()` (`<app_data>/runtimes`, `KERES_TEST_LAB_RUNTIME_DIR` override). First real runs surfaced Stage 13 catalog facts as assertion updates: probe reports `browser_name:"camoufox"` and UA carries `Camoufox/<ver>` not `Firefox/`; masking check moved from raw `run_commands` (stale-context "no such frame" race) onto `session_for`. Hermetic variant tests that assume `KERES_CAMOUFOX_PATH` is UNSET must hold `EnvGuard::remove(...)` or sibling tests' transient invalid values flip error codes under parallel scheduling. |
-| 2026-08   | Stage 12 gateway: `src-tauri/src/gateway/` — loopback WebSocket over the SAME `ToolBackend` seam as MCP (one `ManagerToolBackend` instance shared by both cores). Protocol `KERES_GATEWAY_V1`: frames `{type:"auth"|"request"|"cancel"}` in, `{type:"response"|"event"}` out; `AutomationRequest` passes through verbatim (serde shapes identical to IPC/MCP). Auth: upgrade `Authorization: Bearer` OR first-frame auth answered with `@auth` ack (WHATWG WebSocket clients cannot set headers); 30 s unauth idle timeout; own keyring entry `gateway::local` so MCP/gateway tokens rotate independently (`TokenService::with_credential` added). Tier enforcement = pure `operation_tier(&AutomationOperation)` (Safe=observation, Standard=nav/input/waits/dialogs/batch-max-of-children, Advanced=evaluate/cookies/storage) checked against the live preset; manager permission pipeline stays authoritative underneath. Disconnect cancels registered action ids cooperatively; sessions persist. Event fan-out: ONE pump per transport (`alive` flag) because buses have no unsubscribe; filters via `core.connections_for_session`. |
-| 2026-08   | Gateway wiring: config v2→v3 (`GatewaySettings{enabled,port=9379}` + `DeveloperAccessSettings{showEndpoints=false}`, migration accepts v1+2); `gateway_app.rs` mirrors `mcp_app.rs` incl. `<data>/gateway/endpoint.json` publish/clear; commands `gateway_status/configure/rotate_token/reveal_token` + `dev_access_configure`; preset changes propagate from mcp_configure to the gateway core (one choice governs both surfaces); exit order stops gateway beside MCP before sessions/runtimes. New errors: `ErrorCategory::Gateway` (+Display impl for all categories) and 4 codes; `UrlPattern` converted to struct variants (`{"type":"glob","value":…}`) — newtype variants carrying plain strings fail serde internally-tagged round-trips (latent bug surfaced by the wire path). |
-| 2026-08   | `@keres/playwright` package (`compatibility/playwright/`, npm workspace, ZERO runtime deps): Node built-in WHATWG WebSocket + first-frame token auth; `AutomationTransport` interface seam for fakes; Browser/Context/Page/Locator map Tier 1–2 onto operations; `executeData` unwraps `ActionResult.data` (engine adapters store payloads there); error translation table → Playwright-familiar classes preserving Keres codes; auto-wait delegated to Automation waits (no second waiting engine); `browser.close()` disconnects only. Tests: golden operation-shape suite, error-mapping table, FakeTransport client suite, and a hand-rolled RFC6455 mock server proving handshake/auth/correlation/events wire-level (22 tests). Root vitest uses `projects` (web jsdom / gateway node). |
-| 2026-08   | Developer access (Stage 12 F): default-off disclosure toggle only — engines ALWAYS launch with loopback debug ports because Keres drives them, so no honest firewall exists; Settings `GatewayCard` carries the toggle + explicit bypass warning; Runtimes rows show copyable CDP (`http://host:port`) / BiDi (`ws://host:port/session`) URLs when enabled. Raw attach stays an escape hatch, never the compatibility layer (ADR-012 §2). |
-| 2026-08   | Stage 12A `keres-playwright` (compatibility/python/, PEP 621, only runtime dep = websockets>=12,<16): ONE async core (Browser/Page/Locator) + sync facade via a private per-connection event-loop thread marshaled with run_coroutine_threadsafe (Playwright-Python shape); locator actions are coroutines in both flavors. Golden op builders ported 1:1 from the TS mappings suite — both suites cross-reference and must change together; bare-string targets = snapshot ref ids. Same error table/resolution order/first-frame auth as TS. Client SDK publishing to npm/PyPI deliberately deferred to Stage 17 (recorded in STAGES.md). Python 3.12.10 installed via winget for local validation. |
-| 2026-08   | **Build mode trap (caused the user's "localhost refused to connect" UI)**: plain `cargo build --release` produces a DEV-mode Tauri binary that loads `devUrl` (localhost:1420) — it only shows a real UI while `npm run dev` (vite) is running. Release builds MUST use `cargo build --release --features custom-protocol` (feature added to Cargo.toml embedding fresh `dist/`). Also: a running app locks `target\release\keres.exe`, so rebuilds need the app stopped first; disk hit 0 bytes again during linking → npm cache purged + `target\debug` (8.79 GB, regenerable) removed at established precedent → 9.1 GB free. |
-| 2026-08   | **Stage 14 Aurora design system** (ADR-014): `src/index.css` rewritten as Tailwind v4 `@theme inline` token layer — semantic surfaces (`canvas/surface/surface2/line/text/muted/faint`) switch under `.dark` (`@custom-variant dark` class strategy), static brand ramp violet→indigo + cyan accent, `bg-brand-gradient`/`text-brand-gradient`/glow shadow helpers, global reduced-motion guard. Theme = zustand persist in localStorage key `keres.theme` ({state:{choice}}, version 0), values system(default)/light/dark; `bootstrapTheme()` reads the record synchronously in main.tsx before React mount (no flash); `initThemeFollow()` follows OS via matchMedia while in system mode. Deliberately NOT in Rust config schema → **zero src-tauri diffs this stage**. |
-| 2026-08   | Stage 14 UI primitives: `src/components/ui/` (Button variants incl. gradient primary, Card/CardHeader/CardBody, Badge/StatusDot, Field/Input/Select/Textarea/Switch, Modal+Drawer with focus trap + Escape + restore focus, Tabs, ConfirmDialog, SectionHeader/StatCard/Skeleton/ProgressBar, Toaster + `toast()` helper in `ui/toastStore.ts` — store split from component for react-refresh lint). lucide-react added as sole icon dep (tree-shaken imports). |
-| 2026-08   | Stage 14 IA: routes `/`(Home) `/profiles` `/profiles/:id` `/activity` `/diagnostics` `/settings`; `/runtimes` redirects to `/diagnostics`. Sidebar nav = Home/Profiles/Activity + collapsed Developer group; top bar has command-bar trigger (Ctrl/Cmd+K, `CommandBar.tsx` over real stores), live-browser chip, ThemeSwitcher. Dashboard/Runtimes pages deleted; Home.tsx (KPIs from app/profile/runtime/engine/mcp stores, needs-attention strip, engine-install nudge, honest "Planned" agents placeholder), Activity.tsx fed by `activityStore.ts` (capped ~200-entry ring buffer over the five existing event channels, session-scoped, no persistence). |
-| 2026-08   | Stage 14 profiles UX: `ProfileWizard.tsx` five-step choices flow (Purpose→Browser→Identity→Connection→Review; client purpose defaults camoufox+private; advanced drawer startup-url/headless; wizard saves proxy creds via dynamic `setCredentials` import after create). Profiles page = card grid w/ overflow menu (details/edit/delete-through-ConfirmDialog) and collapsed identity/network details. New ProfileDetail page with Overview/Identity/Network/Sessions tabs + edit Drawer (edit=1 query param honored then stripped via history.replaceState). |
-| 2026-08   | Stage 14 Camoufox first-class: `src/lib/engines.ts` BROWSER_CHOICES with honest copy ("Hardened Firefox variant…", recommended-for-private hint on the private preset — suggestion only, ADR-007 no silent swap); ENGINE_LABELS gecko→"Firefox" user-facing; capability honesty surfaced through EnvironmentCard audit line (regenerate button now "New identity" → confirm "Generate new"/"Keep"). Legacy slate/indigo classes across McpCard/GatewayCard/SessionSection/AutomationConsole mechanically mapped to tokens via ordered PowerShell replace ([IO.File] UTF8-no-BOM writes). |
-| 2026-08   | Stage 14 verification: **132 TS tests green** (+35 net vs stage start 97; new suites themeStore/ui primitives/AppShell/Home/Activity/ProfileDetail/Diagnostics + rewritten Profiles/Settings), lint 0 problems, typecheck/format:check/build green (374 KB js / 33 KB css gzip 111/6.7). Rust untouched proven by git status (0 src-tauri entries) + cargo fmt clean — hermetic 756-test state carried from Stage 13 without recompile. Selector-unaware zustand mocks were the recurring test bug: mock hooks MUST honor selectors or return getState()-capable fns. |
-| 2026-08   | **Google live trifecta complete (2026-08-22 evening)**: after the user solved Camoufox's one-time IP CAPTCHA and the fixed binary shipped, BOTH clients passed Google on Camoufox (9 identical trending titles; Python 2.35 s / TS 1.07 s) — Chromium ✅ Gecko ✅ Camoufox ✅. Selector default changed `#search h3` → plain `h3`: trusted-Camoufox receives a results DOM WITHOUT the `#search` wrapper (9 h3 exist at document level), so per-engine wrapper assumptions break. The earlier "click kills the transport" symptoms never reproduced on the fixed binary (cold attach took 27 s through the new session.new retry; click + waits all survived liveness pings) — they were artifacts of the old single-attempt handshake wedging sessions. |
-| 2026-08   | **Stage 13 Compatibility Lab** (`src-tauri/src/lab/`, test-only via `#![cfg(test)]`, ADR-013): five-status model (`Pass/Fail/Warning/Unsupported/ExpectedDifference`) + Severity-gated release gate; assertion strength driven by each engine's honest capability matrix (Supported⇒hard Fail, Partial⇒Low Warning, Unsupported⇒record-only); deterministic lab identities from fixed seeds through the production generator; baselines diff observed VALUES not just statuses (Pass→Fail Critical for isolation/security, Medium for identity value drift); no composite score anywhere; research harness digest-only (never stores bodies, never gates). New `ErrorCategory::Lab` (+TS union gained GATEWAY+LAB). |
-| 2026-09   | **Submit/search root-cause round (recording forensics on user's own run)**: user's 9:16 run drifted to `nairaland.com/search?q=` — recording proved the chain: model filled the right `input[name=email]`, but bare `press_key Enter` targets `body`, so Enter submitted the header SEARCH form (GET /search), not the registration form; plus a dead tab id caused PAGE_NOT_FOUND confusion. Fixes, all general + test-pinned: (1) `press_key` accepts optional `target` (schema + build_operation + focus-before-press in automation manager, body default untouched); model used it unprompted in the next run. (2) `switch_tab` on dead ids now returns live tab list for retargeting. (3) `goal_navigate_url` read phrases from ALL action verbs → `https://form's.com` observed live; now open/visit-verbs only + non-host charset rejection + test. (4) Submit discovery scoped to the filled field's own `<form>` (`form_containing_ref` + `last_filled_ref` + URL-change clearing, anti-double-submit) so hints/auto-submit/JS-fallbacks stop landing on the site search form; VERIFY-BEFORE-FINISH prompt rule against fabricated credentials. (5) Empty model turns now reprompt boundedly (MAX_EMPTY_TURNS=2) after transient ollama_cloud blanks. Gates: 263 agent tests green. Live proof: no void navigations, no search drift, dead-tab recovery works; Google goal = Completed. Nairaland itself still yields no confirmation mail (Cloudflare + address validation + gated flow; irontmp+... confirmed a LIVE emailnator address, so delivery is refused/drop site-side). App binary needs `tauri dev` restart for latest fixes. |
-| 2026-09   | **FULL TASK COMPLETED on gemma4 (126s, 47 steps)**: emailnator to Nairaland registration end-to-end — fresh address, full form (invented username/password), scoped submit, wait, inbox row clicked open, confirmation link extracted from hrefs, account activated (KeresUser_9921), credentials reported. Final gaps closed: (1) `<input type=submit>` invisibility — roleOf mapped submit to textbox with no visible label; now submit/button/image/reset map to button + value shown in observations + matcher/hint value coverage. (2) Challenge stand-down — auto-submit had clicked a Cloudflare badge; deterministic actions now skip challenge pages + prompt rule. (3) Email-reading doctrine (click row open, read iframes, extract hrefs). Incidental: fixed self-inflicted snapshot SyntaxError (consts inside object literal) + unescaped id-selector throws on ad-framework ids. Gates: 83 agent tests green. Restart `tauri dev` to load all fixes into the app. |
+The product should remain:
+
+- Simple by default.
+- Powerful when requested.
+- Technical only when necessary.
+- Local-first.
+- Modular internally.
+- Unified externally.
+- Secure by default.
+- Explicit about capabilities and limitations.
+
+Core Principles
+
+1. Reuse Mature Infrastructure
+
+Keres should reuse mature browser, protocol, integration, storage, authentication, payment, and cloud infrastructure where appropriate.
+
+Keres owns the orchestration and product experience around those systems.
+
+2. Choices Over Configurations
+
+Users should choose understandable options rather than configure low-level systems.
+
+Prefer:
+
+Browser Identity
+├── Balanced
+├── Privacy-focused
+└── Custom
+
+over exposing:
+
+Canvas
+WebGL
+Fonts
+MediaDevices
+HardwareConcurrency
+Client Hints
+Timezone
+Locale
+...
+
+3. Hide Complexity
+
+Technical systems should exist underneath the product without becoming the product.
+
+Users should not need to understand:
+
+- CDP
+- WebDriver BiDi
+- MCP
+- agent loops
+- workers
+- queues
+- browser processes
+- provider APIs
+- cloud infrastructure
+- OAuth scopes
+- deployment internals
+
+unless they explicitly enter an advanced/developer surface.
+
+4. Local-First
+
+Core Keres functionality must work without cloud services.
+
+Cloud capabilities are optional extensions.
+
+Local Keres
+    ↓
+Optional Keres Account
+    ↓
+Optional Sync
+    ↓
+Optional Cloud Execution
+
+5. Keres Owns the Core
+
+Keres owns:
+
+- Profiles
+- Browser runtime
+- Sessions
+- Automation
+- Agents
+- Agent execution
+- Memory
+- Permissions
+- Tasks
+- Scheduler
+- Results
+- Account/authentication
+- Entitlements
+- Sync orchestration
+- CLI
+- Cloud orchestration
+
+Keres should not unnecessarily own:
+
+- Third-party integrations
+- Cloud infrastructure
+- Cloud-provider billing
+- Payment processing infrastructure
+- Browser engines
 
 ---
 
-## Architecture Anchors
+2. Product Architecture
 
-- `docs/ARCHITECTURE.md` — layers: UI → Tauri IPC → Rust Runtime → Engine Layer → Automation.
-- `architecture/SYSTEM_ARCHITECTURE.md` — component overview.
-- `architecture/RUNTIME_ARCHITECTURE.md` — Stage 2 runtime layer (manager, providers, process, state, health, events).
-- `architecture/STORAGE_ARCHITECTURE.md` — storage layout (`config/`, `profiles/`, `sessions/`, `logs/`, `cache/`).
-- `architecture/ENGINE_ARCHITECTURE.md` — Stage 6 engine layer (registry, selection, capabilities, compatibility, protocol adapters).
-- `architecture/PROFILE_ARCHITECTURE.md`, `NETWORK_ARCHITECTURE.md`, `AUTOMATION_ARCHITECTURE.md`, `MCP_ARCHITECTURE.md` — later-stage contracts.
-- `src-tauri/src/network/` — Stage 8 network layer (model/validation/proxy/state/events/health/credential_store/manager/errors); the authoritative per-profile network state and proxy resolution.
-- `src-tauri/src/session/` — Stage 9 session layer (model/errors/events/manager); the authoritative in-memory session model; one active session per running runtime.
-- `src-tauri/src/automation/` — Stage 10 automation layer (model/errors/capabilities/events/refs/waits/manager); the engine-neutral Automation API and the single browser-control system consumers (desktop/CLI/MCP/agents) go through.
-- `src-tauri/src/mcp/` — Stage 11 native MCP layer (`protocol.rs`, `preset.rs`, `auth.rs`, `backend.rs` + `test_support.rs`, `registry.rs`, `tools.rs`, `server.rs`, `http.rs`, `stdio_proxy.rs`); `ServerCore` is transport-independent; stable contract in `api/MCP_API.md`; decisions in `ADR-011`.
-- `src-tauri/src/gateway/` — Stage 12 Automation Gateway (`protocol.rs`, `auth.rs`, `core.rs`, `ws.rs`) + `src-tauri/src/gateway_app.rs`; the Playwright-facing loopback WebSocket over the shared `ToolBackend` seam; stable contract in `api/PLAYWRIGHT_API.md`; decisions in `ADR-012`.
-- `compatibility/playwright/` — `@keres/playwright` npm workspace package (zero runtime deps); the only place that knows Playwright API shapes.
-- `compatibility/python/` — Stage 12A `keres-playwright` Python package (sync+async over the same gateway contract); golden builders pinned to the TS mappings suite.
-- `src-tauri/src/mcp_app.rs` — app lifecycle for MCP (apply settings, endpoint.json discovery file, status without secrets).
-- `src-tauri/src/engines/protocol/` — `BrowserProtocol` status adapters + Stage 9 live `BrowserSession` adapters (`session.rs`, shared `client.rs`, `cdp_session.rs`, `bidi_session.rs` shared by Gecko + Camoufox) + Stage 10 `AutomationBackend` (`automation.rs`, `js.rs`).
-- `src-tauri/src/engines/core/` — engine-neutral layer (registry, selection, capabilities, compatibility, config translation, diagnostics, events, mapping, contract, common browser types).
-- `src-tauri/src/engines/protocol/` — `BrowserProtocol` trait + `CdpAdapter`/`BidiAdapter` returning normalized `ProtocolStatus`.
-- `src-tauri/src/engines/{chromium,gecko}/` — concrete engine implementations behind `RuntimeProvider`; shared helpers in `engines/common/`.
-- `src-tauri/src/fingerprint/` — Stage 7 browser-environment layer (model/seed/generator/validator/repository/history/audit/manifest/manager/errors); the single authoritative persisted `EnvironmentModel` and the engine-neutral `EnvironmentManifest` contract.
+Keres is organized around four conceptual layers.
 
-Rules of thumb that always apply:
-- Rust owns runtime/process logic; React owns presentation. Never manage processes in React.
-- Engines (Chromium/Gecko) stay behind the `RuntimeProvider` abstraction; no engine-specific code in shared layers.
-- Profiles must remain isolated; no shared browser state.
-- Secrets never appear in logs, errors, or commits.
-- Local-first: no cloud dependency for core functionality.
-- `stages/stage2.md` is authoritative for what Stage 2 covers.
-- `stages/stage3.md` is authoritative for what Stage 3 covers.
+┌───────────────────────────────────────────────┐
+│                 Keres Product                 │
+│                                               │
+│  Profiles · Agents · Tasks · Scheduler        │
+│  Memory · Permissions · Results · UX          │
+└───────────────────────┬───────────────────────┘
+                        │
+┌───────────────────────▼───────────────────────┐
+│              Keres Browser Platform           │
+│                                               │
+│ Runtime · Sessions · Automation · MCP         │
+│ Chromium · Gecko · Network · Fingerprint      │
+└───────────────────────┬───────────────────────┘
+                        │
+┌───────────────────────▼───────────────────────┐
+│              External Infrastructure          │
+│                                               │
+│ Composio · Koofr · Cloud Providers            │
+│ AI Providers · Payment Provider               │
+└───────────────────────────────────────────────┘
+
+The principle is:
+
+«Keres owns orchestration. Mature external systems provide specialized capabilities.»
 
 ---
 
-## Working Journal
+3. Runtime Architecture
 
-### Stage 23 — Task System (2026-08)
+All Keres execution surfaces ultimately use the same runtime contracts.
 
-- [x] Plan: `stages/stage23.md` rewritten from the vision doc into a plan; user decisions: NO task permission policy (run under the agent's — zero drift risk), MCP tools DEFERRED (`-32003` stays reserved), stage-doc lifecycle set now (DISABLED/SCHEDULED/EXPIRED → Stage 24 mappings), manual Re-arm for re-runs (terminal→READY preserves history; never direct terminal→RUNNING). Also from user: single coupled Agents+Tasks UI, verify both gemma4 + keres_local live, find a small model that works or remove local-model friction entirely.
-- [x] A: ADR-024 (D1 task≠attempt identities; D2 dispatch through AgentService only; D3 lifecycle vocabulary + re-arm; D4 no permission policy; D5 queue-not-scheduler; D6 deterministic recovery; D7 enterprise reuse; D8 single page). `tasks/model.rs` (TaskDefinition schema v1, `deny_unknown_fields`, no machine-specific fields, compose_prompt goal+instructions snapshot; AttemptRecord pins task_version + exact prompt; retryable = NetworkError/BrowserError/ProfileUnavailable/ModelError, never permission/validation/cancel), `state.rs` (exhaustive pinned table incl. Queued→Failed/Retrying dispatch-refusal edges and Paused→terminal), `errors.rs` (ErrorCategory::Task + 11 codes), `events.rs` (`task://event`, ids/statuses only, task vs attempt vocabularies separate), `runtime/id.rs` += next_task_id/next_attempt_id.
-- [x] B: `tasks/store.rs` (`<data>/tasks/<id>/task.json` + `attempts/att_*.json`, atomic writes, torn tolerance, traversal-proof ids, corrupt⇒TASK_DATA_CORRUPTED), `validation.rs` (agent exists, required_engine vs profile engine, schedule refusal, dependency existence + cycle via DFS coloring).
-- [x] C: `tasks/manager.rs` (single tick-thread: promote due retries → dispatch by priority/FIFO within MAX_RUNNING_TASKS=2 → poll live attempts with 2-tick grace; per-attempt timeout; synchronous start-failure → attempt record + retry decision; deterministic `recover()` records INTERRUPTED honestly and re-applies policy; queue rebuilt from disk; cancel idempotent; update refused while active; duplicate = fresh DRAFT; version bump on edit), `tasks/runner.rs` (`TaskRunner` seam; production `AgentServiceRunner` over AgentService + ProfileManager). Hermetic suite: 40 tests (happy path/retry/non-retryable/priority order/recovery interrupted + retryable + requeue/cancel queued + live/pause-resume/rearm numbering/duplicate/timeout/validation/update-delete gates).
-- [x] D: `commands/task.rs` (create/update/get/list/delete/validate/run/rearm/cancel/pause/resume/duplicate/attempts/attempt_get; `task_run` auto-activates drafts and auto-re-arms terminal tasks); `lib.rs` wiring (build_tasks after agents, dispatcher thread, AppState.tasks, handler registrations, shutdown tasks→agents order); `storage` += tasks_dir; enterprise guarded via TaskCreate/TaskUpdate/TaskCancel + register_resource.
-- [x] E: single "Agents & Tasks" page (tabbed Agents|Tasks) — Tasks tab = one-question create card (goal + agent + optional instructions/retry budget) + grouped Active/Saved/History lists + per-task pause/resume/cancel/run-again/duplicate/delete + expandable attempt history with summaries/errors; `services/task.ts`, `stores/taskStore.ts` (module-guarded event pump), types; agents store untouched.
-- [x] F/G gates: fmt clean; clippy `--all-targets -D warnings` green; **1127 Rust hermetic green** (+40); npm chain green (**212 TS pass +1 skip**, lint/typecheck/format/build). LIVE `real_task_lifecycle_over_installed_stack` (`KERES_TEST_TASK_LIVE=1 --test-threads=1`, REAL appdata/keyring/Chromium, throwaway tasks dir): gemma4 **Completed** 6.5 s (`"The page heading of https://example.com is 'Example Domain'."`); keres_local **Completed** with honest partial summary (0.5B attempted malformed navigate; task lifecycle + retry + result all correct). Sidecar raw probe (llama-server /health + completion) PASSED on this 2 GB/1-core box — local model KEPT, no friction removal needed.
-- [x] Docs closure: ADR-024; `api/TASK_API.md`; TASK_ARCHITECTURE.md → Partially Implemented v1.1 with as-built map; ERROR_HANDLING §2a Task category; STORAGE_ARCHITECTURE tasks tree; stage23.md Implemented record; this journal.
-- Gotchas hit: (1) **session test connect ceiling 200 ms silently broke the real-browser task gate** — `SESSION_START_FAILED: automation handshake exceeded its time ceiling`; the env carve-out in session/manager.rs only honored KERES_TEST_AGENT_LIVE/REAL_AGENTS → added KERES_TEST_TASK_LIVE. (2) LNK1318 PDB error under 2 GB memory pressure during simultaneous link+browser+sidecar — retry after `cargo clean` freed 11.9 GiB (disk 4.1→12.2 GB free). (3) Live gate needed agent filtering by provider/model too, not just name/id. (4) Clippy derivable-impl for TaskConstraints::default; unnecessary_sort_by for attempts ordering; returning Arc::new(...) directly instead of a `let` binding. (5) Add-Content/Set-Content PS5.1 BOM/encoding traps — always [IO.File] UTF8-no-BOM; prettier checks new/changed docs.
+Desktop
+   │
+CLI
+   │
+Server / Cloud
+   │
+   ▼
+Keres APIs
+   │
+   ▼
+Keres Runtime
+   │
+   ▼
+Engine Adapter
+   │
+   ├── Chromium
+   │
+   └── Gecko
 
-### Stage 22 fix round 2 — "agent start failed" diagnosis + HITL friction (2026-08)
-
-- User report: agent run failed with "the AI provider openai_compatible rejected the configured API key" despite using the supplied Ollama Cloud key. Root causes found by inspecting live app data + raw endpoint probes:
-  1. **Ollama Cloud entitlement trap**: /models lists 19 models but the account can only RUN a subset; unentitled models return EMPTY-BODY 403 at completion → adapter normalized to PROVIDER_AUTH_FAILED ("key rejected") — completely misleading. Probed all 19: runnable = gpt-oss:20b/120b, minimax-m3, gemma4:31b, nemotron-3-ultra/super/nano; 403 = all deepseek/glm/kimi/mistral/qwen/minimax-m2.7 variants.
-  2. User's stored agent was ALREADY ollama_cloud but bound to deepseek-v4-flash:0731 (a 403 model). The misleading "openai_compatible" wording came from normalize_http_error's hardcoded provider label in the shared adapter.
-  3. Activity feed showed every event 4×: initAgentEvents subscribed per mount (Agents page + AgentDetail + StrictMode double-effect) on a bus with no unsubscribe.
-- Fixes shipped: (1) completion_error() in openai_compat — 403 ⇒ NEW code PROVIDER_REQUEST_REJECTED with message naming host+model+plan guidance ("provider lists this model but your account/plan cannot run it"); 401 names the endpoint host; other errors carry model+host context; list_models auth errors name the host too (+3 tests). (2) agentStore subscribe-once guard (module flag, reset in resetAgentStore for tests). (3) MAX_GOAL_CHARS 2000→100_000 as abuse-guard only (user request: don't limit prompts); message updated. (4) AgentDetail limits line now shows `AI: {label} · {model}` so binding mismatches are visible pre-run. (5) Directly patched the user's stored agent.json deepseek-v4-flash:0731 → gpt-oss:20b (verified 200 OK + real tool-call turn over their key BEFORE handing back).
-- Live proof: gpt-oss:20b full AGENT-shape turn over Ollama Cloud works — tools array accepted, returned proper string-args tool_call (`click Register`), usage tokens reported.
-- Gates: **1052 Rust green** (+3), fmt clean, clippy -D warnings green, FE chain green (**199 TS**, build incl).
-- Lesson: providers that LIST more than they ENTITLE make listing-based health checks lie; completion-time 403-with-empty-body must map to an access/plan error, never an auth-key error.
-### Stage 22 fix round — opencode-style AI provider UX (2026-08)
-
-- User request: providers should be key-ONLY like opencode, use a broad provider
-  list, move AI settings from main Settings to the Agents page, better-than-card
-  UX. Provided an Ollama Cloud key for live validation.
-- Backend: ProviderKind expanded to 16 variants — 9 OpenAI-compat clouds with BUILT-IN default endpoints (openai/openrouter/xai/groq/deepseek/mistral/together/fireworks/ollama_cloud) + native anthropic/google + locals (ollama_local/lm_studio/vllm, pre-filled loopback URLs, EMPTY key accepted → "keres-local" placeholder so credential plumbing stays uniform) + openai_compatible kept as explicit Custom escape hatch AND legacy compat (its default stays api.openai.com so old agents run unchanged). OpenAiCompatAdapter now carries its kind + per-instance default base URL (`for_kind`); one instance per kind in production_adapters; status() iterates USER_SELECTABLE. known_models() → wildcard-only (honest: nothing declared until /models answers). Resolution order per call: providers.json override > built-in default. Serde snake_case ids stable + pinned by test.
-- Frontend: `src/lib/providers.ts` catalog metadata (label/tagline/popular/local/needsBaseUrl/keyUrl); `ProviderConnect.tsx` = ProviderGrid (grouped Popular/On-this-machine/More, searchable, connection dots + "key saved" badges) + ConnectProviderFields (key-only for clouds; zero fields for locals; URL+key for custom; auto-test after save w/ honest failure note that key IS saved) + ConnectProviderModal (choose→paste→done, replace/disconnect for connected). Store gained one-shot connectProvider(kind,key,baseUrl?) action. Agents page header now owns AI: provider chips + Add provider + first-run connect nudge card; Settings AiProvidersCard REMOVED (file+test deleted, "moved to Agents" note left behind); wizard AI step rebuilt on the same grid + inline connect fields, opens on first CONNECTED provider automatically.
-- Live validation (Ollama Cloud): /v1/models → **19 models** with user key; completion initially FAILED with PROVIDER_AUTH_FAILED — root cause was NOT the key: gate defaulted to FIRST listed model = deepseek-v4-pro:preview (entitlement-gated on the account). Raw probe proved gpt-oss:20b POST 200. Re-ran pinned to gemma4:31b → **list + real completion round-trip PASSED** (text back, tokens accounted). Temp env script self-deleted; key exists nowhere in repo/logs.
-- Gates: fmt clean; clippy --all-targets -D warnings green; **1049 Rust green** (+5 manager catalog suites); FE chain green (**199 TS**, +3 net: 7 new ProviderConnect cases minus the 4 removed AiProvidersCard ones); tsc clean.
-- Gotchas: (1) endpoint() needed pub(crate) for manager tests — do NOT cfg(test)-gate methods still used by prod paths in the same module. (2) Ollama Cloud quirk worth remembering: /models lists models the ACCOUNT may not be entitled to run; entitlement failures surface as auth-shaped errors — pin an entitled model when testing.
-### Stage 22 — Agent Permissions & HITL (2026-08)
-
-- [x] Plan: `stages/stage22.md` rewritten from the vision doc into the phased plan; user decisions: MCP presets stay the capability ceiling + NEW risk-based approval overlay (no second tier vocabulary), navigation domain rules INCLUDED, interactive MCP approvals DEFERRED to 23+ (-32003 stays reserved), approval expiry = fixed constants.
-- [x] A: ADR-022 (D1 ceiling+overlay, D2 deterministic evaluator + honest scope subset + tool-level classification, D3 single-use SHA-256-bound expiring approvals, D4 centralized enforcement in the tool funnel, D5 enterprise-audit reuse with payload-free metadata, D6 stop authority independent of model cooperation).
-- [x] B: `agent/policy.rs` (classify table pinned exhaustive over catalog incl. control-plane exclusions; preset matrices; overrides; DomainRules subdomain matching + sanitized bounds; hand-rolled url_host; evaluate() fixed order) + `agent/approvals.rs` (ApprovalRequest w/ action_hash+preview; registry register/decide-first-wins/cancel_execution/list; await_resolution clock-authoritative sliced waiter; sha2 canonical hash; secret-screened previews; PermissionAudit seam + NoopAudit).
-- [x] C: invoke_tool engine after tier gate (DENY/ALLOW/ASK); request_approval spiral cap ≤12, WaitingForPermission around bounded wait, outcome funnel (metrics+event+audit), re-hash + fresh policy eval on approve; run_automation sets current_action id (agent-<exec>-<seq>) as emergency-stop target; pause_gate at loop safe points (Running|ProcessingResult→Paused→Running); state.rs produces reserved states, tests updated from "unreachable" to production entries; is_permission_denial/classify_failure extended.
-- [x] D: events ApprovalRequested/Resolved + ExecutionPaused/Resumed (+trace kinds); AgentCounters +6; errors AGENT_POLICY_DENIED / AGENT_APPROVAL_{DENIED,EXPIRED,CANCELLED} / APPROVAL_NOT_FOUND constructors; IPC agent_pause/resume/approvals_list/approval_decide registered; EnterprisePermissionAudit sink in lib.rs closes over record_event (outcome→AuditResult mapping).
-- [x] E: FE types (ApprovalPolicy/ApprovalRequest/events) + service fns + store (approvals cache, decideApproval replay-surfacing, pause/resume, describeEvent, event-driven refresh); ApprovalsCard (filtered per agent, preview, approve/deny); run panel Pause/Resume toggle; wizard step 3 two-choice groups + advanced drawer (per-class selects + domain inputs); Agents cards show policy label; Diagnostics agents readout conditional approvals row. Fixed pre-existing mojibake ("Â·"/"â€") in Agents.tsx + AgentDetail.tsx + agentStore.test line.
-- [x] F/G gates: fmt clean; clippy --all-targets -D warnings green (derive-Default for ApprovalPolicy per new clippy derivable-impl; field-reassign fix; len_zero in live gate); **1044 Rust hermetic green** (+27); FE chain green **196 TS**; live gate `agent_approval_flow_over_real_chromium` green over real headless Chromium (approve path executes exact action + denied path records AGENT_APPROVAL_DENIED denied-step + replay refusal + trace approval lines + counters). Docs closure: ADR-022, three contract headers → Partially Implemented v1.1, ERROR_HANDLING §2a, api/AGENT_API.md rewritten §2–4, SECURITY.md §18, PRIVACY.md §6 approvals row, stage22.md record, this journal.
-- Gotchas hit: (1) Rust forbids TWO `impl Trait for Type` blocks even with disjoint methods — merging the split LoopIo impl required a scripted block move ([IO.File] UTF8-no-BOM pattern; PS backtick-n literal bug caught by reading back). (2) zustand store test: unmocked async loadApprovals resolving undefined then set({approvals: undefined}) crashed ApprovalsCard — guard `?? []` in component AND mockResolvedValue in test. (3) New clippy lints on this toolchain: derivable_impl (manual Default), field_reassign_with_default (use struct-init ..Default::default()), len_zero. (4) Prettier also checks docs/ADR markdown — run it before format:check.
-### Stage 21 — Agent Memory & Context (2026-08)
-
-- [x] Plan: `stages/stage21.md` rewritten from the vision doc into the phased plan; user decisions: provider summarization with static-marker fallback, keyword+metadata retrieval (no embeddings), JSON-file repo (no DB), model tools = memory_search + memory_save (Safe tier, no model delete), minimal agent-page memory panel.
-- [x] A: ADR-021 (D1 honest scope mapping/task→Stage 23, D2 JSON repo seam, D3 keyword scorer, D4 admission gate + secret deny list, D5 summarization fallback, D6 lifecycle/boundaries incl. NO MCP/Gateway exposure).
-- [x] B: `agent/memory/{model,repo,mod}.rs` — MemoryItem schema v1; `memoryPolicy {enabled=false, retention days_30|days_90|permanent}` serde-defaulted onto AgentDefinition (schema stays v1); admission order = disabled→size/blank→secret scan→rate (10/execution)→exact-dup reinforce (case-insensitive trim)→capacity 200; tokenizer+scorer (overlap × importance × recency half-life 14d floored 0.2 × confidence); repo = atomic items.json + per-agent mutex map (workers+IPC share it), lazy expiry REWRITES the file on sweep, corruption ⇒ AGENT_MEMORY_DATA_CORRUPTED never silent rewrite.
-- [x] C: retrieval once per run vs goal → `<retrieved_memory>` block appended to GOAL message (survives compaction; renderer self-bounds to MEMORY_CONTEXT_MAX_TOKENS=1024) with "context not authority" line; memory tools intercepted inside invoke_tool BEFORE any session/page dependency (work with dead browser, like finish); enforce_history_budget(io, …, deadline): ≥2000 evicted chars AND remaining_secs>0 → ONE provider call (system prompt ≤80 words, max_tokens 300, timeout min(30s, remaining)) splices "[earlier steps summarized]\n<summary>", else static marker verbatim; NEVER consumes retry budget. TraceEvent gained metadata-only `targetId`.
-- [x] D: AgentEvent += MEMORY_SAVED{created}/MEMORY_DENIED{reason}/MEMORY_DELETED/MEMORY_CLEARED (ids+counts only); AgentCounters += memoryWrites/memoryReads/memoryDeletes/memoryDenied/historySummaries; 6 new AGENT-category codes; IPC agent_memory_list/add/delete/clear (add/delete/clear enterprise-guarded AgentUpdate); startup sweep in build_agents.
-- [x] E: types/service/store (scoped memoryByAgent cache, event-driven re-read only when a view is open, describeEvent cases, hasExecution guard since MEMORY_* events lack executionId); wizard Review-step choice (Switch + retention select, submit carries memoryPolicy); MemoryCard on AgentDetail (list w/ kind/source/confidence/expiry, add note = user/explicit, delete one, ConfirmDialog Forget-all, disabled copy). UX fix: Add-note must render at ZERO items or first save is impossible.
-- [x] F/G: **1017 Rust hermetic green** (+41); clippy -D warnings (derive Default for unit-carrying enums w/ #[default]; allow(clippy::too_many_arguments) on admit; fn-path map over closures); fmt clean; npm chain green (**189 TS**); live gates 3/3 over real Chromium via new repo-root **run-live-agents.ps1** (sets KERES_TEST_AGENT_LIVE=1 + --test-threads=1; run detached). Docs: AGENT_MEMORY.md v1.1 Partially Implemented; AGENT_RUNTIME status; ERROR_HANDLING §2a (+6 codes); api/AGENT_API.md §2 memory table + events + counters; STORAGE_ARCHITECTURE tree; SECURITY.md §17; PRIVACY.md §6 stage-21 row; stage21.md record; this journal.
-- Gotchas hit: (1) serde `rename_all="snake_case"` renders Days90 as "days90" — explicit per-variant renames required for digit-suffixed variants. (2) `AgentRuntime::run` didn't sweep finished workers before its ALREADY_RUNNING check — an execution that finished microseconds earlier was refused; fixed by sweeping at run() start (found by live gate exec-2). (3) repo lock guards need the Arc bound to a variable (`let lock = self.lock_for(id)`) or E0716 drops the temporary mid-statement. (4) search_at must return BUMPED copies (ranked refs pointed at pre-touch items — assertion caught it). (5) The lab fixture loopback abort flake (os 10053) recurs under full-suite parallel load; passes isolated — same documented Stage 16 precedent. (6) Detached WMI launch requires ABSOLUTE WorkDir paths ("class not available" err 8 otherwise); gates-frontend writes its own fe-gates.log so outer s21-*.log stays empty.
-
-### Stage 20 — Agent Execution (2026-08)
-
-- [x] Plan: `stages/stage20.md` rewritten from the vision doc into the phased plan; user decisions: pause/resume DEFERRED to Stage 22 (machine reserves states), observation Minimal+Standard only (visual/vision stays non-goal), traces = backend JSONL + get/trace IPC + minimal UI, concurrency internal cap default 3.
-- [x] A: ADR-020 (D1 validated phase machine, D2 shared retry budget w/ side-effect safety, D3 deadline-derived child timeouts, D4 during-run sanitized JSONL traces, D5 internal cap, D6 boundaries). Zero new error codes.
-- [x] B: `agent/state.rs` ExecutionPhase + exhaustive `can_transition` pin (incl. reserved Stage 22 states unreachable); descriptor.phase + PHASE_CHANGED events; `timed_out` status; StepStatus::Denied now real; FailureCategory::ValidationError/NetworkError produced; running-record placeholder never on the wire.
-- [x] C: retry classification + budget/backoff/reconnect; ChatRequest.timeout_secs through all adapters; wait_for_load ceiling 15 s; overrun → timed_out.
-- [x] D: ObservationLevel minimal|standard; token budget fitter replacing count-only compaction; observation dedupe; usage tokens → counters.
-- [x] E: trace.rs (sanitized-by-construction TraceEvent + seq-assigning TraceWriter); store load_execution/read_trace/prune_traces(20); agent_execution_get/trace IPC registered; MAX_CONCURRENT_EXECUTIONS=3; AgentCounters → metrics_snapshot.agents.
-- [x] F: types/services/store (phase sync from events, denied labels), run panel live phase badge + expandable per-run trace timeline, wizard retries + observation choices, Diagnostics Agents card.
-- [x] G: LoopIo extraction → FakeIo hermetic loop suite (45 tests: transitions, lifecycle, limits, cancel, timeout, retry succeed/exhaust/non-retryable, reconnect, denial, dedupe, budget, marker preservation, token estimate, cap, counters) + state/trace/store/metrics suites; **976 Rust green**; clippy -D warnings + fmt green; FE chain green (**175 TS** incl new agentStore/Diagnostics cases). Live gates green over real headless Chromium (`KERES_TEST_AGENT_LIVE=1 --test-threads=1`): full-runtime Mock-scripted navigate→snapshot→finish E2E (record completed, summary persisted, trace ends finished, browser cleaned up, counters bumped) + observe-preset probe.
-- Gotchas hit: (1) **session cfg(test) connect ceiling 200 ms silently broke every REAL-browser gate** — env carve-out for KERES_TEST_AGENT_LIVE returns the production 90 s; hermetic tests keep the stub. (2) Automation pipeline reports permission denials as Ok(Failed{error.code=PERMISSION_DENIED}), not Err — consumers must re-inspect result.error or denials masquerade as BROWSER_ACTION_FAILED. (3) Full `cargo test` LLVM-OOMs on this 2 GB box when the host holds memory — rerun detached with `-j 1`. (4) Two concurrent Chromium instances in parallel test threads starve handshakes — serialize live gates. (5) PS `Remove-Item` on a source path deleted `trace.rs` by mistake mid-session — restored from context; prefer targeted edits over shell file ops.
-
-### Stage 18 — Enterprise Foundation (2026-08)
-
-- [x] Plan: scope decisions with user — centralized ownership registry (no profile-schema migration), model-only users/teams (single local user), audit-viewer-only UI, enforced policies = launch gates + limits + settings pins. Roadmap exit line "manage across multiple machines" honestly NOT claimed (ADR-018 D1); this stage = local primitives for Stages 29–36 to consume.
-- [x] A: ADR-018 (D1 local-only, D2 personal-by-default + centralized registry, D3 model-only identity, D4 fail-closed RBAC, D5 seam enforcement, D6 append-only audit). `ErrorCategory::Enterprise` + 9 codes; TS `ErrorCategory += "ENTERPRISE"`.
-- [x] B: `enterprise/{model,store}.rs` — schema v1 docs under `<data>/enterprise/`; strict version rejection (corrupt ⇒ `ENTERPRISE_DATA_CORRUPTED`, never silent rewrite); idempotent bootstrap; registry upsert/remove; startup adoption sweep (`adopt_profiles`) + registration-on-create in the guard.
-- [x] C: `authz.rs` — Permission enum doubling as audit action names; 5-role matrix pinned by test; evaluation chain Actor→ownership→active membership→workspace access (member | Owner/Admin bypass | org-wide read share via Visibility::Organization)→role; `DenyReason` → structured errors. `LaunchPolicy` seam added to ProfileManager (default None keeps hermetic tests engine-independent).
-- [x] D: `policy.rs` — ScopePolicy per org/workspace; restrictive-wins merge (min caps, allow-list intersection — §18 example tested, empty allow-list legal); EffectivePolicy launch gate + pin matching (parent pins block nested leaves); validation of caps/pin paths. Enforcement: EnterpriseLaunchGate installed at startup counting `runtime.list_runtimes()`; settings-pin diffs in config_update / mcp_configure / gateway_configure.
-- [x] E: `audit.rs` JSONL store + `manager.rs` facade (`guarded` sync wrapper; async enforce+audit pattern for MCP/Gateway/config commands; token rotate discards new token material — never returned/logged/audited). `enterprise_audit_query` IPC (+10 enterprise commands total, all registered).
-- [x] F: types/services/enterpriseStore + `AuditLog.tsx` on Diagnostics (outcome filter, honest empty state, skipped-malformed disclosure). Only visible enterprise surface.
-- [x] G gates: fmt clean; clippy `-D warnings` green after 6 lint fixes on new code (clamp pattern, to_vec, unwrap_or_default, field-reassign-with-default ×3 — note: statement-level `#[allow]` does NOT cover the following assignment statement; use struct-update syntax); **898 Rust hermetic green** (+55) and **163 TS green** (+7 AuditLog/store suites); npm lint/typecheck/format/test/build green. Diagnostics.test gained an `services/enterprise` mock so the mounted AuditLog never hits real invoke.
-- [x] Docs closure: ADR-018; `docs/architecture/ENTERPRISE_ARCHITECTURE.md`; `api/ENTERPRISE_API.md`; MULTI_USER_ARCHITECTURE status header; SECURITY.md §15; PRIVACY.md §7 audit row; ERROR_HANDLING.md §2a; STORAGE_ARCHITECTURE tree; stage18.md Implemented record; this journal.
-- Gotchas hit: (1) PS 5.1 `Get-Content -Raw` decodes BOM-less UTF-8 as ANSI — a round-trip through it mangled em-dashes into mojibake in two command files (repaired; use `[IO.File]::ReadAllText/WriteAllText` with explicit UTF8-no-BOM, or better the edit tool). (2) Same-RwLock re-entry deadlock risk: `status()` originally read state twice (is_personal_mode inside a held read guard) — restructured to single acquisition. (3) Config-update pin check must snapshot the BEFORE config *before* taking the write guard. (4) In-memory test managers sharing `temp_dir()/keres-audit-test-{counter}` across processes accumulated stale segments — counter resets per process; now wiped at construction.
-
-### Stage 17 — Updates & Distribution (2026-08)
-
-- [x] Plan: `stages/stage17.md` rewritten from the stale offset-by-one "Security & Privacy Hardening" vision text (shipped as Stage 16) into the phased plan. User decisions: stay private for now (configurable feed URL), defer code signing, official-updater intent (recorded deviation: self-owned module on the Tauri wire format — ADR-017 D3), stable-only/Windows-first, SDK accounts "exist or I'll create them".
-- [x] A: `ci.yml` triggers fixed `main`→`master` + `v*` tags (CI previously NEVER ran on push). ADR-017 (D1–D6). `docs/RELEASE.md` runbook. Signing keypair via `tauri signer generate` (private key + password outside repo at `%USERPROFILE%\.keres\release\`; pubkey committed `src-tauri/updater.pubkey`).
-- [x] C: `updates/` module — `model` (Tauri static-feed wire format + numeric-aware version compare + URL scheme policy), `feed` (ureq, size caps), `verify` (minisign-verify + hand-rolled base64; **real fixture signed with the release key**), `install` (msiexec `/passive` / NSIS `/S` + deterministic staging), `manager` (check→download→verify-before-trust→SHA-256→stage→launch). Config **v3→v4**: `UpdateSettings.feedUrl` default empty = updates disabled, zero network contact. IPC `update_status/check_now/install`; Settings **Updates card** (honest disabled state, feed URL save validated, check now, install); startup auto-check opt-in/log-only. New `ErrorCategory::Updates` + 8 codes; TS union += `UPDATES`.
-- [x] D: hermetic manager suite (not-configured/up-to-date/available/tamper-refused/verified-stages+launches) + `loopback_test.rs` real-HTTP end-to-end (signed feed+artifact via production ureq fetcher, mid-flight tamper refusal, oversize-feed refusal).
-- [x] B: `release.yml` — tag `v*` → MSI+NSIS with `--features custom-protocol`, signing secrets, SHA256SUMS, `latest.json` (URL from `RELEASE_BASE_URL` var or GitHub download origin), action-gh-release upload. **Written but not executed** (no secrets configured yet; private repo) — recorded honestly.
-- [x] E: `engines/common/updates.rs` — `engine_update_check` (managed-only, read-only, reuses acquisition feeds) + `quarantine_newest_version` rollback (newest `versions/<v>` → `versions/.disabled/<v>`, non-destructive). Acquisition wrappers `latest_stable_version`/`latest_release_version`; `EngineManager` trait += `latest_version`/`rollback`; IPC `engine_update_check`/`engine_rollback`; Diagnostics engine banners get Check/Rollback + "update available" badge (managed only). New engine codes `ENGINE_UPDATE_CHECK_FAILED`/`ENGINE_ROLLBACK_FAILED`/`ENGINE_NO_PREVIOUS_VERSION`.
-- [x] F: `@keres/playwright` now compiles `dist/` (tsconfig.build.json, main/types/exports→dist, `publishConfig.access:public`); fixed latent `TargetSource` import bug the new build surfaced. `npm pack`/`publish --dry-run` green (41 files). `keres-playwright` built + `twine check` PASSED. Publish workflows `publish-npm.yml`/`publish-python.yml` (tag `client-*-v*`, secrets `NPM_TOKEN`/`PYPI_API_TOKEN`; provenance/Trusted-Publishing documented as the public-repo flip). **Real publishes attempted and blocked**: npm token 401 on whoami; PyPI token 403 on upload. Both supplied tokens unusable (shared suspicious tail substring). Publish staged, not shipped — honest record, no fake success.
-- [x] G: fmt clean; clippy `-D warnings` all-targets green; **841 Rust** (+24 vs Stage 16's 817; updates suite + loopback end-to-end + engine update/rollback + config v4); **153 TS** (+4; UpdatesCard + Diagnostics engine-banner affordances); npm lint/typecheck/format/test/build green; `npm pack`/`publish --dry-run` + `python -m build`/`twine check` validated. Docs closed (UPDATE_ARCHITECTURE→v1.1 §18, ENGINE_UPDATES→v1.2 §2a/§3a, SECURITY→§11a, PRIVACY→§5a row, ERROR_HANDLING→Updates+engine codes, RELEASE.md, ADR-017, stage17.md, this journal).
-- [x] **Public distribution pulled (2026-08-24, payment gate planned):** ALL assets (MSI+sig, exe+sig, latest.json, SHA256SUMS) deleted from tunagy/keres-releases (verified 404 on every direct URL); mirror step in release.yml commented out with restore instructions; RELEASE.md §3 documents the 3-step re-enable. Consequence: installed apps' update checks now fail honestly (`UPDATE_CHECK_FAILED`, feed unreachable) until distribution resumes — DEFAULT_FEED_URL intentionally still points at the mirror so re-enabling needs zero code changes. Private-repo releases keep every artifact (collaborator-only).
-- [x] Build-environment note: **persistent LNK1104 root-caused** — a stale `serde_derive-*.dll` from the morning's build was held with an open handle (delete+write blocked, rename allowed — a rename suffices to free the name). Fix: rename the stale DLL aside. Also: Defender management is broken on this machine (`Add-MpPreference` → 0x800106ba) — not the culprit. `cargo test`/`check` must run serially (cargo file lock); use detached PS scripts for long builds.
-- [x] **Publishing complete (2026-08-24, tokens re-supplied + org created):** `opencode_input.txt` was replaced with a **valid GitHub PAT + a new PyPI token** (npm token unchanged). Verified: npm `whoami` → `tunagy` ✓; GitHub `/user` → `tunagy` ✓. **`keres-playwright 0.1.0` published to PyPI** → https://pypi.org/project/keres-playwright/ . npm publish initially failed `404 Scope not found` — the `@keres` org did not exist (`npm org create` was removed from the CLI; web-only creation). **Owner created the org; retry succeeded** — `@keres/playwright 0.1.0` published (owner dashboard + email confirm; the public registry document lags brand-new scopes by minutes, which looked like a 404 but was propagation).
-- [x] **Release v0.1.0 PUBLISHED (2026-08-24)** — committed Stage 17 (`feat(platform)` b829edd), pushed master + tag `v0.1.0`; `release.yml` ran and produced https://github.com/tunagy/keres/releases/tag/v0.1.0 (MSI 5.85 MB, NSIS 4.05 MB, both `.sig`, SHA256SUMS.txt, latest.json; downloaded MSI hash re-verified byte-for-byte against the published sums). **Two first-run workflow fixes:** (1) `createUpdaterArtifacts: true` requires `plugins.updater` config (pubkey+endpoints) in tauri.conf.json even though Keres's updater never reads it — added as bundler metadata only; (2) **Tauri v2 signs the RAW installers** (`Keres_*.msi` + `.msi.sig`, no zip wrapper like v1) — latest.json points at the signed MSI directly. GitHub Actions secrets created via the PAT + libsodium-sealed API: `KERES_UPDATER_PRIVATE_KEY`, `..._PASSWORD`, `NPM_TOKEN`, `PYPI_API_TOKEN` (all four verified listed).
-- [x] **Update UX made straightforward (2026-08-24, user feedback):** empty `feedUrl` resolves to a built-in default feed instead of meaning "disabled" — zero-config checks; disabling is the `enabled` toggle (`effective_feed_url` helper; `UPDATE_NOT_CONFIGURED` message updated). ConfigUpdates += `updatesEnabled`/`checkOnStartup`; UpdatesStatus += `usesDefaultFeed`. UpdatesCard: On/Off switch + always-available check + custom feed in Advanced. **Home shows "Update available — Update now" banner** (install = download+verify+stage+launch+exit).
-- [x] **UX round + live-update pipeline completed (2026-08-24 evening):** (1) **404 root cause** = private repo cannot serve release assets; fixed by creating PUBLIC mirror repo **tunagy/keres-releases** (via PAT API; seeded README+tag then release) and mirroring all v0.1.0 assets; `DEFAULT_FEED_URL` + tauri.conf endpoints now point at the mirror; verified end-to-end UNAUTHENTICATED (feed 200 w/ 416-char sig → MSI download 5.85 MB → sha256 matches SHA256SUMS). `release.yml` now generates latest.json against the mirror base AND mirrors assets there every tag (new `RELEASE_PAT` secret). CDN gotcha: deleted+re-uploaded asset served stale content for ~1-2 min. (2) Tabs now look like tabs + cursor-pointer everywhere (ui/Tabs, McpCard assistant, GatewayCard examples). (3) **McpCard flattened**: Advanced drawer removed (port editing gone from UI), token auto-revealed on load with Copy/New-token inline (product decision: local machine, hiding = friction). (4) Profiles list is **newest-first** (manager.list sorts by created_at_ms desc; corrupt entries last; ordering pinned by updated test). Gates: **843 Rust / 156 TS**, fmt/clippy/lint/typecheck/format/build green.
-
-### Stage 16 — Security & Privacy Hardening (2026-08)
-
-- [x] Plan: `stages/stage16.md` rewritten from the stale offset-by-one "Reliability & Performance" vision text into the phased plan. User decisions: Camoufox missing-digest = **fail-closed**; integrity ledger = all three engines; strict CSP included; dependency auditing = local gates only (no CI). Per-profile ACLs stay Stage 23; updater/signing stays Stage 17.
-- [x] C: `engines/common/integrity.rs` — streaming `sha256_file`, `host_of`, `write_engine_manifest` shared by all installs. Camoufox: digest shape-validated (64 hex, `sha256:` prefix) and **required before download**; skip path deleted (`sha256_verification_fails_closed_without_digest`). Chromium/Gecko record computed digest as `verifiedAgainst:"self-recorded"` (upstream publishes none — evidence, not verification); Camoufox records `"release-digest"`. Manifest field additive.
-- [x] B: redaction lists are now a cross-language **contract** — Rust `SENSITIVE_KEYS` and TS `SENSITIVE_KEYS` each assert the exact 18-key list (`sensitive_keys_match_frontend_contract` / `sensitive keys match the Rust contract`), so one-sided edits fail a gate; `camou_config` added defensively both sides. Launch-material audit: zero log statements touch masking config or proxy URLs (provider/launcher inspected).
-- [x] E: metrics registry += `SecurityCounters` (AtomicU64: `mcp_auth_failures`/`gateway_auth_failures`/`permission_denials`; counts only, never identifiers/token material) wired at 5 enforcement points (MCP HTTP 401 — which also gained its missing `mcp.http.auth_rejected` WARN — gateway WS both rejection paths, MCP tier check, gateway `ensure_tier`); surfaced via `metrics_snapshot.security` → TS `SecurityCounters` type → Diagnostics Security readout (`security-counters` card, nonzero values flagged).
-- [x] D: `tauri.conf.json` `"csp": null` → strict prod CSP + dev-only `devCsp` (adds only `ws://localhost:1420` for Vite HMR; img-src needs data:/blob: for screenshot previews; connect-src carries ipc: + http://ipc.localhost). New test-only module `security_baseline.rs` guards CSP directives/no-wildcards/no-ws-in-prod AND freezes capabilities at exactly `["core:default","log:default"]`. Hostile-input sweep: `hostile_ids_are_all_rejected` (17 vectors incl. traversal/unicode/NUL/overlong through profile_dir+load) and real gap fixed — `validate_startup_url` had NO length bound → `MAX_STARTUP_URL_LEN=2048`.
-- [x] F: `"audit": "npm audit --audit-level=high"` script; cargo-audit documented as external-tool local gate (per-change + monthly cadence, dispositions in journal); dependency-review checklist in SECURITY.md §10.1; Cargo.lock committed/pinned noted.
-- [x] A/docs: ADR-016 (D1 fail-closed digests, D2 ledger, D3 CSP, D4 counters, D5 local audits, D6 redaction contract); SECURITY.md → Implemented v2.0 with §14 as-built map (boundaries/secrets ledger/residual risks); THREAT_MODEL.md → Reviewed v1.1 (+§9.1 trust anchors stated honestly); PRIVACY.md → Implemented v1.1 (+§5a complete external-communication inventory — six hosts, all user-initiated, no telemetry); ENGINE_UPDATES.md → Partially Implemented v1.1 (§2a ledger); camoufox README §3 fail-closed; stage16.md Implemented record.
-- [x] Environment note: rustc-LLVM **OOM'd** the first full-suite attempt on this 2 GB machine (`Allocation failed`; opencode host itself holds ~1.9 GB) — suite re-run detached with `-j 1` + no incremental. Also fixed a latent lab-fixture flake exposed under that load: `rejects_cookie_tokens_with_header_syntax` now accepts the transport-abort shape (os error 10053 races ahead of the written 400 on Windows) — the security property is refusal, which both shapes prove.
-- Gotchas: ureq's `Error::Transport` is the variant for connection aborts (Status covers only HTTP-level errors); Tauri v2 needs BOTH `ipc:` and `http://ipc.localhost` in connect-src (platform-dependent IPC transport); `devCsp` exists precisely to keep HMR grants out of the production policy; PowerShell `$LASTEXITCODE` after `& echo` reports echo's status, not cargo's — write `$LASTEXITCODE` from a PS wrapper instead.
-
-### Stage 15 — Reliability & Performance (2026-08)
-
-- [x] Plan: `stages/stage15.md` rewritten from the stale "AI Automation Experience" vision doc (2,146 lines, offset-by-one from STAGES.md) into the phased plan. User decisions: Stage 15 = Reliability & Performance per roadmap; stage16–18.md stale docs left untouched; crash recovery = manual Recover + opt-in capped auto-restart; benchmarks = env-gated live gates std-only. Camoufox first-class throughout.
-- [x] A: `runtime/metrics.rs` (bounded rings; launches w/ phases, starts, op latency, health-pass duration; `global()` OnceLock documented as infra-telemetry not config state); `metrics_snapshot` IPC (`commands/metrics.rs`); `RuntimeDescriptor.startupDurationMs` added — `startedAtMs` stays uptime-elapsed (misnomer documented, not repurposed); `mark_started(duration)`.
-- [x] B: `engines/common/resolution_cache.rs` per-provider memoized resolution (managed/env until invalidation, system TTL 60 s; weak-handle global registry so `engine_install` invalidates via `.inspect` in the command); adaptive readiness poll 25→200 ms in all three providers; `pick_free_port_with_attempts(3)` (bind-time failures only — post-drop theft still fails loudly, documented).
-- [x] C: health.rs fan-out ≤8 scoped threads/pass + pass-duration metric (one hung CDP endpoint can no longer stretch detection past the interval); frontend `lib/coalesce.ts` (~100 ms trailing) wired into runtime/profile/session store event handlers (session pages batched via pending-set).
-- [x] D: `ResourceLimits.max_concurrent_sessions` replaces `MAX_CONCURRENT_SESSIONS` const (validated; session layer reads via `RuntimeManager::limits()`); `recover_runtime` (Crashed/Failed/Created → cleanup → Stopped → start; emits `RUNTIME_RECOVERED`) + `runtime_recover` IPC; profile schema **v3** adds `autoRestart` (serde default false; migrate accepts v1|v2); `ProfileManager::arm_crash_auto_restart` — budget = sliding 3/hour/profile in-memory, exhaustion publishes `PROFILE_AUTO_RESTART_EXHAUSTED`, recovery thread calls recover then re-publishes Launched/Locked; **orphan sweep**: providers write `<runtime_dir>/<engine>/scratch/<id>.pid.json` post-spawn (managers gained `pid_file_dir()`), cleanup removes it; startup sweep in lib.rs setup kills only record-backed processes with matching image name (SystemInspector = tasklist CSV / /proc comm; negative tests prove mismatches never killed); EventBus unsubscribe tokens (additive; `allow(dead_code)` documented).
-- [x] E/F: soak gate passed live (18 cycles × 3 engines, growth 0 KB vs 300 MB bound, PID-cleanup asserted); Diagnostics Performance section (metric tiles + automation latency card) consuming metrics_snapshot; RuntimeRow Recover button for CRASHED/FAILED (+ honest copy, no Start button in those states); ProfileDetail advanced-drawer auto-restart switch; activityStore exhaustive switches extended for new events.
-- [x] G: fmt clean; clippy `-D warnings` all-targets green; **801 Rust** hermetic (+45); **146 web TS** (+14; coalesce suite, Diagnostics performance/recover suites, ProfileDetail toggle suite); fixtures updated for new fields. Live PERF: camoufox x1 **8315 ms** / x3 avg 10251 · chromium x1 4376 / x3 avg 2253 · gecko x1 2128 / x3 avg 2643 (reports in `target/perf/`). Docs: PERFORMANCE.md → Implemented v1.1; RUNTIME_ARCHITECTURE.md §22 (measurement/startup/concurrency/recovery/orphan/gates); ADR-015; this journal.
-- Gotchas hit: dropping `ManagedProcess` after spawn KILLS the tree (Drop guard) — soak must hold it and `terminate()` explicitly; passing a `startup_url` to the soak raced Camoufox's context teardown (`DiscardedBrowsingContextError`) on first BiDi attach — use no startup URL like the Stage 13 lab; bench/soak must resolve engines from the managed runtime root (`mirrored_app_data_dir()/runtimes`, env-overridable `KERES_TEST_LAB_RUNTIME_DIR`) or Camoufox is "not installed"; clippy `-D warnings` catches doc-comment-blank-line and `&PathBuf`-arg nits.
-
-### Stage 14 — Keres Experience System (2026-08)
-
-- [x] Plan: `stages/stage14.md` rewritten from the 1,797-line vision doc into the phased plan (stage13 pattern). Scope decisions with user: Browser UX only (Agents/Tasks = honest "Planned" placeholders, no mock screens per AGENTS §48), Aurora violet/indigo palette, system-default theme, lucide-react icons.
-- [x] Phase A foundation: `index.css` `@theme inline` tokens + `.dark` class variant; `themeStore.ts` (zustand persist `keres.theme`, bootstrapTheme pre-mount, initThemeFollow matchMedia); `src/components/ui/` primitives (Button/Card/Badge/StatusDot/Input/Select/Switch/Modal/Drawer focus-trapped/Tabs/Toaster+toastStore/ConfirmDialog/SectionHeader/StatCard/Skeleton/Progress); Empty/Error/LoadingState redesigned; lucide-react installed.
-- [x] Phase B shell: AppShell rebuilt (gradient brand mark, grouped nav w/ Developer collapse, top bar w/ command trigger + live chip + ThemeSwitcher); CommandBar (Ctrl/Cmd+K) over nav + profile launch actions; routes `/profiles/:id`, `/activity`, `/diagnostics`; `/runtimes` → redirect.
-- [x] Phase C: Home dashboard (greeting, KPI StatCards, needs-attention strip, engine-install nudge, quick action cards, recent profiles, Planned-agents card); `activityStore` ring buffer fed by profile/runtime/session/network/automation channels; Activity page with kind filters.
-- [x] Phase D/E: ProfileWizard (Purpose→Browser→Identity→Connection→Review, client⇒camoufox+private defaults, private-preset Camoufox hint, engine-missing warning at review, post-create keyring credential save via dynamic import); Profiles card grid + overflow menu + ConfirmDialog delete; ProfileDetail tabs page + edit Drawer; `lib/engines.ts` honest browser copy.
-- [x] Phase F: Diagnostics page (ex-Runtimes) keeps all capabilities — engine banners incl. Camoufox install, endpoint probes, dev-access disclosure, sessions; Settings reorganized (Appearance via themeStore instant-apply, General form saves language/logLevel only, AI Access, Developer Access, Security notes); EnvironmentCard/NetworkCard/SessionSection/AutomationConsole/McpCard/GatewayCard tokenized (ordered PowerShell replace, UTF8 no BOM).
-- [x] Tests/gates: themeStore suite (resolution/persist/bootstrap/corrupt-fallback), ui primitives suite (focus trap/Escape/toast roles/tab switching), AppShell (nav/theme/error/live chip/command bar), Home (KPIs/nudge/crash strip/launch-recent), Profiles (wizard happy path + camoufox suggestion + missing-engine warning + grid/delete confirm), ProfileDetail (tabs/edit drawer), Activity (order/filter/clear), Diagnostics (ported Runtimes suite + dev-access toggle test). Final: **132 TS green** (19 files + 1 live skip), lint 0 problems, typecheck/format:check/build green. Rust: git status shows 0 src-tauri changes, cargo fmt clean.
-- [x] Docs: `decisions/ADR-014-design-system-and-theme.md`; stage14.md Implemented record; this file.
-- [x] Stage 14 fix round 1 (user-reported, 2026-08): (1) **Wizard name-field focus loss** — root cause was `useFocusTrap` deps `[open, onClose]`: parents pass fresh inline closures each render, so every keystroke re-ran the effect → cleanup focused `previous` + setup refocused first focusable = focus stolen per character. Fix: onClose kept in a ref, effect deps `[open]`, armed-guard ref; regression test in ui.test.tsx asserts input keeps focus across re-renders with changing onClose identity. Lesson: fireEvent.click does NOT move focus in jsdom — use element.focus() in tests. (2) **MCP "Connect your AI" assistant** (`mcp-setup-assistant`): two tabs — "Let your AI do it" renders a plain-language connection prompt (URL/transport/auth header/access level) with **Copy setup prompt** that reveals+embeds the live token at click time via store getState after await reveal() (stale-closure trap: build prompt through useCallback(token) not memo-of-render); "Set it up myself" shows numbered steps + HTTP mcpServers config JSON w/ copy + stdio fallback. Assistant hidden while AI access disabled. Token-in-clipboard is the explicit user action authorizing disclosure (AGENTS §19). (3) **GatewayCard JS/Python examples**: segmented tabs (`gateway-example-{javascript,python}`) render accurate snippets for @keres/playwright (`keres.connect({profile, endpoint, token})`) and keres-playwright (`keres.connect({"profile":...})`), endpoint normalized http→ws from live status.url, YOUR_TOKEN placeholder + never-commit note. Tests: +7 TS (139 total) incl. clipboard stubs and cross-test zustand reset (useMcpStore.setState revealedToken:null in beforeEach — real stores persist across tests in a file).
-- [ ] NOT done (future): Scheduler UI rides Stages 24–28 backends (navigation reserved; Stage 23 ships the coupled Agents+Tasks page); Compatibility-Lab report UI needs a deliberate IPC decision (`lab/` stays test-only per ADR-013); PWA theming reuse (Stage 30); `application.theme` backend config field now redundant-but-harmless (kept for contract stability).
-
-### Stage 13 — Compatibility & Detection Lab (2026-08)
-
-- [x] Plan: `stages/stage13.md` rewritten from the 1,603-line vision doc into the phased plan (stage12 pattern); scope decisions: phased rewrite, Camoufox full first-class, env-gated research harness.
-- [x] Phase A foundation: `lab/{mod,model,errors,matrix,factory}.rs` — five statuses + Severity gate (`compute_gate`: any Fail@Critical ⇒ Blocked; Fail or Warning≥Medium ⇒ ReviewRequired), `ErrorCategory::Lab` (+Display arm; TS union += GATEWAY+LAB), matrix expansion with `KERES_TEST_LAB_ENGINES` filter (unknown names = hard error), deterministic manifests via `EnvironmentGenerator` (pinned timestamps; Standard preset).
-- [x] Phase B measurement: `probes.rs` JS library (navigator/screen/Intl/WebGL unmasked/canvas djb2 hash/font width-probe/mediaDevices counts+codecs/API basics/permissions promise/cookie read/same-origin fetch) executed through `AutomationBackend::evaluate` (awaitPromise:true on both adapters); `fixtures.rs` loopback HTTP on 127.0.0.1:0 (`/lab/blank`, `/lab/set-cookie`, `/lab/read-cookie`, token-validated, graceful half-close+drain after an RST flake under parallel load).
-- [x] Phase C infrastructure: `baseline.rs` (per suite+engine JSON records, `load_or_save`, value-level diff rules incl. category-severity mapping), `report.rs` (pretty JSON + markdown with per-suite counts/findings/gate line), runner orchestration.
-- [x] Phase D suites: `suites.rs` api_checks (universal APIs hard, engine-variable → Unsupported), network_check (fixture fetch through the runtime's path), isolation_check (cross-profile cookie ⇒ CRITICAL Fail leaks / Warning-inconclusive when runtime A jar unreadable); identity analyzer in `identity.rs`.
-- [x] Phase E Camoufox: CAMOU_CONFIG conformance table mirrors masking.rs 1:1 keys; live run proved in-page equality for screen/locale/timezone/platform/hardware/media/webGl vs manifest. Catalog facts recorded: **Camoufox re-brands UA as `Camoufox/<ver>`** (family check accepts Firefox|Camoufox); **CAMOU_CONFIG has no devicePixelRatio key** (dpr = ExpectedDifference, probe reads `window.devicePixelRatio` since Firefox lacks screen.dpr). §6 stock-BiDi validation gate CLOSED (README updated to "executed").
-- [x] Live-run fixes en route: (1) providers must resolve engines from the PRODUCTION `<app_data>/runtimes` root (`mirrored_app_data_dir()` made pub(crate) in stdio_proxy; env `KERES_TEST_LAB_RUNTIME_DIR` override) — a throwaway tempdir made managed Camoufox invisible ("no runtime resolvable"). (2) BiDi one-session-per-runtime: automation contract now runs AFTER the measurement session closes, and isolation phases A/B are strictly sequential (concurrent sessions caused "Maximum number of active sessions").
-- [x] Hermetic-test lesson: fixtures/measurement builders must DERIVE values from the generated manifest (host-mirrored display rows/locale/core counts otherwise break tests on different machines); `Option<Value>` serde asymmetry fixed by normalizing Null→None in `with_expected/with_observed` (Some(Null) serializes `null`, deserializes None).
-- [x] Verification: **756 Rust** hermetic green (fmt/clippy -D warnings clean; pre-existing clippy `collapsible_match` in bidi_session.rs fixed via match guard after toolchain update), TS lint/typecheck/format/test green (96 web + 25 gateway pkg; prettier drift in playwright pkg + ADR-012 fixed, `.prettierignore` += `**/.pytest_cache`; unused type imports removed from playwright page.ts), Python untouched. **Live matrix PASSED**: Chromium 151 16✓/0✗ · Gecko 154 15✓/0✗+1ED(webdriver) · Camoufox 21✓/0✗+1ED(dpr) · isolation ✓×3 · contracts ✓×3 · **GATE PASSED**; research harness recorded digest-only observations of example.com + bot.sannysoft.com.
-- [x] Docs: ADR-013; stage13.md Implemented record; ERROR_HANDLING.md Lab category note; TESTING.md §12.1 lab runbook; COMPATIBILITY.md engine table (Camoufox row) + §9.1; camoufox README status→gate executed; this file.
-- [ ] NOT done (future): WebRTC behavior depth, service-worker and permissions-policy suites; baseline files committed for release CI comparison (store pattern ready via `KERES_TEST_LAB_BASELINE_DIR`); lab CLI/diagnostics UX rides Stage 14 choices-first design; canvas/fonts hard assertions once host-variance strategy is settled.
-
-### Stage 12A — Python Client (2026-08)
-
-- [x] Scope decisions: `keres-playwright` (import `keres_playwright`), sync+async facades, `websockets>=12,<16` transport, CPython 3.12.10 via winget, publishing deferred to Stage 17 (STAGES.md updated).
-- [x] Phase A/B/C/D: `compatibility/python/` package — `_protocol/_errors/_operations/_resolution/_transport` + async core (`browser/page/locator`) + `sync_api.py` (private loop thread + run_coroutine_threadsafe) + `async_api.py`. Golden op builders ported 1:1 from TS mappings suite; same error table; first-frame auth; endpoint/token resolution identical.
-- [x] Phase E: **33 pytest tests green** (~1 s) — golden shapes (incl. tagged-dict locator literals), error translation, resolution order/platform paths, wire tests vs real loopback mock gateway (`websockets.serve`, threaded mode for sync tests), FakeTransport behavior suite, full-stack sync end-to-end; 1 live gate skipped unless enabled.
-- [x] **First LIVE end-to-end validation** (`KERES_TEST_PLAYWRIGHT_GOOGLE=1`): profile `Google` (chromium) via real gateway — Python sync client **and** TS package both visited Google, searched "todays trending", asserted ≥3 result titles and printed 9 identical titles. Findings en route: (1) profile had a dead SOCKS5 proxy → switched to Direct at user request (backup: `profiles/<id>/metadata/profile.json.proxy-bak`); (2) Google ignores synthetic Enter after programmatic fill sometimes → gates use the deterministic `/search?q=…` URL; (3) results-page h3 extraction uses `evaluate` (fully_automate preset) with a 3000-element snapshot fallback. Gateway token fetched for tests via CredRead from keyring target `gateway::local.com.keres.browser` (temp copy deleted after runs).
-- [x] **Gecko-family live round + fixes (2026-08-22 PM)**: Firefox profile passed the SAME Google gate with BOTH clients after the user solved Google's one-time IP-reputation CAPTCHA manually in the visible window. Camoufox still blocked by Google (fresh-profile + IP scoring; patching masks automation APIs, it cannot whitelist IP reputation — and Google served its basic/no-JS homepage + an empty JS shell for /search to untrusted envs). Client fix: `Locator.is_visible/is_enabled/is_checked` now return **false** on `ELEMENT_NOT_FOUND` (Playwright semantics; was raising). Runtime fix: cold-start flakiness root-caused to Firefox RemoteAgent stalling the FIRST `session.new` (10–30 s) → single-attempt failures ("did not respond in time") cascading into leaked-session caps ("Maximum number of active sessions"); `BidiSession::connect` now retries `session.new` up to 3× bounded, ONLY on `ENGINE_BIDI_RESPONSE_TIMEOUT` (+3 Rust tests → **682**). UI clarity: EnvironmentCard row relabeled "Browser identity" so the declared identity target is not mistaken for the actual runtime version shown on the runtime card itself. Live gates parameterized (`KERES_TEST_PROFILE_ID`, `KERES_TEST_SEARCH_URL`, `KERES_TEST_TITLES_SELECTOR`) so captcha-free engines (e.g. DuckDuckGo html endpoint) can gate Gecko profiles without weakening the Google default. Follow-up same day: gate bodies initially ignored the params (still hardcoded Google) — fixed in both clients; **Camoufox engine parity proven via DuckDuckGo: BOTH clients passed (10 real titles each, <4 s)**. Camoufox-vs-Google clarified with evidence: masking IS active (`navigator.webdriver=false`) yet Google still redirects to the unusual-traffic page ~6 s after load; pre-solve the window showed a blank JS shell with nothing to click, which is why the user's first solve never landed there — the checkbox page only appears after a fresh navigation.
-- [x] Docs: `stages/stage12a.md`; PLAYWRIGHT_API.md §2 Python section; package README; this file.
-- [ ] NOT done (future): PyPI publishing (Stage 17); live engine gates ride the planned `KERES_TEST_PLAYWRIGHT_*` pattern; type-stub generation beyond inline annotations.
-
-### Stage 12 — Playwright Compatibility (2026-08)
-
-- [x] Plan rewritten: `stages/stage12.md` replaced the 1,396-line vision doc with the stage11-style phased plan after verified external research (connectOverCDP Chromium-only + governance bypass; moz-firefox BiDi channels launch-based ~92%; Camoufox = Juggler stdio-pipe launch-only → gateway is the only governed path covering all engines). User decisions: BOTH tracks (gateway+package AND documented raw-CDP escape hatch); honest disclosure toggle default-off; Tiers 1–2 exit scope; replace doc format.
-- [x] Phase A/B: `gateway/` module (protocol/auth/core/ws) — see Key Decisions. `TokenService::with_credential` parameterization; `ErrorCategory::Gateway` + Display for all categories; `UrlPattern` struct-variant fix (+round-trip test).
-- [x] Phase C: config v3, `gateway_app.rs`, commands, lib.rs wiring with shared backend; preset propagation in `mcp_configure`.
-- [x] Phase D/E: package sources (`api/connect/wsclient/errors/browser/page/locator/internal/operations`); npm workspace member; standalone strict tsconfig; vitest `projects` split (web jsdom / gateway node).
-- [x] Phase F: `GatewayCard.tsx` (+5 tests) in Settings incl. dev-access disclosure section; Runtimes `DevAccessHint` rows gated by config; Settings fixture bumped to v3.
-- [x] Tests: **+36 Rust (679)** — gateway core/tier/protocol/auth units, real-socket WS integration (auth rejection both paths, round-trips, event filtering, disconnect cleanup), config v1/v2→v3 migrations; **+49 TS (115)** — 22 gateway-project package tests + GatewayCard 5 + Settings adjustments.
-- [x] Docs: ADR-012; new `api/PLAYWRIGHT_API.md` (contract + wire reference + capability matrix incl. Camoufox column); PLAYWRIGHT.md status → Implemented; ERROR_HANDLING.md Stage 12 note; this file.
-- [x] Validation gate: fmt/clippy(-D warnings)/679 Rust/115 TS/lint/typecheck/format/build/**release check** all green. Disk incident: target\debug deleted at 0-bytes-free (user-approved); release check run detached afterwards.
-- [ ] NOT done (future): live Playwright-over-real-engine gates wired as env flags (pattern exists; ride Stage 13 lab), Tier 3 features (tracing/video/PDF), multiple sessions per runtime, remote/non-loopback exposure, per-profile ACLs.
-
-### Stage 11 — Native MCP (2026-08)
-
-- [x] `mcp/` created: `protocol.rs` (JSON-RPC 2.0 + initialize/tools types, ContentBlocks camelCase, pinned `2025-06-18`), `preset.rs` (ToolTier ordering; preset→tier ceilings; preset→SessionPermissions with shared observation baseline incl. screenshots), `auth.rs` (std-only token gen via ASLR anchor + FNV/SplitMix64; keyring persistence through existing `CredentialStore` (`mcp::local`); constant-time compare; cache warmed at start), `backend.rs` (`ToolBackend` trait = the hermetic seam; `ManagerToolBackend` over real managers), `registry.rs` (ToolDef/tier/schema/handler fn-ptrs; ToolError classification -32001/-32002/-32003/-32602; `target_schema()` mirroring `ElementTarget` serde exactly).
-- [x] `tools.rs`: 39 tools across 4 tiers; optional pageId → first ready page; snapshot refs as targets unchanged; zero-element-snapshot URL/title reads (no evaluate permission needed); press-without-target = KeyDown+KeyUp batch; lenient enum parsing (raw then UPPERCASE, keeps `network_idle`); slim profile summaries (no paths/network config); browser_open attach-guard (never adopts desktop-user sessions) + idempotent MCP-owned reattach + auto first page.
-- [x] `server.rs`: connection registry by Mcp-Session-Id (initialize allocates `mcp_<fnv-hex>` ids without a header — everything else rejects 400/404); initialized-flag gate; tier filter + call-time enforcement; per-request action-id slot registered for cancellation (`notifications/cancelled` reaches a blocked backend mid-flight — proven by test with mpsc-blocked fake); remove_connection cancels outstanding actions; busy guard (-32004); resources/prompts answered honestly empty.
-- [x] `http.rs` integration tests run real sockets on port 0: 401 missing/wrong token, initialize header round-trip, 202 notifications, filtered tools/list, GET→405 (with auth), wrong path→404, DELETE then ping→404.
-- [x] `stdio_proxy.rs`: pre-Tauri branch in `run()`; newline JSON framing; endpoint resolution (env override → `<data>/mcp/endpoint.json`, platform app-data mirrored w/o Tauri, EnvGuard-guarded tests); one-shot mock-server forward test asserting Bearer header + session capture; unreachable server → error envelope preserving id; EOF → best-effort DELETE, exit 0. Exit codes: 2 no-token, 3 no-endpoint, 4 stdin error.
-- [x] Wiring: config v1→v2 migration test; `session::create_session_with_permissions`; `mcp_app::McpState.apply_settings` (validate → preset → listener start/stop/migrate → endpoint.json atomic write/clear); commands registered; ExitRequested order MCP-stop → sessions → runtime.
-- [x] Frontend: types + services/mcp.ts + mcpStore + McpCard (preset radio grid «choose don't configure», advanced drawer: port/show-copy-rotate/stdio snippet) rendered in Settings; Settings fixture bumped to v2; 5 new McpCard tests.
-- [x] Tests: **+51 Rust (643)** and **+5 TS (66)**; fmt/clippy(-D warnings)/typecheck/lint/format/build/release-check all green. Debug-fix rounds during the stage: duplicate session-key gate before initialize (initialize must work headerless), ping routed back through require_connection after restructure, capability errors asserted at their true stable code (-32002), stdio mock Content-Length off-by-one, ObserveOnly baseline gaining screenshots, ContentBlock camelCase rename.
-- [ ] NOT done (future): Playwright adapter (12); SSE/streaming responses + prompts/resources surfaces; per-profile/per-agent ACLs + central agent authorization (23); HITL approval flow behind APPROVAL_REQUIRED (23); Task-architecture long-running ops (24); remote/non-loopback exposure + rate limiting beyond concurrency cap (server/cloud stages); live MCP-over-real-engine gate rides the Stage 10 engine gates.
-
-### Stage 10 — Automation API (2026-08)
-
-- [x] `automation/` created: `model` (Locator/ElementTarget/NavigationResult/ActionResult/PageSnapshot/ScreenshotData/CookieModel/StorageEntry/FrameInfo/DialogInfo/DownloadHandle/NetworkRequestSummary/WaitForSelectorState/LoadState/UrlPattern + full `AutomationOperation` tagged enum + BatchAction/BatchResult/AutomationRequest), `errors` (ErrorCategory::Automation + 18 codes), `capabilities` (`AutomationCapabilities::for_engine` honest incl. Camoufox row), `events` (`AutomationEvent` + `automation://event` bus), `refs` (`ElementRefRegistry` — `el_...` refs → stable CSS paths, page-scoped, TTL, invalidated on navigation), `waits` (URL policy, glob matching, `poll_until`, `sleep_cancellable`), `manager` (`AutomationManager`: pipeline, cancellation registry, batch, ref registration).
-- [x] `engines/protocol/` automation: `automation.rs` (`AutomationBackend` trait, all methods default `CAPABILITY_UNSUPPORTED`, + `AutomationSession` marker); `cdp_session.rs` rewritten for per-target flattened sessions (`Target.attachToTarget` + `command_with_session`), navigation/evaluate/locators/input/screenshot/cookies/storage/frames/dialogs/network-observation watcher; `bidi_session.rs` shared Gecko + Camoufox (browsingContext.* / script.* / input.performActions / storage.* / handleUserPrompt + dialog watcher); `client.rs` `command_with_session`; `js.rs` shared JS expressions (locator finder, snapshot collector with CSS paths, element actions, storage).
-- [x] Session integration: `session_for` returns `Box<dyn AutomationSession>`; `SessionFactory`/`SessionEntry.browser` typed accordingly; `SessionManager` gains `automation_context`/`resolve_native_page`/`with_backend`; `SessionPermission` += 9 automation scopes with owner defaults (agents observation-only); `permission_label` updated.
-- [x] IPC + wiring: `commands/automation.rs` (`automation_execute`/`automation_capabilities`/`automation_open_dialogs`/`automation_cancel`); `AppState.automation`; `build_automation`; `automation://event` emit; registered in `invoke_handler`.
-- [x] Frontend: `ErrorCategory += "AUTOMATION"`; automation types + `SessionPermissions` automation fields; `services/automation.ts`; `stores/automationStore.ts`; `components/AutomationConsole.tsx` per page row in `SessionSection` (URL bar + Go/reload, snapshot tree with Click/Fill refs, screenshot preview, evaluate box, error banner).
-- [x] Live contract: `engines/common/live_automation.rs::run_automation_contract` gated by `KERES_TEST_CHROMIUM=1`/`KERES_TEST_GECKO=1`/`KERES_TEST_CAMOUFOX=1` (navigate → inject form → fill → click → evaluate → snapshot → screenshot → cookies).
-- [x] Tests: 63 new Rust (590) — model serde/errors/capabilities/refs/waits/key-mapping/snapshot-parsing/cookie-mapping/frames + hermetic AutomationManager suite (fake AutomationSession + backend); 6 new TS (61) — AutomationConsole. `cargo fmt`/clippy `-D warnings`/`cargo check --release`/npm lint/typecheck/format/build all green.
-- [x] Docs: `decisions/ADR-010-automation-api.md`; `docs/architecture/AUTOMATION_ARCHITECTURE.md` + `api/AUTOMATION_API.md` → Implemented; `docs/ERROR_HANDLING.md` (Automation category); `docs/protocols/CDP.md` + `BIDI.md` (Stage 10 notes); `docs/engines/ENGINE_COMPATIBILITY.md` (Stage 10 automation matrix incl. Camoufox row); `SESSION_ARCHITECTURE.md` (permission + backend extension); `stages/stage10.md` → Implemented (plan + record); `docs/MEMORY.md`.
-- [x] Post-implementation live-fix round (user-reported runtime issues; see Key Decisions): probe commands off the async runtime; `page_state_expression` IIFE invocation; selector-based element resolution on both engines (CDP objectId + BiDi pointer-click quirks); per-strategy locator args (role fix); BiDi remote-value → plain-JSON deserializer + `maxObjectDepth`; tolerant `wait_for_load`; hardened snapshot collector. Live contract verified on real Chromium + Gecko (Camoufox gated). **590 Rust + 61 TS** green; debug exe rebuilt (8/21 16:28).
-- [x] Second live-fix round (user-reported, `opencode_input.txt`): (1) **element-ref TTL** was a fixed 60 s → raised to 30 min with **sliding expiry** (successful `resolve` refreshes the timestamp) so snapshot refs don't expire mid-workflow (`automation/refs.rs`; +2 tests). (2) **Gecko/Camoufox "Maximum number of active sessions"**: Firefox keeps a BiDi session active until `session.end` — `BidiSession::close` now sends `session.end` (best-effort) before closing, and `gecko/bidi/client.rs::run_commands` (status probe) ends + closes its session gracefully; reproduced via connect→close→reconnect (round 0 ok, round 1 failed before fix, all rounds ok after). (3) **Gecko/Camoufox proxy→Direct reset**: `write_profile_prefs` only wrote proxy prefs when a proxy was set, so Firefox's persisted `prefs.js` kept `network.proxy.type=1` after switching to Direct; Direct mode now explicitly writes `network.proxy.type=0` + empty host/port prefs (`profile_adapter.rs::write_direct_proxy_reset`; +1 test). **592 Rust + 61 TS** green; debug exe rebuilt (8/21 17:26).
-- [x] Third live-fix round (user-reported: probe then create-session still failed): the status probe's `session.end` cleanup in `run_commands` wasn't freeing the Firefox session — it used a `u64::MAX` command id and a `SplitSink::close()` (which never sent a proper WebSocket Close frame). Rewrote `run_commands` to use the full `WebSocketStream` directly (mirroring the working `BidiSession::close` path): normal command id (`99000`), `drain_until` awaits the `session.end` response, then `socket.close(None)`. Verified live: probe → `session_for` now succeeds (was failing before). **590 Rust + 61 TS** green; debug exe rebuilt (8/21 17:45).
-- [ ] NOT done (future): MCP tools (Stage 11); Playwright adapter (12); multiple sessions/runtime + contexts (12); central agent authorization (23); download tracking + network interception (deferred, capability-gated); full automation UX (14); live gates require real runtimes.
-
-### Stage 9 — Session System (2026-08)
-
-- [x] `session/` created: `model` (SessionModel + SessionState incl. Interrupted/Recovering, SessionOwner, SessionPermissions, SessionCapabilities, PageModel/PageState, SessionDescriptor), `errors` (ErrorCategory::Session + 15 codes; forward-contract codes marked dead_code per convention), `events` (SessionEvent + SessionEventBus; unused-contract variants marked), `manager` (SessionManager: create/get/list/close, pages, ownership/permission gates, crash handling, injected `SessionFactory` for hermetic tests). `runtime/id.rs` += `next_page_id`; `runtime/session.rs` reduced to a doc stub (superseded by `crate::session::model`).
-- [x] `engines/protocol/` sessions: `session.rs` (`NativePage` + `BrowserSession` trait + `session_for`: Chromium→CdpSession, Gecko|Camoufox→BidiSession), `client.rs` (`ProtocolClient`: persistent WS with background select! task, one-command-at-a-time, id-routed responses, event broadcast, graceful close), `cdp_session.rs` (browser-level CDP: getTargets/createTarget+getTargetInfo/closeTarget), `bidi_session.rs` (**shared Gecko + Camoufox**: session.new + session.subscribe + getTree/create/close). `BrowserProtocol` stays status-level; `event_translator`/`engine`/`protocol` allows removed (now used).
-- [x] Runtime integration: `RuntimeManager::events()` accessor; `arm_runtime_monitor` — `RuntimeStopped`/`RuntimeFailed` close sessions, `RuntimeCrashed` marks `Interrupted→Failed` (no silent restore). `ensure_ready` surfaces `SESSION_INTERRUPTED` for failed sessions. Profile lock reused (one runtime per profile).
-- [x] IPC + wiring: `commands/session.rs` (create/get/list/close/pages/create_page/close_page/permissions_for_owner; network ops in `spawn_blocking`); AppState.sessions; `build_sessions` Tauri emit on `session://event`; exit path closes sessions first.
-- [x] Frontend: `ErrorCategory += SESSION`; session types; `services/session.ts`; `stores/sessionStore.ts`; `components/SessionSection.tsx` on the Runtimes page (create per running runtime, session cards with honest webdriver note, expandable pages, new/close page, close session). Runtimes test mocks the session store; new SessionSection tests.
-- [x] Tests: 25 new Rust (521) — model serde/permissions/capabilities, session errors, and hermetic manager tests via fake `BrowserSession` + test provider (running runtime w/ endpoint); one-session-per-runtime; agent read-only; page lifecycle; isolation; runtime-stop closes; runtime-crash → Failed + `SESSION_INTERRUPTED`. 7 new TS (55) — SessionSection. `cargo fmt`/clippy `-D warnings`/`cargo check --release`/npm lint/typecheck/format/test/build all green.
-- [x] Docs: `docs/architecture/SESSION_ARCHITECTURE.md` (new, Implemented); `api/SESSION_API.md` → Implemented; `docs/ERROR_HANDLING.md` (Session category); `docs/protocols/CDP.md`/`BIDI.md` (session status + Camoufox); `docs/engines/CHROMIUM.md`/`GECKO.md`/`ENGINE_COMPATIBILITY.md` (session matrix incl. Camoufox row); new `decisions/ADR-009-session-architecture.md`; `stages/stage9.md` → Implemented (plan + record); `docs/MEMORY.md`.
-- [ ] NOT done (future): live CDP/BiDi session integration gates (`KERES_TEST_CHROMIUM=1`/`KERES_TEST_GECKO=1`/`KERES_TEST_CAMOUFOX=1` against real runtimes; Camoufox stock-BiDi validation gate per `engines/gecko/camoufox/README.md` §6); per-target CDP sessions + BiDi input/DOM automation (Stage 10); session persistence/remote reconnection; multiple sessions per runtime (Stage 12); full session UX (Stage 14).
-
-### Stage 8 — Network Architecture (2026-08)
-
-- [x] **Shared bridge across engines** — extracted `SocksBridgeMap` into `network/socks_bridge.rs` (per-runtime `resolve`/`stop`) and refactored `ChromiumProvider` to use it, then wired the same map into `GeckoProvider` and `CamoufoxProvider`. Credentialed SOCKS5 now launches on stock Gecko and Camoufox (bridged to a local credential-free endpoint before `write_profile_prefs`); `NetworkManager::resolve_proxy_url` resolves credentialed SOCKS5 for the Gecko engines and keeps refusing authenticated HTTP/HTTPS (`NETWORK_PROXY_UNSUPPORTED`). Capability matrix `CAP_NETWORK_PROXY_AUTH` → Supported (SOCKS5 via bridge) for Gecko/Camoufox; `NetworkCard` warning is now type-aware (SOCKS5 ok, HTTP/HTTPS refuse); EnvironmentCard audit surfaces the behavior note ("not maskable on stock Gecko while BiDi is active"). Camoufox live gate (`KERES_TEST_CAMOUFOX=1`) now verifies `navigator.webdriver === false` via BiDi `script.evaluate`. New tests: `bridge_map_*` (pass-through/reuse/stop), `authenticated_socks5_resolves_for_gecko_engines`, `authenticated_https_proxy_is_refused_for_gecko_engines`, `does_not_warn_about_gecko_authenticated_socks5_proxies`, `warns_about_gecko_authenticated_http_proxies`. **492 Rust tests + 47 TS tests** green; fmt/clippy `-D warnings` clean; release build green.
-- [x] **Camoufox reachable from the UI** — `ProfileEngine` TS type now includes `camoufox`; Profiles create/edit forms and Runtimes install banners/selector expose Camoufox (installs from GitHub releases, sha256-verified); `NetworkCard` gecko-auth warning covers Camoufox too (SOCKS5 ok, HTTP/HTTPS refuse). This is the path that addresses the user's Cloudflare issue on Gecko: stock Firefox cannot mask `navigator.webdriver` (forced true by the BiDi Remote Agent) or the "Browser is under remote control (reason:RemoteAgent)" banner — Camoufox is the patched variant that removes automation signals at the C++ level. **48 TS tests** green; typecheck/lint/build green. New/updated tests: Runtimes banner count + scoped install click, NetworkCard camoufox-auth warning.
-
-- [x] **Camoufox install fix — binary name** — the managed install downloaded + sha256-verified + extracted Camoufox correctly, but verification failed with `extraction did not produce a Camoufox runtime in ...\versions\152.0.4-beta.28` because `locate_firefox_executable` hard-coded `gecko_binary_name()` (`firefox.exe`) while Camoufox's Windows archive ships `camoufox.exe`. Fix: `gecko/acquisition.rs` refactored to a parameterized `locate_engine_executable(root, binary)` (wrapper `locate_firefox_executable` unchanged for stock Firefox); `camoufox/acquisition.rs` adds `camoufox_binary_name()` and passes it at both call sites (install verify + scan). New tests: `binary_name_is_platform_appropriate`, `locate_finds_camoufox_binary_not_firefox`. **494 Rust tests** green; fmt/clippy `-D warnings` clean; release exe rebuilt (8/20/2026 7:00:01 AM) with `camoufox.exe` string embedded. The previously-failed extraction was already structurally valid — the next `engine_install` clears and re-extracts, then verifies against `camoufox.exe`.
-- [x] **Camoufox launch fix — downgrade dialog + robot icon** — Camoufox launched but showed Firefox's native **profile-downgrade dialog** ("You've launched an older version of camoufox" with Exit / Create New Profile; clicking create-a-profile spawned a fresh profile under `AppData\Roaming\camoufox\Profiles` instead of the Keres profile dir). Root cause: the Keres profile's `browser-data/compatibility.ini` recorded `LastVersion=154.0_20260812182057` (the profile had previously run stock Firefox 154 from `C:\Program Files\Mozilla Firefox`), but the installed Camoufox is 152.0.4-beta.28 (BuildID `20260719045835`) — older. Firefox's `nsAppRunner` downgrade check compares the profile's `LastVersion` against the running binary and shows the `profileDowngrade` dialog (string located in the toolkit bundle `localization/en-US/toolkit/global/profileDowngrade.ftl`). Fix: `gecko/profile_adapter.rs` now calls `reset_stale_compatibility(profile_dir)` (removes a stale `compatibility.ini` so Firefox regenerates it against the binary actually launched; missing file = no-op) and writes `chrome/userChrome.css` + sets `toolkit.legacyUserProfileCustomizations.stylesheets=true` to hide the remote-control **robot icon** next to the search bar and its red URL-bar stripe (`#remote-control-box`/`#remote-control-icon`/`:root[remotecontrol] .urlbar-background`, revealed by `gRemoteControl.updateVisualCue()` in browser.js). Both stock Gecko and Camoufox providers route through `write_profile_prefs`, so the fix covers both. New tests: `removes_stale_compatibility_ini`, `missing_compatibility_ini_is_a_noop`, `writes_user_chrome_hiding_remote_control_indicator`, `enables_legacy_user_chrome_pref`. **498 Rust tests** green; fmt/clippy `-D warnings` clean; release exe rebuilt (8/20/2026 7:58 AM) with `userChrome.css`/`compatibility.ini`/`remote-control-box` strings embedded.
-- [x] `network/` created: `model` (`NetworkState` SCREAMING_SNAKE_CASE: UNKNOWN/CHECKING/CONNECTED/DEGRADED/DISCONNECTED/ERROR; `NetworkStatus` + `NetworkTestResult` camelCase and never carry proxy URLs/userinfo; `ProxyTarget`), `errors` (Network category + `NETWORK_CONFIGURATION_INVALID`/`NETWORK_PROXY_UNAVAILABLE`/`NETWORK_PROXY_AUTH_FAILED`/`NETWORK_PROXY_TIMEOUT`/`NETWORK_PROXY_UNSUPPORTED`/`NETWORK_CREDENTIAL_NOT_FOUND`/`NETWORK_CREDENTIAL_STORE_FAILED`/`NETWORK_TEST_FAILED` — all recoverable), `validation` (`validate_host` hostname/IPv4/IPv6, port 1–65535, missing-details checks), `proxy` (`parse_proxy_url`/`build_proxy_url` with IPv6 bracket handling + userinfo escaping), `state` (`NetworkStateMap`, transitions, timeout→Degraded), `events` (`NetworkEvent` tagged + `NETWORK_EVENT_CHANNEL="network://event"`), `health` (ureq probe through resolved proxy; timeouts via error-chain `io::ErrorKind::TimedOut`; 407/`ProxyUnauthorized`→`NETWORK_PROXY_AUTH_FAILED`), `credential_store` (`CredentialStore` trait + `KeyringCredentialStore` + `#[cfg(test)]` in-memory fake), `manager` (`NetworkManager`: status/test/resolve_proxy/store_credentials/clear_credentials/on_configured/delete_profile).
-- [x] Profile schema v2 (`profile/model.rs`): `ProfileNetwork { mode, proxy: Option<ProxyConfig>, dnsMode }`, `ProxyConfig { protocol, host, port, auth }`, `ProxyAuth` tagged camelCase (`{type:"none"}` | `{type:"credentials",credentialId}`); `migrate()` v1→v2; legacy v1 proxy → `NETWORK_CONFIGURATION_INVALID` at launch; `ProxyProtocol` Display + validation. `ProfileManager` + `Arc<NetworkManager>`; `resolve_engine_preference`; create/update validate network; launch resolves proxy fail-safe.
-- [x] Credentials: OS keyring via `keyring` crate (service `com.keres.browser`; explicit platform features — 3.x has no defaults). Secrets never in profile JSON/runtime config/IPC/logs. `credential_set`/`credential_clear` commands; `NetworkManager::delete_profile` cleanup.
-- [x] Engine adapters: Chromium `--proxy-server=<url>` (creds embedded); `engines/gecko/network.rs::network_prefs` (http/ssl/socks prefs + socks_version=5 + socks_remote_dns=true) via `write_profile_prefs(profile_dir, environment, network_proxy)`; Gecko/Camoufox **refuse authenticated proxies** (`NETWORK_PROXY_UNSUPPORTED`, rejects userinfo at the profile boundary). Capability keys `CAP_NETWORK_CONTROL` + `CAP_NETWORK_PROXY_{HTTP,HTTPS,SOCKS5,AUTH}` (AUTH Supported only on Chromium).
-- [x] Network test: `ureq` probe (socks-proxy feature) through resolved proxy; `NetworkManager::test` emits `NETWORK_TEST_STARTED/COMPLETED`; direct profiles probe directly. DNS automatic-only.
-- [x] IPC + wiring: `commands/network.rs` (`network_get`/`network_validate`/`network_test`/`credential_set`/`credential_clear`); `AppState.network`; `build_network` (KeyringCredentialStore + NetworkEventBus → Tauri emit on `network://event`); `profile_delete` → `network.delete_profile`; Rust redaction += `proxy_url`/`proxy-server`/`proxy_username`; Cargo += `keyring` 3, `ureq` 2 socks-proxy.
-- [x] Frontend: types (`ProxyProtocol`/`ProxyAuth`/`ProxyConfig`/`DnsMode`/`NetworkState`/`NetworkStatus`/`NetworkTestResult`/`CredentialSetRequest`/`CredentialSetResponse`/`NetworkEventPayload`; `ProfileNetwork` += proxy/dnsMode); `services/network.ts` (invoke wrappers + `subscribeNetworkEvents`); `stores/networkStore.ts` (status cache, test, saveNetwork, saveCredentials/removeCredentials, initNetworkEvents); `components/NetworkCard.tsx` (mode/type/host/port/auth form, Test connection, status line, gecko-auth warning, keyring note); Profiles page renders NetworkCard + proxy type in row label; `src/lib/redact.ts` += proxy keys. Tests: NetworkCard (6) + redact proxy (1) → 45 TS tests.
-- [x] Docs: `docs/architecture/NETWORK_ARCHITECTURE.md` → Implemented v2.0; new `api/NETWORK_API.md`; new `decisions/ADR-008-network-and-credential-storage.md`; `docs/ERROR_HANDLING.md` (Stage 8 + retire `NETWORK_PROXY_NOT_SUPPORTED`); `architecture/STORAGE_ARCHITECTURE.md` (credential storage section); `engines/CHROMIUM.md`/`GECKO.md`/`ENGINE_COMPATIBILITY.md` (Stage 8 notes + network capability matrix); `docs/SECURITY.md` + `docs/THREAT_MODEL.md` (keyring/fail-safe/redaction); `stages/stage8.md` phase progress; `docs/MEMORY.md`.
-- [x] Verified: `cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test` (**476 Rust + 45 TS**), `cargo check --release`; npm lint/typecheck/format:check/test/build green.
-- [x] Post-implementation fix (from `opencode_input.txt`): the NetworkCard's proxy save failed with `invalid args 'request' for command 'profile_update': missing field 'clearStartupUrl'`. Root cause: Rust `UpdateProfileRequest.clear_startup_url` was a required `bool`, but the TS contract declares it optional and the NetworkCard sends `{ network }` only. Fixed by making the field `Option<bool>` with `#[serde(default)]` (`profile/model.rs`) and comparing `== Some(true)` in `ProfileManager::update`; added regression test `update_request_allows_partial_network_without_clear_startup_url` (476 total). This was why the user's proxy config never saved and the network test kept reporting "Direct" — the save was failing silently before credentials were applied. Also `cargo clean` freed 17.1 GiB (C: was at 1.9 GB free, causing `no space on device` build failures); full rebuild + gate green.
-- [x] Second `opencode_input.txt` round: the proxy test then failed with `NETWORK_CONFIGURATION_INVALID: invalid proxy URL: Malformed proxy`. Two real bugs fixed: (1) `health::probe` passed the proxy URL straight to `ureq::Proxy::new`, which rejects the `https://` scheme (ureq only supports http/socks*) → any HTTPS-type proxy always failed the probe; probe now rewrites `https://` → `http://` (plain CONNECT path; TLS-to-proxy is browser-level) preserving userinfo, with regression tests. (2) NetworkCard's "Test connection" probed the *saved* config, not the form, so unsaved edits gave stale/misleading results; it now persists the current form first (`handleTest` → `handleSave` then `test`; `handleSave` returns bool), with tests. Live credential validation of the user's proxy (`31.59.20.176:6754`, user `hmdrnnjy`): TCP reachable; HTTP CONNECT → `407 Proxy Authentication Required`; **SOCKS5 with the creds → OK, 724ms** (credentials are valid over SOCKS5; the proxy authenticates via SOCKS, HTTP Basic is rejected). Now **478 Rust tests + 46 TS tests** green.
-- [ ] NOT done (future): live proxy-launch integration gates (`KERES_TEST_CHROMIUM=1`/`KERES_TEST_GECKO=1` extended with a proxy profile; `KERES_TEST_NETWORK=1` real probe); in-browser network testing (Stages 9–10); custom DNS (reserved); network policy presets.
-- [x] Third `opencode_input.txt` round — the user's browser was Chinese and browsing through the SOCKS5 proxy "connected but wouldn't load pages", plus an `--unsupported command line flag` infobar and `environment data could not be read`. Root causes & fixes: (1) **locale**: generator picked a random `LOCALE_PACKS` → defaulted to en-US (`LOCALE_PACKS[0]`); user's `environment.json` fixed (was corrupted by a PowerShell BOM, see Key Decisions). (2) **SOCKS5 auth**: implemented the local SOCKS5 bridge (`network/socks_bridge.rs`) wired through `ChromiumProvider::resolve_launch_proxy` — Chrome won't accept credentialed proxy URLs, so the bridge strips credentials for the browser while authenticating upstream (RFC 1929). (3) **rolling pages**: CONNECT reply BND parsing bug leaked bytes into the relayed TLS stream (fixed); `connect_timeout` non-blocking socket on Windows (fixed via `set_nonblocking(false)`); relay half-close semantics. (4) **infobar**: removed the redundant `--disable-blink-features=AutomationControlled` flag (stock Chrome already reports `navigator.webdriver=false`). New tests: `bridges_authenticated_socks5_end_to_end` (in-process fake upstream, HELO-before-anything ordering), `bridge_relays_domain_targets`, `bridge_surfaces_upstream_auth_failures`, `start_rejects_non_credentialed_urls`, `start_reports_the_local_endpoint`, `stop_is_idempotent_and_releases_the_port`, plus live `live_bridge_fetches_through_real_proxy` gated on `KERES_TEST_SOCKS_URL` (ran green against the user's real proxy). **487 Rust tests + 46 TS tests** green; fmt/clippy `-D warnings` clean. Live bridge test takes ~60 s of the suite.
-
-### Stage 7 — Fingerprint Architecture (2026-08)
-
-- [x] `fingerprint/` created: `model` (EnvironmentModel + sub-structs, `ENVIRONMENT_SCHEMA_VERSION=1`, `migrate()`, `now_millis()` local, `sample_model()` test helper), `seed` (std-only FNV-1a + SplitMix64, `generate_seed()`), `generator` (20 LOCALE_PACKS, display/font tables, device-class roll, host-OS mirroring, `generate(environment_id, seed, preset, engine)`), `validator` (`Severity`/`ValidationIssue`/`ValidationReport`, `ENV_INVALID_*`/`ENV_WARN_*` codes), `repository` (atomic `environment.json` writes, `migrate()` on load, corrupt → `ENVIRONMENT_DATA_CORRUPTED`), `history` (in-memory, max 50), `audit` (`build_audit(profile_id, model, Option<Engine>)`), `manifest` (`EnvironmentManifest` + `EnvironmentDescriptor` — descriptor excludes the seed), `manager` (`EnvironmentManager`: generate/regenerate/update/get/manifest/manifest_for_launch/validate/audit/delete; `DisplayUpdate`/`EnvironmentUpdateRequest`; `ensure_unlocked`), `errors` (`Fingerprint` category + 6 codes).
-- [x] Repository path fix: `save` is keyed by **profile id** (`save(profile_id, model)`), not `environment_id` — the initial version wrote under `<profiles>/<environment_id>/` while `load` read `<profiles>/<profile_id>/`, so round-trips failed. Caught by the persistence tests.
-- [x] Runtime threading: `RuntimeConfig.environment: Option<EnvironmentManifest>`; `Runtime`/`create_runtime`/`start_runtime` carry it; `EngineConfig.environment` swapped from `ProfileEnvironment` to `Option<EnvironmentManifest>` (Eq derives dropped where f64/optional present); `runtime_create` fetches the profile's manifest via `ProfileManager::environment_manifest`.
-- [x] Profile integration: `ProfileManager` owns `Arc<EnvironmentManager>`; `create()` generates + persists the environment (rollback = delete file on failure); `launch()` uses `manifest_for_launch` (on-demand generation for legacy profiles, logged); `delete()` clears in-memory history; environment lives inside the profile dir.
-- [x] Engine adapters: `engines/chromium/environment.rs` (`apply_environment`: `--lang`, `--accept-lang`, `--user-agent` when set, `--window-size`, `TZ` env) wired into `build_launch_command`; `engines/gecko/environment.rs` (`environment_prefs`: `intl.locale.requested` double-serialized for valid JS, `general.useragent.override`, `privacy.resistFingerprinting` for `seededNoise`) appended via `write_profile_prefs(profile_dir, Option<&EnvironmentManifest>)`.
-- [x] Capability matrix: `CAP_FINGERPRINT_*` constants + honest per-engine entries (see Key Decisions); matrix tests extended.
-- [x] IPC + frontend: `commands/environment.rs` (get/regenerate/update/validate/audit) registered; TS types (`EnvironmentDescriptor`, `EnvironmentAudit`, `ValidationReport`, `EnvironmentUpdateRequest`, `CanvasPolicy`...), `services/environment.ts`, `stores/environmentStore.ts`, `EnvironmentCard` component; Profiles page renders the card + confirmed regenerate; `ErrorCategory.FINGERPRINT` added to TS.
-- [x] Tauri IPC Serialize fixes: `ValidationReport`/`ValidationIssue`/`Severity` derive `Serialize`+`Deserialize`; `ValidationIssue.code` is `String` (not `&'static str`) to satisfy serde's `'de` bound.
-- [x] Fork foundation: `decisions/ADR-006-engine-fork-strategy.md` (adopt Camoufox + MIT/BSD Chromium patch set over in-house patches; license review; versioned reproducible pipeline; honest variants); `engines/gecko/camoufox/README.md` (integration contract + validation gate + `KERES_TEST_CAMOUFOX=1`); `build/CHROMIUM_PATCH_PIPELINE.md` (scaffold + first patch specs: manifest reader + webdriver). No fake runtime stubs.
-- [x] Docs updated: `stages/stage7.md` (Implemented), `engines/FINGERPRINT_ARCHITECTURE.md` (Implemented + adapters-in-engine-modules deviation), `architecture/STORAGE_ARCHITECTURE.md` (`environment.json`), `docs/ERROR_HANDLING.md` (Fingerprint category), `api/ENVIRONMENT_API.md` (new), `engines/CHROMIUM.md`/`GECKO.md`/`ENGINE_COMPATIBILITY.md` (Stage 7 status + matrix), `docs/MEMORY.md`.
-- [x] Testing: 86 new Rust tests (371 total, fingerprint + adapters + caps) + 2 new TS tests (38 total, environment card). `sample_model()` is `pub(crate)` under `#[cfg(test)]` so engine-layer tests can build coherent manifests.
-- [x] Verified: `cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test` (371), `cargo check --release`; `npm lint/typecheck/format:check/test/build` all green.
-- [ ] NOT done (future): Camoufox live BiDi validation gate execution (needs a real runtime); Chromium patch-set build execution; full fingerprint surface (Stage 13); full env UX wizard/editing (Stage 14).
-
-### Stage 7A — Engine-Level Fingerprint Hardening & Fork Integration (2026-08)
-
-- [x] Phase A surfaces: `MediaEnvironment { audio, video }` + `BehaviorCharacteristics { navigator_webdriver }` in `EnvironmentModel`; manifest/descriptor include `media` + `behavior`; validator checks present; `CAP_FINGERPRINT_MEDIA` + `CAP_FINGERPRINT_BEHAVIOR` capability keys; audit reports media (per engine) + behavior (per engine).
-- [x] Phase A/B adapters: `chromium/environment.rs` webdriver flag decision (`--enable-automation` vs `--disable-blink-features=AutomationControlled`) + tests; `gecko/environment.rs` adds the coherent RFP + `privacy.fingerprintingProtection` (+ empty `overrides`) set for the `private`/seeded preset, no webdriver no-op pref + tests; chromium/gecko capability matrices + matrix tests updated.
-- [x] Phase C1 Camoufox variant: `Engine::Camoufox` + `ProfileEngine::Camoufox` (+ Display + serde tests); `engines/gecko/camoufox/` = `mod` (never auto-selected), `manager` (resolution `KERES_CAMOUFOX_PATH` → managed `<runtime_dir>/gecko/camoufox/versions`; no system discovery; hard `ENGINE_VARIANT_UNAVAILABLE`), `launcher` (proven Gecko flags + `CAMOU_CONFIG`/`CAMOU_CONFIG_1..N` env delivery), `masking` (manifest → compact `CAMOU_CONFIG` JSON, 1:1 keys only), `capabilities` (honest matrix), `provider` (biDi readiness gate, base prefs only, scratch cleanup), `acquisition` (GitHub latest release, platform asset, `sha256:` digest verify via `sha2`, extract, verify runtime, manifest.json).
-- [x] Wiring: registry registers Camoufox (provider/manager/capabilities; order Chromium → Gecko → Camoufox); `EngineManager` impl; `selection.rs` resolves explicit Camoufox (Automatic unchanged Chromium→Gecko); generator Gecko family/version; `compatibility.rs` `MINIMUM_CAMOUFOX_MAJOR=128`; `engines/errors.rs` `ENGINE_VARIANT_UNAVAILABLE` (Engine category); `protocol/mod.rs` `adapter_for` → BidiAdapter; `contract.rs` expected protocol; `dependency.rs` provenance record; `audit.rs` family + behavior Camoufox arms; `profile/manager.rs` StubSelector; Cargo.toml adds `sha2 = "0.10"`.
-- [x] Camoufox env/config facts verified from upstream source/docs: `CAMOU_CONFIG` (chunked `_1..N`), flat colon-namespaced config keys, GitHub release assets `camoufox-<ver>-<win|lin|mac>.<arch>.zip` + `sha256:` digests, latest v152.0.4-beta.28 (2026-07). `navigator.webdriver` always false → `CAP_FINGERPRINT_BEHAVIOR` Unsupported with honest note.
-- [x] Tests: 412 Rust tests (41 new: masking/launcher/manager/provider/acquisition/caps/dependency/registry/selection/generator/compatibility/errors/protocol/audit/chromium-webdriver/gecko-fpp/media-behavior). Live `KERES_TEST_CAMOUFOX=1` present (skipped w/o runtime — never fake-success).
-- [x] Docs: `stages/STAGES.md` lists Stage 7A; `stages/stage7a.md` → Implemented (resolution decision + verified facts recorded); `decisions/ADR-007-engine-variant-and-hardening-policy.md` new + `ADR-006` extended (resolution tail corrected: no silent stock fallback); `engines/gecko/camoufox/README.md` → Integrated; hardening matrix in `ENGINE_COMPATIBILITY.md` §6A; `FINGERPRINT_ARCHITECTURE.md`/`GECKO.md`/`CHROMIUM.md`/`ERROR_HANDLING.md`/`RUNTIME_API.md` Stage 7A notes; TS `Engine` union += `"camoufox"`; `docs/MEMORY.md`.
-- [x] Verified: `cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test` (412), `cargo check --release`; npm lint/typecheck/format:check/test/build green. Live stock-engine tests unaffected.
-- [ ] NOT done (future): Camoufox live BiDi validation gate execution (needs a real Camoufox runtime); Chromium patch-set build execution; full fingerprint surface (Stage 13); full env UX (Stage 14); frontend Camoufox engine banners/install UX (minimal-frontend scope kept Camoufox out of Runtimes/Profiles UI for now).
-
-### Stage 6 — Engine Architecture (2026-08)
-
-- [x] `engines/core/` created: `registry` (`EngineEntry`/`EngineRegistry`, order Chromium → Gecko, `register_into`/`descriptors`/`is_usable`), `selection` (`EngineSelector` + `RegistrySelector`; automatic prefers first usable engine; explicit choice never silently switched), `capabilities` (additive `EngineCapabilities` matrix, canonical ids), `compatibility` (Chromium ≥120 / Gecko ≥128, `CompatibilityReport`/`CompatibilityIssue`), `config` (`EngineConfig`/`EngineLaunchSpec`/`EngineConfigTranslator`), `descriptor`/`diagnostics` (`EngineDescriptor` + `engine_diagnostics`), `events` (`BrowserEventKind` + `EventTranslator`), `mapping`, `contract` (`assert_engine_contract`), `dependency`, `manager` (`EngineManager` impl for both providers), `browser` (common types).
-- [x] `engines/mod.rs`: `Engines` struct removed → `pub use core::registry::EngineRegistry`; `engines/protocol/{mod,cdp,bidi}.rs` — `BrowserProtocol` trait, `ProtocolStatus`, `adapter_for`, `CdpAdapter` (probe_http + WS `Browser.getVersion`) and `BidiAdapter` (WS `browsingContext.getTree` + pages), plus CDP/BiDi event translators.
-- [x] Commands: `engine_discover` (batch descriptors), `engine_diagnostics`; `runtime_cdp_status`/`runtime_bidi_status` both return unified `ProtocolStatus` via `adapter_for`; `engine_status`/`engine_install` kept. Errors `ENGINE_INCOMPATIBLE`/`ENGINE_FEATURE_UNSUPPORTED`/`ENGINE_PROTOCOL_UNSUPPORTED` added.
-- [x] Profile integration: `profile::manager` takes `Arc<dyn EngineSelector>` (`RegistrySelector`), `resolve_engine` delegates, `launch` calls `ensure_launchable`; `runtime::manager::available_engine` removed; chromium/gecko managers `#[derive(Clone)]`.
-- [x] Capability honesty: Gecko `RuntimeCapabilities.network_control` corrected to `false`; both engines report `network_control` Unsupported until Stage 8.
-- [x] Flake fix: `EnvGuard` reentrant per-thread env lock (root cause: real Chrome/Firefox installed on machine; parallel env override race let system discovery resolve them and break hermetic force-failure tests).
-- [x] Frontend: Stage 6 types (EngineDescriptor, EngineDiagnostics, CapabilityReport, CompatibilityReport, ProtocolStatus, Page); services `discoverEngines`/`getEngineDiagnostics`; `getRuntimeCdpStatus`/`getRuntimeBidiStatus` return `ProtocolStatus`; engineStore loads via batch `discoverEngines()`; Runtimes banners use descriptor source/version/compatibility; EndpointProbe renders unified ProtocolStatus (version + context count).
-- [x] Testing: engine contract tests (2) + registry/selection/capability/compatibility/config/diagnostics/events/mapping tests; 285 Rust tests; Runtimes test fixtures moved to `ProtocolStatus` + descriptors.
-- [x] Documents updated: `stages/stage6.md`, `decisions/ADR-005-engine-architecture.md`, `architecture/ENGINE_ARCHITECTURE.md`, `docs/MEMORY.md`.
-- [x] Verified: `cargo fmt`, `cargo clippy --all-targets -D warnings`, `cargo test` (285), `cargo check --release`; `npm lint/typecheck/format:check/test/build` all green.
-
-### Stage 5 — Gecko Engine (2026-08)
-
-- [x] `engines/common/` extracted: `archive` (zip extraction + zip-slip guard), `download`, `ports`, `process` (`wait_for_exit`), `version_probe` (`run_version_probe`, `VERSION_PROBE_TIMEOUT=3s`), `test_support` (`EnvGuard`); Chromium refactored to use them.
-- [x] `engines/gecko/`: provider, manager (resolution `KERES_GECKO_PATH` → managed → system Firefox), capabilities, version (`Mozilla Firefox 153.0.4`, 2+ part parser), launcher (proven flags), profile_adapter (allowlisted `user.js`), acquisition (MSI admin-extract), test_support, bidi/{status,client}.
-- [x] Discovered Mozilla ships **no Windows `.zip`** for Firefox (only `.exe`/`.msi`); user approved switching managed acquisition to **MSI administrative extraction** (`msiexec /a /qn`, exit 0/3010 = success, 300 s timeout) — recorded in `decisions/ADR-004-gecko-runtime-acquisition.md`.
-- [x] BiDi status client + `runtime_bidi_status`: WS-only at `/session`, `session.new` + `browsingContext.getTree`, session ends when connection closes (no `session.end`), sequential send/await per command (flooding drops responses).
-- [x] `runtime/health.rs` readiness branches on `endpoint.protocol` (cdp → HTTP `/json/version`, bidi → TCP connect).
-- [x] `engine_status`/`engine_install` take an `engine` param; `EngineStatus`/`EngineInstallResult`/`RuntimeSource`/`ResolvedExecutable` moved to `engines/mod.rs`; `ENGINE_NOT_SUPPORTED` removed; `ENGINE_BIDI_*` codes added; error messages neutralized ("the browser runtime").
-- [x] Frontend: per-engine status store (`load`/`loadAll`/`install`), per-engine Runtimes banners, protocol-aware endpoint probe (`runtime_cdp_status`/`runtime_bidi_status`).
-- [x] Testing: 49 new Rust tests (230 total) incl. `KERES_TEST_GECKO=1` live launch → BiDi session probe → cleanup; 2 new TS tests (36 total).
-- [x] Documents updated: `stages/stage5.md`, `decisions/ADR-004-gecko-runtime-acquisition.md`, `docs/ERROR_HANDLING.md`, `engines/GECKO.md`, `protocols/BIDI.md`, `api/RUNTIME_API.md`, `engines/ENGINE_COMPATIBILITY.md`, `architecture/STORAGE_ARCHITECTURE.md`, `docs/MEMORY.md`. Note: `engines/CHROMIUM.md` was reformatted by prettier (format:check had flagged it).
-- [x] Verified: `cargo fmt`, `cargo clippy -D warnings`, `cargo test` (230), `cargo check --release`; `npm lint/typecheck/format:check/test/build` all green; live Gecko test passes.
-
-### Stage 4 — Chromium Engine (2026-08)
-
-- [x] `engines/` layer: `mod.rs`, `errors.rs` (Engine category), `chromium/{mod,capabilities,manager,provider,version}.rs`.
-- [x] Runtime resolution order: `KERES_CHROMIUM_PATH` → managed → system browser discovery (Chrome/Edge/Chromium/Brave).
-- [x] Version detection with hard 3 s probe timeout (`VERSION_PROBE_TIMEOUT`) so a hung `--version` becomes `ENGINE_RUNTIME_INVALID` instead of blocking.
-- [x] Managed acquisition (`acquisition.rs` + `engine_install`): CfT manifest, download, SHA-256 verify, zip-slip-guarded extraction, flatten, `scan_installed_versions`.
-- [x] Launch config (`launcher.rs`): allowlisted args, ephemeral loopback CDP port, headless/proxy/startup-url wiring; profile-bound runtimes use profile `browser_data_dir`, profile-less use scratch.
-- [x] Provider `spawn` with readiness polling (`/json/version`) + startup timeout/exit detection; `cleanup(runtime_id)` removes scratch only.
-- [x] CDP status client (`cdp/client.rs` short-lived WS `Browser.getVersion`) + `runtime_cdp_status` command.
-- [x] Shared-layer wiring: `RuntimeConfig`/`Runtime` fields (`profile_data_dir`, `proxy_url`), provider `cleanup` hook, `Runtime::update_health` signature, `runtime_create`/`profile_launch` async, health endpoint probe.
-- [x] Proxy-mode profiles refused at launch (`NETWORK_PROXY_NOT_SUPPORTED`) until Stage 8.
-- [x] Commands: `engine_status`, `engine_install`, `runtime_cdp_status`; async `runtime_start`/`runtime_restart`/`profile_launch` via `spawn_blocking`.
-- [x] Frontend: `ErrorCategory.Engine`, engine service/store, Chromium status banner (with Install), per-runtime CDP probe on Runtimes page.
-- [x] Testing: 38 new Rust tests (181 total) incl. `KERES_TEST_CHROMIUM=1` live launch/CDP/cleanup test; 3 new TS Runtimes tests (34 total).
-- [x] Documents updated: `stages/stage4.md`, `decisions/ADR-003-chromium-runtime-acquisition.md`, `docs/ERROR_HANDLING.md`, `engines/CHROMIUM.md`, `api/RUNTIME_API.md`, `engines/ENGINE_COMPATIBILITY.md`, `architecture/STORAGE_ARCHITECTURE.md`, `docs/MEMORY.md`.
-- [x] Verified: debug + release build clean, clippy `-D warnings`, fmt, lint, typecheck, format:check, tests; live Chromium integration test passes.
-- [x] Post-implementation fixes (from `opencode_input.txt`): CfT manifest no longer has `sha256` (removed field + verify step; CRC-32 + binary-exists instead); system discovery now reads Windows registry for the version (a running Chrome hung `--version` and was skipped); `HttpVersionInfo` field names corrected to Chrome's actual `/json/version` schema (`Browser`, `Protocol-Version`, `User-Agent`, `webSocketDebuggerUrl` — they are NOT camelCase) — this was a latent bug the integration test had never exercised because the old version probe silently skipped; `get_version` now uses the `webSocketDebuggerUrl` from `/json/version` (bare `/devtools/browser` returns 404 on recent Chrome); `terminate()` kills the tree before the parent is reaped and `cleanup()` retries removal so child-process shutdown cannot race it. Test count 184 → 185 with `parses_real_chromium_version_response`.
-
-### Stage 3 — Profile System (2026-08)
-
-- [x] `stages/stage3.md` plan written (mirrors `stages/stage2.md` format; exit criteria included).
-- [x] Profile layer under `src-tauri/src/profile/`: `model` (metadata/descriptor/enums/migrate), `errors`, `validation`, `repository` (documented layout + atomic writes + scan + delete), `events` (`profile://event`), `manager` (CRUD + per-profile locking + lifecycle).
-- [x] `ProfileMetadata` per-profile JSON with schema version + migration hook; status/`runtime_id` derived from the runtime registry.
-- [x] Profile IDs `profile_<millis>_<counter>` + strict charset; `next_profile_id()` in `runtime/id.rs`.
-- [x] Shared `storage::atomic_write` extracted; `StoragePaths.profiles_dir` added; `config/manager.rs` refactored to use it.
-- [x] `Profile` ErrorCategory + structured profile error codes; TS mirror updated.
-- [x] Typed IPC commands `profile_create/get/list/update/delete/launch/stop`; wired in `lib.rs`/`AppState`; events re-emitted on `profile://event`.
-- [x] `runtime_create` validates `profile_id` (unknown → `PROFILE_NOT_FOUND`); one profile ≤ one active runtime.
-- [x] Frontend: profile types, `services/profile.ts`, `stores/profileStore.ts` (profile + runtime event reload), Profiles page (create/list/launch/stop/edit/delete-with-confirm), `/profiles` route + nav, Runtimes profile selector.
-- [x] Testing: 63 new Rust profile/storage/id tests (142 total) + 9 new TS Profiles tests (31 total).
-- [x] Documents updated: `stages/stage3.md`, `decisions/ADR-002-profile-system.md`, `api/PROFILE_API.md` (status note), `docs/MEMORY.md`, `docs/ERROR_HANDLING.md`.
-- [x] Verified: debug + release build clean, clippy `-D warnings`, fmt, lint, typecheck, format:check, tests.
-
-### Stage 2 — Core Runtime (2026-08)
-
-- [x] Engine-neutral runtime layer under `src-tauri/src/runtime/`: `model`, `state`, `id`, `provider`, `process`, `dummy_provider`, `events`, `registry`, `manager`, `health`, `session`, `resources`, `errors`.
-- [x] State machine `Created → Starting → Running → Stopping → Stopped` + `Failed`/`Crashed`; invalid transitions rejected.
-- [x] `RuntimeProvider` trait + `ProviderRegistry`; `DummyProvider` (debug-only) spawns real OS processes (`ping`/`sleep`) for lifecycle/cleanup tests.
-- [x] `ManagedProcess` with platform tree spawn config and tree termination (`taskkill /T /F` / `kill -pid`); Drop guard kills survivors.
-- [x] `RuntimeManager` (create/start/stop/restart/get/list/health/capabilities/endpoint/shutdown_all) with per-profile guard and resource-limit validation.
-- [x] `EventBus` + Tauri re-emit on `runtime://event`; `RunEvent::ExitRequested → shutdown_all()`.
-- [x] Error categories `RUNTIME` + `PROCESS` and 13 runtime error codes; mirrored in TS types.
-- [x] Typed IPC commands `runtime_create/start/stop/restart/get/list/health/capabilities/endpoint`.
-- [x] Frontend: runtime types, `services/runtime.ts`, `stores/runtimeStore.ts`, Runtimes page + route + nav.
-- [x] Testing: 79 Rust tests (real process lifecycle) + 22 TS tests.
-- [x] Verified: debug + release build clean, clippy `-D warnings`, fmt, lint, typecheck, format:check, build.
-- [x] Documents updated: `stages/stage2.md`, `api/RUNTIME_API.md` (status note), ADRs, memory.
-- [x] Fixed doc typo: `architecture/lRUNTIME_ARCHITECTURE.md` → `architecture/RUNTIME_ARCHITECTURE.md`.
-
-### Stage 1 — Foundation (2026-08)
-
-- [x] Scaffold Tauri 2 + React + TS project (create-tauri-app) into repo root.
-- [x] Rust foundation modules: `errors`, `config` (+ `manager`), `logging` (+ redaction), `platform`, `storage`, `state`.
-- [x] IPC commands: `app_info`, `app_health`, `config_get`, `config_update`, `paths_list`.
-- [x] Minimal capabilities: `core:default`, `log:default`.
-- [x] Frontend shell: `AppShell`, `Dashboard`, `Settings`, state components, store, typed services, logger, redaction.
-- [x] Testing: 28 Rust + 17 TS tests passing.
-- [x] Tooling: ESLint flat config, Prettier, Vitest, Tailwind v4.
-- [x] CI: `.github/workflows/ci.yml` (frontend + Rust matrix on 3 OSes).
-- [x] Verified: `tauri build` produces EXE + MSI + NSIS; app launches and creates config/log.
-- [x] Documents updated: `stages/stage1.md` (executable plan + status).
+There must not be separate browser-control implementations for Desktop, CLI, Server, or Cloud.
 
 ---
 
-## Session 2026-09-04 — run-history management + Providers settings page
+4. Agent Boundary
 
-- **Past runs can now be deleted**: `AgentStore::delete_execution` (record + trace, missing → `false`) + `clear_executions` (count, skips `.trace.jsonl` sidecars, compiled replays untouched); `AgentRuntime::execution_delete`/`executions_clear` refuse still-running executions; IPC `agent_execution_delete`/`agent_executions_clear` (enterprise-guarded `AgentUpdate`); AgentDetail "Past runs" has per-run trash icon + "Clear" with confirms.
-- **Dedicated `AI providers` page** (`/providers`, nav item): Connected list with per-provider manage panel — **Save key and Test connection are separate steps** so replacing a key gives explicit "replaces the previous key" feedback even if the test fails; custom-endpoint URL save; disconnect behind confirm. Agents-page chips keep quick-add modal + new "Manage" link; Settings note links to the page.
-- Verified: `cargo fmt --check` clean; 267 agent tests green (incl. new store delete/clear test); `tsc` clean; prettier clean; full web suite **238 passed / 1 skipped** (new `Providers.test.tsx` 4 tests + AgentDetail delete/clear test; fixed test-nesting + Router-less Settings render along the way).
+Agents operate through Keres contracts.
 
-## Session 2026-09-04 (later) — providers folded into Automations + searchable models
+Agent
+  ↓
+Agent Runtime
+  ↓
+Permission Engine
+  ↓
+Task Runtime
+  ↓
+Automation API
+  ↓
+Session API
+  ↓
+Runtime API
+  ↓
+Engine Adapter
+  ↓
+Chromium / Gecko
 
-- **No separate AI-providers nav**: deleted `pages/Providers.tsx` + `/providers` route + nav item. `ProviderManagePanel` (save/replace key with explicit feedback, separate Test connection, endpoint URL, disconnect behind confirm) now lives in `components/ProviderConnect.tsx` and powers the Automations-page modal: clicking a connected provider chip opens full management. Settings note repoints to Automations.
-- **Searchable model picker**: wizard's native `<select>` replaced by exported `ModelPicker` (toggle + listbox + search field shown for >6 models, count in placeholder, honest empty states, `key={provider}` remount). New `AgentWizard.test.tsx` (4 tests).
-- Verified: `tsc` clean, prettier clean, full web suite **241 passed / 1 skipped** (panel tests moved into `ProviderConnect.test.tsx`). No Rust changes this round.
+Agents must never directly depend on:
 
-## Session 2026-09-04 (later) — Facebook comment task: login-wall probe fix
+- Chromium internals
+- Gecko internals
+- CDP internals
+- BiDi internals
+- Browser process internals
+- Profile database files
+- Arbitrary filesystem access
 
-- **User's run** (`agent_1788531190030_1`, openai_compatible/auto): goal "open Facebook, comment on a post" → `partial_success`, 27 steps. Root cause from the trace: facebook.com served the **login page** (email/pass inputs, zero feed articles); the agent probed it ~20 times with evaluate/screenshot/scroll and the 26-turn same-page breaker cut it with a generic summary.
-- **Fix (runtime.rs)**: probe-churn breaker — a model turn with ONLY look-only tools (snapshot/screenshot/evaluate/scroll) extends `probe_streak`; any acting tool (incl. `wait` = expecting arrival), URL change resets. Directive at 6 (`PROBE_DIRECTIVE`, tells it to finish with 'Login required at \<site\>' if gated), honest finish at 10: if the latest observation has a credential-field marker → "Stopped after N looks at \<host\> without acting: the page shows a login form… Log in … then re-run"; else a generic name-the-page summary. Thresholds measured against real runs (healthy flows ≤4, stuck Facebook run =12). Same-page URL breaker (18/26) kept for action-churn; its test now scripts `wait` turns to cover the URL breaker in isolation. Plus LOGIN WALL RULE in both system prompts (full + lite).
-- **Tests**: 3 new (`probe_only_churn_finishes_early_naming_the_login_wall`, `probe_churn_without_login_markers_finishes_generically`, `acting_turns_reset_the_probe_streak`); full agent suite **270 green**, fmt clean, zero warnings. App binary rebuilt 8:00 AM with the fix.
-- **NOT live-verified**: Ollama Cloud key hit its weekly 429 limit mid-repro, and the user's working provider (openai_compatible custom endpoint) lives in their vault — user must re-run the Facebook task in the app to confirm. Expected with the fix: if still logged out → early finish (~10 probe turns) with "login form … Log in to facebook.com … then re-run".
+All sensitive operations pass through Keres-owned permission and execution boundaries.
 
-## Session 2026-09-04 (later) — ADR-028: end the patch treadmill
+---
 
-- **User's re-run post-mortem**: logged IN (feed present, "What's on your mind, Larry?"). Agent clicked Home twice (no-ops), then all 7 `evaluate` probes FAILED (scripts do `[0].click()` on empty NodeList — Facebook markup matches none of its guessed selectors), probe breaker stopped it at 10. Conclusion: breakers work; grounding is the gap (`evaluate` guesses selectors that throw and aren't clickable).
-- **Decision**: internal SDK structure, NOT `openai-agents-rs` (community port, OpenAI-first, no grounding; would rewrite recording/replay contracts). ADR-028 written: step 1 run-guardrail policies → step 2 Runner → step 3 semantic `find` tool (fixes Facebook-class grounding via Tier-2 identity scoring) → step 4 enforced specialists.
-- **Step 1 done**: new `agent/run_guardrails.rs` — `StallPolicy`/`SamePagePolicy`/`ProbePolicy`/`FailurePolicy` own budgets, directives, finish summaries (`GuardVerdict::Direct/Finish`); `run()` keeps counters, executes verdicts. Byte-identical texts (zero behavior change, end-to-end loop tests prove it).
-- Verified: agent suite **275 green** (5 new policy unit tests), fmt clean, zero warnings, app binary rebuilt 9:30 AM. Next: semantic `find` tool, then Runner extraction.
+5. Integration Boundary
 
-## Session 2026-09-04 (night) — ADR-028 fully implemented + live grounding proof
+Keres should not become an integration marketplace.
 
-- **Step 3 `find` tool** (`agent/grounding.rs`): plain-words description → scored resolution against live snapshot (role + name/text tokens + ordinal, invisible/disabled filtered, honest miss never hallucinated). Wired as Safe/Observe-Low tool through the permission funnel (`handle_find_tool`), needs a snapshot first; counted as look-only by the probe policy. 6 unit tests.
-- **Step 4 specialists** (`agent/specialists.rs`): `TaskPhase::Navigate/Interact/Verify` on observable milestones (first interacting attempt or 8 turns; submit-control completion), announcements into history, advisory only — hard phase-gating deferred (proven to break legit evaluate-first flows). RunContext `submit_completed` flag + `take_submit_completed` seam; 2 unit + 3 loop tests.
-- **Step 2 Runner** (`agent/runner.rs`): `LoopIo` seam, `LoopOutcome`, `run_agent_loop`, and loop-only helpers/consts moved byte-identical from runtime.rs; shared items (`host_of_url`, `truncate_chars`, `remaining_*`, `enforce_history_budget`, `is_permission_denial`, `preset_line`, markers) are `pub(crate)` in runtime. Fixed two real transcription slips caught by review (`is_terminal_click_goal` now exact incl. MULTI_STEP_VERBS; restored `is_permission_denial`).
-- Verified: full lib suite **1253 passed / 0 failed / 2 ignored**; fmt clean; zero warnings; app binary rebuilt 11:28 PM with everything.
-- **LIVE grounding proof** (Google, user's own openai_compatible agent): `find "the search box"` → honest miss on consent page → refined ("textbox named q") → `found:true` high-confidence ref → fill worked → `find` Search button → click worked. Blocked ONLY by Google "unusual traffic" CAPTCHA; agent waited 60 s, never touched the challenge (CHALLENGE RULE obeyed), honest partial. The grounding dead-end is closed.
-- **Facebook verdict**: session is DEAD — cookies.sqlite still has `c_user` but no `xs` auth token (expired since the 9:12 AM logged-in run). The agent correctly finished with "Login required at facebook.com" (LOGIN WALL RULE working live). NOTHING can post until the user logs back into Facebook in that profile and re-runs.
+External service integrations are delegated to specialized providers.
 
-## Session 2026-09-05 — disk-full root cause + cache housekeeping
+Keres
+  │
+  ├── Browser
+  ├── Agent
+  ├── Task
+  ├── Scheduler
+  └── Result
+          │
+          ▼
+      Composio
+          │
+          ├── Email
+          ├── Slack
+          ├── Discord
+          ├── CRM
+          ├── SaaS
+          └── Other services
 
-- **Root cause of the recurring "no space"**: NOT Keres build dirs — `Local\Google\Chrome for Testing\User Data\BrowserMetrics` held **503 × 4 MiB `.pma` metrics logs (2 GiB)** from automation browser launches. Deleted (safe, regenerable). Verified Keres does NOT own that dir (runtimes live under `<app_data>/runtimes`; Keres never points `--user-data-dir` there), so the sweep excludes it.
-- **New `profile::housekeeping`**: allowlist-only sweep of regenerable caches under Keres-managed profile browser-data dirs (Chromium: Cache/Code Cache/GPU*/Dawn*/Download Service/ShaderCache/BrowserMetrics/Crashpad/Service-Worker caches/`*.dmp/*.log`; Gecko: cache2/shader-cache/crashes/minidumps/datareporting/telemetry/thumbnails). Requires `metadata/profile.json` (foreign dirs untouched), never follows symlinks, best-effort with report `{profiles_scanned, entries_removed, bytes_reclaimed, skipped}`. Runs at startup (logged) + on-demand IPC `profiles_housekeeping_sweep` (ProfileUpdate-guarded) + "Browser caches" card on Diagnostics with result line.
-- Verified: 4 new unit tests; full lib **1257 green**, web **243 green** (2 new storage-card tests); fmt/tsc clean; zero warnings; app binary rebuilt 12:59 AM.
+Keres owns the task and result.
 
-## Session 2026-09-05 — recorder "AI in every step" (Phases 1–3)
+Composio owns the external integration layer.
 
-- **Phase 1 trust fix**: human playback no longer invents data — the `user_XXXX`/`P@ssXXXX!` fabrication fallback (playback.rs) and the prompt-copy fallback (execute_step Ai arm) are gone. An AI step with no provider now pauses with: "This step needs an AI decision, but no AI provider is connected. Connect one under Automations → Providers, then replay."
-- **Phase 2 resilience**: new additive `StepResilience { onStuck: Auto|NoAi|Stop, skipIfMissing, settleBeforeMs }` on HumanStep + `ai_fix_budget` on HumanRecording (default 5, 0 = off). Replay ladder per failed step: optional-skip → one scoped AI repair call (fresh CSS selector from a page excerpt, via `agent::repair::sanitize_selector`, charged to budget) → honest stop. Every repair/skip recorded in `HumanPlaybackResult.ai_fixes`, passed through IPC DTO to the UI. Old recordings load unchanged (serde defaults, verified by test).
-- **Phase 3 UX cleanup**: recorder header has an "AI ready / No AI provider" chip + "AI repairs: Up to 5/3/10/Off" selector (persisted in draft, saved per recording, restored on load); EditStepSheet has plain-language "If this step gets stuck" (Fix automatically / Try hard without AI / Stop the workflow) + "Skip if its target is missing" + "Wait for the page to settle first"; non-default steps show a quiet badge (optional/strict/no AI/settles); all `{{var}}` syntax hidden from labels/hints/options (storage format unchanged); "AI" button/sheet renamed "AI decides" with plain-language copy and provider/model under Advanced; replay toasts + recordings panel show "AI fixed N steps / skipped M optional steps" with per-step lines.
-- Also removed dead `#[cfg(test)]` imports in agent/runtime.rs left from ADR-028 (zero warnings in lib AND test profiles now).
-- Verified: 10 new Rust tests; full lib **1267 green**; web **248 green** (5 new helper tests); fmt/tsc/prettier clean; app binary rebuilt 3:37 AM. NOTE: `#[cfg(test)]` import cleanup came after the build but test-only code never ships in the binary — binary matches.
-- Disk: C: keeps filling during builds+test links; working routine is delete Chrome-for-Testing BrowserMetrics `.pma` + `target/debug/incremental` before heavy runs (frees ~1–1.4 GB).
+---
 
-## Session 2026-09-05 — storage cleanup (806 MB → 3.5 GB free)
+6. Cloud Boundary
 
-- Manual cleanup (no browsers running, all 5 profiles have metadata/profile.json): deleted `target/debug/incremental` (459 MB) + 53 profile cache entries (349 MB: cache2 219 MB total, startupCache 54 MB, optimization_guide_model_store 48 MB, safebrowsing, BrowserMetrics, Crashpad, shader/GPU caches, crx caches, *.pma). Untouched: engine installs (runtimes/ 1.9 GB, needed to launch), all user data (cookies/history/storage/sessions/extensions/preferences/databases), unknown dirs (security_state), live DB journals.
-- Fixed a real gap found mid-cleanup: the Rust sweep missed Gecko caches at browser-data ROOT (only swept Chromium-style subdirs). `sweep_browser_data` now sweeps root + child dirs; allowlists extended (startupCache, safebrowsing, Safe Browsing, GPU/shader/crx caches, segmentation/optimization component data); loose suffixes += `.pma`. Doc contract updated to "regenerable caches/metrics/component data". New test `sweep_covers_gecko_caches_at_data_root`.
-- Verified: 5 housekeeping tests green, zero warnings, fmt clean. NOTE: app binary is one commit behind (rebuild failed on os error 112 mid-cleanup; then `cargo clean -p keres` freed 3.5 GB and removed keres.exe) — next `npm run tauri dev` rebuilds it WITH the improved sweep. Going forward the app self-cleans at startup + Diagnostics "Clean now".
+Keres is not a cloud provider.
 
-## Session 2026-09-05/06 — recorder robustness batch + MCP capture + Workflows nav
+Users own their cloud-provider accounts and infrastructure billing.
 
-- **If-tool not-operators fixed**: `ConditionOperator`/`ConditionSource` were snake_case-only on the wire while the UI sends camelCase (`notContains`, `pageUrl`) — every If with a "not" operator failed to parse. Added serde aliases (wire stays snake_case, old recordings unaffected) + regression test.
-- **AI Run&preview honesty**: `human_ai_run` echoed the prompt (or fake credentials) when no provider/failed call. Now: no provider → clear error, call failure → error with message, temp 0.2. Same trust doctrine as playback.
-- **Extract textarea**: "text" extracts on TEXTAREA/INPUT/SELECT returned default content; now reads the live `value` property (playback arm + preview script).
-- **Tools audit**: shared JS expressions verified engine-neutral (fill uses native value setter + input/change events; select matches value-or-text + change; click via DOM). Upload arm wired (SetInputFiles). Added UI select-option picker (reads live `<select>` options via evaluate, exact-value choice) and URL variable inserts + live var resolution for navigate/tabOpen.
-- **Semantic-first capture**: new `semanticLocator()` (role+accessible-name, short link/button text; CSS otherwise) applied in drain flow, all pick sheets, If conditions, then-do actions, and live mirroring. Verified all locator strategies resolve in-page on both engines (`resolve_selector_expression`).
-- **Unified add/edit**: all 6 sheets (Add/Extract/Read/Write/AI/If) support edit mode with prefill; edit routes through the same sheet via an EditStepSheet router; raw editor deleted; edit never touches the live browser; resilience controls live in AddStepSheet.
-- **Drag reorder**: HTML5 DnD rows + `moveStepInList` pure helper + draft store `moveStep` (persisted; seqs renumbered on save/play).
-- **MCP workflow capture** (new `human/mcp_capture.rs`): ApiClient-session ops → HumanSteps (semantic locators preserved, Ref→locator resolved, reads/evaluates skipped, history navs→Navigate, checks→Click, waits→Wait, screenshots kept as markers), TabOpen/TabClose from session events (URL-tracked), 500-step cap, saved as normal recordings ("MCP workflow · profile") on session close. Hooked into `AutomationManager::execute` + `run_batch` via setter; wired in lib.rs. 5 unit tests.
-- **Capture-status surfacing**: recorder no longer swallows attach/drain failures — per-tab reasons shown in a banner (`evaluateFailure` checks thrown errors AND Failed-status payloads; privileged pages filtered). This is also the Gecko diagnostic instrument.
-- **Workflows nav**: `/agents` labeled "Workflows" (route kept); page restructured recorded-workflows-first + AI-agents second; "One prompt" card removed; entity copy switched automation→agent/workflow across Agents/AgentDetail/TasksPanel/RecordingsPanel/Wizard/Settings/ProviderConnect (technical surfaces like AutomationConsole/Gateway/Activity kept).
-- **Gecko "record runs, no steps" status**: root cause NOT proven statically (sessions list/paged fine, evaluate capability supported, BiDi normalization correct). Smoke repro inconclusive (harness failed at session handshake on forced-engine profiles — harness artifact, not app evidence). NEXT: user hits Record on a Gecko profile and reads the new "Can't listen on N tabs: <reason>" banner — that names the layer (attach vs read vs parse).
-- Verified: full lib **1274 green**, web **261 green** (1 skipped), fmt/tsc/prettier clean, zero warnings lib+tests+binary; app binary rebuilt 2:21 AM. C: ~770 MB free after build.
+User
+  │
+  ▼
+Keres
+  │
+  │ authorized provider connection
+  ▼
+User's Cloud Provider
+  │
+  ├── Infrastructure
+  ├── Compute
+  ├── Storage
+  └── Billing
 
-## Session 2026-09-06/07 — recorder repair batch, verified live on all 3 engines
+Keres orchestrates deployment but does not:
 
-- **Capture semantic gap (root cause of "steps added but replay fails")**: in-page script only reported explicit `role` + `aria-label` — plain `<button>/<a>/<input>/<select>` never qualified, so most steps were CSS-only. Added `implicitRole()` + `accessibleName()` (aria-label → associated `<label>` → name → placeholder → alt → button values → title) + `testId`/`placeholder` fields, in BOTH the auto-capture script and the manual picker (`capture.rs`, `HumanRecorder.tsx` PICKER_ENTER). Replay finder (`js.rs`) now matches names against the same set.
-- **Replay single-shot (second half of the same complaint)**: `locator_for` tried exactly one form. Added `alternate_target_for` + `retarget_op` (all 21 target-carrying ops): on ELEMENT_NOT_FOUND/STALE replay retries the untried form before snapshot-regenerate/AI. Auto-wait covers the alternate too, but only when the primary misses (bounded +5s, no 60s stall).
-- **Editor still showed CSS**: new `formatLocator()` (role "name", "text", test id, field) used in step rows, Current-target lines (`TargetLine`), pick results (`PickTarget`), and Workflows history list.
-- **Gecko/Camoufox "not working" — two real bugs, both proven live**:
-  1. `BidiSession::create_page` read `result.context.context` (nested) but the spec returns the id FLAT (`result.context`) — EVERY BiDi tab creation failed. Fixed + falls back to blank entry via re-listed tree.
-  2. Camoufox 152-beta never answers FOREGROUND `browsingContext.create` (proved with raw-protocol diag: bg-tab succeeds, window correctly unsupported, fg-tab hangs). `create_page` now opens `{type: tab, background: true}` on all BiDi engines; TabOpen drives pages by id so nothing depended on focus.
-  3. Hardening around them: `session.new` retry now covers refused/closed connections + agent-not-ready errors with backoff inside a 75s budget (was: timeout-only, 3×800ms); session-cap still fails fast. Camoufox `--version` prerelease (`152.0.4-beta.28`) now parses to `152.0.4` (shared Gecko parser, both variants).
-- **Auto provider now works**: `normalize_provider_hint` treats `""`/`"auto"` as no-preference in both `human_ai_run` (preview) and AI-step replay (was: literal `""` sent to the API → rejected while concrete choices worked). Unit-tested.
-- **Model search in AI sheet**: `ModelPicker` extracted to shared `src/components/ModelPicker.tsx` (+ explicit Auto row, `idPrefix`, empty+Auto state); wizard re-exports it (same testids); AI sheet uses it with `allowAuto` instead of the native select. Dropped the auto-default-first-model effect (backend fallback is equivalent; display stays honest).
-- **Live proof, zero user intervention** — new hermetic `live_record_replay_contract` (TempDir profiles, headless, about:blank+document.write DOM since data: URLs are blocked by INVALID_URL policy): real DOM events → capture asserts implicit roles/names → 4-step replay with deliberately stale primaries on both sides → effects verified. PASSES on chromium (40s), gecko/Firefox-155 (47s), camoufox (58s). Harness lessons: test builds need `KERES_TEST_AGENT_LIVE=1` for the 90s handshake ceiling (else 200ms stub); launch polling replaced the fixed 4s sleep.
-- Verified: full lib **1280 green** (3 ignored), web **269 green** (1 skipped), fmt/tsc/prettier clean, zero warnings, app binary rebuilt. C: ~870 MB free after build (recurring pressure: Chrome-for-Testing .pma + target/debug/incremental).
+- resell infrastructure
+- collect infrastructure payments
+- become a cloud marketplace
+- require users to SSH
+- require users to manually install Keres
+- require users to manually configure workers
+- require users to manually copy profiles
 
-## Session 2026-09-07 — replay wrong-element fix (NOT a CSS revert)
+---
 
-- **User report**: replay "didn't click, didn't do anything, but opened the page in a new tab"; asked to revert to CSS-only. Diagnosis: reverting would reintroduce drift failures — the real bug was matcher precision. The text/role finder returned the FIRST DOM-order substring hit, so ancestors (`<div>…Learn more…</div>`) and hidden same-name elements won over the real link/button; the action then "succeeded" on the wrong element (silent no-op, or a stranger link opening a tab) with no fallback possible.
-- **Fix** (`engines/protocol/js.rs` `locator_finder`): ranked candidates instead of first-hit — visible > hidden, exact > substring, interactive tags > containers, tighter text first, DOM order only ties. Applies to text + role strategies (both engines, all consumers).
-- **Visibility companion**: TabOpen now `activate_page`s the new tab best-effort (background creation no longer leaves replay working invisibly in a background tab).
-- **Regression proof**: contract page gained a text decoy div + hidden same-name button + hash-setting handlers; replay asserts `location.hash === "#go"` (link hit → #done, real button → #go). Old matcher provably fails this (div/hidden win in DOM order).
-- Verified live: chromium 5/5 (43s), gecko 5/5 (49s), camoufox 5/5 (65s); full lib **1280 green**, web **269 green**, fmt/tsc/prettier clean, zero warnings, binary rebuilt 2:31 AM.
+7. Completed Stages
 
-## Session 2026-09-07 — emailnator_test live repro: session-death chain + If-restart fix
+The following stages establish the Keres Browser Platform and Agent Platform foundation.
 
-- **Reproduced with the user's own `emailnator_test`** (15 steps, emailnator+nairaland, If/restart): new `live_replay_emailnator_on_engine` test (hermetic profile per engine). Headless runs stop honestly at step 8 on ALL engines — nairaland serves a Cloudflare "Just a moment" bot-wall (proven via DOM dump: no header#up, no Register link), so step 8 has no target. Not a Keres bug; headed runs with the user's profile may clear it (a prior headed run completed nairaland).
-- **"Session interrupted by runtime" root causes found live, fixed, and re-proven** (this is what killed the user's Gecko/Camoufox runs):
-  1. Then-do `restart` silently no-op'd (`execute_step` has no Restart arm — the main loop does). Now `perform_restart` is shared by top-level + then-do restarts; unparsable then-do JSON warns instead of vanishing. Restart count exposed as `restarts` in result/DTO/TS + toast summary.
-  2. ANY failed tab mutation (create/close/activate/list) marked the whole session Failed → every later step SESSION_INTERRUPTED. Now: failures are reported to the caller, session stays alive; only a crashed runtime kills sessions. (A restart closing an already-vanished churn tab was the observed killer.)
-  3. Census `retain` dropped live tabs on target-list flaps and re-added them under fresh ids (orphaning in-flight references); `refresh_page` then jumped runs onto stranger tabs (`pages.first()` / len==1 arms). Now: sync only adds/updates (removal via explicit close + destroy events), refresh stays on the current page.
-  4. Duplicate natives (create/event race) + first-only removal left dangling twins → "context not found": create dedupes by native, removal drops all twins.
-  5. Bidi getTree retries 3×300ms (churn tolerance).
-- **Camoufox focus deadlock, proven headed+headless**: `browsingContext.activate` never answers (60s burn, like foreground create). TabOpen skips activate for Camoufox (engine-aware); contract probes it on chromium/gecko, skips on camoufox with comment.
-- Verified live: contract 6/6 (+restart proof, restarts==1) on chromium/gecko/camoufox; emailnator honest step-8 stop on gecko+camoufox+chromium with live sessions throughout. Full lib **1281 green** (lab cookie-fixture flake passes solo — parallel-load flake, unrelated), web **270 green**, zero warnings, binary rebuilt.
+---
 
-## Session 2026-09-08 — framed content extraction (emailnator inbox URL)
+Stage 1 — Foundation
 
-- **Finding**: the inbox URL's message body lives ONLY inside a same-origin viewer iframe as bare body text (no wrapper elements, no textarea/inputs on the page at all). Main-world extract/evaluate cannot see it — that is why "extract the textarea content" was impossible. Proven live via DOM dumps.
-- **Fixes** (all engine-neutral, all live-proven on chromium+gecko+camoufox):
-  1. Frame-descend resolution (`resolve_element_selector`, CDP via frame worlds from `getFrameTree`, BiDi via child contexts from `getTree` depth 2): main-frame miss now tries direct child frames, returning the existing frame-encoded handles every action path already understands. Zero signature changes.
-  2. `get_text_expression` is iframe-aware: reading text off an `<iframe>` returns its same-origin document body text; cross-origin/empty → null (honest miss, fallback continues).
-  3. Whole-page extract appends same-origin frame texts (reader-visible text) — covers "Read whole page" + Ask-AI extract with no selector.
-- **Proof** (`live_extract_email_body`, gated, skips cleanly without opencode_input.txt): element GetText on the frame + playback extract step into `confirmation` var + whole-page extract all return the nairaland registration link, on all 3 engines.
-- Verified: full lib **1281 green**, zero warnings, binary rebuilt 2:09 AM. C: chronic pressure (Chrome .pma + target/debug/deps 3.8GB); `cargo clean -p keres` freed 2.5GB this round. Follow-up same-night: C: hit 61MB → incremental + `cargo clean -p keres` (1.9GB) → rebuilt 3:25 AM, zero warnings, 883MB free. Next round: only drive is C: (D: is an 8MB cidata volume — CARGO_TARGET_DIR move impossible), swept incremental post-build → 659MB free.
-- **Disk discipline (mandatory, no slack on 64GB C:):** before any `cargo build`/`cargo test`, delete `target/debug/incremental` + Chrome-for-Testing `BrowserMetrics/*.pma` and run `cargo clean -p keres`; after a green build, delete `target/debug/incremental` again. Steady-state target/ is ~6GB — never skip the sweep. 2026-09-08 late: `tauri dev` still failed (659MB insufficient for default-features dev build) → full `cargo clean` freed 5.7GB → cold default-features `cargo build` green in 14m20s, zero warnings, 2.36GB free. Lesson: `-p keres` sweeps are maintenance; a failing dev build needs the full clean.
+Status: COMPLETE
 
-## Session 2026-09-08 — recorder tooling: workflow_* + parity tools + capture fidelity
+Build the Keres application foundation.
 
-- **8 new MCP tools (47 total, all additive):** `workflow_list`/`workflow_get` (Safe) + `workflow_replay` (Standard) turn recordings into callable agent skills; `browser_double_click` (real dblclick — `browser_click.clickCount` is NOT one on all engines), `browser_activate_page` (Standard), `browser_upload` + `browser_clipboard_read/write` (Advanced).
-- **Safety design:** replay only in MCP-owned sessions of the SAME profile; `workflow_get` redacts fill/type/upload values; extracted vars leave only via explicit `returnVariables` allow-list; AI-step workflows refused; upload paths must be absolute + exist; clipboard via host `arboard` (no new engine ops).
-- **Capture fidelity (was silently lossy, now declared):** state-changing ops with no step form (cookies/storage/routes/dialogs/evaluate/unbound keys/batches) → `warnings[]` on the recording + `partial` status even on clean close; new `warnings` field (serde-defaulted, schema stays v2) surfaced in UI as "partial capture" badge; clickCount>=2 captured as DoubleClick; page-level key batches → targetless Press; history moves tagged `foldedFrom`, dropped (flagged) when URL unknown.
-- **Seams:** `ToolBackend` +4 methods (`activate_page`, `workflow_summaries/recording/replay`); `ManagerToolBackend` gained the recordings store; new `human/mcp_replay.rs` (summaries, redaction, guards, driver over `playback_recording_with_ai` + variable seeding); 3 test fakes extended.
-- Verified: full lib **1311 green** (~30 new tests), web **270 green**, `tsc`/`fmt`/`prettier` clean, zero warnings, binary rebuilt. Docs: `MCP.md` v1.2, `MCP_API.md` v1.1.
+Delivered
 
-## Conventions & Guardrails
+- Tauri 2.x
+- Rust backend
+- React + TypeScript frontend
+- IPC architecture
+- Configuration
+- Local storage
+- Logging
+- Error system
+- Platform detection
+- Security baseline
+- Testing infrastructure
+- CI
 
-- Never log/commit: passwords, cookies, tokens, proxy credentials, API keys, session data.
-- Never `unwrap()`/`expect()` in production paths without justification.
-- Never introduce browser-engine assumptions into shared code.
-- Never add cloud/telemetry without explicit product approval.
-- Before architectural changes: consult `AGENTS.md` §33 and create/update an ADR.
-- Commits must be focused and prefixed per AGENTS.md §47; never commit build artifacts.
-- A task is done only when: code compiles, tests pass, lint/fmt/typecheck pass, docs updated, no secrets introduced.
+---
+
+Stage 2 — Core Runtime
+
+Status: COMPLETE
+
+Build the engine-neutral runtime system.
+
+Delivered
+
+- Runtime Manager
+- Runtime abstraction
+- Runtime Provider
+- Process Manager
+- Lifecycle state machine
+- Runtime registry
+- Runtime identity
+- Endpoints
+- Capabilities
+- Health
+- Events
+- Resource limits
+- Cleanup
+- Recovery
+- Runtime IPC
+
+---
+
+Stage 3 — Profile System
+
+Status: COMPLETE
+
+Build isolated browser profiles.
+
+Delivered
+
+- Profile model
+- CRUD
+- Repository
+- Persistent storage
+- Profile isolation
+- Browser identity
+- Engine configuration
+- Network configuration foundation
+- Profile locking
+- Duplication
+- Import/export
+- Validation
+- Profile API
+- Profile events
+
+---
+
+Stage 4 — Chromium Engine
+
+Status: COMPLETE
+
+Integrate Chromium through the runtime architecture.
+
+Delivered
+
+- Chromium provider
+- Runtime lifecycle
+- Profile integration
+- CDP
+- Window management
+- Storage
+- Network boundary
+- Capabilities
+- Version management
+- Crash recovery
+- Diagnostics
+- Tests
+
+Keres does not rebuild Chromium unnecessarily.
+
+---
+
+Stage 5 — Gecko Engine
+
+Status: COMPLETE
+
+Integrate Gecko through the same engine architecture.
+
+Delivered
+
+- Gecko provider
+- Runtime lifecycle
+- Profile integration
+- WebDriver BiDi
+- Window management
+- Storage
+- Network boundary
+- Capabilities
+- Version management
+- Crash recovery
+- Diagnostics
+- Tests
+
+---
+
+Stage 6 — Engine Architecture
+
+Status: COMPLETE
+
+Make Chromium and Gecko replaceable behind a common architecture.
+
+Delivered
+
+- Engine Provider API
+- Engine Adapter API
+- Capability system
+- Compatibility layer
+- Cross-engine contracts
+- Configuration boundaries
+- Version compatibility
+- Engine discovery
+- Engine selection
+- Shared browser abstractions
+
+---
+
+Stage 7 — Fingerprint Architecture
+
+Status: COMPLETE
+
+Build the coherent browser identity system.
+
+Delivered
+
+- Fingerprint model
+- Deterministic identity seed
+- Identity persistence
+- Browser/OS coherence
+- Screen properties
+- WebGL
+- Canvas
+- Fonts
+- Locale
+- Timezone
+- Hardware characteristics
+- Engine adapters
+- Validation
+- Regression testing
+
+Fingerprint properties are treated as a coherent environment rather than independent random values.
+
+---
+
+Stage 7A — Engine-Level Fingerprint Hardening
+
+Status: COMPLETE
+
+Integrate engine-level fingerprint hardening where justified.
+
+Delivered
+
+- Chromium hardening
+- Gecko hardening
+- Engine variants
+- Camoufox integration
+- Manifest → engine configuration
+- Media capability consistency
+- WebDriver behavior consistency
+- Engine capability matrices
+- Regression testing
+- Fork strategy
+- Patch management
+
+Principle
+
+Keres makes no universal undetectability claims.
+
+It does not promise:
+
+«"You cannot be detected."»
+
+It provides controlled, measurable browser-environment behavior.
+
+---
+
+Stage 8 — Network Architecture
+
+Status: COMPLETE
+
+Build per-profile network configuration.
+
+Delivered
+
+- Direct connections
+- HTTP/HTTPS proxies
+- SOCKS5
+- Authentication
+- Per-profile configuration
+- Proxy testing
+- DNS handling
+- Network state
+- Network capabilities
+- Isolation
+- Network adapters
+
+---
+
+Stage 9 — Session System
+
+Status: COMPLETE
+
+Build browser sessions above profiles and runtimes.
+
+Profile
+   ↓
+Runtime
+   ↓
+Session
+   ↓
+Pages / Contexts
+
+Delivered
+
+- Session lifecycle
+- Ownership
+- Permissions
+- Page management
+- Events
+- Cleanup
+- Reconnection
+- Health
+- Runtime relationship
+- Task foundation
+
+---
+
+Stage 10 — Automation API
+
+Status: COMPLETE
+
+Build the engine-neutral browser automation layer.
+
+Delivered
+
+- Navigation
+- Locators
+- Click
+- Fill
+- Type
+- Keyboard
+- Mouse
+- Scroll
+- Frames
+- Waits
+- Screenshots
+- Snapshots
+- JavaScript evaluation
+- Cookies
+- Storage
+- Downloads
+- Network inspection
+- Events
+- Batching
+- Cancellation
+
+---
+
+Stage 11 — Native MCP
+
+Status: COMPLETE
+
+Provide native Model Context Protocol support.
+
+Delivered
+
+- Native MCP server
+- Transport layer
+- Authentication
+- Browser tools
+- Profile tools
+- Runtime tools
+- Session tools
+- Navigation
+- Interaction
+- Snapshot
+- Screenshot
+- Automation
+- Tool discovery
+- Permissions
+- Session authorization
+
+Users do not need to separately install and configure Playwright MCP to use Keres's native browser capabilities.
+
+---
+
+Stage 12 — Playwright Compatibility
+
+Status: COMPLETE
+
+Provide Playwright compatibility without making Playwright the Keres core.
+
+Delivered
+
+- Playwright adapter
+- Browser compatibility
+- Context compatibility
+- Page compatibility
+- Locator compatibility
+- Navigation mapping
+- Input mapping
+- Screenshot mapping
+- Event mapping
+- Error mapping
+- TypeScript package
+- Python client
+- Automation Gateway
+
+---
+
+Stage 13 — Compatibility & Detection Lab
+
+Status: COMPLETE
+
+Measure observable browser behavior.
+
+Delivered
+
+- Browser compatibility testing
+- Fingerprint surface testing
+- Web API testing
+- Canvas testing
+- WebGL testing
+- Font testing
+- Media testing
+- Network testing
+- Behavioral checks
+- Automation-signal checks
+- Cross-engine regression
+- Baselines
+- Reports
+- Detection/consistency measurements
+
+The lab measures behavior.
+
+It does not make universal invisibility claims.
+
+---
+
+Stage 14 — Keres Experience System
+
+Status: COMPLETE
+
+Build the primary Keres user experience.
+
+Primary UI
+
+Profiles
+Agents
+Tasks
+Schedules
+Activity
+Notifications
+
+Advanced UI
+
+Engine
+Network
+Browser Identity
+Permissions
+AI Provider
+Memory
+Execution Limits
+
+Developer UI
+
+Runtime
+CDP
+BiDi
+MCP
+API
+CLI
+Server
+Logs
+Deployment
+
+Technical complexity remains progressively disclosed.
+
+---
+
+Stage 15 — Reliability & Performance
+
+Status: COMPLETE
+
+Harden the application for real workloads.
+
+Delivered
+
+- Startup performance
+- Memory controls
+- IPC performance
+- Browser process management
+- Snapshot performance
+- Concurrency limits
+- Crash recovery
+- Resource limits
+- Diagnostics
+- Performance gates
+- Long-running tests
+- UX performance
+
+---
+
+Stage 16 — Security & Privacy
+
+Status: COMPLETE
+
+Establish the security baseline.
+
+Delivered
+
+- Local security
+- IPC validation
+- MCP authentication
+- Session authorization
+- Filesystem boundaries
+- Secret protection
+- Network security
+- Update verification
+- Dependency auditing
+- Threat-model controls
+- Privacy controls
+- Security regression tests
+
+---
+
+Stage 17 — Updates & Distribution
+
+Status: COMPLETE
+
+Make Keres distributable and updateable.
+
+Delivered
+
+- Installers
+- Signing
+- Application updates
+- Engine updates
+- Runtime updates
+- Compatibility checks
+- Rollback mechanisms
+- Update verification
+- Release channels
+- Distribution pipeline
+
+---
+
+Stage 18 — Enterprise Foundation
+
+Status: COMPLETE
+
+Establish local enterprise primitives without pretending that remote enterprise management already exists.
+
+Delivered
+
+- Organizations
+- Workspaces
+- Users
+- Roles
+- Permissions
+- Ownership registry
+- Policy system
+- Settings pins
+- Launch policies
+- Audit logging
+- Resource authorization
+- Enterprise IPC boundaries
+
+Important Boundary
+
+Stage 18 does not claim multi-machine enterprise management.
+
+Those capabilities come later through authenticated backend/cloud architecture.
+
+---
+
+Stage 19 — Agent Platform Integration
+
+Status: COMPLETE
+
+Connect the agent architecture to the completed Browser Platform.
+
+Delivered
+
+User
+ ↓
+Agent
+ ↓
+Provider
+ ↓
+Profile
+ ↓
+Goal
+ ↓
+Runtime
+ ↓
+Permission
+ ↓
+Automation
+ ↓
+Browser
+ ↓
+Observation
+ ↓
+Decision
+ ↓
+Action
+ ↓
+Result
+
+The agent cannot bypass:
+
+- Permission Engine
+- Automation API
+- Session API
+- Runtime API
+
+---
+
+Stage 20 — Agent Execution
+
+Status: COMPLETE
+
+Build the actual agent execution loop.
+
+Delivered
+
+- Agent loop
+- Observation
+- Context construction
+- Reasoning cycle
+- Tool selection
+- Tool invocation
+- Result processing
+- Iteration
+- Completion
+- Recovery
+- Timeout
+- Cancellation
+- Execution state machine
+- Resource limits
+- Step limits
+- Retry handling
+- Traces
+- Execution history
+
+---
+
+Stage 21 — Agent Memory & Context
+
+Status: COMPLETE
+
+Give agents bounded, inspectable memory.
+
+Delivered
+
+- Working memory
+- Task memory
+- Long-term memory
+- Context management
+- Retrieval
+- Summarization
+- Context compression
+- Retention
+- Permissions
+- Deletion
+- Inspection
+- Memory limits
+
+Memory remains:
+
+- Explicit
+- Bounded
+- Permission-aware
+- Inspectable
+- Deletable
+
+---
+
+Stage 22 — Agent Permissions & Human-in-the-Loop
+
+Status: COMPLETE
+
+Establish the authorization boundary for agent actions.
+
+Agent
+ ↓
+Requested Action
+ ↓
+Permission Engine
+ ↓
+Allow / Deny / Ask Human
+
+Delivered
+
+- Agent permissions
+- Tool permissions
+- Resource permissions
+- Action approval
+- Sensitive-action policies
+- Confirmation requests
+- Pause/resume foundations
+- Stop
+- Escalation
+- Approval history
+- Audit integration
+
+---
+
+Stage 23 — Task System
+
+Status: COMPLETE
+
+Turn agent execution into durable user-owned tasks.
+
+Delivered
+
+- Task definition
+- Task persistence
+- Attempt records
+- Task lifecycle
+- Queue
+- Retry handling
+- Recovery
+- Cancellation
+- Re-arm / Run Again
+- Task validation
+- Task history
+- Task execution
+- AgentService integration
+- Task events
+- Task UI
+
+Boundary
+
+Tasks describe what should happen.
+
+They do not own:
+
+- Permission policy
+- Scheduler logic
+- A second execution runtime
+- External integrations
+
+Tasks execute through the existing agent and permission architecture.
+
+---
+
+8. Productization Roadmap
+
+From this point forward, the roadmap intentionally becomes smaller.
+
+The objective is no longer to create more internal subsystems.
+
+The objective is to turn the completed platform into a complete product.
+
+---
+
+Stage 24 — Scheduler
+
+Status: COMPLETE (ADR-029)
+
+Scheduling built on top of the existing Task System. Users decide when a
+task runs through human-friendly presets; the scheduler owns WHEN, the
+task system owns WHAT, the agent system owns HOW.
+
+Delivered
+
+- Schedule model (embedded in task.json, schema v2)
+- One-time schedules
+- Recurring schedules (daily / weekly / monthly / interval / cron)
+- Calendar-style scheduling (explicit short-month policy)
+- Time zones (IANA name preserved; fixed-offset v1 math, DST deferred)
+- Profile timezone support (timezone travels with the schedule definition)
+- Persistent schedules (cursor + pending occurrence survive restart)
+- Missed-run handling (SKIP default, RUN_ON_RECOVERY with RUN_ONE cap)
+- Schedule locking (overlap SKIP; only a SCHEDULED task gains executions)
+- Overlap handling without duplicate executions
+- Pause/resume, enable/disable, remove
+- Schedule history (attempt trigger stamps: manual vs scheduled)
+- Scheduler events (triggered / missed / skipped / expired)
+- Task → Schedule relationship (one embedded schedule per task)
+- Deterministic schedule engine shared by scanner and UI preview
+- No new dependencies; no permission-model change; no second runtime
+
+Primary Goal
+
+Allow users to decide when a task runs.
+
+Deliverables
+
+- Schedule model
+- One-time schedules
+- Recurring schedules
+- Calendar-style scheduling
+- Time zones
+- Profile timezone support
+- Persistent schedules
+- Missed-run handling
+- Schedule locking
+- Pause/resume
+- Schedule history
+- Scheduler events
+- Task → Schedule relationship
+
+UX
+
+Prefer:
+
+Run:
+[Every weekday]
+
+At:
+[09:00]
+
+Timezone:
+[Profile timezone]
+
+over exposing cron expressions by default.
+
+Boundary
+
+The Scheduler owns:
+
+«When should this task run?»
+
+The Task System owns:
+
+«What should happen?»
+
+The Agent System owns:
+
+«How should it happen?»
+
+---
+
+Stage 25 — Composio Integration
+
+Status: NEXT
+
+Integrate Composio as Keres's external service integration layer.
+
+Architecture
+
+Keres Task
+    ↓
+Agent
+    ↓
+Task Result / Event
+    ↓
+Composio
+    ↓
+External Service
+
+Deliverables
+
+- Composio integration boundary
+- Authentication handoff
+- Tool discovery
+- Tool registration
+- Action invocation
+- Result mapping
+- Error mapping
+- Permission integration
+- Secret isolation
+- Integration status
+- Retry handling
+- Activity/audit visibility
+- Configuration UX
+
+Examples
+
+Keres should be able to hand results to services such as:
+
+- Email
+- Slack
+- Discord
+- CRM systems
+- Project-management systems
+- Other supported SaaS services
+
+Boundary
+
+Keres does not implement hundreds of native integrations.
+
+Composio owns that integration surface.
+
+---
+
+Stage 26 — Keres Authentication & Licensing
+
+Status: PLANNED
+
+Introduce the Keres account and entitlement system.
+
+Primary Goal
+
+Protect premium Keres functionality while keeping the core local-first experience intact.
+
+Deliverables
+
+- Keres account
+- Sign in
+- Sign out
+- Account session
+- Device/session management
+- Entitlement model
+- Subscription state
+- License state
+- Free tier limits
+- Premium feature gates
+- Offline entitlement cache
+- Grace periods
+- Account recovery
+- Secure token storage
+- Logout/revocation handling
+
+Principle
+
+Authentication must not become a dependency for basic local browser functionality.
+
+Free Keres
+    ↓
+Local browser + automation + agents
+
+Premium capabilities may require:
+
+Keres Account
+    ↓
+Entitlement
+    ↓
+Premium Feature
+
+---
+
+Stage 27 — Keres Backend API
+
+Status: PLANNED
+
+Build the backend required by authentication, licensing, sync, and future cloud capabilities.
+
+Primary Goal
+
+Create one authoritative Keres backend rather than separate backend systems for every feature.
+
+Deliverables
+
+- API foundation
+- Authentication endpoints
+- Session management
+- Device registration
+- Entitlements
+- Subscription state
+- Account management
+- Feature flags
+- API versioning
+- Rate limiting
+- Audit/security events
+- Health endpoints
+- Backend observability
+- Database/storage layer
+
+Principle
+
+The backend should remain small.
+
+Do not move local Keres functionality into the backend unless there is a clear reason.
+
+---
+
+Stage 28 — Keres CLI
+
+Status: PLANNED
+
+Provide a command-line interface for advanced users and premium automation workflows.
+
+Example
+
+keres auth login
+keres auth logout
+keres auth status
+
+keres profile list
+keres profile create
+
+keres agent list
+keres agent run <agent>
+
+keres task list
+keres task run <task>
+
+keres schedule list
+keres schedule run <schedule>
+
+Deliverables
+
+- CLI application
+- Authentication
+- Device/session handling
+- Profile commands
+- Agent commands
+- Task commands
+- Scheduler commands
+- Output formatting
+- JSON output
+- Error handling
+- API client
+- Premium entitlement enforcement
+
+Boundary
+
+The CLI uses the same Keres APIs as the desktop application.
+
+It must not implement a second runtime.
+
+---
+
+Stage 29 — Cloud Sync with Koofr
+
+Status: PLANNED
+
+Introduce optional cross-device synchronization using Koofr.
+
+Primary Goal
+
+Allow users to synchronize selected Keres data without making cloud storage mandatory.
+
+Syncable Data
+
+Potentially:
+
+- Profiles
+- Browser identity
+- Agents
+- Tasks
+- Schedules
+- Workflows
+- Selected configuration
+- User-created automation assets
+
+Architecture
+
+Keres Desktop
+      ↓
+Sync Engine
+      ↓
+Koofr
+      ↑
+Sync Engine
+      ↑
+Keres Desktop
+
+Requirements
+
+- User authorization
+- Explicit sync enablement
+- Encryption where appropriate
+- Conflict detection
+- Conflict resolution
+- Versioning
+- Partial sync
+- Offline operation
+- Retry
+- Integrity validation
+- Sync status
+- Sync history
+- Delete propagation
+- Recovery
+
+Principle
+
+Sync is optional.
+
+Local data remains usable when synchronization is unavailable.
+
+---
+
+Stage 30 — Backup & Restore
+
+Status: PLANNED
+
+Provide reliable backup and recovery independent of normal synchronization.
+
+Deliverables
+
+- Backup creation
+- Backup format
+- Backup manifests
+- Integrity checks
+- Encryption
+- Local backup destination
+- Optional remote backup destination
+- Backup history
+- Restore validation
+- Selective restore
+- Full restore
+- Corruption detection
+- Recovery workflow
+
+Boundary
+
+Backup is not synchronization.
+
+Sync
+→ Keeps devices aligned.
+
+Backup
+→ Preserves recoverable historical state.
+
+---
+
+Stage 31 — Cloud Execution
+
+Status: LATER
+
+Extend Keres execution from local machines to user-owned cloud infrastructure.
+
+Primary Goal
+
+Allow users to run Keres remotely without manually managing servers.
+
+Architecture
+
+Keres Desktop
+      ↓
+Keres Backend
+      ↓
+Provider Authorization
+      ↓
+User's Cloud Provider
+      ↓
+Keres Cloud Runtime
+      ↓
+Agent / Task
+      ↓
+Browser Runtime
+
+Provider Model
+
+Keres should support cloud providers that can provide a sufficiently seamless authorization and provisioning experience.
+
+Preferred model:
+
+User
+ ↓
+Select Provider
+ ↓
+Connect Provider Account
+ ↓
+Select Region
+ ↓
+Select Hardware
+ ↓
+Deploy
+
+The provider remains responsible for:
+
+- Infrastructure
+- Compute
+- Storage
+- Infrastructure billing
+
+Keres remains responsible for:
+
+- Deployment orchestration
+- Keres runtime
+- Browser runtime
+- Profiles
+- Agents
+- Tasks
+- Execution
+- Updates
+- Runtime health
+
+Non-Goals
+
+Keres will not:
+
+- Become a cloud provider.
+- Collect cloud infrastructure payments.
+- Require SSH.
+- Require manual Docker installation.
+- Require manual worker installation.
+- Require manual environment configuration.
+
+---
+
+9. Future Production Hardening
+
+After the core productization stages, remaining work should be driven by actual product requirements rather than speculative architecture.
+
+Potential areas include:
+
+- Production security hardening
+- Performance optimization
+- Reliability improvements
+- Cloud scaling
+- Multi-user remote management
+- Enterprise deployment
+- Monitoring
+- Advanced observability
+- Disaster recovery
+- Compliance requirements
+- Additional provider integrations
+- Additional AI providers
+- Additional sync providers
+
+These should become stages only when there is a concrete requirement.
+
+---
+
+10. Final Architecture
+
+The intended mature Keres architecture is:
+
+                         ┌───────────────────┐
+                         │   Keres Desktop   │
+                         └─────────┬─────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │       Keres Product        │
+                    │                             │
+                    │ Profiles                    │
+                    │ Agents                      │
+                    │ Tasks                       │
+                    │ Scheduler                   │
+                    │ Memory                      │
+                    │ Permissions                 │
+                    │ Results                     │
+                    └──────────────┬──────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │     Browser Platform        │
+                    │                             │
+                    │ Runtime                     │
+                    │ Sessions                    │
+                    │ Automation                  │
+                    │ MCP                         │
+                    │ Chromium / Gecko            │
+                    │ Network                     │
+                    │ Fingerprint                 │
+                    └──────────────┬──────────────┘
+                                   │
+              ┌────────────────────┼────────────────────┐
+              │                    │                    │
+              ▼                    ▼                    ▼
+         ┌─────────┐         ┌──────────┐       ┌──────────────┐
+         │Composio │         │  Koofr   │       │Cloud Provider│
+         └─────────┘         └──────────┘       └──────────────┘
+              │                    │                    │
+              ▼                    ▼                    ▼
+         Integrations            Sync             Cloud Runtime
+
+---
+
+11. Core Ownership Rules
+
+These rules remain in effect throughout development.
+
+Keres owns
+
+Profiles
+Runtime
+Sessions
+Automation
+MCP
+Agents
+Memory
+Permissions
+Tasks
+Scheduler
+Results
+Authentication
+Entitlements
+Sync orchestration
+CLI
+Cloud orchestration
+
+External systems own
+
+Chromium / Gecko
+        → Browser engines
+
+Composio
+        → External service integrations
+
+Koofr
+        → Cloud file storage / sync backend
+
+Cloud provider
+        → Infrastructure and billing
+
+Payment provider
+        → Keres subscription payment processing
+
+Keres integrates these systems rather than rebuilding them.
+
+---
+
+12. Development Rule
+
+Before adding a new stage, ask:
+
+1. Does Keres actually need this capability?
+2. Does Keres already have a layer that can provide it?
+3. Can an existing mature system provide it?
+4. Would adding it create another overlapping abstraction?
+5. Does it improve the actual product?
+6. Can it be integrated without moving core responsibilities unnecessarily?
+
+If an existing system solves the problem adequately:
+
+«Integrate it. Do not rebuild it.»
+
+---
+
+13. Current Roadmap
+
+COMPLETED
+────────────────────────────────────
+
+Stage 1   Foundation                         ✓
+Stage 2   Core Runtime                       ✓
+Stage 3   Profile System                     ✓
+Stage 4   Chromium Engine                    ✓
+Stage 5   Gecko Engine                       ✓
+Stage 6   Engine Architecture                ✓
+Stage 7   Fingerprint Architecture           ✓
+Stage 7A  Engine Fingerprint Hardening       ✓
+Stage 8   Network Architecture               ✓
+Stage 9   Session System                     ✓
+Stage 10  Automation API                     ✓
+Stage 11  Native MCP                         ✓
+Stage 12  Playwright Compatibility           ✓
+Stage 13  Compatibility & Detection Lab      ✓
+Stage 14  Experience System                  ✓
+Stage 15  Reliability & Performance          ✓
+Stage 16  Security & Privacy                 ✓
+Stage 17  Updates & Distribution              ✓
+Stage 18  Enterprise Foundation              ✓
+Stage 19  Agent Platform Integration          ✓
+Stage 20  Agent Execution                    ✓
+Stage 21  Agent Memory & Context             ✓
+Stage 22  Agent Permissions & HITL            ✓
+Stage 23  Task System                        ✓
+
+
+NEXT
+────────────────────────────────────
+
+Stage 24  Scheduler
+Stage 25  Composio Integration
+Stage 26  Keres Authentication & Licensing
+Stage 27  Keres Backend API
+Stage 28  Keres CLI
+Stage 29  Cloud Sync with Koofr
+Stage 30  Backup & Restore
+Stage 31  Cloud Execution
+
+
+THEN
+────────────────────────────────────
+
+Production-driven hardening
+Enterprise remote management
+Additional providers
+Scale
+Compliance
+Future capabilities
+
+---
+
+14. Definition of Done
+
+A stage is complete only when:
+
+- Architecture is implemented.
+- Required contracts are stable.
+- Error handling exists.
+- Security boundaries exist.
+- Persistence is reliable where required.
+- IPC/API boundaries are tested.
+- Frontend integration exists where required.
+- Automated tests pass.
+- Regression tests exist for important behavior.
+- Documentation is updated.
+- No duplicate subsystem was introduced unnecessarily.
+- The next stage can consume the completed capability without architectural rework.
+
+---
+
+15. Product Direction
+
+Keres should ultimately feel simple to the user:
+
+Create Profile
+      ↓
+Create Agent
+      ↓
+Create Task
+      ↓
+Choose Schedule
+      ↓
+Run
+      ↓
+Keres operates the browser
+      ↓
+Result
+      ↓
+Optional Composio integration
+
+Everything underneath this experience exists to make that flow reliable.
+

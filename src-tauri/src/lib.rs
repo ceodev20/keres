@@ -9,6 +9,7 @@ mod fingerprint;
 mod gateway;
 mod gateway_app;
 mod human;
+mod integrations;
 mod lab;
 mod logging;
 mod mcp;
@@ -269,6 +270,7 @@ fn build_tasks(
     agents: &Arc<agent::AgentService>,
     profiles: &Arc<ProfileManager>,
     recordings: Arc<agent::recording::RecordingStore>,
+    composio: &Arc<integrations::composio::ComposioManager>,
 ) -> Result<Arc<tasks::TaskManager>, KeresErrorBox> {
     use tasks::runner::RecordingRunner;
 
@@ -287,6 +289,11 @@ fn build_tasks(
             recordings,
         )),
         events,
+    );
+    // Stage 25 delivery: finished attempts hand results to Composio on a
+    // detached worker. Decoupled — delivery can never rewrite task status.
+    manager.attach_delivery_executor(
+        Arc::clone(composio) as Arc<dyn tasks::delivery::DeliveryExecutor>
     );
     let recovered = manager.recover()?;
     if recovered > 0 {
@@ -328,6 +335,10 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // External URLs (Composio OAuth sign-in pages) open in the system
+        // browser through this plugin; without it Tauri blocks new windows
+        // and sign-in links silently do nothing (Stage 25 fix).
+        .plugin(tauri_plugin_opener::init())
         .plugin(
             logging::build_logger(
                 default_config.logging.max_file_size_bytes,
@@ -474,6 +485,16 @@ pub fn run() {
                 storage.runtime_dir.join("keres-local"),
             ));
 
+            // External-service integrations (Stage 25): Composio boundary over
+            // the OS keyring. Stateless + local-first: the API key never
+            // leaves the keyring except inside HTTPS calls to Composio.
+            let composio = Arc::new(integrations::composio::ComposioManager::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+                Arc::new(integrations::composio::HttpComposioClient::new(
+                    integrations::composio::DEFAULT_BASE_URL,
+                )),
+            ));
+
             // Agent platform integration (Stage 19): definitions + provider
             // registry + execution runtime, all over the existing seams.
             let agents = build_agents(
@@ -486,6 +507,9 @@ pub fn run() {
                 &enterprise,
                 &sidecar,
             )?;
+            // Stage 25 mid-run connector tools ride the agent permission
+            // funnel (attach_connectors wires the manager, below).
+            agents.runtime.attach_connectors(Arc::clone(&composio));
 
             // Task system (Stage 23): durable tasks + queue + dispatcher over
             // the agent service seam; the runner also replays recordings.
@@ -515,6 +539,7 @@ pub fn run() {
                 &agents,
                 &profiles,
                 Arc::clone(&recordings),
+                &composio,
             )?;
 
             app.manage(AppState {
@@ -538,6 +563,7 @@ pub fn run() {
                 human_recordings,
                 updates,
                 sidecar,
+                composio,
                 started_at: Instant::now(),
             });
 
@@ -594,6 +620,7 @@ pub fn run() {
             commands::task::task_list,
             commands::task::task_delete,
             commands::task::task_validate,
+            commands::task::task_activate,
             commands::task::task_run,
             commands::task::task_rearm,
             commands::task::task_cancel,
@@ -602,6 +629,14 @@ pub fn run() {
             commands::task::task_duplicate,
             commands::task::task_attempts,
             commands::task::task_attempt_get,
+            commands::task::task_deliveries,
+            commands::task::task_set_schedule,
+            commands::task::task_clear_schedule,
+            commands::task::task_pause_schedule,
+            commands::task::task_resume_schedule,
+            commands::task::task_disable_schedule,
+            commands::task::task_enable_schedule,
+            commands::task::task_schedule_preview,
             commands::recording::recording_list,
             commands::recording::recording_get,
             commands::recording::recording_delete,
@@ -694,6 +729,19 @@ pub fn run() {
             commands::enterprise::enterprise_policy_get,
             commands::enterprise::enterprise_policy_set,
             commands::enterprise::enterprise_audit_query,
+            commands::integrations::integrations_status,
+            commands::integrations::integrations_set_key,
+            commands::integrations::integrations_clear_key,
+            commands::integrations::integrations_test,
+            commands::integrations::integrations_toolkits,
+            commands::integrations::integrations_tools,
+            commands::integrations::integrations_accounts,
+            commands::integrations::integrations_auth_configs,
+            commands::integrations::integrations_connect,
+            commands::integrations::integrations_connect_service,
+            commands::integrations::integrations_disconnect,
+            commands::integrations::integrations_set_account_enabled,
+            commands::integrations::integrations_execute_tool,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Keres application");

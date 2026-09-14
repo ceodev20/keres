@@ -191,6 +191,10 @@ pub fn run_workflow(
     };
 
     let total = recording.steps.len();
+    // MCP replay has no Composio handle on its backend seam: "AI decides"
+    // steps there answer from text only, exactly as before. Desktop replay
+    // (commands::human) wires the manager, so interactive users get the
+    // services path.
     let result = playback_recording_with_ai(
         &recording,
         automation,
@@ -199,6 +203,8 @@ pub fn run_workflow(
         &page_id,
         None,
         &request.variables,
+        None,
+        None,
     );
     let repaired = result
         .ai_fixes

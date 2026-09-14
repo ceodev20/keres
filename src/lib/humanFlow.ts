@@ -27,6 +27,8 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   write: "Write file",
   setVariable: "Set variable",
   restart: "Restart",
+  loop: "Repeat",
+  loopEnd: "End repeat",
 };
 
 export interface SemanticSource {

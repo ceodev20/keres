@@ -18,6 +18,12 @@ use crate::mcp::preset::ToolTier;
 pub const FINISH_TOOL: &str = "finish";
 /// Semantic grounding: describe a control in words, get back a stable ref.
 pub const FIND_TOOL: &str = "find";
+/// External-service discovery through the connected Composio account.
+pub const COMPOSIO_LIST_TOOLS_TOOL: &str = "composio_list_tools";
+/// External-service invocation through the connected Composio account.
+/// Always High risk (see policy classification): sending effects outside
+/// the browser asks under every preset except Autonomous.
+pub const COMPOSIO_EXECUTE_TOOL: &str = "composio_execute";
 
 /// Declares one agent-invocable browser action.
 #[derive(Debug, Clone)]
@@ -375,6 +381,36 @@ pub fn catalog() -> Vec<AgentTool> {
             tier: ToolTier::Standard,
         },
         AgentTool {
+            name: COMPOSIO_LIST_TOOLS_TOOL,
+            description: "List external services and actions available through Keres integrations (Slack, email, CRM, …). Read-only discovery: use it to find the right action before calling composio_execute.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "toolkit": {"type": "string", "description": "Optional service filter, e.g. 'slack' or 'gmail'"},
+                    "limit": {"type": "integer", "description": "Max actions to list (1-50, default 20)"}
+                }
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: COMPOSIO_EXECUTE_TOOL,
+            description: "Perform ONE action in an external service through Keres integrations (e.g. send a Slack message, create a CRM record). External side effect: requires user approval unless explicitly allowed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "tool_slug": {"type": "string", "description": "Action slug from composio_list_tools, e.g. 'SLACK_SEND_MESSAGE'"},
+                    "arguments": {"type": "object", "description": "Action inputs as a JSON object"},
+                    "connected_account_id": {"type": "string", "description": "Optional specific connected account; omit to use the default"}
+                },
+                "required": ["tool_slug", "arguments"]
+            }),
+            // Standard tier (visible to Helper agents) with the approval
+            // policy as the real gate: High-risk execution asks under every
+            // preset except Autonomous (policy.rs). The ceiling decides
+            // visibility; the Permission Engine decides authorization.
+            tier: ToolTier::Standard,
+        },
+        AgentTool {
             name: FINISH_TOOL,
             description: "Declare the goal finished and report the final answer to the user.",
             parameters: serde_json::json!({
@@ -392,6 +428,13 @@ pub fn catalog() -> Vec<AgentTool> {
 /// Resolves a tool by name.
 pub fn find(name: &str) -> Option<AgentTool> {
     catalog().into_iter().find(|tool| tool.name == name)
+}
+
+/// Connector tools call external services (no browser session needed) but
+/// still pass through the Permission Engine. Intercepted by the runtime
+/// before `build_operation`, exactly like workspace tools.
+pub fn is_connector_tool(name: &str) -> bool {
+    matches!(name, COMPOSIO_EXECUTE_TOOL | COMPOSIO_LIST_TOOLS_TOOL)
 }
 
 /// Workspace tools execute locally (no browser session needed) but still
@@ -657,6 +700,11 @@ pub fn build_operation(
                 "'{unknown}' is a workspace tool, not a browser operation"
             )))
         }
+        unknown if is_connector_tool(unknown) => {
+            return Err(KeresError::invalid_argument(format!(
+                "'{unknown}' is a connector tool, not a browser operation"
+            )))
+        }
         unknown if is_tab_tool(unknown) => {
             return Err(KeresError::invalid_argument(format!(
                 "'{unknown}' is a session-level tab tool, not a browser operation"
@@ -722,7 +770,7 @@ fn parse_target(
             }
         }
         if let Some(s) = target.as_str() {
-            let trimmed = s.trim();
+            let trimmed = strip_bracketed_ref(s.trim());
             if !trimmed.is_empty() {
                 if trimmed.starts_with("el_") {
                     return Ok(ElementTarget::Ref {
@@ -770,13 +818,31 @@ fn parse_target(
     ))
 }
 
+/// Unwraps a snapshot-rendered ref id (`[el_12_3]` → `el_12_3`).
+/// Observations show refs in brackets and models copy them verbatim, but the
+/// brackets are never part of the id — and `[el_…]` is never meaningful CSS
+/// either, so unwrapping only fires when the inside looks like a ref id
+/// (`el_…`); real selectors (`[type="text"]`) pass through untouched.
+/// Pure, unit-tested.
+fn strip_bracketed_ref(trimmed: &str) -> &str {
+    if let Some(inner) = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(str::trim)
+        .filter(|inner| inner.starts_with("el_"))
+    {
+        return inner;
+    }
+    trimmed
+}
+
 /// Returns the first non-empty string value among `keys` in `obj`, trimmed.
 fn ref_string(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -> Option<String> {
     for key in keys {
         if let Some(value) = obj.get(*key).and_then(|v| v.as_str()) {
             let trimmed = value.trim();
             if !trimmed.is_empty() {
-                return Some(trimmed.to_string());
+                return Some(strip_bracketed_ref(trimmed).to_string());
             }
         }
     }
@@ -811,6 +877,7 @@ mod tests {
         for tool in catalog() {
             if is_control_plane(tool.name)
                 || is_workspace_tool(tool.name)
+                || is_connector_tool(tool.name)
                 || is_tab_tool(tool.name)
                 || is_wait_tool(tool.name)
                 || is_find_tool(tool.name)
@@ -1156,6 +1223,42 @@ mod tests {
                 "{args} should unquote to a real target"
             );
         }
+        // Bracket-wrapped refs (copied verbatim from snapshots) unwrap.
+        for args in [
+            serde_json::json!({"target": {"ref": "[el_1787941903310_246]"}}),
+            serde_json::json!({"target": "[el_1]"}),
+            serde_json::json!({"ref": "[el_1]"}),
+        ] {
+            let click = build_operation("click", "p", &args)
+                .unwrap_or_else(|error| panic!("{args} failed to build: {error}"));
+            assert!(
+                matches!(
+                    click,
+                    AutomationOperation::Click {
+                        target: ElementTarget::Ref { ref_id },
+                        ..
+                    } if ref_id == "el_1787941903310_246" || ref_id == "el_1"
+                ),
+                "{args} should unwrap to a Ref"
+            );
+        }
+        // Real CSS in brackets is NOT a ref and passes through untouched.
+        let css = build_operation(
+            "click",
+            "p",
+            &serde_json::json!({"target": "[type=\"text\"]"}),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                css,
+                AutomationOperation::Click {
+                    target: ElementTarget::Locator { .. },
+                    ..
+                }
+            ),
+            "bracketed CSS must stay a Locator"
+        );
         // Empty / missing targets still fail loudly.
         for args in [
             serde_json::json!({"target": {}}),

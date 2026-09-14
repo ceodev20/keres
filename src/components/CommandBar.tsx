@@ -16,6 +16,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   const navigate = useNavigate();
   const profiles = useProfileStore((state) => state.profiles);
   const launch = useProfileStore((state) => state.launch);
+  const busyId = useProfileStore((state) => state.busyId);
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -70,15 +71,19 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     const profileCommands: Command[] = profiles.map((profile) => ({
       id: `launch-${profile.id}`,
       label: `Launch ${profile.name}`,
-      hint: profile.engine,
+      hint: busyId === profile.id ? "launching..." : profile.engine,
       icon: LayoutGrid,
       run: () => {
+        // A second invoke while the first is still launching would spawn a
+        // duplicate headed browser on the same user-data dir (flash + exit).
+        // The backend also rejects it, but don't even send it.
+        if (useProfileStore.getState().busyId === profile.id) return;
         void launch(profile.id);
         navigate("/profiles");
       },
     }));
     return [...nav, ...profileCommands];
-  }, [navigate, profiles, launch]);
+  }, [navigate, profiles, launch, busyId]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

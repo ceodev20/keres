@@ -2,7 +2,15 @@ import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/task";
-import type { AttemptRecord, TaskCreateRequest, TaskDefinition, TaskEventPayload } from "../types";
+import type {
+  AttemptRecord,
+  DeliveryRecord,
+  ScheduleRequest,
+  TaskCreateRequest,
+  TaskDefinition,
+  TaskDelivery,
+  TaskEventPayload,
+} from "../types";
 
 interface TaskStore {
   tasks: TaskDefinition[];
@@ -14,6 +22,9 @@ interface TaskStore {
   attemptsByTask: Record<string, AttemptRecord[]>;
   attemptsLoadingId: string | null;
 
+  /** Delivery history per task (decoupled from task status). */
+  deliveriesByTask: Record<string, DeliveryRecord[]>;
+
   load: () => Promise<void>;
   create: (request: TaskCreateRequest) => Promise<TaskDefinition | null>;
   remove: (taskId: string) => Promise<boolean>;
@@ -23,7 +34,33 @@ interface TaskStore {
   pause: (taskId: string) => Promise<boolean>;
   resume: (taskId: string) => Promise<boolean>;
   duplicate: (taskId: string) => Promise<boolean>;
+  setSchedule: (taskId: string, schedule: ScheduleRequest) => Promise<boolean>;
+  clearSchedule: (taskId: string) => Promise<boolean>;
+  pauseSchedule: (taskId: string) => Promise<boolean>;
+  resumeSchedule: (taskId: string) => Promise<boolean>;
+  disableSchedule: (taskId: string) => Promise<boolean>;
+  enableSchedule: (taskId: string) => Promise<boolean>;
+  previewSchedule: (schedule: ScheduleRequest, count?: number) => Promise<number[] | null>;
+  /**
+   * Creates an LLM-free replay task for a human recording and arms it on a
+   * schedule: create → activate → schedule. Returns the task, or null with
+   * `error` set when any step fails.
+   */
+  scheduleRecordingReplay: (request: {
+    name: string;
+    agentId: string;
+    recordingId: string;
+    schedule: ScheduleRequest;
+  }) => Promise<TaskDefinition | null>;
   loadAttempts: (taskId: string, force?: boolean) => Promise<void>;
+  loadDeliveries: (taskId: string, force?: boolean) => Promise<void>;
+  /**
+   * Replaces a task's external delivery destinations (Stage 25). Rebuilds
+   * the full update request from the stored definition so unrelated fields
+   * survive; recording-replay tasks are refused (their update shape cannot
+   * round-trip through the generic request).
+   */
+  updateDelivery: (taskId: string, delivery: TaskDelivery | null) => Promise<boolean>;
   clearError: () => void;
 
   initTaskEvents: () => Promise<void>;
@@ -39,6 +76,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   attemptsByTask: {},
   attemptsLoadingId: null,
+
+  deliveriesByTask: {},
 
   load: async () => {
     // Only show the "loading" state on the very first fetch (no data yet).
@@ -160,6 +199,117 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
+  setSchedule: async (taskId, schedule) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.setSchedule(taskId, schedule);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  clearSchedule: async (taskId) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.clearSchedule(taskId);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  pauseSchedule: async (taskId) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.pauseSchedule(taskId);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  resumeSchedule: async (taskId) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.resumeSchedule(taskId);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  disableSchedule: async (taskId) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.disableSchedule(taskId);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  enableSchedule: async (taskId) => {
+    set({ busyId: taskId, error: null });
+    try {
+      await api.enableSchedule(taskId);
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
+  previewSchedule: async (schedule, count = 5) => {
+    try {
+      return await api.previewSchedule(schedule, count);
+    } catch (cause) {
+      set({ error: toKeresError(cause).message });
+      return null;
+    }
+  },
+
+  scheduleRecordingReplay: async ({ name, agentId, recordingId, schedule }) => {
+    set({ busyId: "new", error: null });
+    try {
+      const task = await api.createTask({
+        name,
+        description: "",
+        agentId,
+        goal: `Replay "${name}"`,
+        instructions: "",
+        executionTarget: "recording",
+        recordingId,
+      });
+      // Draft → Ready (arming), then attach the schedule. No run is queued.
+      await api.activateTask(task.id);
+      const armed = await api.setSchedule(task.id, schedule);
+      await get().load();
+      set({ busyId: null });
+      return armed;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return null;
+    }
+  },
+
   loadAttempts: async (taskId, force = false) => {
     if (!force && get().attemptsByTask[taskId]) return;
     set({ attemptsLoadingId: taskId });
@@ -171,6 +321,46 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
       }));
     } catch (cause) {
       set({ error: toKeresError(cause).message, attemptsLoadingId: null });
+    }
+  },
+
+  loadDeliveries: async (taskId, force = false) => {
+    if (!force && get().deliveriesByTask[taskId]) return;
+    try {
+      const deliveries = await api.taskDeliveries(taskId);
+      set((state) => ({
+        deliveriesByTask: { ...state.deliveriesByTask, [taskId]: deliveries },
+      }));
+    } catch (cause) {
+      set({ error: toKeresError(cause).message });
+    }
+  },
+
+  updateDelivery: async (taskId, delivery) => {
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task || task.executionTarget === "recording") return false;
+    set({ busyId: taskId, error: null });
+    try {
+      await api.updateTask(taskId, {
+        name: task.name,
+        description: task.description,
+        agentId: task.agentId,
+        goal: task.goal,
+        instructions: task.instructions,
+        priority: task.priority,
+        outputPolicy: task.outputPolicy,
+        delivery: delivery && delivery.channels.length > 0 ? delivery : null,
+        executionTarget: task.executionTarget,
+        constraints: task.constraints,
+        retry: task.retry,
+        dependsOn: task.dependsOn,
+      });
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
     }
   },
 
@@ -197,6 +387,16 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         case "COMPLETED":
         case "FAILED":
         case "RETRYING":
+        case "SCHEDULE_SET":
+        case "SCHEDULE_CLEARED":
+        case "SCHEDULE_PAUSED":
+        case "SCHEDULE_RESUMED":
+        case "SCHEDULE_DISABLED":
+        case "SCHEDULE_ENABLED":
+        case "SCHEDULE_TRIGGERED":
+        case "SCHEDULE_MISSED":
+        case "SCHEDULE_SKIPPED":
+        case "SCHEDULE_EXPIRED":
           // Status moved on the wire; refresh the authoritative list. Cheap:
           // one IPC round trip per transition, no polling.
           void get().load();
@@ -208,6 +408,12 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
           // Refresh history for an expanded task view.
           if (get().attemptsByTask[event.taskId]) {
             void get().loadAttempts(event.taskId, true);
+          }
+          break;
+        case "DELIVERY_FINISHED":
+          // Delivery never moves task status; refresh delivery history only.
+          if (get().deliveriesByTask[event.taskId]) {
+            void get().loadDeliveries(event.taskId, true);
           }
           break;
       }
@@ -225,5 +431,6 @@ export function resetTaskStore(): void {
     error: null,
     attemptsByTask: {},
     attemptsLoadingId: null,
+    deliveriesByTask: {},
   });
 }

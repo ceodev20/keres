@@ -69,8 +69,36 @@ export function aiRun(request: {
   provider?: string | null;
   model?: string | null;
   outputVars?: string | null;
-}): Promise<{ output: string; vars: Record<string, string> }> {
+  /** Preview-side copy of the step's delete toggle. Absent = off. */
+  allowDestructive?: boolean | null;
+  /** Profile in context (local-data questions answer about it). */
+  profileId?: string | null;
+  /** Live recorder page: unlocks page tools in preview (same as replay). */
+  sessionId?: string | null;
+  pageId?: string | null;
+}): Promise<{
+  output: string;
+  vars: Record<string, string>;
+  connectorCalls?: string[];
+  pageAttached: boolean;
+  pageAttachNote?: string | null;
+  /** Replay steps materialized from the AI's browser actions (lossless-only). */
+  materializedSteps?: MaterializedStep[];
+}> {
   return invoke("human_ai_run", { request });
+}
+
+/** One replay step converted from an AI-performed browser action. */
+export interface MaterializedStep {
+  kind: string;
+  url?: string | null;
+  selector?: string | null;
+  locator?: unknown | null;
+  value?: string | null;
+  key?: string | null;
+  meta?: Record<string, string> | null;
+  variable?: string | null;
+  attribute?: string | null;
 }
 
 export function filePreview(

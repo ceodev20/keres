@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ModelPicker } from "./AgentWizard";
+import { ModelPicker } from "./ModelPicker";
 
 const MODELS = [
   { id: "gemma4:31b" },

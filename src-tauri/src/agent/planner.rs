@@ -77,7 +77,7 @@ pub fn planner_prompt(preset_line: &str, lite: bool) -> String {
     if lite {
         format!(
              "Planner. One task. {preset_line}\n\
-              Output JSON only (a steps array of tool/arguments objects), 1-3 steps. Tools: snapshot,navigate,click,fill,press_key,scroll,wait,open_tab,switch_tab,list_tabs,close_tab,finish,memory_* ,write_file etc. No prose."
+               Output JSON only (a steps array of tool/arguments objects), 1-3 steps. Tools: snapshot,navigate,click,fill,press_key,scroll,wait,open_tab,switch_tab,list_tabs,close_tab,finish,memory_* ,write_file,composio_list_tools,composio_execute etc. No prose."
         )
     } else {
         format!(

@@ -12,8 +12,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::model::FailureInfo;
+use crate::tasks::delivery::TaskDelivery;
+use crate::tasks::schedule::Schedule;
 
-pub const TASK_SCHEMA_VERSION: u32 = 1;
+pub const TASK_SCHEMA_VERSION: u32 = 2;
 
 /// Bounds for user-editable retry behavior. Ceilings keep a misbehaving
 /// definition from producing unbounded work.
@@ -24,8 +26,11 @@ pub const RETRY_BACKOFF_MS_CEILING: u64 = 300_000;
 /// Per-attempt wall-clock ceiling; `None` inherits the agent's own limits.
 pub const ATTEMPT_TIMEOUT_MS_CEILING: u64 = 60 * 60 * 1000;
 
-/// Durable task lifecycle (stage23.md §5). The Stage 24 scheduler will add
-/// DISABLED/SCHEDULED/EXPIRED on top; WAITING_FOR_APPROVAL/WAITING_FOR_USER
+/// Durable task lifecycle (stage23.md §5 + Stage 24 scheduler). SCHEDULED
+/// means an active schedule owns future runs (idle between occurrences);
+/// DISABLED keeps the definition + history while the schedule is off;
+/// EXPIRED means the schedule produced its last occurrence (one-time fired
+/// or the end of the window passed). WAITING_FOR_APPROVAL/WAITING_FOR_USER
 /// remain attempt-level phases surfaced through the agent layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -34,6 +39,12 @@ pub enum TaskStatus {
     Draft,
     /// Validated and eligible to be queued.
     Ready,
+    /// An active schedule owns future runs; idle between occurrences.
+    Scheduled,
+    /// Schedule retained but switched off; never triggers.
+    Disabled,
+    /// Schedule exhausted (one-time fired, window closed); re-armable.
+    Expired,
     /// Waiting in the local queue for dispatch.
     Queued,
     /// An attempt is executing right now.
@@ -54,6 +65,9 @@ impl TaskStatus {
         match self {
             TaskStatus::Draft => "draft",
             TaskStatus::Ready => "ready",
+            TaskStatus::Scheduled => "scheduled",
+            TaskStatus::Disabled => "disabled",
+            TaskStatus::Expired => "expired",
             TaskStatus::Queued => "queued",
             TaskStatus::Running => "running",
             TaskStatus::Paused => "paused",
@@ -206,6 +220,11 @@ pub struct TaskDefinition {
     pub priority: TaskPriority,
     #[serde(default)]
     pub output_policy: OutputPolicy,
+    /// Stage 25 external delivery: where a finished attempt's result goes
+    /// outside Keres (Slack, email, … via Composio). `None` = Keres-only.
+    /// Delivery never rewrites task status (OUTPUT_ARCHITECTURE §53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<TaskDelivery>,
     #[serde(default)]
     pub execution_target: ExecutionTarget,
     #[serde(default)]
@@ -221,9 +240,14 @@ pub struct TaskDefinition {
     /// LLM-free instead of starting an agent (recording/playback stage).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_id: Option<String>,
-    /// Reserved for the Stage 24 scheduler; must stay empty until then.
+    /// The Stage 24 schedule: WHAT stays here, WHEN lives here too, as one
+    /// embedded definition (ADR-029). `None` = manual run-now task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub schedule_id: Option<String>,
+    pub schedule: Option<Schedule>,
+    /// Deprecated v1 reservation (`scheduleId`, always null in practice).
+    /// Tolerated on read for forward/backward compatibility, never written.
+    #[serde(default, skip_serializing, rename = "scheduleId")]
+    pub deprecated_schedule_id: Option<serde_json::Value>,
     pub status: TaskStatus,
     /// Bumped on every edit; attempts pin the version they ran (§58–59).
     #[serde(default)]
@@ -296,6 +320,23 @@ impl TaskDefinition {
                 "recording_id is only valid on a Recording task",
             ));
         }
+        if let Some(delivery) = &self.delivery {
+            if delivery.channels.len() > super::delivery::MAX_DELIVERY_CHANNELS {
+                return Err(crate::errors::KeresError::task_invalid(format!(
+                    "at most {} delivery destinations per task",
+                    super::delivery::MAX_DELIVERY_CHANNELS
+                )));
+            }
+            let mut seen = std::collections::HashSet::new();
+            for channel in &delivery.channels {
+                channel.validate()?;
+                if !seen.insert(channel.id.clone()) {
+                    return Err(crate::errors::KeresError::task_invalid(
+                        "delivery channel ids must be unique",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -345,6 +386,28 @@ pub struct TaskSummary {
     pub updated_at_ms: u64,
 }
 
+/// Why an attempt exists: an explicit user action or a schedule occurrence.
+/// Manual runs never shift `next_run_at` (SCHEDULER_ARCHITECTURE §137).
+/// Absent (`None`) on pre-Stage-24 attempts means manual.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptTrigger {
+    pub source: TriggerSource,
+    /// The scheduled instant that caused this attempt, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled_for_ms: Option<u64>,
+    /// `"{task_id}:{scheduled_utc_ms:013}"` occurrence identity, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurrence_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerSource {
+    Manual,
+    Scheduled,
+}
+
 /// One recorded execution attempt (stage23.md §13). Immutable once terminal.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -362,6 +425,9 @@ pub struct AttemptRecord {
     pub agent_execution_id: Option<String>,
     /// The exact prompt executed (goal + instructions snapshot, §60).
     pub prompt: String,
+    /// Why this attempt was created (Stage 24). `None` = pre-scheduler manual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<AttemptTrigger>,
     pub status: AttemptStatus,
     pub queued_at_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -413,12 +479,14 @@ mod tests {
             instructions: String::new(),
             priority: TaskPriority::Normal,
             output_policy: OutputPolicy::SaveResult,
+            delivery: None,
             execution_target: ExecutionTarget::Auto,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
             recording_id: None,
-            schedule_id: None,
+            schedule: None,
+            deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
             created_at_ms: 1_000,
@@ -430,7 +498,7 @@ mod tests {
     #[test]
     fn definition_serializes_camel_case_with_schema_version() {
         let json = serde_json::to_value(sample()).unwrap();
-        assert_eq!(json["schemaVersion"], 1);
+        assert_eq!(json["schemaVersion"], TASK_SCHEMA_VERSION);
         assert_eq!(json["agentId"], "agent_1");
         assert_eq!(json["status"], "draft");
         assert_eq!(json["priority"], "normal");
@@ -461,7 +529,23 @@ mod tests {
         assert_eq!(parsed.retry, TaskRetryPolicy::default());
         assert_eq!(parsed.version, 0); // pre-versioning documents parse as v0
         assert!(parsed.depends_on.is_empty());
-        assert!(parsed.schedule_id.is_none());
+        assert!(parsed.schedule.is_none());
+    }
+
+    #[test]
+    fn v1_reserved_schedule_id_is_tolerated() {
+        // Schema v1's reserved `scheduleId` (always null in practice) must
+        // not break v2 parsing; any other unknown key is still refused.
+        let raw = serde_json::json!({
+            "id": "task_1", "name": "x", "agentId": "a", "goal": "g",
+            "status": "ready", "createdAtMs": 1, "updatedAtMs": 1,
+            "schemaVersion": 1, "scheduleId": serde_json::Value::Null
+        });
+        let parsed: TaskDefinition = serde_json::from_value(raw).unwrap();
+        assert!(parsed.schedule.is_none());
+        // …and never written back.
+        let rewritten = serde_json::to_value(&parsed).unwrap();
+        assert!(rewritten.get("scheduleId").is_none());
     }
 
     #[test]
@@ -508,6 +592,7 @@ mod tests {
             agent_id: "agent_1".into(),
             agent_execution_id: None,
             prompt: "p".into(),
+            trigger: None,
             status: AttemptStatus::Failed,
             queued_at_ms: 1,
             started_at_ms: Some(2),
@@ -539,6 +624,9 @@ mod tests {
         for status in [
             TaskStatus::Draft,
             TaskStatus::Ready,
+            TaskStatus::Scheduled,
+            TaskStatus::Disabled,
+            TaskStatus::Expired,
             TaskStatus::Queued,
             TaskStatus::Running,
             TaskStatus::Paused,

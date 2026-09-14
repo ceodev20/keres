@@ -305,6 +305,9 @@ describe("Diagnostics", () => {
     mock.engineState.descriptors = {};
     mock.engineState.installing = null;
     mock.engineState.error = null;
+    mock.engineState.updates = {};
+    mock.engineState.checking = {};
+    mock.engineState.rollingBack = {};
     mock.sessionState.sessions = [];
     mock.listProfiles.mockResolvedValue([]);
     mock.getConfig.mockResolvedValue({
@@ -431,6 +434,47 @@ describe("Diagnostics", () => {
 
     renderPage();
     expect(screen.getByTestId("engine-banner-card-chromium")).toHaveTextContent("123.0.4567.89");
+  });
+
+  it("offers an Update button when an update is available and installs it", () => {
+    mock.engineState.descriptors = {
+      chromium: mock.descriptor("chromium", "managed", "123.0.4567.89"),
+    };
+    mock.engineState.updates = {
+      chromium: {
+        engine: "chromium",
+        currentVersion: "123.0.4567.89",
+        latestVersion: "124.0.0.0",
+        updateAvailable: true,
+      },
+    };
+
+    renderPage();
+    const bannerCard = screen.getByTestId("engine-banner-card-chromium");
+    expect(within(bannerCard).getByTestId("engine-update-banner")).toHaveTextContent(
+      "update 124.0.0.0 available",
+    );
+    fireEvent.click(within(bannerCard).getByTestId("engine-update"));
+    expect(mock.engineState.install).toHaveBeenCalledWith("chromium");
+  });
+
+  it("hides the Update button when the engine is up to date", () => {
+    mock.engineState.descriptors = {
+      chromium: mock.descriptor("chromium", "managed", "124.0.0.0"),
+    };
+    mock.engineState.updates = {
+      chromium: {
+        engine: "chromium",
+        currentVersion: "124.0.0.0",
+        latestVersion: "124.0.0.0",
+        updateAvailable: false,
+      },
+    };
+
+    renderPage();
+    const bannerCard = screen.getByTestId("engine-banner-card-chromium");
+    expect(within(bannerCard).getByTestId("engine-up-to-date")).toBeInTheDocument();
+    expect(within(bannerCard).queryByTestId("engine-update")).not.toBeInTheDocument();
   });
 
   it("probes a running runtime's CDP version", async () => {

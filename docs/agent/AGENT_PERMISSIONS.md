@@ -896,18 +896,15 @@ Open assigned browser profiles
 
 52. Permission Presets
 
-Keres can provide presets.
+Agent creation offers exactly two modes with names deliberately distinct from
+profile environments (Standard/Private) to avoid confusion.
 
-Example:
+Helper (browse_and_interact + autonomous — runs without asking)
+Observer (observe_only + autonomous — runs without asking)
 
-Research Agent
-Sales Agent
-Support Agent
-Content Agent
-Monitoring Agent
-Custom
-
-Each preset expands into capabilities.
+Each preset expands into capabilities. Advanced per-class overrides and domain
+rules remain available under "Advanced permission rules" only. No goal
+templates or extra presets are shown during creation.
 
 ---
 
@@ -1662,13 +1659,8 @@ show:
 
 What should this agent be able to do?
 
-☑ Browse websites
-☑ Read information
-☑ Fill forms
-☑ Download files
-☐ Send messages
-☐ Make purchases
-☐ Change account settings
+○ Helper — browses, clicks and fills forms; powerful actions ask first
+○ Observer — reads pages only; never clicks, types, or runs scripts
 
 Advanced users can access the granular capability model.
 

@@ -1,7 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-import type { AttemptRecord, TaskCreateRequest, TaskDefinition, TaskEventPayload } from "../types";
+import type {
+  AttemptRecord,
+  DeliveryRecord,
+  ScheduleRequest,
+  TaskCreateRequest,
+  TaskDefinition,
+  TaskEventPayload,
+} from "../types";
 
 export const TASK_EVENT_CHANNEL = "task://event";
 
@@ -28,6 +35,11 @@ export function deleteTask(taskId: string): Promise<void> {
 /** Read-only validation report; an empty list means ready to run. */
 export function validateTask(taskId: string): Promise<string[]> {
   return invoke("task_validate", { taskId });
+}
+
+/** Validate without queueing (DRAFT → READY): the arming step for tasks that gain their trigger later. */
+export function activateTask(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_activate", { taskId });
 }
 
 /** Run now (Stage 23's only trigger until the Stage 24 scheduler). */
@@ -62,6 +74,48 @@ export function taskAttempts(taskId: string): Promise<AttemptRecord[]> {
 
 export function getAttempt(taskId: string, attemptId: string): Promise<AttemptRecord> {
   return invoke("task_attempt_get", { taskId, attemptId });
+}
+
+/** Delivery history for one task (decoupled from task status). */
+export function taskDeliveries(taskId: string): Promise<DeliveryRecord[]> {
+  return invoke("task_deliveries", { taskId });
+}
+
+// --- Stage 24: schedules ----------------------------------------------------
+
+/** Attach (or replace) a schedule and arm the task. */
+export function setSchedule(taskId: string, schedule: ScheduleRequest): Promise<TaskDefinition> {
+  return invoke("task_set_schedule", { taskId, schedule });
+}
+
+/** Remove the schedule; the task returns to READY with history kept. */
+export function clearSchedule(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_clear_schedule", { taskId });
+}
+
+/** Freeze the schedule in place (kept, ignored by the scanner). */
+export function pauseSchedule(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_pause_schedule", { taskId });
+}
+
+/** Unfreeze the schedule; the next run is recomputed from now. */
+export function resumeSchedule(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_resume_schedule", { taskId });
+}
+
+/** Switch the schedule off while retaining it. */
+export function disableSchedule(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_disable_schedule", { taskId });
+}
+
+/** Switch a retained schedule back on. */
+export function enableSchedule(taskId: string): Promise<TaskDefinition> {
+  return invoke("task_enable_schedule", { taskId });
+}
+
+/** Read-only preview of upcoming runs (UTC millis). */
+export function previewSchedule(schedule: ScheduleRequest, count = 5): Promise<number[]> {
+  return invoke("task_schedule_preview", { schedule, count });
 }
 
 /** Subscribes to `task://event`; returns an unsubscribe function. */

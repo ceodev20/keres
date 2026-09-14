@@ -94,20 +94,21 @@ Changing engines must not silently merge incompatible browser data.
 
 ## 6. Environment
 
-A profile may use a predefined environment.
-
-Examples:
+Profile creation offers exactly two environments. Each profile generates its
+own unique fingerprint from a fresh seed, so no two profiles share an
+environment.
 
 ```text
 Standard
 Private
-Automation
-Developer
 ```
 
-Environments provide sensible defaults.
+Standard is the balanced everyday default. Private applies stronger coherence
+and automation-signal reduction and pairs best with Camoufox. Legacy presets
+(automation/developer/custom) remain honored for existing profiles but are not
+offered during creation.
 
-Advanced users may override supported settings.
+Advanced users may override supported settings after creation.
 
 ---
 

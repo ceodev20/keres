@@ -43,6 +43,145 @@ impl crate::engines::core::selection::EngineSelector for ChromiumSelector {
     }
 }
 
+/// Live diagnostic for AI-preview page attach: reproduces EXACTLY what
+/// `human_ai_run` validates — session by runtime, then `list_pages` — but
+/// against the real "Testing Profile" runtime the app launched. Run with the
+/// profile browser open:
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_preview_session_diagnostic -- --nocapture
+/// ```
+///
+/// Every line names the failing half (no runtime / session refused / pages
+/// unreadable), matching the `page_attach_note` strings the preview shows.
+#[test]
+#[ignore]
+fn live_preview_session_diagnostic() {
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with Testing Profile running");
+        return;
+    }
+    fn short(id: &str) -> String {
+        format!("{}…", id.chars().take(6).collect::<String>())
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+
+    // Half 1: is Testing Profile's runtime alive in THIS manager's view?
+    // (The app and this test each own a RuntimeManager over the same
+    // runtimes dir; a runtime the app launched may not be visible here —
+    // that itself is a finding.)
+    let runtimes = runtime_manager.list_runtimes();
+    eprintln!("[diag] runtimes visible here: {}", runtimes.len());
+    for runtime in &runtimes {
+        eprintln!(
+            "[diag]   {} state={:?}",
+            short(&runtime.runtime_id),
+            runtime.state
+        );
+    }
+    let mut runtimes = runtimes;
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        // Nothing alive: launch Testing Profile ourselves (same calls the
+        // app makes from the Launch button).
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(crate::profile::events::ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[diag] launching Testing Profile ({}) ...", short(&target));
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(6));
+        runtimes = runtime_manager.list_runtimes();
+        eprintln!("[diag] runtimes visible after launch: {}", runtimes.len());
+    }
+    let Some(runtime) = runtimes
+        .iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .cloned()
+    else {
+        panic!("still no Running runtime after launching Testing Profile");
+    };
+    eprintln!("[diag] using runtime {}", short(&runtime.runtime_id));
+
+    // Half 2: the recorder's exact calls — create session (owner user),
+    // then list_pages (the preview validation).
+    let sess = sessions
+        .create_session(&runtime.runtime_id, SessionOwner::User { id: None })
+        .expect("recorder-style session creation");
+    eprintln!("[diag] session {} created", short(&sess.session_id));
+    let pages = sessions
+        .list_pages(&sess.session_id)
+        .expect("preview-style list_pages");
+    eprintln!("[diag] pages live: {}", pages.len());
+    for page in &pages {
+        eprintln!(
+            "[diag]   {} url={} title={}",
+            short(&page.page_id),
+            page.url.chars().take(80).collect::<String>(),
+            page.title.chars().take(60).collect::<String>()
+        );
+    }
+    assert!(
+        !pages.is_empty(),
+        "session has no open pages — open a page in Testing Profile"
+    );
+    eprintln!("[diag] SESSION PATH OK — preview attach should succeed for these ids");
+}
+
 #[test]
 #[ignore]
 fn live_tab_smoke_two_sites_visibility_and_drain() {
@@ -514,6 +653,9 @@ fn live_replay_saved_recording() {
         &page_id,
         None,
         &std::collections::HashMap::new(),
+        // Live smoke has no integrations key: connector tools stay off.
+        None,
+        None,
     );
     println!(
         "[replay] RESULT completed={} failed_step={:?} error={:?}",
@@ -1089,6 +1231,9 @@ fn live_record_replay_contract() {
         &replay_page,
         None,
         &std::collections::HashMap::new(),
+        // Live smoke has no integrations key: connector tools stay off.
+        None,
+        None,
     );
     assert_eq!(
         result.failed_step, None,
@@ -1271,6 +1416,9 @@ fn live_replay_emailnator_on_engine() {
         &page_id,
         None,
         &std::collections::HashMap::new(),
+        // Live smoke has no integrations key: connector tools stay off.
+        None,
+        None,
     );
     println!(
         "[emailnator:{engine_name}] RESULT completed={} failed_step={:?} error={:?} vars={:?}",
@@ -1772,4 +1920,255 @@ fn live_extract_email_body() {
     let _ = sessions.close_session(&sess.session_id);
     let _ = runtime_manager.stop_runtime(&runtime.runtime_id);
     println!("[diag-extract] DONE");
+}
+
+/// Live repro for "AI decides lands nairaland login ~1 in 20": drives the
+/// recorder's EXACT first two calls — navigate (wait_until=Load, like the
+/// `navigate` tool) then an IMMEDIATE snapshot with the recorder's limits —
+/// through the shared renderer, with no model involved. A miss here is
+/// mechanics, not prompting. Then it settles (wait_for_load) and snapshots
+/// again: miss-then-hit proves a load race (the model saw a half page and
+/// scrolled); miss-twice proves a coverage bug (login beyond the render).
+/// Run with any profile browser open:
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_recorder_nairaland_login_view -- --nocapture
+/// ```
+#[test]
+#[ignore]
+fn live_recorder_nairaland_login_view() {
+    use crate::automation::model::{LoadState, NavigationWaitUntil, SnapshotLimits};
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with any profile browser open");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+
+    // Running runtime if the app left one, else launch Testing Profile
+    // ourselves (same calls the Launch button makes) — self-sufficient.
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(crate::profile::events::ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[login-view] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(8));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime even after launching Testing Profile");
+    eprintln!("[login-view] runtime {} running", runtime.runtime_id);
+    let sess = sessions
+        .create_session_with_permissions(
+            &runtime.runtime_id,
+            SessionOwner::Agent {
+                id: "login-view".into(),
+            },
+            crate::agent::permissions::session_permissions(
+                crate::config::McpAccessPreset::FullyAutomate,
+            ),
+        )
+        .expect("session");
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+
+    let snap_data = |label: &str| -> serde_json::Value {
+        let outcome = automation
+            .execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: AutomationOperation::Snapshot {
+                    page_id: page_id.clone(),
+                    limits: Some(SnapshotLimits {
+                        max_elements: 200,
+                        max_text_length: 120,
+                        interactive_only: false,
+                        visible_only: false,
+                    }),
+                },
+            })
+            .expect("snapshot executes");
+        assert_eq!(
+            outcome.status,
+            crate::automation::model::ActionStatus::Completed,
+            "{label} snapshot failed: {:?}",
+            outcome.error
+        );
+        outcome.data.expect("snapshot data")
+    };
+    let snap = |label: &str| -> String {
+        let snapshot: crate::automation::model::PageSnapshot =
+            serde_json::from_value(snap_data(label)).expect("PageSnapshot");
+        let rendered = crate::agent::runtime::render_snapshot(&snapshot);
+        eprintln!(
+            "[login-view] {label}: {} chars, login_visible={}",
+            rendered.chars().count(),
+            rendered.contains("Login")
+        );
+        eprintln!(
+            "[login-view] {label} head:\n{}",
+            rendered.chars().take(2500).collect::<String>()
+        );
+        rendered
+    };
+
+    eprintln!("[login-view] navigating to nairaland (wait_until=Load, like the tool) ...");
+    let nav = automation
+        .execute(crate::automation::model::AutomationRequest {
+            session_id: sess.session_id.clone(),
+            action_id: None,
+            operation: AutomationOperation::Navigate {
+                page_id: page_id.clone(),
+                url: "https://www.nairaland.com".to_string(),
+                wait_until: Some(NavigationWaitUntil::Load),
+            },
+        })
+        .expect("navigate executes");
+    eprintln!(
+        "[login-view] navigate status={:?} error={:?}",
+        nav.status, nav.error
+    );
+
+    // What the model sees on its very next call (no settle — like today).
+    let early = snap("immediate");
+    let early_hit = early.contains("Login");
+    // Then what it would see after a settle.
+    let _ = automation.execute(crate::automation::model::AutomationRequest {
+        session_id: sess.session_id.clone(),
+        action_id: None,
+        operation: AutomationOperation::WaitForLoadState {
+            page_id: page_id.clone(),
+            state: LoadState::Load,
+            timeout_ms: Some(15_000),
+        },
+    });
+    let settled = snap("settled");
+    let settled_hit = settled.contains("Login");
+
+    eprintln!(
+        "[login-view] VERDICT immediate={early_hit} settled={settled_hit} {}",
+        match (early_hit, settled_hit) {
+            (true, _) => "model sees login on arrival — flakiness is elsewhere",
+            (false, true) => "LOAD RACE — the recorder must settle before the first snapshot",
+            (false, false) => "COVERAGE BUG — login beyond the shared render even settled",
+        }
+    );
+    assert!(
+        settled_hit,
+        "login must be visible after settle — otherwise the renderer hides it always"
+    );
+
+    // Part 2: the login-form view. The header Login link lands on /login;
+    // drive there directly (deterministic — no same-label ambiguity) and
+    // snapshot IMMEDIATELY, like the recorder feeds the model after a click.
+    // Then settle and compare: a miss-then-hit here is the post-click race
+    // that makes every login a coin flip without auto-settle.
+    eprintln!("[login-view] navigating to the login form ...");
+    let nav2 = automation
+        .execute(crate::automation::model::AutomationRequest {
+            session_id: sess.session_id.clone(),
+            action_id: None,
+            operation: AutomationOperation::Navigate {
+                page_id: page_id.clone(),
+                url: "https://www.nairaland.com/login".to_string(),
+                wait_until: Some(NavigationWaitUntil::Load),
+            },
+        })
+        .expect("navigate executes");
+    eprintln!(
+        "[login-view] navigate2 status={:?} error={:?}",
+        nav2.status, nav2.error
+    );
+    let fast = snap("form immediate");
+    let fast_hit = fast.contains("Password") || fast.contains("password");
+    let _ = automation.execute(crate::automation::model::AutomationRequest {
+        session_id: sess.session_id.clone(),
+        action_id: None,
+        operation: AutomationOperation::WaitForLoadState {
+            page_id: page_id.clone(),
+            state: LoadState::Load,
+            timeout_ms: Some(15_000),
+        },
+    });
+    let calm = snap("form settled");
+    let calm_hit = calm.contains("Password") || calm.contains("password");
+    eprintln!(
+        "[login-view] FORM VERDICT immediate={fast_hit} settled={calm_hit} {}",
+        match (fast_hit, calm_hit) {
+            (true, _) => "login form visible at once — no post-click race",
+            (false, true) => "POST-CLICK RACE — auto-settle after click is required",
+            (false, false) => "login form missing even settled — check the form selectors",
+        }
+    );
+    assert!(
+        calm_hit,
+        "login form must be visible after settle — otherwise fills can never land"
+    );
 }

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 
 import { GatewayCard } from "../components/GatewayCard";
+import { IntegrationsCard } from "../components/IntegrationsCard";
 import { McpCard } from "../components/McpCard";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { UpdatesCard } from "../components/UpdatesCard";
@@ -160,6 +161,14 @@ export function Settings() {
         </Link>{" "}
         — click a connected provider to update its key, test it, or disconnect.
       </p>
+
+      <div data-testid="integrations-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <SlidersHorizontal size={13} className="text-brand-500" aria-hidden="true" />
+          Integrations
+        </h2>
+        <IntegrationsCard />
+      </div>
 
       <div data-testid="developer-access-section">
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">

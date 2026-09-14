@@ -28,6 +28,23 @@ pub enum SessionState {
     Recovering,
 }
 
+/// Browser UI pages (new-tab, settings, internal screens) can never be
+/// automated: CDP refuses the attach and every later op fails with a
+/// confusing session error. Page selection for AI runs must skip these.
+/// `about:blank` stays drivable (navigations land there). Pure,
+/// unit-tested.
+pub fn is_privileged_page_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.starts_with("about:") {
+        return !lower.starts_with("about:blank");
+    }
+    lower.starts_with("chrome://")
+        || lower.starts_with("chrome-search://")
+        || lower.starts_with("edge://")
+        || lower.starts_with("moz-")
+        || lower.starts_with("view-source:")
+}
+
 /// Who controls the session. Ownership answers "who owns this session";
 /// permissions answer "what that owner may do" — the two must never be merged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -390,6 +407,30 @@ mod tests {
         assert!(!perms.allows(SessionPermission::AutomationEvaluate));
         assert!(!perms.allows(SessionPermission::AutomationCookies));
         assert!(!perms.allows(SessionPermission::AutomationStorage));
+    }
+
+    #[test]
+    fn privileged_page_urls_are_undrivable() {
+        for url in [
+            "chrome://newtab/",
+            "chrome://new-tab-page/",
+            "chrome-search://local-ntp/local-ntp.html",
+            "edge://settings/",
+            "about:newtab",
+            "moz-about:home",
+            "view-source:https://example.com/",
+            "  CHROME://SETTINGS  ",
+        ] {
+            assert!(is_privileged_page_url(url), "{url}");
+        }
+        for url in [
+            "https://www.nairaland.com/",
+            "about:blank",
+            "",
+            "data:text/html,<h1>hi</h1>",
+        ] {
+            assert!(!is_privileged_page_url(url), "{url}");
+        }
     }
 
     #[test]

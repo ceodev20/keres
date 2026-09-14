@@ -45,5 +45,7 @@ pub struct AppState {
     pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
+    /// External-service integrations (Stage 25): Composio boundary.
+    pub composio: Arc<crate::integrations::composio::ComposioManager>,
     pub started_at: Instant,
 }

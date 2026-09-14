@@ -44,9 +44,13 @@ pub fn validate_task(
         Err(_) => issues.push("the selected agent does not exist".to_string()),
     }
 
-    // Schedule references wait for the Stage 24 scheduler.
-    if definition.schedule_id.is_some() {
-        issues.push("scheduled tasks are not available yet; leave 'when' as run-now".to_string());
+    // Schedule references (Stage 24): a present schedule must be internally
+    // valid. Referential checks stay minimal — the agent/profile gate below
+    // still applies at activation and again at every dispatch.
+    if let Some(schedule) = definition.schedule.as_ref() {
+        for issue in schedule.validate() {
+            issues.push(issue);
+        }
     }
 
     // Dependencies (data-model boundary only, stage23.md §22).
@@ -198,12 +202,14 @@ mod tests {
             instructions: String::new(),
             priority: TaskPriority::Normal,
             output_policy: OutputPolicy::SaveResult,
+            delivery: None,
             execution_target: ExecutionTarget::Auto,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
             recording_id: None,
-            schedule_id: None,
+            schedule: None,
+            deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
             created_at_ms: 0,
@@ -235,12 +241,42 @@ mod tests {
     }
 
     #[test]
-    fn schedule_references_are_refused_until_stage_24() {
+    fn invalid_schedules_are_reported_in_human_terms() {
+        use crate::tasks::schedule::{
+            MonthDayPolicy, Schedule, ScheduleKind, MAX_CATCH_UP_DEFAULT, MISFIRE_GRACE_MS_DEFAULT,
+            SCHEDULE_SCHEMA_VERSION,
+        };
+
         let mut def = sample();
-        def.schedule_id = Some("schedule_1".into());
+        def.schedule = Some(Schedule {
+            kind: ScheduleKind::Daily,
+            timezone: " ".into(),
+            utc_offset_minutes: 60,
+            run_at_ms: None,
+            hour: Some(9),
+            minute: Some(0),
+            days_of_week: vec![],
+            day_of_month: None,
+            month_policy: MonthDayPolicy::Skip,
+            interval_ms: None,
+            anchor_ms: None,
+            cron_expr: None,
+            start_at_ms: None,
+            end_at_ms: None,
+            missed_policy: Default::default(),
+            misfire_grace_ms: MISFIRE_GRACE_MS_DEFAULT,
+            max_catch_up: MAX_CATCH_UP_DEFAULT,
+            paused: false,
+            next_run_at_ms: None,
+            last_triggered_at_ms: None,
+            last_occurrence_id: None,
+            pending_occurrence: None,
+            trigger_count: 0,
+            schema_version: SCHEDULE_SCHEMA_VERSION,
+        });
         assert!(validate_task(&def, &FakeRunner, &[])
             .iter()
-            .any(|issue| issue.contains("not available yet")));
+            .any(|issue| issue.contains("timezone")));
     }
 
     #[test]

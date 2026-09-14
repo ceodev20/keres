@@ -2,7 +2,7 @@ CONNECTOR_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: External Connector Architecture
-Status: Planning
+Status: Partially Implemented (Stage 25: Composio boundary — manager, capability-gated execution, permission integration, audit, retry, error normalization; marketplace, profile connectors, third-party plugins deferred)
 Version: 1.0
 
 ---

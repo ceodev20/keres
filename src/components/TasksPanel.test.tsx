@@ -2,7 +2,13 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TasksPanel } from "./TasksPanel";
-import type { AgentSummary, AttemptRecord, TaskDefinition, TaskStatus } from "../types";
+import type {
+  AgentSummary,
+  AttemptRecord,
+  DeliveryRecord,
+  TaskDefinition,
+  TaskStatus,
+} from "../types";
 
 const mock = vi.hoisted(() => {
   const agent: AgentSummary = {
@@ -59,6 +65,7 @@ const mock = vi.hoisted(() => {
       error: null as string | null,
       attemptsByTask: {} as Record<string, AttemptRecord[]>,
       attemptsLoadingId: null as string | null,
+      deliveriesByTask: {} as Record<string, DeliveryRecord[]>,
       load: vi.fn(),
       create: vi.fn(),
       remove: vi.fn(),
@@ -68,7 +75,16 @@ const mock = vi.hoisted(() => {
       pause: vi.fn(),
       resume: vi.fn(),
       duplicate: vi.fn(),
+      setSchedule: vi.fn(),
+      clearSchedule: vi.fn(),
+      pauseSchedule: vi.fn(),
+      resumeSchedule: vi.fn(),
+      disableSchedule: vi.fn(),
+      enableSchedule: vi.fn(),
+      previewSchedule: vi.fn(async () => []),
       loadAttempts: vi.fn(),
+      loadDeliveries: vi.fn(),
+      updateDelivery: vi.fn(async () => true),
       clearError: vi.fn(),
       initTaskEvents: vi.fn(async () => {}),
     },

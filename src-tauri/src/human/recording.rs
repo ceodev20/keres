@@ -253,6 +253,14 @@ pub enum HumanStepKind {
     /// browser profile.
     #[serde(alias = "restart")]
     Restart,
+    /// Repeat-block start. Count mode: `meta["times"]` (1–1000 iterations).
+    /// While mode: `condition` (same If-condition shape) re-checked every
+    /// pass. Closed by `EndLoop`; unmatched starts fail honestly at replay.
+    #[serde(rename = "loop")]
+    Loop,
+    /// Repeat-block end. Unmatched ends fail honestly at replay.
+    #[serde(rename = "loopEnd")]
+    EndLoop,
 }
 
 /// The human recording — one captured human session that can be replayed.

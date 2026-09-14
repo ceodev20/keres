@@ -13,13 +13,18 @@ import {
 } from "lucide-react";
 
 import { Badge, Card, ConfirmDialog } from "./ui";
+import { DeliveryEditor } from "./DeliveryEditor";
 import { EmptyState } from "./EmptyState";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { useTaskStore } from "../stores/taskStore";
 import type { AgentSummary, TaskDefinition, TaskStatus } from "../types";
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   draft: "Draft",
   ready: "Ready",
+  scheduled: "Scheduled",
+  disabled: "Off",
+  expired: "Ended",
   queued: "Queued",
   running: "Running",
   paused: "Paused",
@@ -33,6 +38,9 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
 const STATUS_TONES: Record<TaskStatus, "neutral" | "brand" | "success" | "warning" | "danger"> = {
   draft: "neutral",
   ready: "brand",
+  scheduled: "brand",
+  disabled: "neutral",
+  expired: "neutral",
   queued: "brand",
   running: "success",
   paused: "warning",
@@ -82,14 +90,25 @@ export function TasksPanel({
     [tasks, filterAgentId],
   );
 
-  const { active, drafts, finished } = useMemo(() => {
+  const { active, scheduled, drafts, finished } = useMemo(() => {
     const activeTasks = visible.filter((task) => isActive(task.status));
+    const scheduledTasks = visible.filter(
+      (task) => task.status === "scheduled" || task.status === "disabled",
+    );
     const draftTasks = visible.filter((task) => task.status === "draft" || task.status === "ready");
     const finishedTasks = visible.filter(
       (task) =>
-        task.status === "completed" || task.status === "failed" || task.status === "cancelled",
+        task.status === "completed" ||
+        task.status === "failed" ||
+        task.status === "cancelled" ||
+        task.status === "expired",
     );
-    return { active: activeTasks, finished: finishedTasks, drafts: draftTasks };
+    return {
+      active: activeTasks,
+      scheduled: scheduledTasks,
+      finished: finishedTasks,
+      drafts: draftTasks,
+    };
   }, [visible]);
 
   const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "agent";
@@ -121,6 +140,23 @@ export function TasksPanel({
           <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Active</h3>
           <ul className="space-y-2">
             {active.map((task) => (
+              <TaskRow
+                key={task.id}
+                task={task}
+                agentName={agentName(task.agentId)}
+                onDelete={() => setDeleteTarget(task)}
+                compact={compact}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {scheduled.length > 0 ? (
+        <section className="space-y-2">
+          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Scheduled</h3>
+          <ul className="space-y-2">
+            {scheduled.map((task) => (
               <TaskRow
                 key={task.id}
                 task={task}
@@ -215,7 +251,19 @@ function TaskRow({
   }, [expanded, task.id, loadAttempts]);
 
   const terminal =
-    task.status === "completed" || task.status === "failed" || task.status === "cancelled";
+    task.status === "completed" ||
+    task.status === "failed" ||
+    task.status === "cancelled" ||
+    task.status === "expired";
+
+  const scheduleable =
+    task.status === "draft" ||
+    task.status === "ready" ||
+    task.status === "scheduled" ||
+    task.status === "disabled" ||
+    task.status === "expired";
+
+  const isReplay = task.executionTarget === "recording";
 
   return (
     <li>
@@ -227,10 +275,12 @@ function TaskRow({
                 <Badge tone={STATUS_TONES[task.status]} testId={`task-status-${task.id}`}>
                   {STATUS_LABELS[task.status]}
                 </Badge>
+                {isReplay ? <Badge tone="neutral">Replay</Badge> : null}
                 <p className="truncate text-sm font-medium text-text">{task.name}</p>
               </div>
               <p className="mt-1 truncate text-xs text-muted" title={`${agentName} · ${task.goal}`}>
                 {agentName}
+                {isReplay ? " · recorded replay" : ""}
                 {task.instructions ? " · with instructions" : ""}
                 {task.retry.maxAttempts > 1 ? ` · up to ${task.retry.maxAttempts} attempts` : ""}
               </p>
@@ -272,7 +322,10 @@ function TaskRow({
                   </IconAction>
                 </>
               ) : null}
-              {terminal || task.status === "ready" || task.status === "draft" ? (
+              {terminal ||
+              task.status === "ready" ||
+              task.status === "draft" ||
+              task.status === "scheduled" ? (
                 <IconAction
                   label="Run again"
                   onClick={() => void useTaskStore.getState().run(task.id)}
@@ -307,6 +360,10 @@ function TaskRow({
             </div>
           </div>
 
+          {scheduleable ? <ScheduleEditor task={task} allowEdit={!compact} /> : null}
+
+          {!compact ? <DeliveryEditor task={task} /> : null}
+
           {expanded ? (
             <div
               className="mt-3 space-y-1.5 border-t border-line pt-3"
@@ -337,6 +394,7 @@ function TaskRow({
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-text">
                         Attempt {attempt.attemptNumber} · {attempt.status.replace("_", " ")}
+                        {attempt.trigger?.source === "scheduled" ? " · scheduled" : ""}
                         {attempt.startedAtMs
                           ? ` · ${new Date(attempt.startedAtMs).toLocaleTimeString()}`
                           : ""}

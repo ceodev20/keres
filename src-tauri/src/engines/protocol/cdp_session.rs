@@ -29,6 +29,7 @@ use crate::engines::protocol::automation::{
 use crate::engines::protocol::client::ProtocolClient;
 use crate::engines::protocol::js;
 use crate::engines::protocol::session::NativePage;
+use crate::engines::protocol::BrowserSession;
 use crate::errors::KeresError;
 use crate::runtime::model::{Engine, RuntimeEndpoint};
 
@@ -127,17 +128,109 @@ impl CdpSession {
         Ok(session_id)
     }
 
-    /// Runs a command on the target's flattened session.
+    /// Drops the cached flattened session for a target (and its reverse
+    /// index) so the next command re-attaches. Called when the browser
+    /// reports the session unknown — after a restart, crash, or manual tab
+    /// churn the cached id is dead but the target itself is fine.
+    fn drop_target(&self, target_id: &str) {
+        let mut targets = self.targets.lock().expect("cdp target map poisoned");
+        if let Some(state) = targets.remove(target_id) {
+            self.session_to_target
+                .lock()
+                .expect("cdp session map poisoned")
+                .remove(&state.session_id);
+        }
+    }
+
+    /// Runs a command on the target's flattened session. When the browser
+    /// answers that the session is unknown, the cached attach is dropped,
+    /// the target re-attaches once, and the command retries once — session
+    /// drift heals inside the call instead of failing every later op.
     fn command_on(
         &self,
         target_id: &str,
         method: &str,
         params: Value,
     ) -> Result<Value, KeresError> {
-        let session_id = self.ensure_target(target_id)?;
-        self.client
-            .command_with_session(method, params, &session_id)
-            .map_err(|error| self.automation_error(method, error))
+        let session_id = match self.ensure_target(target_id) {
+            Ok(id) => id,
+            Err(error) => {
+                // Attach failed: check whether the tab itself is gone (closed
+                // by hand, crashed) so the caller hears "tab closed", not raw
+                // CDP text. Browser-level listing needs no session.
+                let live = self
+                    .list_pages()
+                    .ok()
+                    .map(|pages| pages.into_iter().map(|page| page.native_id).collect());
+                return Err(Self::attach_failure_for(target_id, live, error));
+            }
+        };
+        match self
+            .client
+            .command_with_session(method, params.clone(), &session_id)
+        {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let error = self.automation_error(method, error);
+                if !Self::is_stale_session_error(&error) {
+                    return Err(error);
+                }
+                log::info!("cdp stale session on {target_id} ({method}) — re-attaching once");
+                self.drop_target(target_id);
+                let session_id = match self.ensure_target(target_id) {
+                    Ok(id) => id,
+                    Err(error) => {
+                        let live = self
+                            .list_pages()
+                            .ok()
+                            .map(|pages| pages.into_iter().map(|page| page.native_id).collect());
+                        return Err(Self::attach_failure_for(target_id, live, error));
+                    }
+                };
+                self.client
+                    .command_with_session(method, params, &session_id)
+                    .map_err(|error| {
+                        // The self-heal ran and STILL failed: say so in the
+                        // message (code unchanged) so users and the model stop
+                        // retrying a dead path blindly.
+                        let mut error = self.automation_error(method, error);
+                        error
+                            .message
+                            .push_str(" (browser tab re-attached and retried)");
+                        error
+                    })
+            }
+        }
+    }
+
+    /// Maps an attach failure onto the honest error. `live_targets = None`
+    /// means the browser couldn't even be listed — return the original error.
+    /// Pure over the listing, unit-tested.
+    fn attach_failure_for(
+        target_id: &str,
+        live_targets: Option<Vec<String>>,
+        fallback: KeresError,
+    ) -> KeresError {
+        match live_targets {
+            Some(live) if !live.iter().any(|id| id == target_id) => KeresError::page_not_found(
+                format!("browser tab {target_id} is closed — reopen the page and retry"),
+            ),
+            _ => fallback,
+        }
+    }
+
+    /// Detects the browser's "I don't know that session" answers. Chromium
+    /// reports a dead flattened session as "Session with given id not found"
+    /// (variants: no/unknown/invalid session). Pure, unit-tested — the
+    /// re-attach path must fire exactly on these, never on real failures.
+    fn is_stale_session_error(error: &KeresError) -> bool {
+        let message = error.message.to_lowercase();
+        message.contains("session")
+            && (message.contains("not found")
+                || message.contains("no session")
+                || message.contains("unknown session")
+                || message.contains("invalid session")
+                || message.contains("does not exist"))
     }
 
     /// Evaluates an expression on the target with return-by-value, mapping
@@ -435,6 +528,12 @@ impl CdpSession {
             let state = match self.evaluate_value(target_id, js::page_state_expression()) {
                 Ok(state) => state,
                 Err(error) => {
+                    // A dead tab (closed by hand mid-navigation) never comes
+                    // back: fail at once instead of hammering attach for 30s.
+                    // Transient navigation errors keep retrying to deadline.
+                    if error.code == "PAGE_NOT_FOUND" {
+                        return Err(error);
+                    }
                     if crate::runtime::model::now_millis() >= deadline {
                         return Err(error);
                     }
@@ -873,15 +972,13 @@ impl AutomationBackend for CdpSession {
         wait: NavigationWaitUntil,
     ) -> Result<NavigationResult, KeresError> {
         let started = crate::runtime::model::now_millis();
-        let session_id = self.ensure_target(target_id)?;
-        let result = self
-            .client
-            .command_with_session(
-                "Page.navigate",
-                serde_json::json!({ "url": url }),
-                &session_id,
-            )
-            .map_err(|error| self.automation_error("navigate", error))?;
+        // Via command_on: a stale flattened session re-attaches and retries
+        // instead of failing every navigate after browser churn.
+        let result = self.command_on(
+            target_id,
+            "Page.navigate",
+            serde_json::json!({ "url": url }),
+        )?;
         if let Some(text) = result.get("errorText").and_then(|v| v.as_str()) {
             if !text.is_empty() {
                 return Err(KeresError::navigation_failed(text));
@@ -1983,6 +2080,65 @@ mod tests {
     #[test]
     fn unknown_keys_error() {
         assert!(named_key("NonsenseKey").is_err());
+    }
+
+    #[test]
+    fn attach_failure_names_a_closed_tab() {
+        // Tab gone from the browser listing: honest page error, not CDP text.
+        let fallback = KeresError::engine_cdp_connect_failed("No target with given id found");
+        let mapped = CdpSession::attach_failure_for(
+            "target-9",
+            Some(vec!["target-1".to_string()]),
+            fallback,
+        );
+        assert_eq!(mapped.code, "PAGE_NOT_FOUND");
+        assert!(mapped.message.contains("closed"), "{}", mapped.message);
+        // Tab still listed: the original error travels untouched.
+        let fallback = KeresError::engine_cdp_connect_failed("boom");
+        let kept = CdpSession::attach_failure_for(
+            "target-1",
+            Some(vec!["target-1".to_string()]),
+            fallback,
+        );
+        assert_eq!(
+            kept.message,
+            "unable to connect to the browser automation endpoint: boom"
+        );
+        // Browser unlistable: original error travels untouched.
+        let fallback = KeresError::engine_cdp_connect_failed("boom");
+        let kept = CdpSession::attach_failure_for("target-1", None, fallback);
+        assert!(kept.message.ends_with("boom"), "{}", kept.message);
+    }
+
+    #[test]
+    fn stale_session_detection_matches_browser_wording() {
+        // The exact failure from the field: dead flattened session after
+        // browser churn.
+        let stale = KeresError::engine_cdp_connect_failed("Session with given id not found.");
+        assert!(
+            CdpSession::is_stale_session_error(&stale),
+            "{}",
+            stale.message
+        );
+        for message in [
+            "No session with given id",
+            "unknown session id",
+            "Invalid session",
+            "session does not exist",
+        ] {
+            let error = KeresError::engine_cdp_connect_failed(message);
+            assert!(CdpSession::is_stale_session_error(&error), "{message}");
+        }
+        // Real failures must NOT trigger a pointless re-attach.
+        for message in [
+            "the browser automation endpoint did not respond in time",
+            "No node with given id found",
+            "Could not find element",
+            "navigation failed: net::ERR_CONNECTION_REFUSED",
+        ] {
+            let error = KeresError::engine_cdp_connect_failed(message);
+            assert!(!CdpSession::is_stale_session_error(&error), "{message}");
+        }
     }
 
     #[test]

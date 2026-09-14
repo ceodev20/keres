@@ -23,12 +23,26 @@ pub fn parse_version(output: &str) -> Option<String> {
     None
 }
 
-/// Runs `<executable> --version` with a hard timeout and parses the reported
-/// Chromium version. A binary that does not answer within the timeout is
-/// treated as invalid rather than letting discovery block forever.
-pub fn detect_version(executable: &Path) -> Result<String, KeresError> {
+/// Builds the `<executable> --headless --version` probe command.
+///
+/// `--headless` keeps the probe invisible: on Windows, spawning a headed
+/// `chrome.exe --version` while another Chrome instance holds the profile
+/// lock flashes a blank white window that immediately closes (singleton
+/// forwarding). Headless never creates a window and the printed version is
+/// identical, so every background probe (app-start discovery, update checks,
+/// first launch resolution) stays invisible.
+fn version_command(executable: &Path) -> Command {
     let mut command = Command::new(executable);
+    command.arg("--headless");
     command.arg("--version");
+    command
+}
+
+/// Runs `<executable> --headless --version` with a hard timeout and parses
+/// the reported Chromium version. A binary that does not answer within the
+/// timeout is treated as invalid rather than letting discovery block forever.
+pub fn detect_version(executable: &Path) -> Result<String, KeresError> {
+    let mut command = version_command(executable);
     run_version_probe(&mut command, VERSION_PROBE_TIMEOUT, parse_version)
 }
 
@@ -93,5 +107,19 @@ mod tests {
         let executable = Path::new("definitely-not-a-real-binary-xyz");
         let error = detect_version(executable).unwrap_err();
         assert_eq!(error.code, "ENGINE_RUNTIME_INVALID");
+    }
+
+    #[test]
+    fn version_probe_is_headless_and_version_only() {
+        // The probe must never flash a window: assert the exact argv.
+        let command = version_command(Path::new("chrome"));
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec!["--headless".to_string(), "--version".to_string()]
+        );
     }
 }

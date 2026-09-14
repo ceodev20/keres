@@ -41,6 +41,14 @@ pub struct ProfileManager {
     /// the conservative direction.
     auto_restart_budget: Mutex<HashMap<String, Vec<u64>>>,
     auto_restart_armed: Mutex<bool>,
+    /// Profiles with a launch currently in flight. `profile.launch` runs on a
+    /// thread pool (one `spawn_blocking` per IPC invoke), so two rapid Launch
+    /// clicks could both pass the active-runtime check and spawn two headed
+    /// browsers on the same user-data directory — the loser flashes a window
+    /// and exits via Chromium's singleton forwarding. Holding the id here for
+    /// the whole launch serializes concurrent invokes; the loser gets
+    /// `profile_locked` instead of a phantom window.
+    launching: Mutex<std::collections::HashSet<String>>,
     /// Enterprise launch-policy gate (Stage 18). `None` by default: the
     /// profile layer never depends on the enterprise module, it only calls
     /// the seam when one is installed. Every launch path — desktop IPC and
@@ -73,6 +81,7 @@ impl ProfileManager {
             network,
             auto_restart_budget: Mutex::new(HashMap::new()),
             auto_restart_armed: Mutex::new(false),
+            launching: Mutex::new(std::collections::HashSet::new()),
             launch_gate: RwLock::new(None),
         }
     }
@@ -267,6 +276,28 @@ impl ProfileManager {
         if self.repository.browser_data_missing(id) {
             return Err(KeresError::profile_data_missing(id));
         }
+        // Serialize concurrent launches of the same profile: without this,
+        // two rapid invokes both pass the active-runtime check below and
+        // spawn two headed browsers on one user-data directory.
+        {
+            let mut launching = self.launching.lock().expect("launching lock poisoned");
+            if !launching.insert(id.to_string()) {
+                return Err(KeresError::profile_locked(id));
+            }
+        }
+        let outcome = self.launch_inner(id, &metadata);
+        self.launching
+            .lock()
+            .expect("launching lock poisoned")
+            .remove(id);
+        outcome
+    }
+
+    fn launch_inner(
+        &self,
+        id: &str,
+        metadata: &ProfileMetadata,
+    ) -> Result<ProfileDescriptor, KeresError> {
         if self.runtime.profile_has_active_runtime(id) {
             return Err(KeresError::profile_locked(id));
         }
@@ -954,6 +985,41 @@ mod tests {
         manager.launch(&created.id).unwrap();
         let error = manager.launch(&created.id).unwrap_err();
         assert_eq!(error.code, "PROFILE_LOCKED");
+        manager.runtime.shutdown_all();
+    }
+
+    #[test]
+    fn concurrent_launches_of_one_profile_spawn_only_once() {
+        // Regression test for the headed double-launch flash: two rapid
+        // invokes used to both pass the active-runtime check and spawn two
+        // browsers on the same user-data directory (the loser flashes a
+        // window and exits via Chromium singleton forwarding). Exactly one
+        // launch must win; the rest get PROFILE_LOCKED.
+        let (manager, _temp, _bus) = test_manager();
+        let created = manager.create(&create_request("Racy")).unwrap();
+        let profile_id = created.id.clone();
+        let outcomes: Vec<_> = std::thread::scope(|scope| {
+            (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        manager
+                            .launch(&profile_id)
+                            .map(|_| ())
+                            .map_err(|error| error.code.to_string())
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| handle.join().expect("launch thread panicked"))
+                .collect()
+        });
+        let wins = outcomes.iter().filter(|result| result.is_ok()).count();
+        assert_eq!(wins, 1, "expected exactly one winning launch: {outcomes:?}");
+        for result in &outcomes {
+            if let Err(code) = result {
+                assert_eq!(code, "PROFILE_LOCKED");
+            }
+        }
         manager.runtime.shutdown_all();
     }
 

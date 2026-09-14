@@ -1298,7 +1298,9 @@ export type HumanStepKind =
   | "read"
   | "write"
   | "setVariable"
-  | "restart";
+  | "restart"
+  | "loop"
+  | "loopEnd";
 
 export type ConditionSource =
   "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
@@ -1536,6 +1538,9 @@ export interface TraceEvent {
 export type TaskStatus =
   | "draft"
   | "ready"
+  | "scheduled"
+  | "disabled"
+  | "expired"
   | "queued"
   | "running"
   | "paused"
@@ -1561,6 +1566,36 @@ export interface TaskConstraints {
   requiredEngine?: string | null;
 }
 
+/** One external destination for a finished attempt (Stage 25, Composio).
+ * `arguments` supports `{task}`, `{status}`, `{summary}` placeholders. */
+export interface DeliveryChannel {
+  id: string;
+  toolkit: string;
+  toolSlug: string;
+  connectedAccountId?: string | null;
+  arguments: Record<string, unknown>;
+}
+
+export interface TaskDelivery {
+  channels: DeliveryChannel[];
+}
+
+export type DeliveryStatus = "pending" | "delivered" | "failed" | "skipped";
+
+export interface DeliveryRecord {
+  deliveryId: string;
+  taskId: string;
+  attemptId: string;
+  channelId: string;
+  toolSlug: string;
+  status: DeliveryStatus;
+  attempts: number;
+  idempotencyKey: string;
+  errorCode?: string | null;
+  createdAtMs: number;
+  finishedAtMs?: number | null;
+}
+
 export interface TaskDefinition {
   id: string;
   name: string;
@@ -1570,16 +1605,28 @@ export interface TaskDefinition {
   instructions: string;
   priority: TaskPriority;
   outputPolicy: OutputPolicy;
+  /** Stage 25 external delivery. Absent = Keres-only. */
+  delivery?: TaskDelivery | null;
   executionTarget: ExecutionTarget;
   constraints: TaskConstraints;
   retry: TaskRetryPolicy;
   dependsOn: string[];
-  scheduleId?: string | null;
+  /** Stage 24 schedule (embedded). Absent = manual run-now task. */
+  schedule?: TaskSchedule | null;
   status: TaskStatus;
   version: number;
   createdAtMs: number;
   updatedAtMs: number;
   schemaVersion: number;
+}
+
+/** Why an attempt exists. Absent on pre-scheduler attempts (= manual). */
+export type TriggerSource = "manual" | "scheduled";
+
+export interface AttemptTrigger {
+  source: TriggerSource;
+  scheduledForMs?: number | null;
+  occurrenceId?: string | null;
 }
 
 /** One execution attempt of a task. Immutable once terminal. */
@@ -1591,6 +1638,8 @@ export interface AttemptRecord {
   agentId: string;
   agentExecutionId?: string | null;
   prompt: string;
+  /** Stage 24 origin stamp. Absent = pre-scheduler manual attempt. */
+  trigger?: AttemptTrigger | null;
   status: AttemptStatus;
   queuedAtMs: number;
   startedAtMs?: number | null;
@@ -1598,6 +1647,51 @@ export interface AttemptRecord {
   error?: FailureInfo | null;
   resultSummary?: string | null;
 }
+
+// --- Stage 24: scheduler ----------------------------------------------------
+
+export type ScheduleKind = "once" | "daily" | "weekly" | "monthly" | "interval" | "cron";
+export type MissedRunPolicy = "skip" | "run_on_recovery";
+export type MonthDayPolicy = "skip" | "run_last_day";
+
+/** Authoring half of a schedule: everything the user chooses. */
+export interface ScheduleRequest {
+  kind: ScheduleKind;
+  /** IANA timezone name (e.g. "Africa/Lagos"), preserved verbatim. */
+  timezone: string;
+  /** Wall-clock offset in minutes (from `Intl.DateTimeFormat`). */
+  utcOffsetMinutes: number;
+  runAtMs?: number | null;
+  hour?: number | null;
+  minute?: number | null;
+  daysOfWeek?: number[] | null;
+  dayOfMonth?: number | null;
+  monthPolicy?: MonthDayPolicy | null;
+  intervalMs?: number | null;
+  cronExpr?: string | null;
+  startAtMs?: number | null;
+  endAtMs?: number | null;
+  missedPolicy?: MissedRunPolicy | null;
+  misfireGraceMs?: number | null;
+  maxCatchUp?: number | null;
+}
+
+export interface ScheduledOccurrence {
+  scheduledForMs: number;
+  occurrenceId: string;
+}
+
+/** Persisted schedule: authoring inputs + scheduler-owned runtime state. */
+export type TaskSchedule = ScheduleRequest & {
+  anchorMs?: number | null;
+  paused: boolean;
+  nextRunAtMs?: number | null;
+  lastTriggeredAtMs?: number | null;
+  lastOccurrenceId?: string | null;
+  pendingOccurrence?: ScheduledOccurrence | null;
+  triggerCount: number;
+  schemaVersion: number;
+};
 
 export interface TaskCreateRequest {
   name: string;
@@ -1607,6 +1701,8 @@ export interface TaskCreateRequest {
   instructions: string;
   priority?: TaskPriority | null;
   outputPolicy?: OutputPolicy | null;
+  /** Stage 25 external delivery. Absent = Keres-only. */
+  delivery?: TaskDelivery | null;
   executionTarget?: ExecutionTarget | null;
   constraints?: { timeoutMs?: number | null; requiredEngine?: string | null } | null;
   retry?: { maxAttempts: number; backoffMs: number } | null;
@@ -1648,10 +1744,98 @@ export type TaskEventPayload =
       backoffMs: number;
     }
   | { type: "REARMED"; taskId: string }
+  | { type: "SCHEDULE_SET"; taskId: string; nextRunAtMs: number | null }
+  | { type: "SCHEDULE_CLEARED"; taskId: string }
+  | { type: "SCHEDULE_PAUSED"; taskId: string }
+  | { type: "SCHEDULE_RESUMED"; taskId: string; nextRunAtMs: number | null }
+  | { type: "SCHEDULE_DISABLED"; taskId: string }
+  | { type: "SCHEDULE_ENABLED"; taskId: string; nextRunAtMs: number | null }
+  | {
+      type: "SCHEDULE_TRIGGERED";
+      taskId: string;
+      occurrenceId: string;
+      scheduledForMs: number;
+    }
+  | { type: "SCHEDULE_MISSED"; taskId: string; scheduledForMs: number }
+  | { type: "SCHEDULE_SKIPPED"; taskId: string; scheduledForMs: number }
+  | { type: "SCHEDULE_EXPIRED"; taskId: string }
   | {
       type: "ATTEMPT_FINISHED";
       taskId: string;
       attemptId: string;
       status: AttemptStatus;
       errorCode: string | null;
+    }
+  | {
+      type: "DELIVERY_FINISHED";
+      taskId: string;
+      attemptId: string;
+      deliveryId: string;
+      channelId: string;
+      status: string;
+      errorCode: string | null;
     };
+
+// --- Stage 25: external integrations (Composio) -------------------------------
+
+export type ConnectorHealth = "healthy" | "degraded" | "auth_required" | "disconnected";
+
+export interface IntegrationsStatus {
+  configured: boolean;
+  health: ConnectorHealth;
+  accountCount: number;
+  /** Saved-key length (truncated-paste diagnostic). Never the key. */
+  keyLen?: number | null;
+}
+
+export interface ToolkitInfo {
+  slug: string;
+  name: string;
+}
+
+export type IntegrationActionClass = "read" | "write" | "destructive";
+
+export interface IntegrationTool {
+  slug: string;
+  toolkit: string;
+  name: string;
+  description: string;
+  actionClass: IntegrationActionClass;
+}
+
+export type ConnectedAccountStatus = "active" | "inactive" | "expired" | "connecting" | "error";
+
+export interface ConnectedAccount {
+  id: string;
+  toolkit: string;
+  status: ConnectedAccountStatus;
+  /** Administrative switch, independent of status: an active account can be paused. */
+  disabled: boolean;
+}
+
+export interface LinkSession {
+  id: string;
+  redirectUrl: string;
+}
+
+export interface AuthConfig {
+  id: string;
+  toolkit: string;
+  name: string;
+  authScheme: string;
+  managed: boolean;
+  enabled: boolean;
+}
+
+export interface ServiceLink {
+  accountId: string;
+  redirectUrl: string;
+  toolkit: string;
+  authConfigName: string;
+}
+
+export interface ExecuteToolResult {
+  successful: boolean;
+  preview: string;
+  error?: string | null;
+}

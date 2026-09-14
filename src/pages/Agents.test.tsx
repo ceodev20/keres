@@ -58,10 +58,6 @@ vi.mock("../stores/agentStore", () => {
   return { useAgentStore: hook, resetAgentStore: vi.fn() };
 });
 
-vi.mock("../components/AgentWizard", () => ({
-  AgentWizard: ({ open }: { open: boolean }) => (open ? <div data-testid="agent-wizard" /> : null),
-}));
-
 // Stage 23: the coupled Tasks tab lives inside this page; keep it inert here.
 const taskState = {
   tasks: [],
@@ -145,10 +141,12 @@ describe("Agents", () => {
     expect(remove).toBeDisabled();
   });
 
-  it("opens the wizard from the header button", async () => {
+  it("points at recording instead of agent creation", async () => {
     renderPage();
-    fireEvent.click(screen.getByTestId("open-agent-wizard"));
-    expect(await screen.findByTestId("agent-wizard")).toBeInTheDocument();
+    // No creation surface remains on this page: the way forward is Record.
+    expect(screen.queryByTestId("open-agent-wizard")).not.toBeInTheDocument();
+    expect(screen.getByTestId("record-workflow-link")).toBeInTheDocument();
+    expect(await screen.findByText(/record one above/i)).toBeInTheDocument();
   });
 
   it("add provider opens the full provider list instead of deep-linking", async () => {

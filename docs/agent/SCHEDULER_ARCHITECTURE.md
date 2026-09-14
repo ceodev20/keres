@@ -2,8 +2,8 @@ SCHEDULER_ARCHITECTURE.md
 
 Project: Keres Browser
 Scope: Autonomous Task Scheduling System
-Status: Planning
-Version: 1.0
+Status: Implemented (Stage 24, desktop-local; distributed/cloud deferred)
+Version: 1.1
 
 ---
 
@@ -51,6 +51,35 @@ The Scheduler must not decide:
 - whether an action is semantically correct
 
 Those responsibilities belong to the Task, Agent Runtime, Permission Engine, and Execution System.
+
+---
+
+## As-built map (Stage 24 → implementation)
+
+- §6 Components .................. `src-tauri/src/tasks/scheduler.rs` (pure
+                                     evaluator) + `TaskManager` scan pass
+                                     (`manager.rs`); no separate thread.
+- §7–8, §16–18 Schedule model .... `tasks/schedule.rs` (embedded in
+                                     `task.json`, schema v2; IANA name
+                                     preserved, fixed-offset v1 math).
+- §9–14 Kinds ..................... Once/Daily/Weekly/Monthly/Interval/Cron
+                                     in `tasks/schedule_engine.rs` (one engine
+                                     for scanner + UI preview, §119).
+- §22–26, §124–129 State .......... `next_run_at` cursor + `pending_occurrence`
+                                     + deterministic `task:ms` occurrence ids;
+                                     no separate occurrences/triggers tables.
+- §46–48, §58–66 Eligibility ...... due-window + grace, SKIP default,
+                                     RUN_ON_RECOVERY with RUN_ONE catch-up,
+                                     7-day resurrection cap.
+- §67–73 Overlap/concurrency ..... v1: SKIP only; task-level MAX_RUNNING_TASKS
+                                     unchanged; distributed limits deferred.
+- §89–91, §95, §147 Restart ...... `recover()` + one scan pass applies
+                                     missed-run policy; never floods.
+- §105 Audit ...................... `schedule.*` events on `task://event`.
+- Deferred ........................ §35 leader election, §36–37 sharding,
+                                     §81–84 event/webhook triggers, §62
+                                     ASK_USER, DST rule evaluation, §92–93
+                                     cloud queue. See ADR-029.
 
 ---
 

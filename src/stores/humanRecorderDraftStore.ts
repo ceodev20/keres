@@ -19,6 +19,10 @@ interface DraftState {
   setName: (n: string) => void;
   setSteps: (steps: DraftStep[] | ((prev: DraftStep[]) => DraftStep[])) => void;
   addStep: (s: DraftStep) => void;
+  /** Bulk insert in one update. Seqs are restamped (Date.now() + index) so
+   * steps built in a loop never share a seq — duplicate seqs corrupt list
+   * keys, removal, and reorder. */
+  addSteps: (list: DraftStep[]) => void;
   removeStep: (seq: number) => void;
   clear: () => void;
   registerTab: (pageId: string, tag?: string | null) => string; // returns name
@@ -162,6 +166,14 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
     addStep: (step) =>
       set((s) => {
         const ns = { ...s, steps: [...s.steps, step] };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    addSteps: (list) =>
+      set((s) => {
+        const base = Date.now();
+        const stamped = list.map((step, i) => ({ ...step, seq: base + i }));
+        const ns = { ...s, steps: [...s.steps, ...stamped] };
         persist(ns as DraftState);
         return ns;
       }),

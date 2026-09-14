@@ -75,11 +75,66 @@ pub enum TaskEvent {
         task_id: String,
     },
 
+    // --- schedule lifecycle (Stage 24; ids/instants only) --------------------
+    ScheduleSet {
+        task_id: String,
+        next_run_at_ms: Option<u64>,
+    },
+    ScheduleCleared {
+        task_id: String,
+    },
+    SchedulePaused {
+        task_id: String,
+    },
+    ScheduleResumed {
+        task_id: String,
+        next_run_at_ms: Option<u64>,
+    },
+    ScheduleDisabled {
+        task_id: String,
+    },
+    ScheduleEnabled {
+        task_id: String,
+        next_run_at_ms: Option<u64>,
+    },
+    /// The scanner created exactly one execution for an occurrence.
+    ScheduleTriggered {
+        task_id: String,
+        occurrence_id: String,
+        scheduled_for_ms: u64,
+    },
+    /// An occurrence passed unexecuted under SKIP (or aged-out recovery).
+    ScheduleMissed {
+        task_id: String,
+        scheduled_for_ms: u64,
+    },
+    /// A due occurrence was skipped because the task was occupied.
+    ScheduleSkipped {
+        task_id: String,
+        scheduled_for_ms: u64,
+    },
+    ScheduleExpired {
+        task_id: String,
+    },
+
     // --- attempt-level lifecycle (separate vocabulary) ------------------------
     AttemptFinished {
         task_id: String,
         attempt_id: String,
         status: AttemptStatus,
+        error_code: Option<String>,
+    },
+
+    // --- delivery lifecycle (Stage 25; decoupled from task status) ------------
+    /// One channel's delivery reached a terminal state. The task's own
+    /// status is unaffected — delivery has its own records and retries
+    /// (OUTPUT_ARCHITECTURE §53). Payloads carry identifiers only.
+    DeliveryFinished {
+        task_id: String,
+        attempt_id: String,
+        delivery_id: String,
+        channel_id: String,
+        status: String,
         error_code: Option<String>,
     },
 }

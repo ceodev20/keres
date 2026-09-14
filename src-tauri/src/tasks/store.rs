@@ -198,8 +198,9 @@ impl TaskStore {
 }
 
 /// Task ids are directory names — strict charset keeps them traversal-proof,
-/// exactly like agent/profile ids.
-fn validate_task_id(id: &str) -> Result<(), KeresError> {
+/// exactly like agent/profile ids. Shared with the delivery store, which
+/// nests under the same task directories.
+pub(crate) fn validate_task_id(id: &str) -> Result<(), KeresError> {
     if id.is_empty() || id.len() > 64 {
         return Err(KeresError::invalid_argument("invalid task id"));
     }
@@ -250,12 +251,14 @@ mod tests {
             instructions: String::new(),
             priority: TaskPriority::Normal,
             output_policy: OutputPolicy::SaveResult,
+            delivery: None,
             execution_target: ExecutionTarget::Auto,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
             recording_id: None,
-            schedule_id: None,
+            schedule: None,
+            deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
             created_at_ms: 1_000,
@@ -329,6 +332,7 @@ mod tests {
             agent_id: "agent_1".into(),
             agent_execution_id: Some("exec_1".into()),
             prompt: "p".into(),
+            trigger: None,
             status: AttemptStatus::Failed,
             queued_at_ms: 10,
             started_at_ms: Some(11),
@@ -383,6 +387,7 @@ mod tests {
                 agent_id: "agent_1".into(),
                 agent_execution_id: None,
                 prompt: "p".into(),
+                trigger: None,
                 status: AttemptStatus::Completed,
                 queued_at_ms: 10,
                 started_at_ms: None,

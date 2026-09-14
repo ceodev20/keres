@@ -166,6 +166,10 @@ pub struct AgentRuntime {
     recordings: Arc<RecordingStore>,
     /// Compiled-artifact store: the declarative IR replay interprets.
     compiled: Arc<CompiledStore>,
+    /// External-service integrations (Stage 25). Attached once at startup;
+    /// `None` until then, in which case connector tools report
+    /// NOT_CONFIGURED instead of executing.
+    connectors: Mutex<Option<Arc<crate::integrations::composio::ComposioManager>>>,
     running: Mutex<HashMap<String, Arc<RunningExecution>>>,
 }
 
@@ -244,8 +248,20 @@ impl AgentRuntime {
             audit,
             recordings,
             compiled,
+            connectors: Mutex::new(None),
             running: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Wires the Stage 25 Composio boundary (production only; mirrors the
+    /// ADR-023 sidecar attach pattern). Connector tools funnel through the
+    /// Permission Engine per execution; this only makes the manager
+    /// reachable from worker threads.
+    pub fn attach_connectors(
+        &self,
+        connectors: Arc<crate::integrations::composio::ComposioManager>,
+    ) {
+        *self.connectors.lock().expect("connectors attach lock") = Some(connectors);
     }
 
     // --- Stage 21: user-facing memory management (ADR-021 D6) ---------------
@@ -541,6 +557,7 @@ impl AgentRuntime {
             approvals: Arc::clone(&self.approvals),
             audit: Arc::clone(&self.audit),
             recordings: Arc::clone(&self.recordings),
+            connectors: self.connectors.lock().expect("connectors lock").clone(),
             recording: recording_writer,
             replay_mode: playback.is_some(),
             cancel,
@@ -827,6 +844,9 @@ struct RunContext {
     approvals: Arc<ApprovalRegistry>,
     audit: Arc<dyn PermissionAudit>,
     recordings: Arc<RecordingStore>,
+    /// External-service integrations (Stage 25). Cloned from the runtime at
+    /// spawn; `None` in hermetic tests, where connector tools refuse.
+    connectors: Option<Arc<crate::integrations::composio::ComposioManager>>,
     /// Optional task-recording capture for this execution (always on).
     recording: Option<RecordingWriter>,
     /// Playback mode: Ask decisions fail closed (no human in a scheduled
@@ -2410,6 +2430,130 @@ impl RunContext {
         }
     }
 
+    /// Connector tools funnel through the same Permission Engine as every
+    /// other action, then execute against Composio (Stage 25). The agent
+    /// proposes; the policy decides; the manager resolves credentials
+    /// server-side — key material never enters this path.
+    fn handle_connector_tool(
+        &mut self,
+        call: &NormalizedToolCall,
+        max_tier: crate::mcp::preset::ToolTier,
+        remaining_ms: u64,
+    ) -> Result<String, KeresError> {
+        let tool = tools::find(&call.name).ok_or_else(|| {
+            KeresError::new(
+                "AGENT_INVALID",
+                crate::errors::ErrorCategory::Agent,
+                format!("unknown tool '{}'", call.name),
+            )
+        })?;
+        // Access ceiling first (same semantics as every other tool family).
+        if tool.tier > max_tier {
+            return Err(KeresError::new(
+                "PERMISSION_DENIED",
+                crate::errors::ErrorCategory::Agent,
+                format!(
+                    "'{}' requires a permission level not granted to this agent",
+                    call.name
+                ),
+            ));
+        }
+        let profile = permission::classify(&call.name).ok_or_else(|| {
+            KeresError::agent_policy_denied(
+                call.name.as_str(),
+                "unclassified external action requires human review",
+            )
+        })?;
+        let evaluation =
+            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        match evaluation.decision {
+            Decision::Deny => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_denied",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "deny".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                Err(KeresError::agent_policy_denied(
+                    call.name.as_str(),
+                    evaluation.reason,
+                ))
+            }
+            Decision::Allow => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_allowed",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "allow".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                self.execute_connector_tool(&call.name, &call.arguments)
+            }
+            Decision::Ask => {
+                let hash = action_binding_hash(&call.name, &call.arguments);
+                let preview = connector_preview(&call.name, &call.arguments);
+                self.await_approval(
+                    call,
+                    Some(profile),
+                    None,
+                    remaining_ms,
+                    evaluation.reason,
+                    hash,
+                    preview,
+                )?;
+                self.execute_connector_tool(&call.name, &call.arguments)
+            }
+        }
+    }
+
+    /// Runs the approved connector action. Synchronous and bounded by the
+    /// client's own timeouts; results are size-capped before returning to
+    /// the model. Never exposes key material (the manager holds it).
+    fn execute_connector_tool(
+        &self,
+        name: &str,
+        arguments: &serde_json::Value,
+    ) -> Result<String, KeresError> {
+        let manager = self
+            .connectors
+            .clone()
+            .ok_or_else(KeresError::connector_not_configured)?;
+        if name == tools::COMPOSIO_LIST_TOOLS_TOOL {
+            let toolkit = arguments
+                .get("toolkit")
+                .and_then(|value| value.as_str())
+                .filter(|value| !value.trim().is_empty());
+            let limit = arguments
+                .get("limit")
+                .and_then(|value| value.as_u64())
+                .map(|value| value.clamp(1, 50) as usize)
+                .unwrap_or(20);
+            let tools = manager.list_tools(toolkit, limit)?;
+            return Ok(connector_tool_list_preview(&tools));
+        }
+        if name == tools::COMPOSIO_EXECUTE_TOOL {
+            let request = parse_connector_execute(arguments)?;
+            match manager.execute(&request) {
+                Ok(result) if result.successful => {
+                    return Ok(
+                        crate::integrations::composio::ComposioManager::preview_result(&result),
+                    );
+                }
+                Ok(result) => {
+                    return Err(connector_result_error(&result));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(KeresError::agent_policy_denied(
+            name,
+            "unknown connector action requires human review",
+        ))
+    }
+
     /// Tab-management tools funnel through the same Permission Engine as every
     /// other action, then act on the session's pages (create/close/switch).
     fn handle_tab_tool(
@@ -3492,6 +3636,13 @@ impl RunContext {
         if tools::is_workspace_tool(&call.name) {
             return self.handle_workspace_tool(call, max_tier, remaining_ms);
         }
+        // Connector tools call external services through Composio — same
+        // Permission Engine funnel (Stage 25). Effects happen outside the
+        // browser entirely, so execution always classifies High and asks
+        // under every preset except Autonomous.
+        if tools::is_connector_tool(&call.name) {
+            return self.handle_connector_tool(call, max_tier, remaining_ms);
+        }
         // Tab tools are session-level: they create/close pages and move the
         // active page, which the automation pipeline cannot express. Same
         // Permission Engine funnel as every other action.
@@ -4318,7 +4469,11 @@ fn bound_leaf(text: &str) -> String {
 // --- observation rendering ---------------------------------------------------
 
 /// Standard level: bounded interactive-element tree with ref ids.
-fn render_snapshot(snapshot: &PageSnapshot) -> String {
+/// Renders a page snapshot for model consumption (URL, title, ref-tagged
+/// controls). Interactive-first in document order so primary actions survive
+/// truncation. Shared with the recorder's AI step — one renderer, never a
+/// fork (a weaker copy once hid the login control on big pages).
+pub(crate) fn render_snapshot(snapshot: &PageSnapshot) -> String {
     let mut lines = vec![
         format!("URL: {}", snapshot.url),
         format!("Title: {}", snapshot.title),
@@ -4436,6 +4591,98 @@ fn ref_digest(snapshot: &PageSnapshot) -> String {
         lines.push(format!("\u{2026} {} more", controls.len() - 14));
     }
     truncate_chars(&lines.join("\n"), 400)
+}
+
+/// Approval preview for connector actions (Stage 25): the tool plus the
+/// external action slug, with arguments truncated. Never key material —
+/// the API key is not part of tool arguments by construction.
+fn connector_preview(tool: &str, arguments: &serde_json::Value) -> Option<String> {
+    let slug = arguments
+        .get("tool_slug")
+        .and_then(|value| value.as_str())
+        .unwrap_or("?");
+    let raw = serde_json::to_string(arguments).unwrap_or_else(|_| "{}".to_string());
+    Some(format!("{tool} {slug}\n{}", truncate_chars(&raw, 400)))
+}
+
+/// Model-facing rendering of a discovered tool catalog: slugs plus their
+/// side-effect class, bounded so discovery cannot flood context.
+fn connector_tool_list_preview(tools: &[crate::integrations::composio::ToolInfo]) -> String {
+    const LIMIT: usize = 30;
+    let mut lines = vec![format!(
+        "Available external actions ({} shown):",
+        tools.len().min(LIMIT)
+    )];
+    for tool in tools.iter().take(LIMIT) {
+        lines.push(format!(
+            "- {} [{}]: {}",
+            tool.slug,
+            tool.action_class.as_str(),
+            truncate_chars(&tool.description, 120)
+        ));
+    }
+    if tools.len() > LIMIT {
+        lines.push(format!("… {} more", tools.len() - LIMIT));
+    }
+    lines.join("\n")
+}
+
+/// Parses model-supplied connector execution arguments into a validated
+/// request. Bounds mirror the integration model; failures are validation
+/// errors, never provider calls.
+fn parse_connector_execute(
+    arguments: &serde_json::Value,
+) -> Result<crate::integrations::composio::ExecuteRequest, KeresError> {
+    let obj = arguments.as_object().ok_or_else(|| {
+        KeresError::connector_invalid_request("tool arguments must be a JSON object")
+    })?;
+    let tool_slug = obj
+        .get("tool_slug")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    let call_arguments = obj
+        .get("arguments")
+        .cloned()
+        .unwrap_or(serde_json::Value::Object(Default::default()));
+    let connected_account_id = obj
+        .get("connected_account_id")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.trim().is_empty())
+        .map(str::to_string);
+    let request = crate::integrations::composio::ExecuteRequest {
+        tool_slug,
+        arguments: call_arguments,
+        connected_account_id,
+    };
+    request.validate()?;
+    Ok(request)
+}
+
+/// Turns a provider-side error envelope into a normalized Keres error so
+/// agent-facing surfaces see `CONNECTOR_*` codes, never raw payloads.
+fn connector_result_error(result: &crate::integrations::composio::ExecuteResult) -> KeresError {
+    use crate::integrations::composio::ConnectorCode;
+    let detail = result
+        .error
+        .clone()
+        .unwrap_or_else(|| "the external service reported a failure".to_string());
+    let detail = truncate_chars(&detail, 240);
+    match result.error_code.as_deref() {
+        Some("CONNECTOR_AUTH_REQUIRED") => KeresError::connector_auth_required(detail),
+        Some("CONNECTOR_PERMISSION_DENIED") => KeresError::connector_permission_denied(detail),
+        Some("CONNECTOR_RATE_LIMITED") => KeresError::connector_rate_limited(None),
+        Some("CONNECTOR_TIMEOUT") => KeresError::connector_timeout("external action"),
+        Some("CONNECTOR_NETWORK_ERROR") => KeresError::connector_network_error(detail),
+        Some("CONNECTOR_INVALID_REQUEST") => KeresError::connector_invalid_request(detail),
+        Some("CONNECTOR_NOT_FOUND") => KeresError::connector_not_found(detail),
+        _ => {
+            // Unknown provider codes are provider errors, retryable by the
+            // delivery worker but honest about their origin.
+            let _ = ConnectorCode::ProviderError;
+            KeresError::connector_provider_error(detail)
+        }
+    }
 }
 
 /// LITE-mode observation: URL, title, and the top interactive controls only

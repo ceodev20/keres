@@ -218,7 +218,8 @@ pub(crate) fn run_agent_loop(
             !lite
                 || (tool.name != crate::agent::memory::MEMORY_SEARCH_TOOL
                     && tool.name != crate::agent::memory::MEMORY_SAVE_TOOL
-                    && !tools::is_workspace_tool(tool.name))
+                    && !tools::is_workspace_tool(tool.name)
+                    && !tools::is_connector_tool(tool.name))
         })
         .map(|tool| {
             if lite {

@@ -84,6 +84,24 @@ vi.mock("../services/logger", () => ({
   logTrace: vi.fn(),
 }));
 
+vi.mock("../services/integrations", () => ({
+  integrationsStatus: vi.fn().mockResolvedValue({
+    configured: false,
+    health: "disconnected",
+    accountCount: 0,
+  }),
+  setIntegrationsKey: vi.fn(),
+  clearIntegrationsKey: vi.fn(),
+  testIntegrations: vi.fn(),
+  listToolkits: vi.fn().mockResolvedValue([]),
+  listIntegrationTools: vi.fn().mockResolvedValue([]),
+  listAccounts: vi.fn().mockResolvedValue([]),
+  connectAccount: vi.fn(),
+  disconnectAccount: vi.fn(),
+  setAccountEnabled: vi.fn(),
+  executeIntegrationTool: vi.fn(),
+}));
+
 vi.mock("../stores/appStore", () => ({
   useAppStore: (selector: (state: unknown) => unknown) =>
     selector({ config: mock.config, load: mock.load }),
@@ -101,6 +119,7 @@ describe("Settings", () => {
     expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
     expect(screen.getByTestId("general-section")).toBeInTheDocument();
     expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
+    expect(screen.getByTestId("integrations-section")).toBeInTheDocument();
     expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
     expect(screen.getByLabelText("Language")).toHaveValue("en");
     expect(screen.getByLabelText("Log level")).toHaveValue("info");

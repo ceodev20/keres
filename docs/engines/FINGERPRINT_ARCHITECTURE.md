@@ -488,33 +488,37 @@ your previous browser environment.
 
 ## 25. Profile Environment Modes
 
-The UI should provide simple choices.
+Profile creation offers exactly two choices.
 
 ```text
 Environment
 
-● Recommended
-○ Desktop
-○ Laptop
-○ Custom
+● Standard
+○ Private
 ```
 
-Advanced fingerprint values remain hidden by default.
+Each choice generates its own unique, coherent environment from a fresh seed —
+no two profiles share a fingerprint. Advanced fingerprint values remain hidden
+by default. Legacy presets (automation/developer/custom) are still honored for
+existing profiles but are never offered during creation.
 
 ---
 
-## 26. Recommended Mode
+## 26. Standard Mode
 
-Recommended mode should generate a coherent environment automatically.
+Standard mode generates a coherent environment automatically with a stable
+default locale (en-US) so the browser language never surprises the user.
+Display, hardware class, and fonts vary per seed, so each Standard profile is
+still unique.
 
 ```text
 User
  ↓
 Create Profile
  ↓
-Recommended
+Standard
  ↓
-Keres generates environment
+Keres generates unique environment
  ↓
 Profile Ready
 ```
@@ -523,23 +527,15 @@ The user should not need to understand fingerprinting.
 
 ---
 
-## 27. Custom Mode
+## 27. Private Mode
 
-Advanced users may configure selected environment properties.
-
-However, Keres should validate the result.
-
-```text
-Custom Environment
-       ↓
-Validation
-       ↓
-Coherent?
-   ┌───┴────┐
-  Yes       No
-   │         │
- Save      Explain
-```
+Private mode generates a unique coherent environment with stronger
+signal reduction: a seed-drawn locale/timezone pair (always region-coherent),
+a seed-drawn display from the curated device pool, common cross-platform
+fonts, seeded canvas noise, and `navigator.webdriver=false`. Best paired with
+the Camoufox engine, which enforces these values at C++ level via
+`CAMOU_CONFIG`. No mode promises invisibility against third-party detection —
+Private only reduces routine automation signals while staying coherent.
 
 ---
 
