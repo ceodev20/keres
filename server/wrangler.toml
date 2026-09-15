@@ -1,0 +1,34 @@
+# Cloudflare Worker boundary for the Keres Backend Platform (Stage 27).
+# Secrets MUST NOT live in this file. Use `wrangler secret put` or .dev.vars.
+# account_id is a non-secret identifier (visible in dashboard URLs).
+account_id = "9f0a85b8305f312a984eae907dec2913"
+name = "keres-backend"
+main = "src/index.ts"
+compatibility_date = "2024-06-14"
+
+# (No top-level [vars]: Worker environment values are per-env below, since
+# top-level vars are not inherited by named environments.)
+# SUPABASE_URL is a non-secret public URL; set it via `wrangler secret put`
+# alongside the keys (uniform secret handling, nothing sensitive in git).
+
+[env.staging]
+name = "keres-backend-staging"
+[env.staging.vars]
+KERES_API_VERSION = "v1"
+LEMON_SQUEEZY_STORE_ID = "475284"
+# Pro variant: create the product in the Lemon Squeezy dashboard, then set
+# the real id here. Until then checkout honestly reports unconfigured.
+LEMON_SQUEEZY_TEST_MODE = "true"
+[[env.staging.kv_namespaces]]
+binding = "LINKS"
+id = "84b1903c3e3c447b913385db6edae231"
+
+[env.production]
+name = "keres-backend-production"
+[env.production.vars]
+KERES_API_VERSION = "v1"
+LEMON_SQUEEZY_STORE_ID = "475284"
+LEMON_SQUEEZY_TEST_MODE = "true"
+[[env.production.kv_namespaces]]
+binding = "LINKS"
+id = "e62b7dd8c3d946f7b11aeb5c5c3ca1a7"

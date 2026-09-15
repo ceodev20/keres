@@ -1,0 +1,200 @@
+openapi: 3.0.3
+info:
+  title: Keres Backend API
+  version: 1.0.0
+  description: >-
+    Stage 27 service-data API (Cloudflare Worker + Supabase). Mirrors
+    api/AUTH_API.md §2–§4. Service data only — never workspace data.
+servers:
+  - url: https://keres-backend-production.example.workers.dev
+paths:
+  /health:
+    get:
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Healthy
+  /version:
+    get:
+      summary: API + policy versions
+      responses:
+        '200':
+          description: Versions (api v1, planVersion 1, caps)
+  /v1/auth/sign-in:
+    post:
+      summary: Begin magic-link sign-in (maps to AuthProvider.begin_sign_in)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, email]
+              properties:
+                deviceId: { type: string }
+                email: { type: string }
+      responses:
+        '201':
+          description: Magic link emailed; URL is the portal status page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInLink'
+  /v1/auth/callback:
+    get:
+      summary: Magic-link landing (Supabase redirects with token_hash + type)
+      parameters:
+        - in: query
+          name: link_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: HTML success page (or 400 friendly failure page)
+  /signin:
+    get:
+      summary: Portal status page (auto-continues when poll completes)
+      responses:
+        '200':
+          description: HTML
+  /v1/billing/checkout:
+    post:
+      summary: Create a Lemon Squeezy Pro checkout for the signed-in account
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Hosted checkout URL
+  /v1/webhooks/lemonsqueezy:
+    post:
+      summary: Lemon Squeezy webhook (HMAC-verified, flips entitlements)
+      responses:
+        '200':
+          description: Stored
+  /billing/success:
+    get:
+      summary: Post-purchase landing (tells the user to Refresh in-app)
+      responses:
+        '200':
+          description: HTML
+  /v1/auth/poll:
+    get:
+      summary: Poll a pending link (maps to AuthProvider.poll_link)
+      parameters:
+        - in: query
+          name: link_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Pending or complete
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PollResponse'
+  /v1/entitlements:
+    get:
+      summary: Fetch entitlement snapshot (maps to AuthProvider.fetch_entitlements)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: account_id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Entitlement
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Entitlement'
+  /v1/devices:
+    get:
+      summary: List registered devices
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Devices (no secrets)
+    delete:
+      summary: Revoke one device
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Revoked
+  /v1/auth/revoke:
+    post:
+      summary: Revoke the server-side session (maps to AuthProvider.revoke)
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Revoked
+  /v1/auth/refresh:
+    post:
+      summary: Rotate a refresh token into a fresh access token (desktop revalidation)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '200':
+          description: Fresh tokens
+  /v1/webhooks/lemonsqueezy:
+    post:
+      summary: Lemon Squeezy webhook (replaces the generic plan webhook)
+      responses:
+        '200':
+          description: Stored (non-200 asks Lemon Squeezy to retry)
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    SignInLink:
+      type: object
+      required: [linkId, url, expiresAtMs]
+      properties:
+        linkId: { type: string }
+        url: { type: string }
+        expiresAtMs: { type: integer }
+    PollResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, complete] }
+        accountId: { type: string }
+        displayLabel: { type: string }
+        deviceId: { type: string }
+        accessToken: { type: string }
+        accessExpiresAtMs: { type: integer }
+        refreshToken: { type: string }
+        entitlement: { $ref: '#/components/schemas/Entitlement' }
+    Entitlement:
+      type: object
+      required: [plan, planVersion, profileCap, syncEnabled, cliEnabled, cloudEnabled]
+      properties:
+        plan: { type: string, enum: [free, pro] }
+        planVersion: { type: integer }
+        profileCap: { type: integer, nullable: true }
+        syncEnabled: { type: boolean }
+        cliEnabled: { type: boolean }
+        cloudEnabled: { type: boolean }
+    Device:
+      type: object
+      required: [deviceId, name, platform, revoked, lastSeenMs, isThisDevice]
+      properties:
+        deviceId: { type: string }
+        name: { type: string }
+        platform: { type: string }
+        revoked: { type: boolean }
+        lastSeenMs: { type: integer }
+        isThisDevice: { type: boolean }
