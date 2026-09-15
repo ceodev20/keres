@@ -1,5 +1,7 @@
 node_modules
 dist
+server/node_modules
+server/.wrangler
 src-tauri/target
 src-tauri/gen
 src-tauri/icons

@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Settings } from "./Settings";
+import { resetAuthStore } from "../stores/authStore";
 
 function renderSettings() {
   return render(
@@ -102,6 +103,32 @@ vi.mock("../services/integrations", () => ({
   executeIntegrationTool: vi.fn(),
 }));
 
+vi.mock("../services/auth", () => ({
+  authStatus: vi.fn().mockResolvedValue({
+    signedIn: false,
+    displayLabel: null,
+    plan: "free",
+    stale: false,
+    deviceCount: 0,
+    profileCap: 5,
+    syncAvailable: false,
+    cliAvailable: false,
+  }),
+  authSignIn: vi.fn(),
+  authPoll: vi.fn(),
+  authSignOut: vi.fn(),
+  authDevices: vi.fn().mockResolvedValue([]),
+  authRevokeDevice: vi.fn(),
+  authEntitlements: vi.fn(),
+  authRequireFeature: vi.fn(),
+}));
+
+vi.mock("../services/opener", () => ({
+  tryOpenExternalUrl: vi.fn().mockResolvedValue({ ok: true, method: "system" }),
+  openExternalUrl: vi.fn().mockResolvedValue(true),
+  copyText: vi.fn().mockResolvedValue(true),
+}));
+
 vi.mock("../stores/appStore", () => ({
   useAppStore: (selector: (state: unknown) => unknown) =>
     selector({ config: mock.config, load: mock.load }),
@@ -111,6 +138,7 @@ describe("Settings", () => {
   beforeEach(() => {
     mock.updateConfig.mockReset();
     mock.load.mockReset();
+    resetAuthStore();
   });
 
   it("renders the intent-organized sections", () => {
@@ -118,6 +146,7 @@ describe("Settings", () => {
 
     expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
     expect(screen.getByTestId("general-section")).toBeInTheDocument();
+    expect(screen.getByTestId("account-section")).toBeInTheDocument();
     expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
     expect(screen.getByTestId("integrations-section")).toBeInTheDocument();
     expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();

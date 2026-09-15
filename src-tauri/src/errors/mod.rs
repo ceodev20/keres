@@ -623,6 +623,73 @@ impl KeresError {
         )
     }
 
+    // --- Stage 26: Keres account, licensing, entitlements -------------------
+    // Auth errors live under the Security category: they describe the Keres
+    // identity boundary, not enterprise RBAC. Messages never contain tokens,
+    // emails are never echoed back, and device/account ids stay out of the
+    // user-facing text (they travel in audit metadata instead).
+
+    /// No signed-in Keres account. Local-first features keep working; only
+    /// the premium/connected surface requires sign-in.
+    pub fn auth_required() -> Self {
+        Self::new(
+            "AUTH_REQUIRED",
+            ErrorCategory::Security,
+            "sign in to your Keres account to use this feature; local browsing and automation keep working without an account",
+        )
+    }
+
+    /// The Keres session expired or was revoked elsewhere.
+    pub fn auth_session_invalid() -> Self {
+        Self::new(
+            "AUTH_SESSION_INVALID",
+            ErrorCategory::Security,
+            "your Keres session is no longer valid; sign in again to continue",
+        )
+    }
+
+    /// A device was revoked or the device limit was reached. Never includes
+    /// device identifiers.
+    pub fn auth_device_issue(detail: impl std::fmt::Display) -> Self {
+        Self::new(
+            "AUTH_DEVICE_ISSUE",
+            ErrorCategory::Security,
+            format!("there is a problem with this device's registration: {detail}"),
+        )
+    }
+
+    /// A premium feature needs a Pro entitlement. Names the feature in plain
+    /// language ("unlimited profiles", "sync", "CLI access") without leaking
+    /// plan internals.
+    pub fn entitlement_required(feature: impl std::fmt::Display) -> Self {
+        Self::new(
+            "ENTITLEMENT_REQUIRED",
+            ErrorCategory::Security,
+            format!("{feature} needs Keres Pro; sign in with a Pro account to unlock it"),
+        )
+    }
+
+    /// The cached entitlement could not be revalidated and is past its grace
+    /// window. Local/free features keep working.
+    pub fn entitlement_expired() -> Self {
+        Self::new(
+            "ENTITLEMENT_EXPIRED",
+            ErrorCategory::Security,
+            "your Pro entitlement needs revalidation; connect to the internet and sign in again — free features keep working",
+        )
+    }
+
+    /// The Stage 27 backend is not configured yet (Supabase/Workers stub).
+    /// Returned only by the Stage-27 provider path, never for local flows.
+    #[allow(dead_code)]
+    pub fn backend_not_configured() -> Self {
+        Self::new(
+            "BACKEND_NOT_CONFIGURED",
+            ErrorCategory::Security,
+            "the Keres account backend is not available in this build yet",
+        )
+    }
+
     pub fn to_dto(&self) -> KeresErrorDto {
         KeresErrorDto {
             code: self.code.to_string(),

@@ -1626,3 +1626,25 @@ Optional Composio integration
 
 Everything underneath this experience exists to make that flow reliable.
 
+
+---
+
+## Stage 26 memory (Sept 2026) � Authentication & Licensing
+
+Implemented the desktop half of authentication against a MockAuthProvider (ADR-031): optional Keres account, browser-link sign-in + poll, 5-device registry, sealed entitlement cache with 30-day grace (stale after 7d), Free=5 profiles / Pro=unlimited, sync+CLI as Pro flags for Stages 28/29/31. Refresh tokens + seal key keyring-only; logout never touches profile website sessions. Profile-creation cap enforced in profile_create. Real backend (Workers + Supabase) is Stage 27 — SupabaseAuthProvider stub returns BACKEND_NOT_CONFIGURED. See api/AUTH_API.md for the handoff contract.
+
+## Stage 27 memory (Sept 2026) — Backend Platform
+
+Built the minimal backend (ADR-032) as an ISOLATED `server/` project (own package.json/tsconfig/vitest/wrangler; root tsc/eslint/vite/tauri all ignore it — backend never compiles with the app): TypeScript Cloudflare Worker (`/v1/auth/*`, `/v1/entitlements`, `/v1/devices/*`, `/v1/auth/refresh`, `/v1/webhooks/entitlements`, `/health`, `/version`) + Supabase service-data schema with RLS and a DB-level 5-device trigger (`server/supabase/migrations/0001_service_schema.sql`). Desktop `SupabaseAuthProvider` is now a real ureq HTTPS client behind the `KERES_BACKEND_URL` opt-in ( additive `note_sign_in` token cache; mock path untouched; keyring-only refresh preserved). Contract: `server/openapi.yaml` mirrors `api/AUTH_API.md`. Verified: cargo 1459 passed, server vitest 11 passed, both tsc clean, zero warnings. Deploy is a staging-first runbook (`server/scripts/deploy.md`, tokens via env from gitignored `opencode_input.txt`, project fxjblbllhnhetqjepnli) — not yet executed. Note: C: drive nearly full (~1.5GB free); `cargo build` codegen fails with "no space on device" — use `cargo check` until space is freed.
+
+## Stage 27 deploy record (Sept 2026) — fully live
+
+Deployed with the dev keys: workers.dev subdomain `keres` registered, KV `LINKS` namespaces created (staging + production — fixes cross-isolate poll 404), Worker live at https://keres-backend-staging.keres.workers.dev and https://keres-backend-production.keres.workers.dev, both smoke-green (`node server/scripts/smoke.mjs`). Supabase: old ref was dead, so new project `keclopuyzcfpndstejll` (eu-central-1 free) was created, migration 0001 applied via the Management API migrations endpoint, all 5 tables verified, anon+service_role secrets set on both Workers. End-to-end proof per env (throwaway pro account, then deleted): Worker returns the entitlement from Supabase. Secrets handed to owner once (DB password, webhook secrets); nothing sensitive in git. Full record in `server/scripts/deploy.md`.
+
+## ADR-033 note (Sept 2026) — in-app account server setting
+
+Env-var setup was too technical, so the account server became a Settings value (`AppConfig.account.backend_url`, default = production): Settings → Keres account → Advanced shows status, accepts a new https address, resets to default, or goes local-only — effective immediately via `SwitchableAuthProvider`, no restart. `KERES_BACKEND_URL` still overrides when valid. New IPC `auth_backend`/`auth_set_backend`. Verified: cargo 1467 passed, vitest 305 passed, both tsc clean, zero warnings.
+
+## ADR-034 launch record (Sept 2026) — magic-link + Lemon Squeezy live
+
+Sign-in: email magic links via Supabase Auth, Worker-hosted portal/callback pages, first verified sign-in provisions the service identity (check-first, never clobbers Pro). Email deliverability: built-in mailer hard-capped at 2/hour, so Supabase Auth now sends through Zoho SMTP (validated sender account) with rate limit 30; OTP send proven live. Billing: Lemon Squeezy store Keres (475284), per-env webhooks HMAC-verified flipping Pro/Free, variant 2129567 monthly, TEST_MODE=true, checkout creation verified live. Desktop: email sign-in form, Upgrade to Pro button, Refresh picks up webhook entitlements. Remaining for launch: confirm variant price/publish in dashboard, TEST_MODE=false + live variant, Resend for mail volume. Full record in `server/scripts/deploy.md`.

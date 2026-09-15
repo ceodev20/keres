@@ -2,7 +2,15 @@
 # AUTHENTICATION_ARCHITECTURE.md
 
 **Project:** Keres  
-**Status:** Planning
+**Status:** Planning (Stage 26 desktop half implemented — see below)
+
+> **Implementation status (Stage 27, Sept 2026):** the desktop half of this
+> document is implemented (Stage 26 `MockAuthProvider` + Stage 27 real
+> `SupabaseAuthProvider` behind the `KERES_BACKEND_URL` opt-in), and the
+> backend half exists as the isolated `server/` project (Worker + Supabase
+> service-data schema, ADR-032) — deployment via `server/scripts/deploy.md`
+> is still pending. MFA/passkeys (§§19–20), pairing codes (§13), and the PWA
+> half remain future work. See ADR-031, ADR-032 and `api/AUTH_API.md`.
 
 ---
 

@@ -122,6 +122,12 @@ export interface AppConfig {
   mcp: McpSettings;
   gateway: GatewaySettings;
   developerAccess: DeveloperAccessSettings;
+  account: AccountSettings;
+}
+
+/** Which account server sign-in is verified against. Blank = local-only. */
+export interface AccountSettings {
+  backendUrl: string;
 }
 
 export interface ConfigUpdates {
@@ -1838,4 +1844,65 @@ export interface ExecuteToolResult {
   successful: boolean;
   preview: string;
   error?: string | null;
+}
+
+// --- Stage 26: Keres account & licensing --------------------------------------
+// IPC-safe shapes only: no tokens, no emails, no secrets. The refresh token
+// lives in the OS keyring and never crosses this boundary.
+
+export type KeresPlan = "free" | "pro";
+
+export interface AuthStatus {
+  signedIn: boolean;
+  displayLabel?: string | null;
+  plan: KeresPlan;
+  /** True when the cached Pro entitlement is past revalidation age but
+   * still inside the 30-day grace window. Warning, not a denial. */
+  stale: boolean;
+  deviceCount: number;
+  /** Free = capped (5); Pro = null (unlimited). */
+  profileCap?: number | null;
+  syncAvailable: boolean;
+  cliAvailable: boolean;
+}
+
+export interface SignInLink {
+  linkId: string;
+  url: string;
+  expiresAtMs: number;
+}
+
+export interface AuthDevice {
+  deviceId: string;
+  name: string;
+  platform: string;
+  revoked: boolean;
+  lastSeenMs: number;
+  isThisDevice: boolean;
+}
+
+export interface EntitlementInfo {
+  plan: KeresPlan;
+  profileCap?: number | null;
+  syncEnabled: boolean;
+  cliEnabled: boolean;
+  cloudEnabled: boolean;
+  stale: boolean;
+  validUntilMs: number;
+}
+
+/** Premium-gated feature keys (must match the Rust `Feature::from_key`). */
+export type GatedFeature = "profiles.unlimited" | "sync" | "cli" | "cloud";
+
+/**
+ * Account-server state (Settings → Keres account → Advanced).
+ * `mode` is "connected" when sign-in goes to a server, "local" for
+ * local-only. `url` is null in local mode; `envOverride` means
+ * KERES_BACKEND_URL is in force and the stored setting is dormant.
+ */
+export interface BackendInfo {
+  mode: "connected" | "local";
+  url: string | null;
+  defaultUrl: string;
+  envOverride: boolean;
 }

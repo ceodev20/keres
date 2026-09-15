@@ -1,4 +1,5 @@
 mod agent;
+mod auth;
 mod automation;
 mod commands;
 mod config;
@@ -495,6 +496,17 @@ pub fn run() {
                 )),
             ));
 
+            // Keres account + licensing (Stage 26): local-first, optional
+            // sign-in. The account server comes from Settings (default:
+            // production) unless KERES_BACKEND_URL overrides it (Stage 27,
+            // ADR-033). Built before tasks so every surface can gate on
+            // entitlements from first launch.
+            let auth = Arc::new(auth::AuthManager::production(
+                storage.data_dir.clone(),
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+                &config.account.backend_url,
+            ));
+
             // Agent platform integration (Stage 19): definitions + provider
             // registry + execution runtime, all over the existing seams.
             let agents = build_agents(
@@ -564,6 +576,7 @@ pub fn run() {
                 updates,
                 sidecar,
                 composio,
+                auth,
                 started_at: Instant::now(),
             });
 
@@ -605,6 +618,17 @@ pub fn run() {
             commands::agent::agent_memory_add,
             commands::agent::agent_memory_delete,
             commands::agent::agent_memory_clear,
+            commands::auth::auth_status,
+            commands::auth::auth_sign_in,
+            commands::auth::auth_poll,
+            commands::auth::auth_sign_out,
+            commands::auth::auth_devices,
+            commands::auth::auth_device_revoke,
+            commands::auth::auth_entitlements,
+            commands::auth::auth_require_feature,
+            commands::auth::auth_backend,
+            commands::auth::auth_set_backend,
+            commands::auth::auth_checkout,
             commands::agent::ai_provider_status,
             commands::agent::ai_provider_configure,
             commands::agent::ai_provider_disconnect,

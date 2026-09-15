@@ -1,6 +1,16 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bot, Lock, Palette, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import {
+  Bot,
+  Lock,
+  Palette,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  CircleUserRound,
+} from "lucide-react";
+
+import { AccountCard } from "../components/AccountCard";
 
 import { GatewayCard } from "../components/GatewayCard";
 import { IntegrationsCard } from "../components/IntegrationsCard";
@@ -143,6 +153,14 @@ export function Settings() {
         </CardBody>
       </Card>
 
+      <div data-testid="account-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <CircleUserRound size={13} className="text-brand-500" aria-hidden="true" />
+          Account
+        </h2>
+        <AccountCard />
+      </div>
+
       <div data-testid="ai-access-section">
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
           <Bot size={13} className="text-brand-500" aria-hidden="true" />
@@ -202,7 +220,7 @@ export function Settings() {
             <li>
               AI access is limited by the access preset you choose above; AI defaults read-only.
             </li>
-            <li>Keres is local-first: no telemetry, no cloud account required.</li>
+            <li>Keres is local-first: no telemetry, and browsing works without an account.</li>
           </ul>
         </CardBody>
       </Card>

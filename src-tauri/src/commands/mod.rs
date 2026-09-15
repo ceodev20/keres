@@ -16,6 +16,8 @@ pub mod updates;
 
 // Stage 19 module (kept separate for a focused review diff).
 pub mod agent;
+// Stage 26 module (kept separate for a focused review diff).
+pub mod auth;
 // Stage 23 module (kept separate for a focused review diff).
 pub mod task;
 // Recording/playback stage module.

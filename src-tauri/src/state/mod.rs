@@ -2,6 +2,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use crate::agent::service::AgentService;
+use crate::auth::AuthManager;
 use crate::automation::manager::AutomationManager;
 use crate::config::manager::ConfigManager;
 use crate::config::AppConfig;
@@ -47,5 +48,7 @@ pub struct AppState {
     pub sidecar: Arc<SidecarManager>,
     /// External-service integrations (Stage 25): Composio boundary.
     pub composio: Arc<crate::integrations::composio::ComposioManager>,
+    /// Keres account + licensing (Stage 26): local-first, optional sign-in.
+    pub auth: Arc<AuthManager>,
     pub started_at: Instant,
 }

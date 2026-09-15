@@ -19,6 +19,13 @@ pub fn profile_create(
     state: State<AppState>,
     request: CreateProfileRequest,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
+    // Stage 26 licensing gate: Free accounts are capped at FREE_PROFILE_CAP
+    // profiles; Pro passes through. Evaluated before authorization so the
+    // upgrade message is about the plan, not a permission denial.
+    state
+        .auth
+        .check_profile_create(state.profiles.list().len())
+        .map_err(KeresErrorDto::from)?;
     let descriptor = state
         .enterprise
         .guarded(

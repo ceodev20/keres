@@ -90,6 +90,42 @@ pub struct AppConfig {
     /// with an explicit warning that they bypass Keres session permissions.
     #[serde(default)]
     pub developer_access: DeveloperAccessSettings,
+    /// Keres account server (Stage 27, ADR-033). The URL sign-in and Pro
+    /// status are verified against; blank means local-only. `default` so
+    /// older configs deserialize, `migrate` fills + validates it.
+    #[serde(default)]
+    pub account: AccountSettings,
+}
+
+/// Which account server the desktop verifies sign-in against.
+///
+/// A user-facing setting (Settings → Keres account → Advanced), not a build
+/// flag: the default is the production server so sign-in works out of the
+/// box, the user can point at staging or clear it for local-only, and
+/// `KERES_BACKEND_URL` still overrides everything for testing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountSettings {
+    pub backend_url: String,
+}
+
+impl Default for AccountSettings {
+    fn default() -> Self {
+        Self {
+            backend_url: crate::auth::DEFAULT_BACKEND_URL.to_string(),
+        }
+    }
+}
+
+impl AccountSettings {
+    pub fn validate(&self) -> Result<(), KeresError> {
+        // Empty = local-only, always valid. Otherwise delegate to the auth
+        // boundary so config and provider agree on what a URL means.
+        if self.backend_url.trim().is_empty() {
+            return Ok(());
+        }
+        crate::auth::provider::validate_backend_url(&self.backend_url).map(|_| ())
+    }
 }
 
 /// Access preset applied to every MCP connection. The choice belongs to the
@@ -249,6 +285,7 @@ impl Default for AppConfig {
             mcp: McpSettings::default(),
             gateway: GatewaySettings::default(),
             developer_access: DeveloperAccessSettings::default(),
+            account: AccountSettings::default(),
         }
     }
 }
@@ -272,6 +309,7 @@ pub fn migrate(config: AppConfig) -> Result<AppConfig, KeresError> {
         CONFIG_SCHEMA_VERSION => {
             config.mcp.validate()?;
             config.gateway.validate()?;
+            config.account.validate()?;
             Ok(config)
         }
         // v1/v2/v3 → v4: the update feed URL field did not exist before v4;
@@ -282,6 +320,9 @@ pub fn migrate(config: AppConfig) -> Result<AppConfig, KeresError> {
             migrated.schema_version = CONFIG_SCHEMA_VERSION;
             migrated.mcp.validate()?;
             migrated.gateway.validate()?;
+            // Older configs predate the account section: default (production
+            // server) fills in via `#[serde(default)]`, then validates.
+            migrated.account.validate()?;
             Ok(migrated)
         }
         version if version < CONFIG_SCHEMA_VERSION => Err(KeresError::configuration(format!(
@@ -301,6 +342,25 @@ mod tests {
     fn default_config_uses_current_schema_version() {
         let config = AppConfig::default();
         assert_eq!(config.schema_version, CONFIG_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn default_account_server_is_production() {
+        let config = AppConfig::default();
+        assert_eq!(
+            config.account.backend_url,
+            crate::auth::DEFAULT_BACKEND_URL
+        );
+        assert!(config.account.validate().is_ok());
+    }
+
+    #[test]
+    fn account_server_accepts_blank_and_rejects_cleartext() {
+        let mut settings = super::AccountSettings::default();
+        settings.backend_url = String::new();
+        assert!(settings.validate().is_ok());
+        settings.backend_url = "http://local.example.test".to_string();
+        assert!(settings.validate().is_err());
     }
 
     #[test]
