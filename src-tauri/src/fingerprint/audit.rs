@@ -8,9 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::fingerprint::model::{CanvasPolicy, EnvironmentModel};
+use crate::fingerprint::model::{CanvasPolicy, EnvironmentModel, TARGET_OS_HOST};
 use crate::runtime::model::Engine;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AuditStatus {
@@ -56,7 +55,7 @@ pub fn build_audit(
 
     checks.push(check(
         "schema",
-        if model.schema_version == 1 {
+        if model.schema_version == crate::fingerprint::model::ENVIRONMENT_SCHEMA_VERSION {
             AuditStatus::Consistent
         } else {
             AuditStatus::Unknown
@@ -92,6 +91,37 @@ pub fn build_audit(
         Some(model.locale.language.clone()),
     ));
 
+    // Pinned OS (ADR-035): `host` mirrors the machine (Consistent); a pinned
+    // foreign OS is a deliberate portability choice (Warning = visible, not an
+    // error). The detail states the exact signals engines must present so the
+    // audit doubles as the disguise contract.
+    use crate::fingerprint::model::client_hints_platform_for;
+    use crate::fingerprint::model::navigator_platform_for;
+    let manifest = crate::fingerprint::manifest::EnvironmentManifest::from(model);
+    let (os_status, os_detail) = if model.os.target_os == TARGET_OS_HOST {
+        (
+            AuditStatus::Consistent,
+            format!(
+                "mirrors this machine ({}; {}; {})",
+                manifest.os.platform,
+                navigator_platform_for(manifest.os.effective_platform()),
+                client_hints_platform_for(manifest.os.effective_platform())
+            ),
+        )
+    } else {
+        (
+            AuditStatus::Warning,
+            format!(
+                "pinned to {} ({}; {}; UA synthesized); host is {}",
+                manifest.os.target_os,
+                navigator_platform_for(manifest.os.effective_platform()),
+                client_hints_platform_for(manifest.os.effective_platform()),
+                crate::platform::os()
+            ),
+        )
+    };
+    checks.push(check("operating_system", os_status, Some(os_detail)));
+
     checks.push(check(
         "timezone",
         AuditStatus::Consistent,
@@ -108,7 +138,8 @@ pub fn build_audit(
             AuditStatus::Warning
         },
         Some(format!(
-            "{}x{} @{}",
+            "{} ({}x{} @{})",
+            model.os.device_class,
             model.display.width, model.display.height, model.display.device_pixel_ratio
         )),
     ));
@@ -181,10 +212,20 @@ pub fn build_audit(
         },
     ));
 
-    let behavior_status = match engine {
-        Some(Engine::Chromium) => AuditStatus::Consistent,
-        Some(Engine::Gecko) | Some(Engine::Camoufox) => AuditStatus::Unsupported,
-        None => AuditStatus::Consistent,
+    // Behavior (Stage 30, ADR-007 amendment): Keres no longer declares
+    // automation to websites on any stock engine — disclosure required the
+    // `--enable-automation` testing infobar, and Keres ships a clean browser.
+    // A stored `true` (legacy Automation environments, explicit Custom
+    // overrides) is reported `Unsupported`: no stock engine can present it
+    // without the infobar. `false` is the normal-browser value.
+    let declared_webdriver = model.behavior.navigator_webdriver;
+    let behavior_status = if declared_webdriver {
+        AuditStatus::Unsupported
+    } else {
+        match engine {
+            Some(Engine::Gecko) | Some(Engine::Camoufox) => AuditStatus::Unsupported,
+            _ => AuditStatus::Consistent,
+        }
     };
     checks.push(check(
         "behavior",
@@ -193,7 +234,10 @@ pub fn build_audit(
             "navigator.webdriver={} {}",
             model.behavior.navigator_webdriver,
             match engine {
-                Some(Engine::Chromium) => "(flag-controlled on Chromium)".to_string(),
+                Some(Engine::Chromium) if !declared_webdriver =>
+                    "(clean browser: disclosure retired, stock Chromium presents false)".to_string(),
+                Some(Engine::Chromium) =>
+                    "(automation disclosure retired: presenting true needs the testing infobar)".to_string(),
                 Some(Engine::Gecko) => {
                     "(not maskable on stock Gecko while BiDi is active)".to_string()
                 }
@@ -201,7 +245,9 @@ pub fn build_audit(
                     "(Camoufox always masks navigator.webdriver; disclosure not representable)"
                         .to_string()
                 }
-                None => "(engine not resolved)".to_string(),
+                None if !declared_webdriver => "(engine not resolved)".to_string(),
+                None =>
+                    "(automation disclosure retired: presenting true needs the testing infobar)".to_string(),
             }
         )),
     ));
@@ -311,6 +357,21 @@ mod tests {
             .find(|check| check.name == "behavior")
             .unwrap();
         assert_eq!(gecko_behavior.status, AuditStatus::Unsupported);
+    }
+
+    #[test]
+    fn declared_disclosure_is_unsupported_on_chromium() {
+        // A stored `true` (legacy Automation env, Custom override) cannot be
+        // presented without the testing infobar — reported, never claimed.
+        let mut model = sample_model();
+        model.behavior.navigator_webdriver = true;
+        let audit = build_audit("profile_1", &model, Some(Engine::Chromium));
+        let behavior = audit
+            .checks
+            .iter()
+            .find(|check| check.name == "behavior")
+            .unwrap();
+        assert_eq!(behavior.status, AuditStatus::Unsupported);
     }
 
     #[test]

@@ -236,6 +236,50 @@ impl AiProviderManager {
         self.store.save_provider_settings(&settings)
     }
 
+    /// The model the user chose for this provider, if any. Authoritative for
+    /// every run: the live catalog is a discovery list, not a preference.
+    pub fn model_for(&self, kind: ProviderKind) -> Result<Option<String>, KeresError> {
+        let settings = self.store.load_provider_settings()?;
+        Ok(settings
+            .models
+            .get(kind.as_str())
+            .map(|model| model.trim())
+            .filter(|model| !model.is_empty())
+            .map(str::to_string))
+    }
+
+    /// Persists the user's model choice for a provider kind.
+    pub fn set_model(&self, kind: ProviderKind, model: Option<String>) -> Result<(), KeresError> {
+        if let Some(id) = &model {
+            let trimmed = id.trim();
+            // Model ids are opaque strings (namespaced, colon-suffixed), so
+            // only shape is checked: no whitespace, no control characters, and
+            // a sane length. A path or shell metacharacter never reaches a URL
+            // builder this way, but rejecting it keeps stored settings honest.
+            if trimmed.is_empty()
+                || trimmed.len() > 256
+                || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(KeresError::invalid_argument(
+                    "model must be a single id of at most 256 characters",
+                ));
+            }
+        }
+        let mut settings = self.store.load_provider_settings()?;
+        settings.schema_version = AGENT_SCHEMA_VERSION;
+        match model.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => {
+                settings
+                    .models
+                    .insert(kind.as_str().to_string(), id.to_string());
+            }
+            None => {
+                settings.models.remove(kind.as_str());
+            }
+        }
+        self.store.save_provider_settings(&settings)
+    }
+
     /// Status for every user-selectable provider (mock excluded): whether a
     /// key exists plus live model discovery where credentials allow it.
     /// Errors are reported per provider instead of failing the whole listing.
@@ -293,6 +337,7 @@ impl AiProviderManager {
                 streaming: false,
                 configured,
                 models,
+                selected_model: self.model_for(kind).unwrap_or(None),
                 error,
             });
         }
@@ -491,6 +536,85 @@ mod tests {
         }
         let reloaded = make_store().load_provider_settings().unwrap();
         assert_eq!(reloaded.base_urls["google"], "http://127.0.0.1:9/v1");
+    }
+
+    /// The chosen model round-trips through settings and is reported back by
+    /// `status`, so every run uses it instead of the catalog's first entry.
+    #[test]
+    fn chosen_model_persists_and_surfaces_in_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::super::store::AgentStore::new(dir.path().join("agents"));
+        let mut adapters = production_adapters();
+        adapters.insert(
+            ProviderKind::Mock,
+            std::sync::Arc::new(crate::agent::provider::mock::MockAdapter::scripted(
+                Vec::new(),
+            )),
+        );
+        let manager = AiProviderManager::new(
+            adapters,
+            std::sync::Arc::new(InMemoryCredentials(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            ))),
+            store,
+        );
+
+        manager
+            .set_model(
+                ProviderKind::Openrouter,
+                Some("openai/gpt-4o-mini".to_string()),
+            )
+            .unwrap();
+        assert_eq!(
+            manager
+                .model_for(ProviderKind::Openrouter)
+                .unwrap()
+                .as_deref(),
+            Some("openai/gpt-4o-mini")
+        );
+        let openrouter = manager
+            .status()
+            .into_iter()
+            .find(|status| status.provider_id == ProviderKind::Openrouter)
+            .expect("status lists every selectable provider");
+        assert_eq!(
+            openrouter.selected_model.as_deref(),
+            Some("openai/gpt-4o-mini")
+        );
+
+        // Clearing the choice returns to catalog-driven selection.
+        manager.set_model(ProviderKind::Openrouter, None).unwrap();
+        assert_eq!(manager.model_for(ProviderKind::Openrouter).unwrap(), None);
+    }
+
+    /// Model ids are opaque, but a stored choice must never be able to smuggle
+    /// whitespace/control characters (they end up in URLs and log lines).
+    #[test]
+    fn blank_or_whitespace_model_choices_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::super::store::AgentStore::new(dir.path().join("agents"));
+        let manager = AiProviderManager::new(
+            production_adapters(),
+            std::sync::Arc::new(InMemoryCredentials(std::sync::Mutex::new(
+                std::collections::HashMap::new(),
+            ))),
+            store,
+        );
+        for bad in ["", "   ", "a b", "line\nbreak", "tab\there"] {
+            assert!(
+                manager
+                    .set_model(ProviderKind::Openai, Some(bad.to_string()))
+                    .is_err(),
+                "{bad:?} must not be storable as a model choice"
+            );
+        }
+        // Namespaced and colon-suffixed ids are the norm, not an attack.
+        manager
+            .set_model(
+                ProviderKind::OllamaCloud,
+                Some("nemotron-3-nano:30b".to_string()),
+            )
+            .unwrap();
     }
 
     // --- Stage 22 UX round: opencode-style provider catalog -----------------

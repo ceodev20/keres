@@ -16,7 +16,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+use crate::auth::AuthManager;
 
 use crate::engines::protocol::protocol_for;
 use crate::engines::protocol::session_for;
@@ -96,6 +98,11 @@ pub struct SessionManager {
     sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
     factory: SessionFactory,
     runtime_monitor_armed: Mutex<bool>,
+    /// Suspension enforcement (ADR-041 D2g): no new sessions on a blocked
+    /// machine — driving needs a session, and sessions start here (MCP
+    /// included). Same `set_auth_gate` precedent as Composio; `None` only
+    /// in tests, production always wires it.
+    auth_gate: RwLock<Option<Arc<AuthManager>>>,
 }
 
 impl SessionManager {
@@ -121,7 +128,23 @@ impl SessionManager {
             sessions: Mutex::new(HashMap::new()),
             factory,
             runtime_monitor_armed: Mutex::new(false),
+            auth_gate: RwLock::new(None),
         })
+    }
+
+    /// Installs suspension enforcement. Called once during startup,
+    /// desktop and CLI.
+    pub fn set_auth_gate(&self, auth: Arc<AuthManager>) {
+        if let Ok(mut gate) = self.auth_gate.write() {
+            *gate = Some(auth);
+        }
+    }
+
+    fn deny_if_suspended(&self) -> Result<(), KeresError> {
+        if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
+            auth.deny_if_suspended()?;
+        }
+        Ok(())
     }
 
     /// Subscribes to runtime lifecycle events so sessions are invalidated when
@@ -165,6 +188,7 @@ impl SessionManager {
         owner: SessionOwner,
         permissions: SessionPermissions,
     ) -> Result<SessionDescriptor, KeresError> {
+        self.deny_if_suspended()?;
         // The runtime must exist, be running, and expose an endpoint.
         let runtime = self
             .runtime
@@ -413,6 +437,7 @@ impl SessionManager {
     }
 
     pub fn create_page(&self, session_id: &str) -> Result<PageModel, KeresError> {
+        self.deny_if_suspended()?;
         let entry = self.entry(session_id)?;
         {
             let mut model = entry.model.lock().unwrap();
@@ -609,6 +634,33 @@ impl SessionManager {
                     created_at_ms: now_millis(),
                 });
             }
+        }
+        // Prune tabs the user closed in the browser: without this, dead
+        // targets linger in the session forever and every consumer that
+        // walks list_pages (notably the human recorder's listen/drain loop)
+        // reports a permanent "can't attach" issue for a tab that no longer
+        // exists. Only prunes on a successful native listing (a failed sync
+        // keeps last-known pages above) and never touches entries that have
+        // no native id yet (freshly created, not yet synced).
+        let live: std::collections::HashSet<&str> = native_pages
+            .iter()
+            .map(|native| native.native_id.as_str())
+            .collect();
+        let before = model.pages.len();
+        let session_id = model.session_id.clone();
+        model.pages.retain(|page| {
+            if page.native_id.is_empty() || live.contains(page.native_id.as_str()) {
+                return true;
+            }
+            log::info!(
+                "session {session_id} dropping closed tab {} (native {})",
+                page.page_id,
+                page.native_id
+            );
+            false
+        });
+        if model.pages.len() != before {
+            model.touch();
         }
         model.touch();
         Ok(model.pages.clone())
@@ -1051,14 +1103,26 @@ mod tests {
     // --- test double: an in-memory protocol session.
 
     struct FakeSession {
-        pages: Mutex<Vec<crate::engines::protocol::session::NativePage>>,
+        pages: Arc<Mutex<Vec<crate::engines::protocol::session::NativePage>>>,
         closed: std::sync::atomic::AtomicBool,
     }
 
     impl FakeSession {
         fn new() -> Self {
             Self {
-                pages: Mutex::new(Vec::new()),
+                pages: Arc::new(Mutex::new(Vec::new())),
+                closed: std::sync::atomic::AtomicBool::new(false),
+            }
+        }
+
+        /// Test double whose native tab list the test can mutate directly —
+        /// simulates the user closing a tab in the browser UI itself (which
+        /// bypasses `close_page`, so the session model goes stale).
+        fn with_pages(
+            pages: Arc<Mutex<Vec<crate::engines::protocol::session::NativePage>>>,
+        ) -> Self {
+            Self {
+                pages,
                 closed: std::sync::atomic::AtomicBool::new(false),
             }
         }
@@ -1156,6 +1220,25 @@ mod tests {
         let manager =
             SessionManager::with_factory(runtime.clone(), Arc::clone(&events), fake_factory());
         (manager, runtime, events)
+    }
+
+    /// Suspension floor (ADR-041 D2g): driving needs a session, and
+    /// sessions start here — desktop, CLI, and MCP alike. Reads and closes
+    /// stay open.
+    #[test]
+    fn suspended_machine_creates_no_sessions_or_pages() {
+        use crate::auth::manager::AuthManager;
+        let (manager, _runtime, _events) = harness();
+        let (_dir, auth) = AuthManager::suspended_harness_for_tests();
+        manager.set_auth_gate(Arc::new(auth));
+        let error = manager
+            .create_session("rt_nope", SessionOwner::User { id: None })
+            .unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        assert!(error.message.contains("Nope."));
+        let error = manager.create_page("sess_nope").unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        assert!(manager.list_sessions().is_empty());
     }
 
     #[test]
@@ -1275,6 +1358,49 @@ mod tests {
             .close_page(&session.session_id, &page.page_id)
             .unwrap();
         assert!(manager.list_pages(&session.session_id).unwrap().is_empty());
+        manager.close_session(&session.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn list_pages_prunes_tabs_closed_in_the_browser() {
+        // A tab the user closes directly in the browser UI vanishes natively
+        // without going through close_page, so the session model goes stale.
+        // The next sync must drop it — otherwise the recorder's listen loop
+        // reports a permanent "can't attach" issue for a tab that no longer
+        // exists.
+        let shared = Arc::new(Mutex::new(Vec::<
+            crate::engines::protocol::session::NativePage,
+        >::new()));
+        let runtime = test_runtime_manager();
+        let events = Arc::new(SessionEventBus::new());
+        let manager =
+            SessionManager::with_factory(std::sync::Arc::clone(&runtime), Arc::clone(&events), {
+                let shared = Arc::clone(&shared);
+                std::sync::Arc::new(move |_engine, _endpoint| {
+                    Ok(Box::new(FakeSession::with_pages(Arc::clone(&shared)))
+                        as Box<dyn AutomationSession>)
+                })
+            });
+        let runtime_id = started_runtime(&runtime);
+        let session = manager
+            .create_session(&runtime_id, SessionOwner::User { id: None })
+            .unwrap();
+        let first = manager.create_page(&session.session_id).unwrap();
+        let second = manager.create_page(&session.session_id).unwrap();
+        assert_eq!(manager.list_pages(&session.session_id).unwrap().len(), 2);
+        // User closes the first tab in the browser itself.
+        shared
+            .lock()
+            .unwrap()
+            .retain(|p| p.native_id != first.native_id);
+        let pages = manager.list_pages(&session.session_id).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page_id, second.page_id);
+        // And a repeat sync stays stable (no resurrection, no further loss).
+        let pages = manager.list_pages(&session.session_id).unwrap();
+        assert_eq!(pages.len(), 1);
+        assert_eq!(pages[0].page_id, second.page_id);
         manager.close_session(&session.session_id).unwrap();
         runtime.shutdown_all();
     }

@@ -442,6 +442,32 @@ pub struct AttemptRecord {
     /// The agent's final answer via the finish tool, when provided.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result_summary: Option<String>,
+    /// Step-by-step run history for this attempt (structural lines only —
+    /// never prompts, answers, or page content; AGENTS.md §22). Scheduled
+    /// replays fill it from playback progress; agent runs leave it empty.
+    /// `#[serde(default)]` so history written before it reads back as empty.
+    #[serde(default)]
+    pub run_log: Vec<String>,
+    /// Provider-billed tokens copied from the underlying execution record
+    /// at finalize time (zero for LLM-free recording replays).
+    #[serde(default)]
+    pub usage: crate::agent::model::ModelUsage,
+    /// Billing model id + provider wire id, copied with the usage.
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub provider: String,
+    /// Billed cost in micro-dollars at finish-time list prices; `None` =
+    /// no known price (UI shows tokens only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micro_usd: Option<u64>,
+    /// False when approximate (marketplace route or unmeasured calls).
+    #[serde(default = "cost_exact_default")]
+    pub cost_exact: bool,
+}
+
+fn cost_exact_default() -> bool {
+    true
 }
 
 impl AttemptRecord {
@@ -603,6 +629,12 @@ mod tests {
                 message: "m".into(),
             }),
             result_summary: None,
+            run_log: Vec::new(),
+            usage: crate::agent::model::ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         }
     }
 
@@ -617,6 +649,22 @@ mod tests {
         assert!(!failed_attempt(FailureCategory::PermissionDenied).failure_is_retryable());
         assert!(!failed_attempt(FailureCategory::ValidationError).failure_is_retryable());
         assert!(!failed_attempt(FailureCategory::Cancelled).failure_is_retryable());
+    }
+
+    #[test]
+    fn attempt_run_log_defaults_empty_for_older_history() {
+        // Attempts persisted before run_log existed must read back, not fail.
+        let raw = serde_json::json!({
+            "attemptId": "att_1", "taskId": "task_1", "taskVersion": 1,
+            "attemptNumber": 1, "agentId": "agent_1", "prompt": "p",
+            "status": "completed", "queuedAtMs": 1,
+        });
+        let parsed: AttemptRecord = serde_json::from_value(raw).unwrap();
+        assert!(parsed.run_log.is_empty());
+        let mut with_log = failed_attempt(FailureCategory::BrowserError);
+        with_log.run_log = vec!["Step 1/2: Opening https://a.example".to_string()];
+        let json = serde_json::to_value(&with_log).unwrap();
+        assert_eq!(json["runLog"][0], "Step 1/2: Opening https://a.example");
     }
 
     #[test]

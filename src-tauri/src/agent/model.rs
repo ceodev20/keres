@@ -217,6 +217,15 @@ pub struct ProviderSettingsDocument {
     /// Base URL override per provider kind. Used to point the
     /// OpenAI-compatible adapter at local/self-hosted endpoints.
     pub base_urls: std::collections::HashMap<String, String>,
+    /// Model chosen per provider kind. Without this the runtime took the
+    /// FIRST model the provider's catalog listed, which is arbitrary: a
+    /// 464-model aggregator led with a flagship that a free account cannot
+    /// afford (402) while a working model sat further down the same list
+    /// (observed live). The user's choice is authoritative; the catalog is
+    /// only ever a fallback. Serde-defaulted so existing settings files keep
+    /// parsing.
+    #[serde(default)]
+    pub models: std::collections::HashMap<String, String>,
 }
 
 impl Default for ProviderSettingsDocument {
@@ -224,6 +233,7 @@ impl Default for ProviderSettingsDocument {
         Self {
             schema_version: AGENT_SCHEMA_VERSION,
             base_urls: std::collections::HashMap::new(),
+            models: std::collections::HashMap::new(),
         }
     }
 }
@@ -465,6 +475,70 @@ pub enum StepStatus {
     Denied,
 }
 
+/// Per-execution model usage, summed from provider-reported figures on every
+/// provider call the run makes (loop turns, history summarization, scoped
+/// repairs). Totals match provider billing: `input_tokens`/`output_tokens`
+/// are exactly what the provider reported. Calls with no usage block count
+/// as `unmeasured_calls` instead of being guessed — the UI renders those
+/// runs with an explicit `~` rather than a fake exact number.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub model_calls: u32,
+    pub unmeasured_calls: u32,
+}
+
+impl ModelUsage {
+    /// Folds one provider response into the totals. A response with no
+    /// usage figures still counts the call (honest `~`, never zero-fill).
+    pub fn note(&mut self, input: Option<u64>, output: Option<u64>) {
+        self.model_calls = self.model_calls.saturating_add(1);
+        match (input, output) {
+            (Some(input), Some(output)) => {
+                self.input_tokens = self.input_tokens.saturating_add(input);
+                self.output_tokens = self.output_tokens.saturating_add(output);
+            }
+            (Some(input), None) => {
+                self.input_tokens = self.input_tokens.saturating_add(input);
+                self.unmeasured_calls = self.unmeasured_calls.saturating_add(1);
+            }
+            (None, Some(output)) => {
+                self.output_tokens = self.output_tokens.saturating_add(output);
+                self.unmeasured_calls = self.unmeasured_calls.saturating_add(1);
+            }
+            (None, None) => {
+                self.unmeasured_calls = self.unmeasured_calls.saturating_add(1);
+            }
+        }
+    }
+
+    /// True when every call reported figures — the total is exact.
+    pub fn is_exact(&self) -> bool {
+        self.unmeasured_calls == 0
+    }
+}
+
+/// Usage attributed to one (provider, model) pair. Agent executions carry
+/// exactly one slice; human replays — which may rotate across providers
+/// mid-run — carry one per answering model so each slice prices correctly.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSlice {
+    pub provider: String,
+    pub model: String,
+    pub usage: ModelUsage,
+}
+
+impl UsageSlice {
+    /// Billed cost for this slice in micro-dollars; `None` = no known
+    /// price (tokens still display).
+    pub fn cost(&self) -> Option<(u64, bool)> {
+        crate::agent::pricing::cost_for_slice(&self.provider, &self.model, &self.usage)
+    }
+}
+
 /// A finished execution attempt (AGENT_RUNTIME §78 result builder).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -479,8 +553,38 @@ pub struct ExecutionRecord {
     pub steps: Vec<StepRecord>,
     /// The agent's own final answer via the `finish` tool, when provided.
     pub result_summary: Option<String>,
+    /// Step-by-step run history ("Step 1/8: Opening …", "✓"/"✗" markers).
+    /// Structural lines only — never prompts, answers, or page content, so
+    /// persisted history cannot become a secret store (AGENTS.md §22).
+    /// Empty for executions that predate it (`#[serde(default)]`).
+    #[serde(default)]
+    pub run_log: Vec<String>,
     pub failure: Option<FailureInfo>,
     pub limit_hit: Option<String>,
+    /// Provider-billed tokens this run spent (see [`ModelUsage`]). Zero for
+    /// executions that predate tracking and for LLM-free replays.
+    #[serde(default)]
+    pub usage: ModelUsage,
+    /// Model id that billed this run (from the agent definition at finish).
+    /// Empty for executions that predate tracking.
+    #[serde(default)]
+    pub model: String,
+    /// Provider wire id (`anthropic`, `openai`, `ollama_local`, …).
+    #[serde(default)]
+    pub provider: String,
+    /// Billed cost in micro-dollars at finish-time list prices
+    /// (`crate::agent::pricing`). `None` = model has no known price: the UI
+    /// shows tokens only. Never re-priced afterwards.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_micro_usd: Option<u64>,
+    /// False when the price was approximate (marketplace route) or some
+    /// calls reported no usage: the UI renders `~`.
+    #[serde(default = "cost_exact_default")]
+    pub cost_exact: bool,
+}
+
+fn cost_exact_default() -> bool {
+    true
 }
 
 impl ExecutionRecord {
@@ -497,8 +601,32 @@ impl ExecutionRecord {
             finished_at_ms: 0,
             steps: Vec::new(),
             result_summary: None,
+            run_log: Vec::new(),
             failure: None,
             limit_hit: None,
+            usage: ModelUsage::default(),
+            model: agent.model.clone(),
+            provider: agent.provider_id.as_str().to_string(),
+            cost_micro_usd: None,
+            cost_exact: true,
+        }
+    }
+
+    /// Seals provider spend onto a finished record: copies the run's
+    /// accumulated usage and prices it once at current list prices.
+    pub fn seal_usage(&mut self, provider: ProviderKind, model: &str, usage: &ModelUsage) {
+        self.usage = usage.clone();
+        self.model = model.to_string();
+        self.provider = provider.as_str().to_string();
+        match crate::agent::pricing::cost_micro_usd(provider, model, usage) {
+            Some((micro, exact)) => {
+                self.cost_micro_usd = Some(micro);
+                self.cost_exact = exact;
+            }
+            None => {
+                self.cost_micro_usd = None;
+                self.cost_exact = usage.is_exact();
+            }
         }
     }
 }
@@ -555,6 +683,71 @@ mod tests {
         assert_eq!(json["limits"]["maxSteps"], MAX_STEPS_DEFAULT);
         assert_eq!(json["limits"]["maxRetries"], MAX_RETRIES_DEFAULT);
         assert_eq!(json["observationLevel"], "standard");
+    }
+
+    #[test]
+    fn execution_run_log_defaults_empty_for_older_records() {
+        // History written before run_log existed must read back, not fail.
+        let raw = serde_json::json!({
+            "executionId": "exec_1", "agentId": "a", "agentName": "n",
+            "goal": "g", "status": "completed",
+            "startedAtMs": 1, "finishedAtMs": 2, "steps": [],
+        });
+        let parsed: ExecutionRecord = serde_json::from_value(raw).unwrap();
+        assert!(parsed.run_log.is_empty());
+        // And a populated log round-trips under camelCase.
+        let mut with_log = ExecutionRecord::running("exec_2", &sample(), "g");
+        with_log.run_log = vec!["Step 1/1: Opening https://a.example".to_string()];
+        let json = serde_json::to_value(&with_log).unwrap();
+        assert_eq!(json["runLog"][0], "Step 1/1: Opening https://a.example");
+        let back: ExecutionRecord = serde_json::from_value(json).unwrap();
+        assert_eq!(back.run_log.len(), 1);
+    }
+
+    #[test]
+    fn usage_note_sums_reported_and_flags_unmeasured() {
+        let mut usage = ModelUsage::default();
+        usage.note(Some(100), Some(20));
+        usage.note(Some(50), None);
+        usage.note(None, None);
+        assert_eq!(usage.model_calls, 3);
+        assert_eq!(usage.input_tokens, 150);
+        assert_eq!(usage.output_tokens, 20);
+        assert_eq!(usage.input_tokens + usage.output_tokens, 170);
+        assert_eq!(usage.unmeasured_calls, 2);
+        assert!(!usage.is_exact());
+        let mut exact = ModelUsage::default();
+        exact.note(Some(10), Some(5));
+        assert!(exact.is_exact());
+    }
+
+    #[test]
+    fn seal_usage_prices_once_and_keeps_model() {
+        let mut record = ExecutionRecord::running("exec_1", &sample(), "goal");
+        let mut usage = ModelUsage::default();
+        usage.note(Some(10_000), Some(2_000));
+        record.seal_usage(ProviderKind::Anthropic, "claude-sonnet-4-5", &usage);
+        assert_eq!(
+            (record.usage.input_tokens + record.usage.output_tokens),
+            12_000
+        );
+        assert_eq!(record.model, "claude-sonnet-4-5");
+        assert_eq!(record.provider, "anthropic");
+        assert_eq!(record.cost_micro_usd, Some(60_000));
+        assert!(record.cost_exact);
+    }
+
+    #[test]
+    fn seal_usage_without_price_keeps_tokens_only() {
+        let mut record = ExecutionRecord::running("exec_1", &sample(), "goal");
+        let mut usage = ModelUsage::default();
+        usage.note(Some(100), Some(50));
+        record.seal_usage(ProviderKind::Openai, "gpt-99-ultra", &usage);
+        assert_eq!(record.cost_micro_usd, None);
+        assert_eq!(
+            (record.usage.input_tokens + record.usage.output_tokens),
+            150
+        );
     }
 
     #[test]

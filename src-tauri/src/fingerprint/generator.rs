@@ -11,10 +11,11 @@
 
 use crate::errors::KeresError;
 use crate::fingerprint::model::{
-    now_millis, BehaviorCharacteristics, BrowserIdentity, CanvasPolicy, DisplayCharacteristics,
+    is_mobile_platform, now_millis, os_user_agent, parse_device, parse_target_os,
+    BehaviorCharacteristics, BrowserIdentity, CanvasPolicy, DisplayCharacteristics,
     EnvironmentModel, FontEnvironment, GraphicsCharacteristics, HardwareCharacteristics,
-    LocaleEnvironment, MediaEnvironment, OperatingSystem, ENVIRONMENT_GENERATOR_VERSION,
-    ENVIRONMENT_SCHEMA_VERSION,
+    LocaleEnvironment, MediaEnvironment, OperatingSystem, DEVICE_MOBILE, DEVICE_TABLET,
+    ENVIRONMENT_GENERATOR_VERSION, ENVIRONMENT_SCHEMA_VERSION, TARGET_OS_HOST,
 };
 use crate::fingerprint::seed::SplitMix64;
 use crate::profile::model::{ProfileEngine, ProfileEnvironment};
@@ -239,6 +240,66 @@ const LAPTOP_DISPLAYS: &[DisplayRow] = &[
     },
 ];
 
+/// Real tablet portrait viewports (Stage 30). Tablets omit touch-translation
+/// like every other class — the row only sizes the window — but the UA branch
+/// (see `os_user_agent`) follows the real tablet string.
+const TABLET_DISPLAYS: &[DisplayRow] = &[
+    DisplayRow {
+        device_class: "tablet",
+        width: 768,
+        height: 1024,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "tablet",
+        width: 810,
+        height: 1080,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "tablet",
+        width: 820,
+        height: 1180,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "tablet",
+        width: 1024,
+        height: 1366,
+        dpr: 2.0,
+    },
+];
+
+/// Real handheld portrait viewports (Stage 30). A mobile device is only
+/// coherent with a mobile OS pin (`android`/`ios`), enforced below — a
+/// Windows phone or an Android desktop can never be generated.
+const MOBILE_DISPLAYS: &[DisplayRow] = &[
+    DisplayRow {
+        device_class: "mobile",
+        width: 375,
+        height: 667,
+        dpr: 2.0,
+    },
+    DisplayRow {
+        device_class: "mobile",
+        width: 390,
+        height: 844,
+        dpr: 3.0,
+    },
+    DisplayRow {
+        device_class: "mobile",
+        width: 412,
+        height: 915,
+        dpr: 2.625,
+    },
+    DisplayRow {
+        device_class: "mobile",
+        width: 428,
+        height: 926,
+        dpr: 3.0,
+    },
+];
+
 /// Cross-platform fonts used by the private preset (all mainstream OSes carry
 /// these), so the environment does not claim OS-specific families.
 const COMMON_FONTS: &[&str] = &[
@@ -344,24 +405,122 @@ impl EnvironmentGenerator {
         preset: ProfileEnvironment,
         engine: ProfileEngine,
     ) -> Result<EnvironmentModel, KeresError> {
+        self.generate_with_os(environment_id, seed, preset, engine, None)
+    }
+
+    /// Builds an environment with an explicit OS choice (`--as windows`,
+    /// `Appears as` in creation UI). `None` preserves the legacy host-mirrored
+    /// behavior with no synthesized user agent. `Some("host")` is equivalent
+    /// to `None`. A pinned foreign OS resolves every OS-derived value (fonts,
+    /// user agent) from the pinned platform so the profile presents the same
+    /// signals on any host, headed or headless (ADR-035).
+    pub fn generate_with_os(
+        &self,
+        environment_id: &str,
+        seed: &str,
+        preset: ProfileEnvironment,
+        engine: ProfileEngine,
+        target_os: Option<&str>,
+    ) -> Result<EnvironmentModel, KeresError> {
+        self.generate_with_os_and_device(environment_id, seed, preset, engine, target_os, None)
+    }
+
+    /// Builds an environment with an explicit OS choice AND an explicit
+    /// device choice (`--device mobile`, `Device` in creation UI). `None`
+    /// device preserves the legacy seed-drawn desktop/laptop class. The
+    /// coherence contract (Stage 30, ADR-007 amendment):
+    ///
+    /// - `mobile` requires an `android`/`ios` pin (there is no real
+    ///   Windows-phone or desktop-Android handheld to replicate);
+    /// - an `android`/`ios` pin requires `mobile`/`tablet` (a mobile UA in a
+    ///   desktop window is a contradiction);
+    /// - Camoufox (a desktop Firefox fork) refuses mobile OS pins — its
+    ///   C++-level desktop masking cannot coherently present a handheld.
+    ///
+    /// Violations are `ENVIRONMENT_GENERATION_FAILED`, never silent coercion:
+    /// the creation UI keeps the two pickers coherent visibly, and the CLI
+    /// surfaces the message verbatim.
+    pub fn generate_with_os_and_device(
+        &self,
+        environment_id: &str,
+        seed: &str,
+        preset: ProfileEnvironment,
+        engine: ProfileEngine,
+        target_os: Option<&str>,
+        device: Option<&str>,
+    ) -> Result<EnvironmentModel, KeresError> {
         if seed.is_empty() {
             return Err(KeresError::environment_generation_failed(
                 "a non-empty seed is required",
             ));
         }
 
+        let target_os = match target_os {
+            None => TARGET_OS_HOST.to_string(),
+            Some(raw) => parse_target_os(raw).map_err(KeresError::environment_generation_failed)?,
+        };
+        let device = match device {
+            None => None,
+            Some(raw) => {
+                Some(parse_device(raw).map_err(KeresError::environment_generation_failed)?)
+            }
+        };
+        let host_platform = crate::platform::os();
+        // The effective platform drives every OS-derived signal. `host`
+        // keeps the legacy mirror; a pinned choice wins over the machine.
+        let platform = if target_os == TARGET_OS_HOST {
+            host_platform
+        } else {
+            target_os.as_str()
+        };
+        let explicit_pin = target_os != TARGET_OS_HOST;
+        let mobile_platform = is_mobile_platform(platform);
+
+        // Coherence first: refuse combinations no real device exhibits.
+        if let Some(device) = device.as_deref() {
+            if device == DEVICE_MOBILE && !mobile_platform {
+                return Err(KeresError::environment_generation_failed(format!(
+                    "device `mobile` needs a mobile OS pin (`--as android|ios`); `{target_os}` has no real handheld form"
+                )));
+            }
+            if mobile_platform
+                && device != DEVICE_MOBILE
+                && device != DEVICE_TABLET
+            {
+                return Err(KeresError::environment_generation_failed(format!(
+                    "OS pin `{target_os}` needs device `mobile` or `tablet`; a mobile identity in a desktop window is incoherent"
+                )));
+            }
+        }
+        if mobile_platform && engine == ProfileEngine::Camoufox {
+            return Err(KeresError::environment_generation_failed(
+                "Camoufox is a desktop browser variant and cannot present a mobile identity; use Chromium or Firefox with a mobile device",
+            ));
+        }
+
         let mut rng = SplitMix64::from_seed(seed.as_bytes());
         let now = now_millis();
 
-        let platform = crate::platform::os();
         let architecture = to_architecture(crate::platform::arch());
 
-        // Roughly one in five environments is a laptop.
-        let laptop = rng.below(100) < 20;
-        let display_row = if laptop {
-            *rng.pick(LAPTOP_DISPLAYS)
-        } else {
-            *rng.pick(DESKTOP_DISPLAYS)
+        // An explicit device picks from that class's real display rows.
+        // Legacy (`None`) keeps the seed-drawn desktop/laptop split. The
+        // choice is pre-validated by `parse_device`, so only `None` falls
+        // through to the legacy draw.
+        let display_row = match device.as_deref() {
+            Some("mobile") => *rng.pick(MOBILE_DISPLAYS),
+            Some("tablet") => *rng.pick(TABLET_DISPLAYS),
+            Some("laptop") => *rng.pick(LAPTOP_DISPLAYS),
+            Some("desktop") => *rng.pick(DESKTOP_DISPLAYS),
+            _ => {
+                // Roughly one in five environments is a laptop.
+                let laptop = rng.below(100) < 20;
+                if laptop {
+                    *rng.pick(LAPTOP_DISPLAYS)
+                } else {
+                    *rng.pick(DESKTOP_DISPLAYS)
+                }
+            }
         };
 
         let logical_cores = match rng.below(100) {
@@ -385,6 +544,10 @@ impl EnvironmentGenerator {
         };
         let font_list: Vec<String> = if preset == ProfileEnvironment::Private {
             COMMON_FONTS.iter().map(|font| font.to_string()).collect()
+        } else if mobile_platform {
+            // Mobile OSes carry no desktop font stack; claiming Segoe UI on
+            // Android would be a contradiction, so mobile pins stay neutral.
+            COMMON_FONTS.iter().map(|font| font.to_string()).collect()
         } else {
             platform_fonts(platform)
                 .iter()
@@ -399,11 +562,19 @@ impl EnvironmentGenerator {
             }
         };
 
-        let (canvas, webdriver) = match preset {
-            ProfileEnvironment::Automation => (CanvasPolicy::Native, true),
-            ProfileEnvironment::Private => (CanvasPolicy::SeededNoise, false),
-            _ => (CanvasPolicy::Native, false),
+        // Stage 30 retired automation disclosure (ADR-007 amendment): stock
+        // engines cannot present `navigator.webdriver = true` without the
+        // `--enable-automation` testing infobar, and Keres ships a clean
+        // browser. The Automation preset still means CDP/BiDi-driven with a
+        // native canvas — it just no longer announces itself to websites, the
+        // same posture Camoufox always had. The slot stays for patched
+        // runtimes and explicit Custom overrides (reported honestly).
+        let canvas = match preset {
+            ProfileEnvironment::Automation => CanvasPolicy::Native,
+            ProfileEnvironment::Private => CanvasPolicy::SeededNoise,
+            _ => CanvasPolicy::Native,
         };
+        let webdriver = false;
 
         let model = EnvironmentModel {
             schema_version: ENVIRONMENT_SCHEMA_VERSION,
@@ -414,9 +585,22 @@ impl EnvironmentGenerator {
             browser: BrowserIdentity {
                 family: family.to_string(),
                 version: version.to_string(),
-                user_agent: None,
+                // An explicit OS pin stores a coherent UA so every host
+                // (headed or headless) presents the same string. Mobile and
+                // tablet pins select the handheld/tablet UA branch. Legacy
+                // host-mirrored environments keep `None` and present the
+                // engine's real UA.
+                user_agent: explicit_pin.then(|| {
+                    os_user_agent(
+                        platform,
+                        family,
+                        version,
+                        &display_row.device_class,
+                    )
+                }),
             },
             os: OperatingSystem {
+                target_os: target_os.clone(),
                 platform: platform.to_string(),
                 architecture,
                 device_class: display_row.device_class.to_string(),
@@ -545,7 +729,8 @@ mod tests {
         assert!(model.display.available_width <= model.display.width);
         assert!(model.display.available_height <= model.display.height);
         assert!(model.display.device_pixel_ratio > 0.0);
-        assert!(["desktop", "laptop"].contains(&model.os.device_class.as_str()));
+        assert!(["desktop", "laptop", "tablet", "mobile"]
+            .contains(&model.os.device_class.as_str()));
     }
 
     #[test]
@@ -565,10 +750,13 @@ mod tests {
     }
 
     #[test]
-    fn automation_preset_discloses_webdriver() {
+    fn automation_preset_no_longer_discloses_webdriver() {
+        // Stage 30 (ADR-007 amendment): disclosure required the
+        // `--enable-automation` testing infobar, so Keres ships a clean
+        // browser and the Automation preset stays silent like Camoufox.
         let model = generate_for(ProfileEnvironment::Automation);
         assert_eq!(model.canvas, CanvasPolicy::Native);
-        assert!(model.behavior.navigator_webdriver);
+        assert!(!model.behavior.navigator_webdriver);
     }
 
     #[test]
@@ -612,5 +800,217 @@ mod tests {
         let model = generate_for(ProfileEnvironment::Standard);
         assert_eq!(model.generator_version, ENVIRONMENT_GENERATOR_VERSION);
         assert_eq!(model.schema_version, ENVIRONMENT_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn pinned_windows_is_deterministic_across_hosts() {
+        // Same seed + same pin = same identity on any machine (the VPS case).
+        let mut a = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_1",
+                "pin-seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+                Some("windows"),
+            )
+            .unwrap();
+        let mut b = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_1",
+                "pin-seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+                Some("windows"),
+            )
+            .unwrap();
+        a.created_at_ms = 0;
+        a.updated_at_ms = 0;
+        b.created_at_ms = 0;
+        b.updated_at_ms = 0;
+        assert_eq!(a, b);
+        assert_eq!(a.os.target_os, "windows");
+        assert_eq!(a.os.effective_platform(), "windows");
+        let ua = a.browser.user_agent.expect("pinned OS must set a UA");
+        assert!(ua.contains("Windows NT"), "unexpected UA: {ua}");
+        // Fonts follow the pin, not the machine.
+        assert!(a.fonts.families.contains(&"Segoe UI".to_string()));
+    }
+
+    #[test]
+    fn pinned_linux_resolves_linux_signals() {
+        let model = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_1",
+                "pin-seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+                Some("LINUX"),
+            )
+            .unwrap();
+        assert_eq!(model.os.target_os, "linux");
+        assert_eq!(model.os.effective_platform(), "linux");
+        let ua = model.browser.user_agent.unwrap();
+        assert!(ua.contains("Linux x86_64"), "unexpected UA: {ua}");
+    }
+
+    #[test]
+    fn host_choice_keeps_legacy_behavior() {
+        let model = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_1",
+                "pin-seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+                Some("host"),
+            )
+            .unwrap();
+        assert_eq!(model.os.target_os, "host");
+        assert_eq!(model.os.platform, crate::platform::os());
+        assert!(model.browser.user_agent.is_none());
+    }
+
+    #[test]
+    fn unknown_os_choice_fails() {
+        let result = EnvironmentGenerator::new().generate_with_os(
+            "environment_1",
+            "seed",
+            ProfileEnvironment::Standard,
+            ProfileEngine::Automatic,
+            Some("amiga"),
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn explicit_mobile_device_picks_handheld_rows() {
+        let model = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "mobile-seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("android"),
+                Some("mobile"),
+            )
+            .unwrap();
+        assert_eq!(model.os.device_class, "mobile");
+        assert_eq!(model.os.target_os, "android");
+        assert!(model.display.width <= 428, "width {}", model.display.width);
+        assert!(model.display.height <= 926, "height {}", model.display.height);
+        let ua = model.browser.user_agent.expect("mobile pin must set a UA");
+        assert!(ua.contains("Android 14") && ua.contains("Mobile"), "unexpected UA: {ua}");
+    }
+
+    #[test]
+    fn mobile_device_is_deterministic_for_same_seed() {
+        let build = || {
+            let mut model = EnvironmentGenerator::new()
+                .generate_with_os_and_device(
+                    "environment_1",
+                    "pin-seed",
+                    ProfileEnvironment::Standard,
+                    ProfileEngine::Automatic,
+                    Some("ios"),
+                    Some("mobile"),
+                )
+                .unwrap();
+            model.created_at_ms = 0;
+            model.updated_at_ms = 0;
+            model
+        };
+        assert_eq!(build(), build());
+    }
+
+    #[test]
+    fn tablet_accepts_desktop_and_mobile_pins() {
+        // A Windows tablet (Surface-style) is a real device: desktop UA in a
+        // tablet window is coherent.
+        let surface = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("windows"),
+                Some("tablet"),
+            )
+            .unwrap();
+        assert_eq!(surface.os.device_class, "tablet");
+        let ua = surface.browser.user_agent.unwrap();
+        assert!(ua.contains("Windows NT"), "unexpected UA: {ua}");
+        // An Android tablet omits the Mobile token like real tablets.
+        let tab = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("android"),
+                Some("tablet"),
+            )
+            .unwrap();
+        let ua = tab.browser.user_agent.unwrap();
+        assert!(!ua.contains("Mobile"), "unexpected UA: {ua}");
+    }
+
+    #[test]
+    fn mobile_without_mobile_os_fails() {
+        let error = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("windows"),
+                Some("mobile"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn mobile_os_without_mobile_device_fails() {
+        let error = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("android"),
+                Some("desktop"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn camoufox_refuses_mobile_identity() {
+        let error = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Private,
+                ProfileEngine::Camoufox,
+                Some("android"),
+                Some("mobile"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn unknown_device_choice_fails() {
+        let error = EnvironmentGenerator::new()
+            .generate_with_os_and_device(
+                "environment_1",
+                "seed",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                None,
+                Some("watch"),
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
     }
 }

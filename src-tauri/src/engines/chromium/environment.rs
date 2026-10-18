@@ -48,15 +48,19 @@ pub fn apply_environment(command: &mut Command, environment: &EnvironmentManifes
         command.env("TZ", &environment.timezone);
     }
 
-    // WebDriver behavior is native Chromium state: `--enable-automation` sets
-    // `navigator.webdriver = true` (the honest disclosure the automation preset
-    // wants). On a stock launch without that switch `navigator.webdriver` is
-    // already `false`, so nothing extra is passed for masked environments —
-    // `--disable-blink-features=AutomationControlled` would be redundant AND
-    // triggers Chrome's "unsupported command-line flag" warning bar.
-    if environment.behavior.navigator_webdriver {
-        command.arg("--enable-automation");
-    }
+    // WebDriver behavior is deliberately NOT translated (Stage 30, ADR-007
+    // amendment). Stock Chromium couples `navigator.webdriver = true` to the
+    // `--enable-automation` switch, and that switch summons a permanent
+    // "Chrome is being controlled by automated test software" infobar — the
+    // testing text that confuses users. Keres ships a clean, user-facing
+    // browser, so the switch is never passed: stock Chromium presents
+    // `navigator.webdriver = false`, the same posture Camoufox always had.
+    // A stored `true` declaration (legacy Automation environments, explicit
+    // Custom overrides) is ignored at launch and reported `Unsupported` by
+    // the capability matrix and audit — never silently claimed, never
+    // half-applied. `--disable-blink-features=AutomationControlled` stays out
+    // for the same reason: it triggers Chrome's "unsupported command-line
+    // flag" warning bar.
 }
 
 #[cfg(test)]
@@ -144,13 +148,113 @@ mod tests {
     }
 
     #[test]
-    fn automation_preset_discloses_webdriver() {
+    fn automation_preset_stays_clean() {
+        // Stage 30: even a stored disclosure declaration must not summon the
+        // testing infobar. The declaration is reported Unsupported by the
+        // matrix and audit; the launch stays a clean browser.
         let mut manifest = manifest();
         manifest.behavior.navigator_webdriver = true;
         let mut command = command();
         apply_environment(&mut command, &manifest);
         let args = args(&command);
-        assert!(args.contains(&"--enable-automation".to_string()));
+        assert!(!args.contains(&"--enable-automation".to_string()));
         assert!(!args.iter().any(|arg| arg.contains("AutomationControlled")));
+    }
+
+    #[test]
+    fn full_launch_never_carries_testing_ui_flags() {
+        // Regression guard for the visible browser: no flag Keres passes may
+        // summon the "controlled by automated test software" infobar (from
+        // `--enable-automation`) or the "unsupported command-line flag"
+        // warning bar (from `--disable-blink-features=AutomationControlled`
+        // and friends). This holds for every preset, including automation.
+        use crate::engines::chromium::launcher::build_launch_command;
+        use crate::engines::chromium::launcher::LaunchSpec;
+        use std::path::PathBuf;
+        for webdriver in [false, true] {
+            let mut manifest = manifest();
+            manifest.behavior.navigator_webdriver = webdriver;
+            let spec = LaunchSpec {
+                executable: PathBuf::from("chrome"),
+                user_data_dir: PathBuf::from(r"C:\profiles\profile_1\browser-data"),
+                port: 9222,
+                headless: false,
+                proxy: None,
+                startup_url: None,
+                environment: Some(manifest),
+                // The suppression flag is orthogonal to the testing-UI ban:
+                // it hides CfT's own branding banner, never automation state.
+                chrome_for_testing: true,
+            };
+            let command = build_launch_command(&spec);
+            let args = args(&command);
+            assert!(
+                !args.contains(&"--enable-automation".to_string()),
+                "testing infobar flag present: {args:?}"
+            );
+            assert!(
+                !args.iter().any(|arg| arg.contains("AutomationControlled")),
+                "warning-bar flag present: {args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn pinned_windows_presents_windows_ua_on_any_host() {
+        use crate::fingerprint::generator::EnvironmentGenerator;
+        use crate::fingerprint::model::{client_hints_platform_for, navigator_platform_for};
+        use crate::profile::model::ProfileEngine;
+        let model = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_pin",
+                "pin-seed-1",
+                crate::profile::model::ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("windows"),
+            )
+            .unwrap();
+        let manifest = EnvironmentManifest::from(&model);
+        assert_eq!(manifest.os.effective_platform(), "windows");
+        let mut command = command();
+        apply_environment(&mut command, &manifest);
+        let args = args(&command);
+        let ua = args
+            .iter()
+            .find(|arg| arg.starts_with("--user-agent="))
+            .expect("pinned OS must emit a coherent user agent");
+        assert!(ua.contains("Windows NT"), "unexpected UA: {ua}");
+        assert_eq!(
+            client_hints_platform_for(manifest.os.effective_platform()),
+            "Windows"
+        );
+        assert_eq!(
+            navigator_platform_for(manifest.os.effective_platform()),
+            "Win32"
+        );
+    }
+
+    #[test]
+    fn pinned_linux_hints_are_linux() {
+        use crate::fingerprint::generator::EnvironmentGenerator;
+        use crate::fingerprint::model::{client_hints_platform_for, navigator_platform_for};
+        use crate::profile::model::ProfileEngine;
+        let model = EnvironmentGenerator::new()
+            .generate_with_os(
+                "environment_pin",
+                "pin-seed-2",
+                crate::profile::model::ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("linux"),
+            )
+            .unwrap();
+        let manifest = EnvironmentManifest::from(&model);
+        assert_eq!(
+            client_hints_platform_for(manifest.os.effective_platform()),
+            "Linux"
+        );
+        assert_eq!(
+            navigator_platform_for(manifest.os.effective_platform()),
+            "Linux x86_64"
+        );
     }
 }

@@ -172,13 +172,43 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "evaluate",
-            description: "Run JavaScript in the page and return the result. Powerful; granted only by the fully-automate permission level.",
+            description: "Run JavaScript in the page and return the result (JSON-safe). Best scraper for bulk extraction: e.g. Array.from(document.querySelectorAll('a')).slice(0,10).map(a=>({text:a.innerText.trim(),href:a.href})). Write an EXPRESSION whose value is the result — never a bare `return` (use an IIFE when you need statements: (() => { const x = 1; return x; })()). Powerful; granted only by the fully-automate permission level.",
             parameters: serde_json::json!({
                 "type": "object",
-                "properties": {"script": {"type": "string"}},
+                "properties": {"script": {"type": "string", "description": "JavaScript expression; return value must be JSON-serializable"}},
                 "required": ["script"]
             }),
             tier: ToolTier::Advanced,
+        },
+        AgentTool {
+            name: "get_text",
+            description: "Read the visible text of one element (by snapshot ref or CSS selector). Use for scraping names, titles, posters, prices — no script permission needed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"target": target_schema()},
+                "required": ["target"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "get_attribute",
+            description: "Read one attribute of an element (href, src, title, alt, value, ...). Use for scraping links/URLs: get_attribute href on a link ref returns its URL. No script permission needed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"target": target_schema(), "name": {"type": "string", "description": "Attribute name, e.g. href, src, title"}},
+                "required": ["target", "name"]
+            }),
+            tier: ToolTier::Safe,
+        },
+        AgentTool {
+            name: "get_html",
+            description: "Read the outerHTML of one element (by ref or selector). Use for scraping structured content (lists, tables, cards) when text alone loses structure. No script permission needed.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"target": target_schema()},
+                "required": ["target"]
+            }),
+            tier: ToolTier::Safe,
         },
         AgentTool {
             name: "hover",
@@ -212,8 +242,8 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "upload_file",
-            description: "Set file path for <input type=\"file\">. Paths must be absolute workspace paths.",
-            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema(), "path": {"type": "string"}}}),
+            description: "Attach a file to an <input type=\"file\">. Pass a workspace file name from list_files (e.g. {\"target\": {\"ref\": \"el_1\"}, \"path\": \"resume.pdf\"}) — it resolves inside your private workspace. Never invent paths.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema(), "path": {"type": "string", "description": "Workspace file name from list_files"}}}),
             tier: ToolTier::Advanced,
         },
         AgentTool {
@@ -618,6 +648,19 @@ pub fn build_operation(
             page_id: page,
             script: get_str("script")?,
         },
+        "get_text" => AutomationOperation::GetText {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
+        "get_attribute" => AutomationOperation::GetAttribute {
+            page_id: page,
+            target: parse_target(obj)?,
+            name: get_str("name")?,
+        },
+        "get_html" => AutomationOperation::GetHtml {
+            page_id: page,
+            target: parse_target(obj)?,
+        },
         "hover" => AutomationOperation::Hover {
             page_id: page,
             target: parse_target(obj)?,
@@ -671,7 +714,10 @@ pub fn build_operation(
         "upload_file" => AutomationOperation::SetInputFiles {
             page_id: page,
             target: parse_target(obj)?,
-            files: vec![get_str("path")?],
+            // Tolerate every shape models send (`path`, `files[0]`, `file`,
+            // `filename`, `value`); the runtime resolves workspace names to
+            // absolute browser-readable paths before this builds.
+            files: vec![upload_path_arg(obj)?],
         },
         "focus" => AutomationOperation::Focus {
             page_id: page,
@@ -849,6 +895,40 @@ fn ref_string(obj: &serde_json::Map<String, serde_json::Value>, keys: &[&str]) -
     None
 }
 
+/// Reads the file argument of an `upload_file` call in every shape models
+/// send: `path`, `files[0]`, `file`, `filename`, or `value`. Pure,
+/// unit-tested.
+fn upload_path_arg(obj: &serde_json::Map<String, serde_json::Value>) -> Result<String, KeresError> {
+    if let Some(path) = obj
+        .get("path")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(path.to_string());
+    }
+    for key in ["filename", "file", "value"] {
+        if let Some(path) = obj
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Ok(path.to_string());
+        }
+    }
+    if let Some(files) = obj.get("files").and_then(|v| v.as_array()) {
+        for entry in files {
+            if let Some(path) = entry.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                return Ok(path.to_string());
+            }
+        }
+    }
+    Err(KeresError::invalid_argument(
+        "tool 'upload_file' needs a file argument 'path' (a workspace file name from list_files)",
+    ))
+}
+
 /// Reads a non-empty string value from the first present key among `keys`
 /// (used by `select_option` to accept `value`, `label`, or `index`).
 fn get_string_value(
@@ -1010,6 +1090,31 @@ mod tests {
     }
 
     #[test]
+    fn upload_accepts_every_path_shape() {
+        for args in [
+            serde_json::json!({"target": {"ref": "el_1"}, "path": "a.pdf"}),
+            serde_json::json!({"target": {"ref": "el_1"}, "filename": "b.pdf"}),
+            serde_json::json!({"target": {"ref": "el_1"}, "file": "c.pdf"}),
+            serde_json::json!({"target": {"ref": "el_1"}, "value": "d.pdf"}),
+            serde_json::json!({"target": {"ref": "el_1"}, "files": ["e.pdf"]}),
+        ] {
+            let op = build_operation("upload_file", "p", &args).unwrap();
+            let AutomationOperation::SetInputFiles { files, .. } = op else {
+                panic!("expected SetInputFiles for {args}");
+            };
+            assert_eq!(files.len(), 1);
+            assert!(!files[0].is_empty());
+        }
+        let err = build_operation(
+            "upload_file",
+            "p",
+            &serde_json::json!({"target": {"ref": "el_1"}}),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "IPC_INVALID_ARGUMENT");
+    }
+
+    #[test]
     fn workspace_tool_tiers_bound_access_levels() {
         // Reads ride the observation floor…
         for read in ["list_files", "read_file", "read_table"] {
@@ -1053,6 +1158,8 @@ mod tests {
             "press_key" => serde_json::json!({"key": "Enter"}),
             "scroll" => serde_json::json!({"y": 400}),
             "evaluate" => serde_json::json!({"script": "1+1"}),
+            "get_text" | "get_html" => target(),
+            "get_attribute" => serde_json::json!({"target": {"ref": "el_1"}, "name": "href"}),
             _ => serde_json::json!({}),
         }
     }
@@ -1062,6 +1169,16 @@ mod tests {
         assert_eq!(find("snapshot").unwrap().tier, ToolTier::Safe);
         assert_eq!(find("evaluate").unwrap().tier, ToolTier::Advanced);
         assert_eq!(find("navigate").unwrap().tier, ToolTier::Standard);
+        for read in ["get_text", "get_attribute", "get_html"] {
+            assert_eq!(find(read).unwrap().tier, ToolTier::Safe, "{read}");
+            let args = sample_arguments(read);
+            let op = build_operation(read, "p", &args).unwrap();
+            assert_eq!(
+                crate::gateway::core::operation_tier(&op),
+                ToolTier::Safe,
+                "{read}"
+            );
+        }
     }
 
     #[test]

@@ -6,7 +6,10 @@
 //! audit so identity problems stay visible instead of being quietly accepted.
 
 use crate::fingerprint::generator::locale_region_hint;
-use crate::fingerprint::model::{CanvasPolicy, DisplayCharacteristics, EnvironmentModel};
+use crate::fingerprint::model::{
+    is_mobile_platform, CanvasPolicy, DisplayCharacteristics, EnvironmentModel, DEVICES,
+    TARGET_OSES,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +145,81 @@ pub fn validate(model: &EnvironmentModel) -> ValidationReport {
             "ENV_INVALID_ID",
             "environment id must use the environment_ prefix",
         );
+    }
+
+    // Pinned OS (ADR-035): the choice must be known vocabulary. A pin that
+    // differs from the machine is a visible warning (portability intent), not
+    // an error — the engines translate it deterministically.
+    if !TARGET_OSES.contains(&model.os.target_os.as_str()) {
+        issues.push(
+            Severity::Error,
+            "ENV_INVALID_OS",
+            format!("unknown OS choice {}", model.os.target_os),
+        );
+    } else if model.os.target_os != "host" && model.os.target_os != model.os.platform {
+        issues.push(
+            Severity::Warning,
+            "ENV_WARN_OS_INCOHERENT",
+            format!(
+                "OS choice {} disagrees with the stored platform {}",
+                model.os.target_os, model.os.platform
+            ),
+        );
+    } else if model.os.target_os != "host" && model.os.target_os != crate::platform::os() {
+        issues.push(
+            Severity::Warning,
+            "ENV_WARN_OS_PINNED",
+            format!(
+                "browser environment is pinned to {} on a {} machine; sites see the pinned OS",
+                model.os.target_os,
+                crate::platform::os()
+            ),
+        );
+    }
+    if !matches!(
+        model.os.platform.as_str(),
+        "windows" | "linux" | "macos" | "android" | "ios"
+    ) {
+        issues.push(
+            Severity::Error,
+            "ENV_INVALID_OS",
+            format!("unsupported platform {}", model.os.platform),
+        );
+    }
+
+    // Device class (Stage 30): unknown vocabulary is an error; a class the
+    // generator could never produce with the pinned OS is an error too — the
+    // generator refuses these combinations, and the validator is the
+    // defense-in-depth backstop for hand-built models.
+    if !DEVICES.contains(&model.os.device_class.as_str()) {
+        issues.push(
+            Severity::Error,
+            "ENV_INVALID_DEVICE",
+            format!("unknown device class {}", model.os.device_class),
+        );
+    } else {
+        let mobile_os = is_mobile_platform(model.os.effective_platform());
+        let handheld =
+            model.os.device_class == "mobile" || model.os.device_class == "tablet";
+        if model.os.device_class == "mobile" && !mobile_os {
+            issues.push(
+                Severity::Error,
+                "ENV_INCOHERENT_DEVICE",
+                format!(
+                    "device `mobile` needs a mobile OS pin, found `{}`",
+                    model.os.target_os
+                ),
+            );
+        } else if mobile_os && !handheld {
+            issues.push(
+                Severity::Error,
+                "ENV_INCOHERENT_DEVICE",
+                format!(
+                    "OS pin `{}` needs device `mobile` or `tablet`, found `{}`",
+                    model.os.target_os, model.os.device_class
+                ),
+            );
+        }
     }
 
     if !matches!(model.browser.family.as_str(), "chromium" | "gecko") {
@@ -420,5 +498,94 @@ mod tests {
         assert!(report
             .warnings()
             .any(|issue| issue.code == "ENV_DISABLED_MEDIA"));
+    }
+
+    #[test]
+    fn unknown_target_os_is_an_error() {
+        let mut model = sample_model();
+        model.os.target_os = "amiga".into();
+        let report = validate(&model);
+        assert!(!report.valid);
+        assert!(report.errors().any(|issue| issue.code == "ENV_INVALID_OS"));
+    }
+
+    #[test]
+    fn pinned_foreign_os_is_a_visible_warning() {
+        // Pin to whichever real OS is NOT this machine so the test is
+        // host-independent.
+        let foreign = if crate::platform::os() == "windows" {
+            "linux"
+        } else {
+            "windows"
+        };
+        let mut model = sample_model();
+        model.os.target_os = foreign.into();
+        model.os.platform = foreign.into();
+        let report = validate(&model);
+        assert!(report.valid);
+        assert!(report
+            .warnings()
+            .any(|issue| issue.code == "ENV_WARN_OS_PINNED"));
+    }
+
+    #[test]
+    fn incoherent_pin_vs_platform_is_a_warning() {
+        let mut model = sample_model();
+        model.os.target_os = "windows".into();
+        model.os.platform = "linux".into();
+        let report = validate(&model);
+        assert!(report.valid);
+        assert!(report
+            .warnings()
+            .any(|issue| issue.code == "ENV_WARN_OS_INCOHERENT"));
+    }
+
+    #[test]
+    fn unknown_device_class_is_an_error() {
+        let mut model = sample_model();
+        model.os.device_class = "watch".into();
+        let report = validate(&model);
+        assert!(!report.valid);
+        assert!(report
+            .errors()
+            .any(|issue| issue.code == "ENV_INVALID_DEVICE"));
+    }
+
+    #[test]
+    fn mobile_device_on_desktop_os_is_an_error() {
+        let mut model = sample_model();
+        model.os.device_class = "mobile".into();
+        let report = validate(&model);
+        assert!(!report.valid);
+        assert!(report
+            .errors()
+            .any(|issue| issue.code == "ENV_INCOHERENT_DEVICE"));
+    }
+
+    #[test]
+    fn desktop_device_on_mobile_pin_is_an_error() {
+        let mut model = sample_model();
+        model.os.target_os = "android".into();
+        model.os.platform = "android".into();
+        let report = validate(&model);
+        assert!(!report.valid);
+        assert!(report
+            .errors()
+            .any(|issue| issue.code == "ENV_INCOHERENT_DEVICE"));
+    }
+
+    #[test]
+    fn mobile_android_model_is_valid() {
+        let mut model = sample_model();
+        model.os.target_os = "android".into();
+        model.os.platform = "android".into();
+        model.os.device_class = "mobile".into();
+        model.display.width = 390;
+        model.display.height = 844;
+        model.display.available_width = 390;
+        model.display.available_height = 804;
+        model.display.device_pixel_ratio = 3.0;
+        let report = validate(&model);
+        assert!(report.valid, "{:?}", report.issues);
     }
 }

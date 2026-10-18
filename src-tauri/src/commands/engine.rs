@@ -57,6 +57,14 @@ pub async fn engine_install(
         .enterprise
         .enforce_local(crate::enterprise::Permission::EngineManage, None)
         .map_err(KeresErrorDto::from)?;
+    // ADR-038 D1/D2: installing Camoufox is always new — Pro only. (A present
+    // runtime keeps launching via the launch gate, which grandfathers it.)
+    if engine == Engine::Camoufox {
+        state
+            .auth
+            .require_feature(crate::auth::Feature::Camoufox)
+            .map_err(KeresErrorDto::from)?;
+    }
     let entry = state
         .engines
         .get(engine)

@@ -1,6 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
+use crate::auth::AuthManager;
 use crate::errors::KeresError;
 use crate::runtime::events::{EventBus, RuntimeEvent};
 use crate::runtime::health::HealthMonitor;
@@ -24,6 +25,14 @@ pub struct RuntimeManager {
     health: Arc<HealthMonitor>,
     health_thread: Mutex<Option<std::thread::JoinHandle<()>>>,
     limits: ResourceLimits,
+    /// Suspension enforcement (ADR-041 D2g): the spawn floor. Every
+    /// browser-spawning entry — desktop commands, CLI, profile launch
+    /// internals, crash recovery, agents, tasks, MCP — funnels through
+    /// `create/start/restart/recover`, so one check here cannot be walked
+    /// around by switching surfaces (devtools DOM edits included: the UI
+    /// is presentation, this is enforcement). `None` only in tests, which
+    /// assert both states explicitly; production always wires it.
+    auth_gate: RwLock<Option<Arc<AuthManager>>>,
 }
 
 impl RuntimeManager {
@@ -41,7 +50,23 @@ impl RuntimeManager {
             health,
             health_thread: Mutex::new(None),
             limits,
+            auth_gate: RwLock::new(None),
         })
+    }
+
+    /// Installs suspension enforcement (same `set_auth_gate` precedent as
+    /// the Composio manager). Called once during startup, desktop and CLI.
+    pub fn set_auth_gate(&self, auth: Arc<AuthManager>) {
+        if let Ok(mut gate) = self.auth_gate.write() {
+            *gate = Some(auth);
+        }
+    }
+
+    fn deny_if_suspended(&self) -> Result<(), KeresError> {
+        if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
+            auth.deny_if_suspended()?;
+        }
+        Ok(())
     }
 
     pub fn start_health_monitor(&self) {
@@ -79,6 +104,7 @@ impl RuntimeManager {
         startup_url: Option<String>,
         environment: Option<crate::fingerprint::manifest::EnvironmentManifest>,
     ) -> Result<RuntimeDescriptor, KeresError> {
+        self.deny_if_suspended()?;
         crate::runtime::resources::validate(&self.limits)?;
 
         if self.registry.active_count() >= self.limits.max_concurrent_runtimes {
@@ -127,6 +153,7 @@ impl RuntimeManager {
     }
 
     pub fn start_runtime(&self, runtime_id: &str) -> Result<RuntimeDescriptor, KeresError> {
+        self.deny_if_suspended()?;
         let runtime = self.runtime(runtime_id)?;
 
         match runtime.state() {
@@ -247,6 +274,7 @@ impl RuntimeManager {
     }
 
     pub fn restart_runtime(&self, runtime_id: &str) -> Result<RuntimeDescriptor, KeresError> {
+        self.deny_if_suspended()?;
         let runtime = self.runtime(runtime_id)?;
         self.stop_runtime(runtime_id)?;
         let snapshot = self.start_runtime(runtime_id)?;
@@ -265,6 +293,7 @@ impl RuntimeManager {
     /// A `Stopped` runtime is recovered by simply starting it again; any other
     /// state is rejected with the structured transition error.
     pub fn recover_runtime(&self, runtime_id: &str) -> Result<RuntimeDescriptor, KeresError> {
+        self.deny_if_suspended()?;
         let runtime = self.runtime(runtime_id)?;
         match runtime.state() {
             RuntimeState::Stopped => {}
@@ -426,6 +455,32 @@ mod tests {
             health,
             ResourceLimits::default(),
         )
+    }
+
+    /// Suspension floor (ADR-041 D2g): a blocked machine spawns nothing
+    /// through any surface — devtools DOM edits included, because this is
+    /// enforcement, not presentation. Stops stay open (never hold the
+    /// machine hostage): unknown ids fail as not-found, never as suspended.
+    #[test]
+    fn suspended_machine_spawns_nothing_but_stops_freely() {
+        use crate::auth::manager::AuthManager;
+        let manager = test_manager();
+        let (_dir, auth) = AuthManager::suspended_harness_for_tests();
+        manager.set_auth_gate(Arc::new(auth));
+        for outcome in [
+            manager.create_runtime(Engine::Chromium, None, None, None, false, None, None),
+            manager.start_runtime("rt_nope"),
+            manager.restart_runtime("rt_nope"),
+            manager.recover_runtime("rt_nope"),
+        ] {
+            let error = outcome.unwrap_err();
+            assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+            assert!(error.message.contains("Nope."));
+        }
+        assert_ne!(
+            manager.stop_runtime("rt_nope").unwrap_err().code,
+            "ACCOUNT_SUSPENDED"
+        );
     }
 
     #[test]

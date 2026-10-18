@@ -7,6 +7,7 @@
 
 use tauri::State;
 
+use crate::agent::compiler::CompiledTask;
 use crate::agent::recording::TaskRecording;
 use crate::agent::runtime::ExecutionDescriptor;
 use crate::enterprise::authz::Permission;
@@ -25,6 +26,25 @@ pub fn recording_get(
     recording_id: String,
 ) -> Result<TaskRecording, KeresErrorDto> {
     state.recordings.load(&recording_id).map_err(Into::into)
+}
+
+/// Returns the compiled IR for a recording (step modes, value provenance,
+/// replay stats), compiling + persisting it on first request. Read surface
+/// like `recording_get`: the artifact is declarative metadata, and replay
+/// itself stays behind the `recording_replay` authorization gate.
+#[tauri::command]
+pub fn recording_compiled(
+    state: State<'_, AppState>,
+    recording_id: String,
+) -> Result<CompiledTask, KeresErrorDto> {
+    let recording = state
+        .recordings
+        .load(&recording_id)
+        .map_err(KeresErrorDto::from)?;
+    state
+        .compiled
+        .compile_or_load(&recording)
+        .map_err(Into::into)
 }
 
 #[tauri::command]

@@ -25,5 +25,5 @@ pub use client::{HttpComposioClient, DEFAULT_BASE_URL};
 pub use manager::ComposioManager;
 pub use model::{
     AccountStatus, AuthConfig, ConnectedAccount, ConnectorCode, ConnectorHealth, ExecuteRequest,
-    ExecuteResult, ToolActionClass, ToolInfo,
+    ExecuteResult, ToolActionClass, ToolInfo, ToolkitAuth,
 };

@@ -325,6 +325,21 @@ impl KeresError {
         )
     }
 
+    /// A compiled replay reached a step whose recorded value the model
+    /// invented and which cannot be regenerated deterministically (ADR-037
+    /// D3). Recoverable by continuing the run with AI; the recorded value
+    /// is named so the handoff can re-derive it.
+    pub fn replay_intelligence_required(
+        tool: impl std::fmt::Display,
+        detail: impl std::fmt::Display,
+    ) -> Self {
+        Self::new(
+            "REPLAY_INTELLIGENCE_REQUIRED",
+            ErrorCategory::Agent,
+            format!("replay of '{tool}' needs AI judgment; continue this run with AI instead ({detail})"),
+        )
+    }
+
     /// An approval request expired before a decision arrived.
     pub fn agent_approval_expired(tool: impl std::fmt::Display) -> Self {
         Self::new(
@@ -655,6 +670,39 @@ impl KeresError {
             "AUTH_DEVICE_ISSUE",
             ErrorCategory::Security,
             format!("there is a problem with this device's registration: {detail}"),
+        )
+    }
+
+    /// This machine is waiting for owner approval (ADR-040). The app keeps
+    /// working with Free features; Pro unlocks after an approved device
+    /// approves this one. Never includes device identifiers.
+    pub fn auth_device_approval() -> Self {
+        Self::new(
+            "AUTH_APPROVAL_REQUIRED",
+            ErrorCategory::Security,
+            "this device is waiting for owner approval; Pro unlocks after an approved device on this account approves it — free features keep working",
+        )
+    }
+
+    /// The account owner revoked this machine (ADR-040). Local browsing and
+    /// Free features keep working; Pro on this machine is over until the
+    /// owner approves it again. Never includes device identifiers.
+    pub fn auth_device_revoked() -> Self {
+        Self::new(
+            "AUTH_DEVICE_REVOKED",
+            ErrorCategory::Security,
+            "this device was revoked by the account owner; Pro on this machine is disabled — free features keep working",
+        )
+    }
+
+    /// The operator suspended the whole account (ADR-041). Every machine on
+    /// the account drops to Free immediately; local data stays put.
+    /// Unsuspend restores Pro on approved devices after a refresh.
+    pub fn auth_account_suspended() -> Self {
+        Self::new(
+            "ACCOUNT_SUSPENDED",
+            ErrorCategory::Security,
+            "this account has been suspended; Pro is disabled on all of its devices — your local data stays on your machines",
         )
     }
 

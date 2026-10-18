@@ -13,10 +13,16 @@ use serde::Serialize;
 
 use crate::errors::KeresError;
 use crate::updates::feed::{FeedFetcher, UreqFetcher};
-use crate::updates::install::{stage_artifact, Installer, WindowsInstaller};
+use crate::updates::install::{staging_extension_for_url, stage_artifact, Installer};
+#[cfg(target_os = "windows")]
+use crate::updates::install::WindowsInstaller;
+#[cfg(target_os = "macos")]
+use crate::updates::install::MacInstaller;
+#[cfg(target_os = "linux")]
+use crate::updates::install::LinuxInstaller;
 use crate::updates::model::{
     compare_versions, platform_key, sha256_hex, validate_update_url, UpdateCheckOutcome,
-    UpdateFeed, UpdateInfo,
+    UpdateFeed, UpdateInfo, DEFAULT_FEED_URL,
 };
 use crate::updates::verify::verify_artifact;
 
@@ -42,13 +48,16 @@ pub struct UpdateManager {
 }
 
 impl UpdateManager {
-    /// Production wiring: ureq fetcher + platform installer.
+    /// Production wiring: ureq fetcher + platform installer. Each OS gets
+    /// its own installer (MSI/NSIS handoff, .app swap + reopen, AppImage
+    /// swap + relaunch) so every platform key in the feed is actually
+    /// installable — a feed entry without an installer is a broken promise.
     pub fn production(staging_dir: PathBuf, current_version: String) -> Self {
         Self::new(
             Box::new(UreqFetcher {
                 timeout: Some(DEFAULT_TIMEOUT),
             }),
-            Box::new(WindowsInstaller),
+            platform_installer(),
             staging_dir,
             current_version,
         )
@@ -93,7 +102,20 @@ impl UpdateManager {
     pub fn check(&self, feed_url: &str) -> Result<UpdateCheckOutcome, KeresError> {
         let resolved = crate::updates::model::effective_feed_url(feed_url);
         validate_update_url(&resolved)?;
-        let bytes = self.fetcher.fetch(resolved.trim(), MAX_FEED_BYTES)?;
+        let bytes = match self.fetcher.fetch(resolved.trim(), MAX_FEED_BYTES) {
+            Ok(bytes) => bytes,
+            // The built-in mirror holds no artifacts while public
+            // distribution is disabled (RELEASE.md §3): an HTTP error there
+            // means "nothing published yet", not a broken setup. Custom
+            // feeds keep their full errors so self-hosted problems stay
+            // diagnosable.
+            Err(error)
+                if resolved.trim() == DEFAULT_FEED_URL && error.code == "UPDATE_CHECK_HTTP" =>
+            {
+                return Err(KeresError::update_feed_unpublished())
+            }
+            Err(error) => return Err(error),
+        };
         let text = String::from_utf8(bytes)
             .map_err(|_| KeresError::update_feed_invalid("manifest is not UTF-8"))?;
         let feed: UpdateFeed = serde_json::from_str(&text).map_err(|error| {
@@ -141,10 +163,29 @@ impl UpdateManager {
             info.available_version,
             bytes.len()
         );
-        let staged = stage_artifact(&self.staging_dir, &bytes, &digest)?;
+        let staged = stage_artifact(
+            &self.staging_dir,
+            &bytes,
+            &digest,
+            staging_extension_for_url(info.artifact_url.trim()),
+        )?;
         self.installer.install(&staged)?;
         Ok(staged.to_string_lossy().to_string())
     }
+}
+
+/// The installer for this build target. Unknown targets fail the build
+/// rather than shipping an updater that downloads artifacts it cannot
+/// install.
+fn platform_installer() -> Box<dyn Installer> {
+    #[cfg(target_os = "windows")]
+    return Box::new(WindowsInstaller);
+    #[cfg(target_os = "macos")]
+    return Box::new(MacInstaller);
+    #[cfg(target_os = "linux")]
+    return Box::new(LinuxInstaller);
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    compile_error!("updates: no installer implemented for this target");
 }
 
 #[cfg(test)]
@@ -245,6 +286,71 @@ mod tests {
             }
             other => panic!("expected available via default feed, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn unpublished_default_feed_is_reported_honestly() {
+        // The built-in mirror 404s while distribution is disabled: the check
+        // must say "nothing published yet", not dump an HTTP error.
+        struct NotFound;
+        impl FeedFetcher for NotFound {
+            fn fetch(&self, _url: &str, _max_bytes: u64) -> Result<Vec<u8>, KeresError> {
+                Err(KeresError::update_check_http(404))
+            }
+        }
+        let manager = UpdateManager::new(
+            Box::new(NotFound),
+            Box::new(RecordingInstaller::new()),
+            tempfile::tempdir().unwrap().path().to_path_buf(),
+            "0.1.0".into(),
+        );
+        assert_eq!(
+            manager.check("").unwrap_err().code,
+            "UPDATE_FEED_UNPUBLISHED"
+        );
+    }
+
+    #[test]
+    fn custom_feed_http_errors_keep_their_detail() {
+        // Self-hosted feeds stay fully diagnosable: no friendly masking.
+        struct Gone;
+        impl FeedFetcher for Gone {
+            fn fetch(&self, _url: &str, _max_bytes: u64) -> Result<Vec<u8>, KeresError> {
+                Err(KeresError::update_check_http(410))
+            }
+        }
+        let manager = UpdateManager::new(
+            Box::new(Gone),
+            Box::new(RecordingInstaller::new()),
+            tempfile::tempdir().unwrap().path().to_path_buf(),
+            "0.1.0".into(),
+        );
+        assert_eq!(
+            manager
+                .check("http://127.0.0.1:9/feed.json")
+                .unwrap_err()
+                .code,
+            "UPDATE_CHECK_HTTP"
+        );
+    }
+
+    #[test]
+    fn offline_default_feed_stays_a_network_error() {
+        // Transport failures on the default feed still mean "you appear
+        // offline" — never misreported as unpublished.
+        struct Offline;
+        impl FeedFetcher for Offline {
+            fn fetch(&self, _url: &str, _max_bytes: u64) -> Result<Vec<u8>, KeresError> {
+                Err(KeresError::update_check_failed("dns error"))
+            }
+        }
+        let manager = UpdateManager::new(
+            Box::new(Offline),
+            Box::new(RecordingInstaller::new()),
+            tempfile::tempdir().unwrap().path().to_path_buf(),
+            "0.1.0".into(),
+        );
+        assert_eq!(manager.check("").unwrap_err().code, "UPDATE_CHECK_FAILED");
     }
 
     #[test]

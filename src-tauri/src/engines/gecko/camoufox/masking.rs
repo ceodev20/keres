@@ -56,14 +56,14 @@ pub fn masking_config(manifest: &EnvironmentManifest) -> Result<String, KeresErr
     insert(
         &mut config,
         "navigator.platform",
-        json!(navigator_platform(&manifest.os.platform)),
+        json!(navigator_platform(manifest.os.effective_platform())),
     );
     insert(
         &mut config,
         "navigator.hardwareConcurrency",
         json!(manifest.hardware.logical_cores),
     );
-    insert(&mut config, "os", json!(manifest.os.platform));
+    insert(&mut config, "os", json!(manifest.os.effective_platform()));
 
     if !manifest.fonts.families.is_empty() {
         insert(&mut config, "fonts", json!(manifest.fonts.families));
@@ -112,15 +112,11 @@ fn split_language_region(tag: &str) -> (String, Option<String>) {
     (language, region)
 }
 
-/// Maps the manifest OS platform to the `navigator.platform` string a real
-/// browser of that OS reports.
+/// Maps the manifest's effective OS platform to the `navigator.platform`
+/// string a real browser of that OS reports. Single vocabulary lives in
+/// `fingerprint::model`; this stays as the Camoufox-namespace call site.
 fn navigator_platform(platform: &str) -> String {
-    match platform {
-        "windows" => "Win32".to_string(),
-        "macos" => "MacIntel".to_string(),
-        "linux" => "Linux x86_64".to_string(),
-        other => other.to_string(),
-    }
+    crate::fingerprint::model::navigator_platform_for(platform).to_string()
 }
 
 #[cfg(test)]
@@ -204,5 +200,30 @@ mod tests {
         assert_eq!(navigator_platform("windows"), "Win32");
         assert_eq!(navigator_platform("macos"), "MacIntel");
         assert_eq!(navigator_platform("linux"), "Linux x86_64");
+    }
+
+    #[test]
+    fn pinned_windows_manifest_masks_as_windows_on_any_host() {
+        // The VPS case: a Windows-pinned profile translated on a Linux
+        // machine must still emit Windows signals. The manifest carries the
+        // pin, so translation never consults the host.
+        let mut model = sample_model();
+        model.os.target_os = "windows".into();
+        model.os.platform = "windows".into();
+        let manifest = EnvironmentManifest::from(&model);
+        let config: Value = serde_json::from_str(&masking_config(&manifest).unwrap()).unwrap();
+        assert_eq!(config["os"], "windows");
+        assert_eq!(config["navigator.platform"], "Win32");
+    }
+
+    #[test]
+    fn pinned_linux_manifest_masks_as_linux() {
+        let mut model = sample_model();
+        model.os.target_os = "linux".into();
+        model.os.platform = "linux".into();
+        let manifest = EnvironmentManifest::from(&model);
+        let config: Value = serde_json::from_str(&masking_config(&manifest).unwrap()).unwrap();
+        assert_eq!(config["os"], "linux");
+        assert_eq!(config["navigator.platform"], "Linux x86_64");
     }
 }

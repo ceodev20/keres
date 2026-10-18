@@ -548,12 +548,18 @@ mod tests {
                 duration_ms: 5,
             }],
             result_summary: None,
+            run_log: Vec::new(),
             failure: Some(crate::agent::model::FailureInfo {
                 category: crate::agent::model::FailureCategory::BrowserError,
                 code: Some("NAVIGATION_FAILED".to_string()),
                 message: "page did not load".to_string(),
             }),
             limit_hit: None,
+            usage: crate::agent::model::ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         };
         store.save_execution(&record).unwrap();
         assert_eq!(store.list_executions("agent_d").unwrap().len(), 1);

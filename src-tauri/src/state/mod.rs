@@ -12,6 +12,7 @@ use crate::fingerprint::manager::EnvironmentManager;
 use crate::gateway_app::GatewayState;
 use crate::mcp_app::McpState;
 use crate::network::manager::NetworkManager;
+use crate::notifications::NotificationManager;
 use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
 use crate::session::manager::SessionManager;
@@ -44,11 +45,28 @@ pub struct AppState {
     pub compiled: Arc<crate::agent::compiler::CompiledStore>,
     /// Human interactive recordings (human recorder).
     pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
+    /// Live replay stop flags, keyed by frontend-generated run id. A replay
+    /// command registers its flag before playback and removes it after; the
+    /// cancel command sets it. Lets the user stop a run mid-flight.
+    pub replay_cancels: Arc<
+        std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
+    >,
+    /// Promotion verdicts from the latest successful replay per recording
+    /// ("Save actions as steps"). Memory-only: actions die with the browser
+    /// session, so a restart (or a new replay) clears them — preview/apply
+    /// say so instead of promoting a stale plan.
+    pub promote_stash: Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
+        >,
+    >,
     /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
     /// External-service integrations (Stage 25): Composio boundary.
     pub composio: Arc<crate::integrations::composio::ComposioManager>,
     /// Keres account + licensing (Stage 26): local-first, optional sign-in.
     pub auth: Arc<AuthManager>,
+    /// Operator broadcasts (Stage 31): bell icon + high-priority modal.
+    pub notifications: Arc<NotificationManager>,
     pub started_at: Instant,
 }

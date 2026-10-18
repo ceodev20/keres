@@ -102,3 +102,63 @@ pub fn environment_audit(
         .audit(&profile_id, resolved)
         .map_err(Into::into)
 }
+
+/// Pins a stopped profile's browser OS appearance (`host` = this machine,
+/// `windows`/`linux`/`macos`/`android`/`ios` = pinned signals that travel
+/// with the profile, ADR-035 + Stage 30). The frontend confirms first: sites
+/// may see a new environment. A mobile pin on a desktop device (or vice
+/// versa) is refused — change the device first.
+#[tauri::command]
+pub fn environment_set_appearance(
+    state: State<AppState>,
+    profile_id: String,
+    target_os: String,
+) -> Result<EnvironmentDescriptor, KeresErrorDto> {
+    validate_id(&profile_id)?;
+    state
+        .enterprise
+        .guarded(
+            "environment.appearance",
+            crate::enterprise::Permission::ProfileUpdate,
+            Some(crate::enterprise::ResourceKind::Profile),
+            Some(&profile_id),
+            || {
+                // The profile's real engine (not the stored family) drives
+                // regeneration so the Camoufox mobile refusal applies here
+                // exactly as at creation.
+                let descriptor = state.profiles.get(&profile_id)?;
+                state
+                    .environments
+                    .set_appearance(&profile_id, &target_os, descriptor.engine)
+            },
+        )
+        .map_err(Into::into)
+}
+
+/// Changes a stopped profile's device class (`desktop`/`laptop`/`tablet`/
+/// `mobile`, Stage 30). Same guards and coherence contract as
+/// `environment_set_appearance`: refused while running, refused when the
+/// device contradicts the pinned OS (pin the OS first, then the device).
+#[tauri::command]
+pub fn environment_set_device(
+    state: State<AppState>,
+    profile_id: String,
+    device: String,
+) -> Result<EnvironmentDescriptor, KeresErrorDto> {
+    validate_id(&profile_id)?;
+    state
+        .enterprise
+        .guarded(
+            "environment.device",
+            crate::enterprise::Permission::ProfileUpdate,
+            Some(crate::enterprise::ResourceKind::Profile),
+            Some(&profile_id),
+            || {
+                let descriptor = state.profiles.get(&profile_id)?;
+                state
+                    .environments
+                    .set_device(&profile_id, &device, descriptor.engine)
+            },
+        )
+        .map_err(Into::into)
+}

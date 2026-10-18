@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use tauri::State;
 
-use crate::config::{AppConfig, LogLevel, Theme};
+use crate::config::{AppConfig, AutonomyPreset, LogLevel, ReportChannel, Theme};
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::state::AppState;
 
@@ -19,7 +19,21 @@ pub struct ConfigUpdates {
     pub updates_enabled: Option<bool>,
     /// Whether the startup background check runs (requires updatesEnabled).
     pub check_on_startup: Option<bool>,
+    /// Global autonomy preset (ADR-037 D6): automatic | supervised |
+    /// ask_always. Unknown strings are rejected, never coerced.
+    pub autonomy_preset: Option<AutonomyPreset>,
+    /// Whether finished runs report completion / failure through the
+    /// notification channels (ADR-037 D7).
+    pub notify_on_completion: Option<bool>,
+    pub notify_on_failure: Option<bool>,
+    /// External report destinations (Composio account + send tool +
+    /// destination). Replaces the whole list; max 8 channels.
+    pub report_channels: Option<Vec<ReportChannel>>,
 }
+
+/// Max external report channels: enough for Gmail + Slack + a spare, small
+/// enough to keep run-completion fan-out bounded and reviewable.
+pub const MAX_REPORT_CHANNELS: usize = 8;
 
 fn lock_poisoned() -> KeresError {
     KeresError::internal("application state lock is poisoned")
@@ -79,6 +93,19 @@ pub fn config_update(
                 if let Some(check) = updates.check_on_startup {
                     config.update.check_on_startup = check;
                 }
+                if let Some(preset) = updates.autonomy_preset {
+                    config.autonomy.preset = preset;
+                }
+                if let Some(notify) = updates.notify_on_completion {
+                    config.autonomy.notify_on_completion = notify;
+                }
+                if let Some(notify) = updates.notify_on_failure {
+                    config.autonomy.notify_on_failure = notify;
+                }
+                if let Some(channels) = updates.report_channels {
+                    validate_report_channels(&channels)?;
+                    config.autonomy.report_channels = channels;
+                }
 
                 let after = serde_json::to_value(&*config)
                     .map_err(|error| KeresError::internal(error.to_string()))?;
@@ -86,17 +113,55 @@ pub fn config_update(
 
                 state.config_manager.save(&config)?;
 
+                // Live-apply the autonomy settings to the agent runtime so
+                // the next ASK decision honors them without a restart
+                // (ADR-037 D6). Best-effort: a poisoned lock skips the
+                // live-apply but never fails the settings save itself.
+                state
+                    .agents
+                    .runtime
+                    .apply_autonomy_settings(&config.autonomy);
+
                 log::info!(
-                    "application configuration updated (theme={}, language={}, log_level={})",
+                    "application configuration updated (theme={}, language={}, log_level={}, autonomy={:?})",
                     config.application.theme,
                     config.application.language,
-                    config.logging.level
+                    config.logging.level,
+                    config.autonomy.preset
                 );
 
                 Ok(config.clone())
             },
         )
         .map_err(Into::into)
+}
+
+/// Report channels are identifiers + a destination, all bounded. An empty
+/// list disables external reports (Keres built-in channel only).
+fn validate_report_channels(channels: &[ReportChannel]) -> Result<(), KeresError> {
+    if channels.len() > MAX_REPORT_CHANNELS {
+        return Err(KeresError::invalid_argument(
+            "too many report channels (max 8)",
+        ));
+    }
+    for channel in channels {
+        if channel.account_id.trim().is_empty() || channel.account_id.len() > 128 {
+            return Err(KeresError::invalid_argument(
+                "report channel account reference is invalid",
+            ));
+        }
+        if channel.tool_slug.trim().is_empty() || channel.tool_slug.len() > 128 {
+            return Err(KeresError::invalid_argument(
+                "report channel tool reference is invalid",
+            ));
+        }
+        if channel.destination.trim().is_empty() || channel.destination.len() > 256 {
+            return Err(KeresError::invalid_argument(
+                "report channel destination is invalid",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_language(language: &str) -> Result<(), KeresError> {

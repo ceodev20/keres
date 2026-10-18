@@ -15,7 +15,9 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
+
+use crate::auth::AuthManager;
 
 use crate::automation::capabilities::{AutomationCapabilities, AUT_CAP_BATCH};
 use crate::automation::events::{action_event, AutomationEvent, AutomationEventBus};
@@ -43,6 +45,12 @@ pub struct AutomationManager {
     /// tests and harnesses that don't wire it — the pipeline never depends
     /// on it.
     mcp_capture: Mutex<Option<Arc<crate::human::mcp_capture::McpCapture>>>,
+    /// Suspension enforcement (ADR-041 D2g): the driving floor. Playback,
+    /// replay, MCP tools, tasks, and agents all funnel browser control
+    /// through `execute_with_cancel` — one check here stops every driver
+    /// even if a live browser somehow exists. Same precedent as Composio;
+    /// `None` only in tests, production always wires it.
+    auth_gate: RwLock<Option<Arc<AuthManager>>>,
 }
 
 /// Records the end-to-end wall time of one automation operation when the
@@ -67,7 +75,23 @@ impl AutomationManager {
             refs: Mutex::new(HashMap::new()),
             running: Mutex::new(HashMap::new()),
             mcp_capture: Mutex::new(None),
+            auth_gate: RwLock::new(None),
         })
+    }
+
+    /// Installs suspension enforcement. Called once during startup,
+    /// desktop and CLI.
+    pub fn set_auth_gate(&self, auth: Arc<AuthManager>) {
+        if let Ok(mut gate) = self.auth_gate.write() {
+            *gate = Some(auth);
+        }
+    }
+
+    fn deny_if_suspended(&self) -> Result<(), KeresError> {
+        if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
+            auth.deny_if_suspended()?;
+        }
+        Ok(())
     }
 
     /// Attaches the MCP workflow capture. Called once at startup; the
@@ -118,6 +142,18 @@ impl AutomationManager {
 
     /// Executes a single automation operation through the full pipeline.
     pub fn execute(&self, request: AutomationRequest) -> Result<ActionResult, KeresError> {
+        self.execute_with_cancel(request, &Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Executes with a caller-owned cancel flag: waits poll against it, so a
+    /// replay's Stop button (or any owner) interrupts in-flight waits instead
+    /// of going dead until the timeout. Non-wait ops are unaffected.
+    pub fn execute_with_cancel(
+        &self,
+        request: AutomationRequest,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<ActionResult, KeresError> {
+        self.deny_if_suspended()?;
         let action_id = crate::automation::model::allocate_action_id(request.action_id);
         let started = crate::runtime::model::now_millis();
         let wall_started = std::time::Instant::now();
@@ -130,11 +166,10 @@ impl AutomationManager {
 
         // The session context also validates the session is ready.
         let context = self.sessions.automation_context(&request.session_id)?;
-        let cancel = Arc::new(AtomicBool::new(false));
         self.running
             .lock()
             .expect("running actions lock poisoned")
-            .insert(action_id.clone(), Arc::clone(&cancel));
+            .insert(action_id.clone(), Arc::clone(cancel));
 
         self.events.publish(AutomationEvent::ActionStarted {
             session_id: request.session_id.clone(),
@@ -1773,6 +1808,33 @@ mod tests {
 
     fn harness() -> Harness {
         harness_with(SessionOwner::User { id: None })
+    }
+
+    /// Suspension floor (ADR-041 D2g): every driver — desktop commands,
+    /// CLI, MCP tools, playback, replay, tasks — funnels browser control
+    /// through `execute_with_cancel`. One check here stops all of them
+    /// even if a live browser somehow exists.
+    #[test]
+    fn suspended_machine_drives_nothing() {
+        use crate::auth::manager::AuthManager;
+        let harness = harness();
+        let (_dir, auth) = AuthManager::suspended_harness_for_tests();
+        harness.manager.set_auth_gate(Arc::new(auth));
+        let error = harness
+            .manager
+            .execute(AutomationRequest {
+                session_id: "sess_nope".into(),
+                action_id: None,
+                operation: AutomationOperation::Navigate {
+                    page_id: "p_nope".into(),
+                    url: "https://example.com".into(),
+                    wait_until: None,
+                },
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        assert!(error.message.contains("Nope."));
+        harness.shutdown();
     }
 
     impl Harness {

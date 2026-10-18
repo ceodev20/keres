@@ -39,6 +39,8 @@ pub fn runtime_create(
     state: State<AppState>,
     request: CreateRuntimeRequest,
 ) -> Result<RuntimeDescriptor, KeresErrorDto> {
+    // Suspension is enforced at the RuntimeManager floor (ADR-041 D2g),
+    // which every spawning path funnels through — no per-command check.
     validate_create(&request)?;
     let mut profile_data_dir = None;
     let mut environment = None;
@@ -92,6 +94,7 @@ pub async fn runtime_start(
             "runtime_id must not be empty",
         )));
     }
+    // Suspension is enforced at the RuntimeManager floor (ADR-041 D2g).
     let runtime = state.runtime.clone();
     tauri::async_runtime::spawn_blocking(move || runtime.start_runtime(&runtime_id))
         .await

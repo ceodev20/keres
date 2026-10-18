@@ -48,8 +48,9 @@ pub fn next_verdict(attempts_used: u32, got_selector: bool) -> RepairVerdict {
 }
 
 /// Sanitizes a model-suggested selector: first non-fence line only, no
-/// markdown fences/quotes, bounded length, and must look like a selector (not
-/// a sentence). Returns `None` when the model did not produce a usable value.
+/// markdown fences/quotes, bounded length, must look like a selector (not
+/// a sentence), and must not use jQuery-only pseudo-classes. Returns `None`
+/// when the model did not produce a usable value.
 pub fn sanitize_selector(raw: &str) -> Option<String> {
     let first = raw
         .lines()
@@ -77,7 +78,93 @@ pub fn sanitize_selector(raw: &str) -> Option<String> {
     if !looks_like_selector {
         return None;
     }
+    // Reject jQuery extensions (observed live: `body:contains("…")` for an
+    // AI repair, which died as a SCRIPT_ERROR at replay — `:contains()` was
+    // never standardized and `querySelector` throws on it). Standard
+    // lookalikes (`:first-child`, `:checked`, `:has()`, `::first-line`)
+    // must keep passing — see tests.
+    if has_jquery_pseudo(&line) {
+        return None;
+    }
     Some(line)
+}
+
+/// True when the selector uses jQuery-only pseudo-classes, which
+/// `querySelector` rejects with a SyntaxError. Matching is
+/// case-insensitive and quote-aware: quoted attribute values are skipped so
+/// `[data-x="a:hidden"]` stays legal, `::first-line` keeps its double
+/// colon, and `:first-child` keeps its dash suffix.
+fn has_jquery_pseudo(sel: &str) -> bool {
+    // Strip quoted spans first (attribute values may legally contain anything).
+    let mut unquoted = String::with_capacity(sel.len());
+    let mut quote: Option<char> = None;
+    let mut prev_backslash = false;
+    for ch in sel.chars() {
+        if prev_backslash {
+            prev_backslash = false;
+            continue;
+        }
+        if ch == '\\' {
+            prev_backslash = true;
+            unquoted.push(ch);
+            continue;
+        }
+        match quote {
+            Some(q) => {
+                if ch == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if ch == '"' || ch == '\'' {
+                    quote = Some(ch);
+                } else {
+                    unquoted.push(ch);
+                }
+            }
+        }
+    }
+    let lower = unquoted.to_ascii_lowercase();
+    // Functional jQuery pseudos: `:name(` never occurs in standard CSS
+    // (`:has(`, `:not(`, `:is(`, `:where(`, `:nth-child(`, `:lang(` are the
+    // legal functional forms and are not listed here).
+    for name in ["contains", "eq", "gt", "lt"] {
+        if lower.contains(&format!(":{name}(")) {
+            return true;
+        }
+    }
+    // Bare jQuery pseudos: `:name` not followed by `-`, alphanumerics, or
+    // preceded by another `:` (pseudo-elements) / part of a longer name.
+    const BARE: &[&str] = &[
+        "even", "odd", "first", "last", "parent", "header", "animated", "button", "input", "image",
+        "password", "radio", "checkbox", "submit", "reset", "file", "hidden", "visible",
+        "selected", "text",
+    ];
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b':' {
+            // Skip `::pseudo-element`.
+            if i > 0 && bytes[i - 1] == b':' {
+                i += 1;
+                continue;
+            }
+            for name in BARE {
+                let end = i + 1 + name.len();
+                if end <= bytes.len() && &lower[i + 1..end] == *name {
+                    let next = bytes.get(end).copied().unwrap_or(b' ');
+                    // A dash continues a standard pseudo (`:first-child`);
+                    // alphanumerics continue a longer name; anything else
+                    // (`)`, `,`, whitespace, end, combinators…) ends it.
+                    if !(next == b'-' || next.is_ascii_alphanumeric()) {
+                        return true;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Builds the scoped repair prompt (semantic identity + bounded excerpt).
@@ -121,6 +208,69 @@ mod tests {
         );
         assert_eq!(sanitize_selector(""), None);
         assert_eq!(sanitize_selector(&"a".repeat(MAX_SELECTOR_CHARS + 1)), None);
+    }
+
+    #[test]
+    fn sanitize_rejects_jquery_pseudos() {
+        // Observed live: a repair reply of `body:contains("…")` died as a
+        // SCRIPT_ERROR at replay — jQuery extensions are never valid CSS.
+        for bad in [
+            "body:contains(\"Please\")",
+            "BODY:CONTAINS(\"x\")",
+            "div:eq(2)",
+            "li:gt(0)",
+            "li:lt(3)",
+            "tr:even",
+            "tr:odd",
+            "p:first",
+            "div:last",
+            "a:hidden",
+            "input:visible",
+            "div:parent",
+            "span:animated",
+            "input:button",
+            "form:input",
+            "img:image",
+            "input:password",
+            "input:radio",
+            "input:checkbox",
+            "input:submit",
+            "input:file",
+            "input:text",
+            "option:selected",
+            "h1:header",
+        ] {
+            assert_eq!(sanitize_selector(bad), None, "must reject {bad}");
+        }
+    }
+
+    #[test]
+    fn sanitize_keeps_standard_lookalikes() {
+        // Standard pseudos that merely resemble the jQuery set must pass:
+        // dash-suffixed structural pseudos, pseudo-elements, functional
+        // pseudos, UI states, and colons inside quoted attribute values.
+        for good in [
+            "li:first-child",
+            "li:last-of-type",
+            "p::first-line",
+            "a::before",
+            "div:has(> p)",
+            "div:not(.gone)",
+            "input:checked",
+            "input:disabled",
+            "li:nth-child(2n)",
+            "a:hover",
+            ":root",
+            "p:empty",
+            "button[data-testid=\"join\"]",
+            "[data-x=\"a:hidden\"]",
+        ] {
+            assert_eq!(
+                sanitize_selector(good),
+                Some(good.to_string()),
+                "must keep {good}"
+            );
+        }
     }
 
     #[test]

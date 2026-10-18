@@ -108,14 +108,14 @@ impl RuntimeProvider for CamoufoxProvider {
                 profile_dir.display()
             ))
         })?;
-        // Base Gecko prefs only: stock environment prefs would fight the
-        // C++-level masking, which is the whole point of the variant.
-        // Credentialed SOCKS5 is bridged to a local credential-free endpoint
-        // before the prefs are written.
+        // Base Gecko prefs plus the light-theme default: stock environment
+        // prefs would fight the C++-level masking, which is the whole point
+        // of the variant. Credentialed SOCKS5 is bridged to a local
+        // credential-free endpoint before the prefs are written.
         let proxy_url = self
             .bridges
             .resolve(&config.runtime_id, &config.proxy_url)?;
-        profile_adapter::write_profile_prefs(&profile_dir, None, proxy_url.as_deref())?;
+        profile_adapter::write_camoufox_profile_prefs(&profile_dir, proxy_url.as_deref())?;
 
         let masking_config = match config.environment.as_ref() {
             Some(manifest) => masking::masking_config(manifest)?,

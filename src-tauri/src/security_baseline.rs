@@ -73,18 +73,24 @@ mod tests {
     fn ipc_capabilities_stay_minimal() {
         let capabilities: serde_json::Value = serde_json::from_str(CAPABILITIES_DEFAULT).unwrap();
         let permissions = capabilities["permissions"].as_array().unwrap();
-        let names: Vec<&str> = permissions
-            .iter()
-            .map(|value| value.as_str().unwrap())
-            .collect();
         // Reviewed capability surface: core + log defaults, plus the dialog
         // plugin needed by the Human Recorder's real OS file browser for
         // Read/Write file tools, plus the single opener:allow-open-url grant
         // (Stage 25: Tauri blocks new windows, so Composio sign-in links
-        // need the system browser; least privilege — NOT the opener default
-        // set, so no reveal-in-explorer; the frontend only opens https).
+        // need the system browser; the frontend only opens https, and the
+        // scope below mirrors that — least privilege, NOT the opener
+        // default set, so no reveal-in-explorer).
         // Anything beyond this requires an explicit security review
         // (AGENTS §20).
+        let names: Vec<&str> = permissions
+            .iter()
+            .map(|value| {
+                value
+                    .as_str()
+                    .or_else(|| value.get("identifier").and_then(|id| id.as_str()))
+                    .unwrap()
+            })
+            .collect();
         assert_eq!(
             names,
             vec![
@@ -93,6 +99,29 @@ mod tests {
                 "dialog:default",
                 "opener:allow-open-url"
             ]
+        );
+        // The opener grant must stay scoped to https URLs only.
+        let opener = permissions
+            .iter()
+            .find(|value| {
+                value.get("identifier").and_then(|id| id.as_str()) == Some("opener:allow-open-url")
+            })
+            .expect("opener grant must exist");
+        let allows = opener["allow"]
+            .as_array()
+            .expect("opener grant must carry a URL scope");
+        assert!(
+            allows
+                .iter()
+                .any(|entry| entry.get("url").and_then(|u| u.as_str()) == Some("https://**")),
+            "opener scope must allow https URLs (sign-in portal, checkout)"
+        );
+        assert!(
+            allows.iter().all(|entry| entry
+                .get("url")
+                .and_then(|u| u.as_str())
+                .is_some_and(|u| u.starts_with("https://"))),
+            "opener scope must never include non-https schemes"
         );
     }
 }

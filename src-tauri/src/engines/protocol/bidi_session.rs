@@ -251,46 +251,41 @@ impl BidiSession {
         ))
     }
 
-    /// Tries the (already built) resolve expression in each direct child
-    /// browsing context, first hit wins. Per-context failures are skipped,
-    /// never fatal.
+    /// Tries the (already built) resolve expression in each child browsing
+    /// context of OUR page, first hit wins. Sibling tabs' subtrees are
+    /// never candidates: getTree lists every window, and the old fallback
+    /// swept all of them — resolving (and clicking) an element in the WRONG
+    /// tab when two pages had similar content. Per-context failures are
+    /// skipped, never fatal.
     fn resolve_in_child_contexts(&self, context: &str, expression: &str) -> Option<String> {
+        // Rooted at our own page when the build supports it (smaller
+        // payload, no cross-tab data at all); root-less plus an id search
+        // otherwise — still scoped to our subtree either way.
         let tree = self
             .client
             .command(
                 "browsingContext.getTree",
-                serde_json::json!({ "maxDepth": 2 }),
+                serde_json::json!({ "root": context, "maxDepth": 2 }),
             )
+            .or_else(|_| {
+                self.client.command(
+                    "browsingContext.getTree",
+                    serde_json::json!({ "maxDepth": 2 }),
+                )
+            })
             .ok()?;
         let contexts = tree.get("contexts").and_then(|v| v.as_array())?;
-        // Children of the page's own top context when it is listed;
-        // otherwise every listed child (the page may itself be nested).
-        let mut children: Vec<&serde_json::Value> = Vec::new();
-        for top in contexts {
-            if top.get("context").and_then(|v| v.as_str()) == Some(context) {
-                children.extend(
-                    top.get("children")
-                        .and_then(|v| v.as_array())
-                        .map(|items| items.iter().collect::<Vec<_>>())
-                        .unwrap_or_default(),
-                );
-            }
-        }
-        if children.is_empty() {
-            for top in contexts {
-                children.extend(
-                    top.get("children")
-                        .and_then(|v| v.as_array())
-                        .map(|items| items.iter().collect::<Vec<_>>())
-                        .unwrap_or_default(),
-                );
-            }
-        }
-        for child in children {
-            let child_id = child.get("context").and_then(|v| v.as_str())?;
-            let value = self.evaluate_value(child_id, expression).ok()?;
+        let own = find_context_node(contexts, context)?;
+        let children = own.get("children").cloned().unwrap_or_default();
+        let mut frames: Vec<FrameInfo> = Vec::new();
+        collect_bidi_contexts(children, Some(context.to_string()), &mut frames);
+        for frame in frames {
+            let value = match self.evaluate_value(&frame.frame_id, expression) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
             if let Some(selector) = value.as_str() {
-                return Some(encode_frame_handle(child_id, selector));
+                return Some(encode_frame_handle(&frame.frame_id, selector));
             }
         }
         None
@@ -1380,63 +1375,73 @@ impl AutomationBackend for BidiSession {
         frame_locator: &crate::automation::model::Locator,
         inner_locator: &crate::automation::model::Locator,
     ) -> Result<String, KeresError> {
-        // 1. Locate the iframe element and read its src/name attributes in
-        //    the top document.
+        // 1. Locate the iframe element and read its addressing clues in the
+        //    top document. The `src` IDL property reflects the CURRENT url
+        //    (the attribute may be stale or relative after redirects), and
+        //    `contentDocument` gives the exact live URL same-origin
+        //    (cross-origin reads throw — caught, empty then).
         let frame_css = self.resolve_element_selector(context, frame_locator)?;
         let css_json = serde_json::to_string(&frame_css).unwrap_or_default();
         let info = self.evaluate_value(
             context,
             &format!(
                 "(function(css) {{ const f = document.querySelector(css); \
-                 if (!f) return null; return {{ src: f.getAttribute('src') || '', \
+                 if (!f) return null; let docUrl = ''; \
+                 try {{ docUrl = (f.contentDocument && f.contentDocument.documentURI) || ''; }} catch (e) {{}} \
+                 return {{ srcAttr: f.getAttribute('src') || '', \
+                 srcProp: f.src || '', docUrl: docUrl, \
                  name: f.getAttribute('name') || f.id || '' }}; }})({css_json})"
             ),
         )?;
-        let src = info.get("src").and_then(|v| v.as_str()).unwrap_or_default();
+        let src_attr = info
+            .get("srcAttr")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let src_prop = info
+            .get("srcProp")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let doc_url = info
+            .get("docUrl")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
         let name = info
             .get("name")
             .and_then(|v| v.as_str())
             .unwrap_or_default();
-        // 2. Map the element to a child browsing context via getTree. With a
-        //    single child the mapping is unambiguous; otherwise match on the
-        //    src basename, then on name.
-        let result = self.client.command(
+        // 2. Map the element to a child browsing context of OUR page — never
+        //    `/contexts/0` (getTree lists every window, so index 0 is
+        //    whatever tab sorts first). Iframes attach their context a beat
+        //    after the element parses, so re-poll briefly when the page has
+        //    no children yet; when children exist but nothing matches, the
+        //    locator is wrong and waiting cannot help — fail fast.
+        let mut tree = self.client.command(
             "browsingContext.getTree",
             serde_json::json!({ "root": context, "maxDepth": 1 }),
         )?;
-        let mut candidates: Vec<FrameInfo> = Vec::new();
-        collect_bidi_contexts(
-            result
-                .pointer("/contexts/0/children")
-                .cloned()
-                .unwrap_or_default(),
-            Some(context.to_string()),
-            &mut candidates,
-        );
+        let mut candidates = own_direct_children(&tree, context);
+        if candidates.is_empty() {
+            let deadline = crate::runtime::model::now_millis().saturating_add(2_000);
+            while candidates.is_empty() && crate::runtime::model::now_millis() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                tree = self.client.command(
+                    "browsingContext.getTree",
+                    serde_json::json!({ "root": context, "maxDepth": 1 }),
+                )?;
+                candidates = own_direct_children(&tree, context);
+            }
+        }
         if candidates.is_empty() {
             return Err(KeresError::frame_not_found(
                 "the frame element has no child browsing context",
             ));
         }
-        let picked = if candidates.len() == 1 {
-            Some(&candidates[0])
-        } else {
-            let src_match = !src.is_empty()
-                && !src.starts_with("about:")
-                && !src.starts_with("data:")
-                && !src.starts_with("javascript:");
-            candidates
-                .iter()
-                .find(|frame| src_match && url_basename(&frame.url) == url_basename(src))
-                .or_else(|| {
-                    candidates
-                        .iter()
-                        .find(|frame| !name.is_empty() && frame.name.as_deref() == Some(name))
-                })
-        };
-        let frame = picked.ok_or_else(|| {
-            KeresError::frame_not_found("could not map the iframe element to a browsing context")
-        })?;
+        let frame =
+            pick_child_context(candidates, src_attr, src_prop, doc_url, name).ok_or_else(|| {
+                KeresError::frame_not_found(
+                    "could not map the iframe element to a browsing context",
+                )
+            })?;
         // 3. Resolve the inner locator inside the child context.
         let expression = js::resolve_selector_expression(inner_locator);
         let value = self.evaluate_value(&frame.frame_id, &expression)?;
@@ -1785,6 +1790,145 @@ fn url_basename(url: &str) -> String {
         .to_string()
 }
 
+/// Finds a context node by id anywhere in a getTree `contexts` array
+/// (depth-first): the page's own node even when it is nested, and - more
+/// importantly - never a sibling tab's node by accident. Pure.
+fn find_context_node<'a>(contexts: &'a [Value], id: &str) -> Option<&'a Value> {
+    for node in contexts {
+        if node.get("context").and_then(|v| v.as_str()) == Some(id) {
+            return Some(node);
+        }
+        if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
+            if let Some(found) = find_context_node(children, id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Direct child browsing contexts of OUR top context in a getTree payload.
+/// Sibling tabs' subtrees are excluded by construction. Pure.
+fn own_direct_children(tree: &Value, own_id: &str) -> Vec<FrameInfo> {
+    let mut out = Vec::new();
+    let Some(contexts) = tree.get("contexts").and_then(|v| v.as_array()) else {
+        return out;
+    };
+    let Some(own) = find_context_node(contexts, own_id) else {
+        return out;
+    };
+    let children = own
+        .get("children")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for child in children {
+        let Some(id) = child.get("context").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        out.push(FrameInfo {
+            frame_id: id.to_string(),
+            parent_id: Some(own_id.to_string()),
+            url: child
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            name: child
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::to_string),
+        });
+    }
+    out
+}
+
+/// A URL without its fragment - exact frame matching is fragment-insensitive.
+fn strip_url_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or("")
+}
+
+/// scheme://authority + path, query/fragment-insensitive, trailing-slash
+/// neutral - the middle-strength key between exact and basename matching.
+fn url_origin_path(url: &str) -> String {
+    strip_url_fragment(url)
+        .split('?')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Picks which direct child browsing context hosts an `<iframe>` element.
+/// Evidence order: single child (unambiguous) -> exact URL (live IDL src /
+/// document URI first) -> origin+path -> src basename -> frame name. Pure,
+/// unit-tested below.
+fn pick_child_context(
+    mut candidates: Vec<FrameInfo>,
+    src_attr: &str,
+    src_prop: &str,
+    doc_url: &str,
+    name: &str,
+) -> Option<FrameInfo> {
+    if candidates.is_empty() {
+        return None;
+    }
+    if candidates.len() == 1 {
+        return candidates.pop();
+    }
+    let clues: Vec<&str> = [src_prop, doc_url, src_attr]
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    for raw in &clues {
+        let want = strip_url_fragment(raw);
+        if let Some(hit) = candidates
+            .iter()
+            .position(|f| strip_url_fragment(&f.url) == want)
+        {
+            return Some(candidates.remove(hit));
+        }
+    }
+    for raw in &clues {
+        let want = url_origin_path(raw);
+        if want.is_empty() {
+            continue;
+        }
+        if let Some(hit) = candidates
+            .iter()
+            .position(|f| url_origin_path(&f.url) == want)
+        {
+            return Some(candidates.remove(hit));
+        }
+    }
+    for raw in [src_prop, src_attr].into_iter().map(str::trim) {
+        let usable = !raw.is_empty()
+            && !raw.starts_with("about:")
+            && !raw.starts_with("data:")
+            && !raw.starts_with("javascript:");
+        if !usable {
+            continue;
+        }
+        let want = url_basename(raw);
+        if want.is_empty() {
+            continue;
+        }
+        if let Some(hit) = candidates.iter().position(|f| url_basename(&f.url) == want) {
+            return Some(candidates.remove(hit));
+        }
+    }
+    if !name.trim().is_empty() {
+        if let Some(hit) = candidates
+            .iter()
+            .position(|f| f.name.as_deref() == Some(name.trim()))
+        {
+            return Some(candidates.remove(hit));
+        }
+    }
+    None
+}
+
 fn bidi_cookie_to_model(value: &Value) -> Option<CookieModel> {
     let name = value.get("name")?.as_str()?.to_string();
     let value_str = value.get("value")?.as_str()?.to_string();
@@ -2040,5 +2184,113 @@ mod tests {
         let elements = parse_snapshot_elements(&json);
         assert_eq!(elements.len(), 1);
         assert!(elements[0].states.visible);
+    }
+
+    fn two_tab_tree() -> serde_json::Value {
+        // Sibling tab sorts FIRST: the old `/contexts/0` code read ITS
+        // children for every frame lookup on the second tab.
+        serde_json::json!({
+            "contexts": [
+                {
+                    "context": "tab-other",
+                    "url": "https://ads.example/",
+                    "children": [
+                        { "context": "other-ad", "url": "https://ads.example/banner", "children": [] }
+                    ]
+                },
+                {
+                    "context": "tab-ours",
+                    "url": "https://mail.example/inbox",
+                    "children": [
+                        { "context": "frame-compose", "url": "https://mail.example/compose", "children": [] },
+                        { "context": "frame-ads", "url": "https://ads.example/banner", "name": "adslot", "children": [] }
+                    ]
+                }
+            ]
+        })
+    }
+
+    #[test]
+    fn frame_pick_ignores_sibling_tab_subtrees() {
+        let tree = two_tab_tree();
+        let children = own_direct_children(&tree, "tab-ours");
+        assert_eq!(children.len(), 2);
+        assert!(children
+            .iter()
+            .all(|f| f.parent_id.as_deref() == Some("tab-ours")));
+        // Unknown tab id: no candidates, never the sibling's children.
+        assert!(own_direct_children(&tree, "tab-gone").is_empty());
+    }
+
+    #[test]
+    fn frame_pick_prefers_exact_live_url_over_basename() {
+        let tree = two_tab_tree();
+        let children = own_direct_children(&tree, "tab-ours");
+        // Attribute src is stale (redirected since); the live IDL src names
+        // the compose frame exactly while the basename collides with the ad.
+        let picked = pick_child_context(
+            children,
+            "https://mail.example/banner",
+            "https://mail.example/compose",
+            "",
+            "",
+        )
+        .unwrap();
+        assert_eq!(picked.frame_id, "frame-compose");
+    }
+
+    #[test]
+    fn frame_pick_matches_origin_path_then_basename_then_name() {
+        let tree = two_tab_tree();
+        // Query-insensitive origin+path match.
+        let picked = pick_child_context(
+            own_direct_children(&tree, "tab-ours"),
+            "https://ads.example/banner?track=1",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        assert_eq!(picked.frame_id, "frame-ads");
+        // Basename-only clue: stale attribute from another origin, same
+        // final segment — exact and origin+path both miss, basename hits.
+        let picked = pick_child_context(
+            own_direct_children(&tree, "tab-ours"),
+            "https://cdn.example/compose",
+            "",
+            "",
+            "",
+        )
+        .unwrap();
+        assert_eq!(picked.frame_id, "frame-compose");
+        // Name disambiguation as last resort.
+        let picked =
+            pick_child_context(own_direct_children(&tree, "tab-ours"), "", "", "", "adslot")
+                .unwrap();
+        assert_eq!(picked.frame_id, "frame-ads");
+    }
+
+    #[test]
+    fn frame_pick_single_child_and_empty() {
+        let single = serde_json::json!({
+            "contexts": [
+                { "context": "ours", "url": "https://a/", "children": [
+                    { "context": "only", "url": "https://b/", "children": [] }
+                ] }
+            ]
+        });
+        let picked =
+            pick_child_context(own_direct_children(&single, "ours"), "", "", "", "").unwrap();
+        assert_eq!(picked.frame_id, "only");
+        assert!(pick_child_context(Vec::new(), "x", "x", "x", "x").is_none());
+        // Clues matching nothing: honest miss, never a wrong frame.
+        let picked = pick_child_context(
+            own_direct_children(&two_tab_tree(), "tab-ours"),
+            "https://elsewhere.example/widget",
+            "",
+            "",
+            "nosuchname",
+        );
+        assert!(picked.is_none());
     }
 }

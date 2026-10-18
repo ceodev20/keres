@@ -14,8 +14,8 @@
 use std::time::Duration;
 
 use super::model::{
-    AccountStatus, AuthConfig, ConnectedAccount, ExecuteRequest, ExecuteResult, LinkSession,
-    ToolActionClass, ToolInfo, ToolkitInfo,
+    AccountStatus, AuthConfig, AuthField, AuthMethod, ConnectedAccount, ExecuteRequest,
+    ExecuteResult, LinkSession, ToolActionClass, ToolInfo, ToolkitAuth, ToolkitInfo,
 };
 use crate::errors::KeresError;
 
@@ -70,6 +70,36 @@ pub trait ComposioClient: Send + Sync {
         api_key: &str,
         toolkit: &str,
     ) -> Result<AuthConfig, KeresError>;
+    /// Describes how a toolkit authenticates (`GET /toolkits/{slug}`):
+    /// whether Composio manages browser sign-in for it, and which
+    /// credential methods (API key, bearer, Basic) it offers with which
+    /// fields. Powers the key-connect form; field names come from upstream.
+    fn get_toolkit_auth(&self, api_key: &str, slug: &str) -> Result<ToolkitAuth, KeresError>;
+    /// Creates a custom (`use_custom_auth`) auth config for a non-OAuth
+    /// scheme with empty credentials — the user supplies the key at connect
+    /// time, per Composio's documented pattern for API-key toolkits.
+    fn create_custom_auth_config(
+        &self,
+        api_key: &str,
+        toolkit: &str,
+        auth_scheme: &str,
+        display_name: &str,
+    ) -> Result<AuthConfig, KeresError>;
+    /// Creates a connected account by sending provider credentials directly
+    /// (`POST /connected_accounts`, supported for custom configs and
+    /// non-OAuth schemes). Composio stores the credentials on the account;
+    /// the values are never read back, logged, or returned. Composio checks
+    /// the credentials against the provider where supported — a rejected
+    /// key fails here with an honest, value-free error.
+    fn create_account_with_key(
+        &self,
+        api_key: &str,
+        user_id: &str,
+        toolkit: &str,
+        auth_config_id: &str,
+        auth_scheme: &str,
+        fields: &[(String, String)],
+    ) -> Result<ConnectedAccount, KeresError>;
     fn create_link(
         &self,
         api_key: &str,
@@ -84,6 +114,17 @@ pub trait ComposioClient: Send + Sync {
         enabled: bool,
     ) -> Result<(), KeresError>;
     fn revoke_account(&self, api_key: &str, account_id: &str) -> Result<(), KeresError>;
+    /// Test-only raw passthrough (live shape probing): performs one
+    /// GET/POST/DELETE and returns the parsed body or the normalized
+    /// error untouched. Never wired to production paths.
+    #[cfg(test)]
+    fn debug_raw(
+        &self,
+        api_key: &str,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError>;
 }
 
 /// Production transport over `ureq`.
@@ -292,6 +333,110 @@ impl ComposioClient for HttpComposioClient {
         })
     }
 
+    fn get_toolkit_auth(&self, api_key: &str, slug: &str) -> Result<ToolkitAuth, KeresError> {
+        let slug = slug.trim().to_ascii_lowercase();
+        if slug.is_empty() || slug.len() > 80 {
+            return Err(KeresError::connector_invalid_request(
+                "choose a service to connect",
+            ));
+        }
+        let response = self.get(
+            api_key,
+            &format!("/toolkits/{}", url_encode(&slug)),
+            CATALOG_TIMEOUT,
+        )?;
+        let body = read_json(response)?;
+        parse_toolkit_auth(&body, &slug).ok_or_else(|| {
+            KeresError::connector_provider_error(
+                "Composio did not describe how that service signs in",
+            )
+        })
+    }
+
+    fn create_custom_auth_config(
+        &self,
+        api_key: &str,
+        toolkit: &str,
+        auth_scheme: &str,
+        display_name: &str,
+    ) -> Result<AuthConfig, KeresError> {
+        let toolkit = toolkit.trim().to_ascii_lowercase();
+        let auth_scheme = auth_scheme.trim().to_ascii_uppercase();
+        if toolkit.is_empty()
+            || toolkit.len() > 80
+            || auth_scheme.is_empty()
+            || auth_scheme.len() > super::model::MAX_AUTH_MODE_LEN
+        {
+            return Err(KeresError::connector_invalid_request(
+                "choose a service to connect",
+            ));
+        }
+        // Live-probed (Sept 2026): the `auth_config` object speaks the
+        // SDK's camelCase (`authScheme`) — snake_case `auth_scheme` 400s
+        // with "Validation error while processing request". The envelope
+        // around it stays snake_case.
+        let body = serde_json::json!({
+            "toolkit": {"slug": toolkit},
+            "auth_config": {
+                "type": "use_custom_auth",
+                "authScheme": auth_scheme,
+                "name": truncate_detail(display_name),
+                // Empty credentials: the user supplies the key at connect
+                // time (Composio's documented pattern for key-based
+                // toolkits), so no provider secret is baked into the config.
+                "credentials": {},
+            },
+        });
+        let response = self.post(api_key, "/auth_configs", body, CALL_TIMEOUT)?;
+        let body = read_json(response)?;
+        parse_created_auth_config(&body, &toolkit).ok_or_else(|| {
+            KeresError::connector_provider_error("Composio did not return a usable sign-in method")
+        })
+    }
+
+    fn create_account_with_key(
+        &self,
+        api_key: &str,
+        user_id: &str,
+        toolkit: &str,
+        auth_config_id: &str,
+        auth_scheme: &str,
+        fields: &[(String, String)],
+    ) -> Result<ConnectedAccount, KeresError> {
+        if user_id.trim().is_empty() || auth_config_id.trim().is_empty() {
+            return Err(KeresError::connector_invalid_request(
+                "a user reference and an auth configuration are required to connect",
+            ));
+        }
+        // The values are provider secrets: they are serialized into this
+        // request body and never read back. Nothing below inspects, logs,
+        // or returns them; `map_transport_error` screens response text for
+        // secret shapes before it can reach an error message.
+        let mut val = serde_json::Map::with_capacity(fields.len());
+        for (name, value) in fields {
+            val.insert(name.clone(), serde_json::Value::String(value.clone()));
+        }
+        // The v3.1 schema nests `user_id` INSIDE `connection` (alongside
+        // `state`), not at the top level — a top-level user_id is not part
+        // of the documented create-account shape and risks a 422 that would
+        // otherwise masquerade as a credential rejection.
+        let body = serde_json::json!({
+            "auth_config": {"id": auth_config_id.trim()},
+            "connection": {
+                "state": {
+                    "authScheme": auth_scheme.trim().to_ascii_uppercase(),
+                    "val": val,
+                },
+                "user_id": user_id,
+            },
+        });
+        let response = self.post(api_key, "/connected_accounts", body, CALL_TIMEOUT)?;
+        let body = read_json(response)?;
+        parse_created_account(&body, toolkit).ok_or_else(|| {
+            KeresError::connector_provider_error("Composio did not return a usable connection")
+        })
+    }
+
     fn create_link(
         &self,
         api_key: &str,
@@ -351,6 +496,27 @@ impl ComposioClient for HttpComposioClient {
         )?;
         drain(response);
         Ok(())
+    }
+
+    #[cfg(test)]
+    fn debug_raw(
+        &self,
+        api_key: &str,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let response = match method.trim().to_ascii_uppercase().as_str() {
+            "GET" => self.get(api_key, path, CALL_TIMEOUT)?,
+            "DELETE" => self.delete(api_key, path)?,
+            _ => self.post(
+                api_key,
+                path,
+                body.unwrap_or(serde_json::Value::Null),
+                CALL_TIMEOUT,
+            )?,
+        };
+        read_json(response)
     }
 }
 
@@ -553,6 +719,162 @@ fn parse_created_auth_config(body: &serde_json::Value, toolkit: &str) -> Option<
             .and_then(|value| value.as_bool())
             .unwrap_or(true),
         status: "ENABLED".to_string(),
+    })
+}
+
+/// Parses `GET /toolkits/{slug}` into sign-in options. Lenient by design:
+/// Composio versions field names across releases, so every lookup tolerates
+/// aliases; unknown auth modes are kept (surfaced as guidance upstream),
+/// and a toolkit with no usable detail still reports its managed flag.
+fn parse_toolkit_auth(body: &serde_json::Value, slug: &str) -> Option<ToolkitAuth> {
+    use super::model::normalize_auth_mode;
+    let slug = string_field(body, &["slug"]).unwrap_or_else(|| slug.to_string());
+    let name = string_field(body, &["name"]).unwrap_or_else(|| slug.clone());
+    let managed_oauth = body
+        .get("composio_managed_auth_schemes")
+        .and_then(|value| value.as_array())
+        .map(|schemes| {
+            schemes.iter().any(|scheme| {
+                matches!(
+                    normalize_auth_mode(scheme.as_str().unwrap_or_default()).as_str(),
+                    "OAUTH2" | "OAUTH1"
+                )
+            })
+        })
+        .unwrap_or(false);
+    let mut methods = Vec::new();
+    if let Some(details) = body
+        .get("auth_config_details")
+        .and_then(|value| value.as_array())
+    {
+        for detail in details {
+            let mode = normalize_auth_mode(
+                &string_field(detail, &["mode", "auth_scheme", "authScheme"]).unwrap_or_default(),
+            );
+            if mode.is_empty() || mode.len() > super::model::MAX_AUTH_MODE_LEN {
+                continue;
+            }
+            let fields_node = detail.get("fields");
+            let initiation =
+                fields_node.and_then(|fields| fields.get("connected_account_initiation"));
+            let mut fields = Vec::new();
+            if let Some(initiation) = initiation {
+                for (required, key) in [(true, "required"), (false, "optional")] {
+                    if let Some(list) = initiation.get(key).and_then(|value| value.as_array()) {
+                        for item in list {
+                            if let Some(field) = parse_auth_field(item, required) {
+                                if !fields
+                                    .iter()
+                                    .any(|seen: &AuthField| seen.name == field.name)
+                                {
+                                    fields.push(field);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // Config-creation requirements decide whether an unmanaged
+            // OAuth method is one-clickable (empty = yes) or needs the
+            // user's own app credentials first (dashboard trip).
+            let mut creation_required = Vec::new();
+            if let Some(required) = fields_node
+                .and_then(|fields| fields.get("auth_config_creation"))
+                .and_then(|creation| creation.get("required"))
+                .and_then(|value| value.as_array())
+            {
+                for item in required {
+                    if let Some(name) =
+                        string_field(item, &["name", "key", "field_name", "fieldName", "id"])
+                    {
+                        if !creation_required.iter().any(|seen: &String| seen == &name) {
+                            creation_required.push(name);
+                        }
+                    }
+                }
+            }
+            methods.push(AuthMethod {
+                mode,
+                name: string_field(detail, &["name", "display_name", "displayName"])
+                    .unwrap_or_default(),
+                hint_url: string_field(detail, &["auth_hint_url", "authHintUrl"]),
+                fields,
+                creation_required,
+            });
+        }
+    }
+    Some(ToolkitAuth {
+        slug,
+        name,
+        managed_oauth,
+        methods,
+        guide_url: string_field(body, &["auth_guide_url", "authGuideUrl"]),
+    })
+}
+
+/// One field descriptor from `connected_account_initiation.required[]` /
+/// `.optional[]`. Shapes vary (`{name, display_name, required, is_secret}`
+/// and older variants); unrecognized items are skipped rather than guessed.
+fn parse_auth_field(item: &serde_json::Value, required: bool) -> Option<AuthField> {
+    use super::model::field_looks_secret;
+    let name = string_field(item, &["name", "key", "field_name", "fieldName", "id"])?;
+    if name.len() > super::model::MAX_CREDENTIAL_FIELD_NAME_LEN {
+        return None;
+    }
+    let label = string_field(
+        item,
+        &[
+            "display_name",
+            "displayName",
+            "label",
+            "title",
+            "description",
+            "helper_text",
+        ],
+    )
+    .unwrap_or_else(|| name.clone());
+    let flagged = item
+        .get("is_secret")
+        .or_else(|| item.get("secret"))
+        .or_else(|| item.get("is_sensitive"))
+        .or_else(|| item.get("sensitive"))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let item_required = item
+        .get("required")
+        .or_else(|| item.get("is_required"))
+        .and_then(|value| value.as_bool())
+        .unwrap_or(required);
+    Some(AuthField {
+        secret: field_looks_secret(&name, flagged),
+        label,
+        name,
+        required: item_required,
+    })
+}
+
+/// Parses the 201 create-account shape: `{id, status}` plus the
+/// `connectionData.val.status` variant. The response carries no toolkit, so
+/// the requested slug labels the account; credential values in `val` are
+/// never read — only identifiers and status cross this boundary.
+fn parse_created_account(body: &serde_json::Value, toolkit: &str) -> Option<ConnectedAccount> {
+    let id = string_field(body, &["id", "connected_account_id", "nanoid"])?;
+    let status_raw = string_field(body, &["status", "state"]).unwrap_or_else(|| {
+        body.get("connectionData")
+            .and_then(|data| data.get("val"))
+            .and_then(|val| string_field(val, &["status"]))
+            .or_else(|| {
+                body.get("connectionData")
+                    .and_then(|data| string_field(data, &["status"]))
+            })
+            .unwrap_or_default()
+    });
+    Some(ConnectedAccount {
+        id,
+        toolkit: toolkit.to_string(),
+        status: AccountStatus::from_wire(&status_raw),
+        auth_config_id: None,
+        is_disabled: false,
     })
 }
 
@@ -759,6 +1081,85 @@ mod tests {
         let toolkits = parse_toolkit_list(&body);
         assert_eq!(toolkits.len(), 2);
         assert_eq!(toolkits[0].name, "Gmail");
+    }
+
+    #[test]
+    fn toolkit_auth_parsing_reads_sign_in_options() {
+        // Apify-shaped detail: no managed OAuth, one API-key method with
+        // initiation fields. This is the shape that used to dead-end.
+        let body = serde_json::json!({
+            "slug": "apify",
+            "name": "Apify",
+            "composio_managed_auth_schemes": [],
+            "auth_config_details": [
+                {
+                    "mode": "api_key",
+                    "name": "API Key",
+                    "auth_hint_url": "https://console.apify.com/account/integrations",
+                    "fields": {
+                        "auth_config_creation": {"required": [], "optional": []},
+                        "connected_account_initiation": {
+                            "required": [
+                                {"name": "api_key", "display_name": "API token", "is_secret": true}
+                            ],
+                            "optional": [
+                                {"name": "base_url", "display_name": "Base URL"}
+                            ],
+                        },
+                    },
+                },
+                {
+                    "mode": "oauth2",
+                    "name": "OAuth2",
+                    "fields": {
+                        "connected_account_initiation": {"required": [], "optional": []},
+                    },
+                },
+            ],
+        });
+        let auth = parse_toolkit_auth(&body, "apify").unwrap();
+        assert!(!auth.managed_oauth);
+        let credential: Vec<&AuthMethod> = auth.credential_methods().collect();
+        assert_eq!(credential.len(), 1);
+        assert_eq!(credential[0].mode, "API_KEY");
+        assert_eq!(
+            credential[0].hint_url.as_deref(),
+            Some("https://console.apify.com/account/integrations")
+        );
+        assert_eq!(credential[0].fields.len(), 2);
+        assert_eq!(credential[0].fields[0].name, "api_key");
+        assert_eq!(credential[0].fields[0].label, "API token");
+        assert!(credential[0].fields[0].secret);
+        assert!(credential[0].fields[0].required);
+        assert!(!credential[0].fields[1].required);
+        assert!(credential[0].creation_required.is_empty());
+        // Managed schemes flag an OAuth service.
+        let managed = serde_json::json!({
+            "slug": "slack",
+            "name": "Slack",
+            "composio_managed_auth_schemes": ["OAUTH2"],
+        });
+        let slack = parse_toolkit_auth(&managed, "slack").unwrap();
+        assert!(slack.managed_oauth);
+        assert_eq!(slack.credential_methods().count(), 0);
+    }
+
+    #[test]
+    fn created_account_parsing_reads_id_and_status() {
+        let flat = serde_json::json!({"id": "ca_9", "status": "ACTIVE"});
+        let account = parse_created_account(&flat, "apify").unwrap();
+        assert_eq!(account.id, "ca_9");
+        assert_eq!(account.toolkit, "apify");
+        assert_eq!(account.status, AccountStatus::Active);
+        // Nested connectionData variant; credential values are never read.
+        let nested = serde_json::json!({
+            "connected_account_id": "ca_10",
+            "connectionData": {"authScheme": "API_KEY", "val": {"status": "ACTIVE", "api_key": "sk-live-should-never-be-read"}},
+        });
+        let account = parse_created_account(&nested, "apify").unwrap();
+        assert_eq!(account.id, "ca_10");
+        assert_eq!(account.status, AccountStatus::Active);
+        assert!(parse_created_account(&serde_json::json!({}), "apify").is_none());
     }
 
     #[test]

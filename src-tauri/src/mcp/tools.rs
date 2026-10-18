@@ -1,4 +1,4 @@
-//! MCP tool handlers (Stage 11).
+﻿//! MCP tool handlers (Stage 11).
 //!
 //! Every tool is a thin adapter over the [`ToolBackend`]: parse arguments,
 //! authorize by tier (checked again in the server), build a typed
@@ -2005,7 +2005,11 @@ mod tests {
                 condition: None,
                 resilience: None,
                 page_url: None,
+                frame_selector: None,
                 meta: BTreeMap::new(),
+                transform: None,
+                script: None,
+                run_recording: None,
             }],
             ai_fix_budget: None,
             warnings: Vec::new(),

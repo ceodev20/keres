@@ -160,10 +160,13 @@ impl ProfileManager {
         );
         metadata.auto_restart = request.auto_restart.unwrap_or(false);
         self.repository.create(&metadata)?;
-        if let Err(error) = self
-            .environments
-            .generate(&id, metadata.environment, metadata.engine)
-        {
+        if let Err(error) = self.environments.generate_with_os_and_device(
+            &id,
+            metadata.environment,
+            metadata.engine,
+            request.appearance.as_deref(),
+            request.device.as_deref(),
+        ) {
             let _ = self.repository.delete(&id);
             return Err(error);
         }
@@ -651,6 +654,8 @@ mod tests {
             name: "Proxy profile".to_string(),
             engine: Some(ProfileEngine::Chromium),
             environment: Some(ProfileEnvironment::Private),
+            appearance: None,
+            device: None,
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             headless: Some(true),
             startup_url: Some("https://example.com".to_string()),
@@ -669,6 +674,49 @@ mod tests {
             descriptor.startup_url.as_deref(),
             Some("https://example.com")
         );
+    }
+
+    #[test]
+    fn create_with_mobile_device_and_android_pin() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "Phone".to_string(),
+            engine: Some(ProfileEngine::Chromium),
+            environment: Some(ProfileEnvironment::Standard),
+            appearance: Some("android".to_string()),
+            device: Some("mobile".to_string()),
+            network: None,
+            headless: None,
+            startup_url: None,
+            auto_restart: None,
+        };
+        let descriptor = manager.create(&request).unwrap();
+        let environment = manager.environments.get(&descriptor.id).unwrap();
+        assert_eq!(environment.os.device_class, "mobile");
+        assert_eq!(environment.os.target_os, "android");
+        assert!(environment.display.width <= 428);
+        let ua = environment.browser.user_agent.unwrap();
+        assert!(ua.contains("Android 14") && ua.contains("Mobile"));
+    }
+
+    #[test]
+    fn create_with_incoherent_device_and_os_fails_without_profile() {
+        let (manager, _temp, _bus) = test_manager();
+        let request = CreateProfileRequest {
+            name: "Impossible".to_string(),
+            engine: None,
+            environment: None,
+            appearance: Some("windows".to_string()),
+            device: Some("mobile".to_string()),
+            network: None,
+            headless: None,
+            startup_url: None,
+            auto_restart: None,
+        };
+        let error = manager.create(&request).unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+        // The half-created profile is rolled back.
+        assert!(manager.list().is_empty());
     }
 
     #[test]

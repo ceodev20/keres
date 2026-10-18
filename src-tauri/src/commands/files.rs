@@ -1,0 +1,796 @@
+//! Saved-files browser IPC: one rooted tree (the AI workspace) with plain
+//! operations — list, new folder, rename, delete, read text. The frontend
+//! never sends absolute paths: it sends a root-relative `rel`, and every
+//! command canonicalizes and proves containment before touching disk, so
+//! `..` escapes and symlinks can never leave the workspace.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use tauri::State;
+
+use crate::errors::{KeresError, KeresErrorDto};
+use crate::state::AppState;
+
+/// AI workspace root: every file the recorder, the AI, and uploads manage.
+fn workspace_root(state: &State<'_, AppState>) -> Result<PathBuf, KeresErrorDto> {
+    let root = state.storage.data_dir.join("ai_files");
+    std::fs::create_dir_all(&root).map_err(|e| {
+        KeresErrorDto::from(KeresError::storage(format!(
+            "unable to open the saved-files workspace: {e}"
+        )))
+    })?;
+    Ok(root)
+}
+
+/// Joins a frontend-supplied relative path onto the root and proves the
+/// canonical result stays inside (or is) the canonical root. Absolute
+/// `rel`s are refused outright — the frontend has no business naming disk
+/// locations. Pure filesystem checks, no writes except root creation above.
+fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf, KeresErrorDto> {
+    let rel_path = PathBuf::from(rel);
+    if rel_path.is_absolute() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "path must be relative to the workspace",
+        )));
+    }
+    let joined = root.join(&rel_path);
+    // Canonicalize the deepest existing ancestor so missing leaf names
+    // (new folders, new names) still resolve safely.
+    let mut ancestor = joined.as_path();
+    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
+    while !ancestor.exists() {
+        match ancestor.parent() {
+            Some(parent) => {
+                if let Some(name) = ancestor.file_name() {
+                    missing.push(name);
+                }
+                ancestor = parent;
+            }
+            None => {
+                return Err(KeresErrorDto::from(KeresError::invalid_argument(
+                    "path escapes the workspace",
+                )));
+            }
+        }
+    }
+    let mut canonical = ancestor.canonicalize().map_err(|_| {
+        KeresErrorDto::from(KeresError::invalid_argument("path escapes the workspace"))
+    })?;
+    for name in missing.iter().rev() {
+        canonical.push(name);
+    }
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    if canonical != root_canon && !canonical.starts_with(&root_canon) {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "path escapes the workspace",
+        )));
+    }
+    Ok(canonical)
+}
+
+/// Validates a single file/folder name: no separators, no dot-names, sane
+/// length. Pure.
+fn check_name(name: &str) -> Result<String, KeresErrorDto> {
+    let trimmed = name.trim().to_string();
+    if trimmed.is_empty() || trimmed.len() > 128 {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "name must be 1–128 characters",
+        )));
+    }
+    if trimmed == "." || trimmed == ".." || trimmed.contains(['/', '\\']) {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "name must not contain path separators",
+        )));
+    }
+    Ok(trimmed)
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileEntryDto {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesListDto {
+    /// Canonical display path, root-relative (`""` = workspace root).
+    pub rel: String,
+    pub entries: Vec<FileEntryDto>,
+}
+
+fn modified_ms(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+pub fn human_files_list(
+    state: State<'_, AppState>,
+    rel: Option<String>,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let rel = rel.unwrap_or_default();
+    let dir = resolve_in_root(&root, &rel)?;
+    if !dir.is_dir() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a folder",
+        )));
+    }
+    let mut entries: Vec<FileEntryDto> = Vec::new();
+    let listing = std::fs::read_dir(&dir).map_err(|e| {
+        KeresErrorDto::from(KeresError::storage(format!("cannot list folder: {e}")))
+    })?;
+    for entry in listing.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let meta = entry.metadata().ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        entries.push(FileEntryDto {
+            name,
+            is_dir,
+            size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
+            modified_ms: meta.as_ref().map(modified_ms).unwrap_or(0),
+        });
+    }
+    entries.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    // Display rel: recompute from the canonical dir so `a/../b` inputs
+    // echo back clean.
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let dir_canon = dir
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("folder unavailable")))?;
+    let display = dir_canon
+        .strip_prefix(&root_canon)
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    Ok(FilesListDto {
+        rel: display,
+        entries,
+    })
+}
+
+#[tauri::command]
+pub fn human_files_mkdir(
+    state: State<'_, AppState>,
+    rel: Option<String>,
+    name: String,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let parent = resolve_in_root(&root, rel.as_deref().unwrap_or(""))?;
+    let name = check_name(&name)?;
+    // Contained by construction: `parent` is proven inside, and `name`
+    // cannot hold separators or dot-hops.
+    let dir = parent.join(&name);
+    std::fs::create_dir_all(&dir).map_err(|e| {
+        KeresErrorDto::from(KeresError::storage(format!("cannot create folder: {e}")))
+    })?;
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let display = parent
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.strip_prefix(&root_canon).ok().map(|s| s.to_path_buf()))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    human_files_list(state, Some(display))
+}
+
+#[tauri::command]
+pub fn human_files_rename(
+    state: State<'_, AppState>,
+    rel: String,
+    new_name: String,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    if !target.exists() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file not found",
+        )));
+    }
+    let new_name = check_name(&new_name)?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| KeresErrorDto::from(KeresError::internal("cannot rename workspace root")))?;
+    let dest = parent.join(&new_name);
+    if dest.exists() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "a file with that name already exists",
+        )));
+    }
+    std::fs::rename(&target, &dest)
+        .map_err(|e| KeresErrorDto::from(KeresError::storage(format!("cannot rename: {e}"))))?;
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let display = parent
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.strip_prefix(&root_canon).ok().map(|s| s.to_path_buf()))
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    human_files_list(state, Some(display))
+}
+
+#[tauri::command]
+pub fn human_files_delete(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let target_canon = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if target_canon == root_canon {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "cannot delete the workspace itself",
+        )));
+    }
+    if target_canon.is_dir() {
+        std::fs::remove_dir_all(&target_canon).map_err(|e| {
+            KeresErrorDto::from(KeresError::storage(format!("cannot delete folder: {e}")))
+        })?;
+    } else {
+        std::fs::remove_file(&target_canon).map_err(|e| {
+            KeresErrorDto::from(KeresError::storage(format!("cannot delete file: {e}")))
+        })?;
+    }
+    let display = target_canon
+        .parent()
+        .and_then(|p| p.strip_prefix(&root_canon).ok())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+    human_files_list(state, Some(display))
+}
+
+/// Copies one file into another workspace folder (`dest_dir` is
+/// root-relative, `""` = workspace root). Files only — folders move instead
+/// of copying, so a copy never silently duplicates a whole tree. Name
+/// collisions are refused honestly instead of overwriting. Pure filesystem
+/// work on an explicit root, unit-tested.
+fn copy_file_in_root(
+    root: &Path,
+    src_rel: &str,
+    dest_dir_rel: &str,
+) -> Result<PathBuf, KeresError> {
+    let src = resolve_in_root_dto(root, src_rel)?;
+    if !src.is_file() {
+        return Err(KeresError::invalid_argument(
+            "only files can be copied — move folders instead",
+        ));
+    }
+    let dest_dir = resolve_in_root_dto(root, dest_dir_rel)?;
+    if !dest_dir.is_dir() {
+        return Err(KeresError::invalid_argument("destination is not a folder"));
+    }
+    let name = src
+        .file_name()
+        .ok_or_else(|| KeresError::internal("cannot copy the workspace itself"))?;
+    let dest = dest_dir.join(name);
+    if dest.exists() {
+        return Err(KeresError::invalid_argument(
+            "a file with that name already exists in the destination",
+        ));
+    }
+    std::fs::copy(&src, &dest)
+        .map_err(|e| KeresError::storage(format!("cannot copy file: {e}")))?;
+    Ok(dest)
+}
+
+/// Moves a file or folder into another workspace folder. Moving a folder
+/// into itself or one of its children is refused. Pure filesystem work on
+/// an explicit root, unit-tested.
+fn move_in_root(root: &Path, src_rel: &str, dest_dir_rel: &str) -> Result<PathBuf, KeresError> {
+    let src = resolve_in_root_dto(root, src_rel)?;
+    if !src.exists() {
+        return Err(KeresError::invalid_argument("file not found"));
+    }
+    let dest_dir = resolve_in_root_dto(root, dest_dir_rel)?;
+    if !dest_dir.is_dir() {
+        return Err(KeresError::invalid_argument("destination is not a folder"));
+    }
+    let name = src
+        .file_name()
+        .ok_or_else(|| KeresError::internal("cannot move the workspace itself"))?;
+    let dest = dest_dir.join(name);
+    if dest == src || dest.starts_with(&src) {
+        return Err(KeresError::invalid_argument(
+            "cannot move a folder into itself",
+        ));
+    }
+    if dest.exists() {
+        return Err(KeresError::invalid_argument(
+            "a file with that name already exists in the destination",
+        ));
+    }
+    std::fs::rename(&src, &dest).map_err(|e| KeresError::storage(format!("cannot move: {e}")))?;
+    Ok(dest)
+}
+
+/// `resolve_in_root` for pure-fs helpers: same containment proof, but
+/// `KeresError` instead of the DTO (commands map it at the boundary).
+fn resolve_in_root_dto(root: &Path, rel: &str) -> Result<PathBuf, KeresError> {
+    resolve_in_root(root, rel).map_err(|dto| KeresError::invalid_argument(dto.message.clone()))
+}
+
+/// Copies one saved file into another saved folder. Returns the refreshed
+/// listing of the destination folder. Sandboxed like everything else here.
+#[tauri::command]
+pub fn human_files_copy(
+    state: State<'_, AppState>,
+    rel: String,
+    dest_dir: String,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    copy_file_in_root(&root, &rel, &dest_dir).map_err(KeresErrorDto::from)?;
+    human_files_list(state, Some(dest_dir))
+}
+
+/// Moves one saved file or folder into another saved folder. Returns the
+/// refreshed listing of the destination folder. Sandboxed like everything
+/// else here.
+#[tauri::command]
+pub fn human_files_move(
+    state: State<'_, AppState>,
+    rel: String,
+    dest_dir: String,
+) -> Result<FilesListDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    move_in_root(&root, &rel, &dest_dir).map_err(KeresErrorDto::from)?;
+    human_files_list(state, Some(dest_dir))
+}
+
+/// Resolves a workspace-relative path to its absolute form for recorder
+/// steps (which store absolute file paths, like the OS picker produces).
+/// Still sandboxed: only inside-workspace paths resolve.
+#[tauri::command]
+pub fn human_files_abspath(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<String, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    if !target.exists() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file not found",
+        )));
+    }
+    Ok(target.to_string_lossy().to_string())
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTextDto {
+    pub content: String,
+    pub truncated: bool,
+}
+
+/// Guesses a browser-renderable MIME type from the extension. `None` means
+/// Keres has no inline viewer for it (still downloadable/usable by steps).
+fn inline_mime(ext: &str) -> Option<&'static str> {
+    Some(match ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "mov" => "video/quicktime",
+        "pdf" => "application/pdf",
+        _ => return None,
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileBytesDto {
+    pub mime: String,
+    pub base64: String,
+}
+
+/// Reads a media/PDF file as base64 so the Files page can show it inline
+/// (images, audio, video, PDFs). Capped at 12 MB — bigger files stay usable
+/// by recorder/AI steps, just not inline-viewable.
+#[tauri::command]
+pub fn human_files_read_bytes(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<FileBytesDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    const MAX_BYTES: u64 = 12 * 1024 * 1024;
+    if canonical
+        .metadata()
+        .map(|m| m.len() > MAX_BYTES)
+        .unwrap_or(false)
+    {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file is too large to view inline (over 12 MB)",
+        )));
+    }
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = inline_mime(&ext).ok_or_else(|| {
+        KeresErrorDto::from(KeresError::invalid_argument(
+            "this file type cannot be viewed inline",
+        ))
+    })?;
+    let bytes = std::fs::read(&canonical)
+        .map_err(|e| KeresErrorDto::from(KeresError::storage(format!("cannot read file: {e}"))))?;
+    Ok(FileBytesDto {
+        mime: mime.to_string(),
+        base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &bytes),
+    })
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SheetPreviewDto {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub total_rows: usize,
+    pub truncated: bool,
+}
+
+/// Reads the first grid of a spreadsheet (xlsx/xls/ods) or csv for the
+/// Files page table preview. Capped at 200 rows × 40 cols — the file
+/// itself stays fully usable by recorder/AI steps.
+#[tauri::command]
+pub fn human_files_sheet_preview(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<SheetPreviewDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mut grid: Vec<Vec<String>> = Vec::new();
+    if ext == "csv" || ext == "tsv" {
+        let mut rdr = csv::ReaderBuilder::new()
+            .has_headers(false)
+            .from_path(&canonical)
+            .map_err(|e| {
+                KeresErrorDto::from(KeresError::storage(format!("cannot read sheet: {e}")))
+            })?;
+        for rec in rdr.records().take(201).flatten() {
+            grid.push(rec.iter().take(40).map(|f| f.to_string()).collect());
+        }
+    } else if ext == "xlsx" || ext == "xls" || ext == "ods" {
+        use calamine::Reader as _;
+        let mut wb = calamine::open_workbook_auto(&canonical).map_err(|e| {
+            KeresErrorDto::from(KeresError::storage(format!("cannot read sheet: {e}")))
+        })?;
+        if let Some(Ok(range)) = wb.worksheet_range_at(0) {
+            for row in range.rows().take(201) {
+                grid.push(row.iter().take(40).map(|c| c.to_string()).collect());
+            }
+        }
+    } else {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a spreadsheet (xlsx, xls, ods, csv)",
+        )));
+    }
+    let total_rows = grid.len();
+    let truncated = total_rows > 200;
+    if truncated {
+        grid.truncate(200);
+    }
+    let mut grid = grid;
+    let headers = if grid.is_empty() {
+        Vec::new()
+    } else {
+        grid.remove(0)
+    };
+    Ok(SheetPreviewDto {
+        headers,
+        rows: grid,
+        total_rows,
+        truncated,
+    })
+}
+
+/// Pulls readable text out of a .docx (word/document.xml runs joined into
+/// paragraphs). Legacy .doc binaries have no parser — refused honestly.
+/// Pure over bytes, unit-tested.
+fn docx_text(bytes: &[u8]) -> Result<String, String> {
+    let reader = std::io::Cursor::new(bytes);
+    let mut zip = zip::ZipArchive::new(reader).map_err(|e| format!("not a docx file: {e}"))?;
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .map_err(|_| "not a docx file (no document)".to_string())?
+        .read_to_string(&mut xml)
+        .map_err(|e| format!("cannot read document: {e}"))?;
+    let mut out = String::new();
+    let mut rest = xml.as_str();
+    while let Some(tag) = rest.find('<') {
+        rest = &rest[tag..];
+        if rest.starts_with("<w:p ") || rest.starts_with("<w:p>") {
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            rest = &rest[4..];
+        } else if rest.starts_with("<w:t") {
+            if let Some(end_tag) = rest.find('>') {
+                let after = &rest[end_tag + 1..];
+                if let Some(end) = after.find("</w:t>") {
+                    let mut text = after[..end]
+                        .replace("&amp;", "&")
+                        .replace("&lt;", "<")
+                        .replace("&gt;", ">")
+                        .replace("&quot;", "\"")
+                        .replace("&apos;", "'");
+                    // Strip any nested markup that slipped in.
+                    while let Some(s) = text.find('<') {
+                        if let Some(e) = text[s..].find('>') {
+                            text.replace_range(s..s + e + 1, "");
+                        } else {
+                            break;
+                        }
+                    }
+                    out.push_str(&text);
+                    rest = &after[end + 6..];
+                } else {
+                    break;
+                }
+            } else {
+                break;
+            }
+        } else if let Some(end_tag) = rest.find('>') {
+            rest = &rest[end_tag + 1..];
+        } else {
+            break;
+        }
+        if out.chars().count() > 30_000 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// Reads a .docx as plain text for preview (also what AI file reads see).
+/// Capped like text previews; legacy .doc is refused honestly.
+#[tauri::command]
+pub fn human_files_docx_text(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<FileTextDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    const MAX_BYTES: u64 = 25 * 1024 * 1024;
+    if canonical
+        .metadata()
+        .map(|m| m.len() > MAX_BYTES)
+        .unwrap_or(false)
+    {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file is too large to preview (over 25 MB)",
+        )));
+    }
+    let bytes = std::fs::read(&canonical)
+        .map_err(|e| KeresErrorDto::from(KeresError::storage(format!("cannot read file: {e}"))))?;
+    let text =
+        docx_text(&bytes).map_err(|m| KeresErrorDto::from(KeresError::invalid_argument(m)))?;
+    const LIMIT: usize = 30_000;
+    let truncated = text.chars().count() > LIMIT;
+    Ok(FileTextDto {
+        content: text.chars().take(LIMIT).collect(),
+        truncated,
+    })
+}
+
+#[tauri::command]
+pub fn human_files_read_text(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<FileTextDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    if canonical
+        .metadata()
+        .map(|m| m.len() > 2_000_000)
+        .unwrap_or(false)
+    {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file is too large to preview (over 2 MB)",
+        )));
+    }
+    let content = std::fs::read(&canonical)
+        .map_err(|e| KeresErrorDto::from(KeresError::storage(format!("cannot read file: {e}"))))?;
+    // Text preview only: binary content is refused instead of garbled.
+    if content.contains(&0u8) {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "binary files cannot be previewed as text",
+        )));
+    }
+    let text = String::from_utf8_lossy(&content).into_owned();
+    const LIMIT: usize = 30_000;
+    let truncated = text.chars().count() > LIMIT;
+    Ok(FileTextDto {
+        content: text.chars().take(LIMIT).collect(),
+        truncated,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("keres-files-test-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs")).expect("temp root");
+        std::fs::write(root.join("docs").join("a.txt"), "hello").expect("temp file");
+        root
+    }
+
+    #[test]
+    fn rel_resolution_blocks_escapes() {
+        let root = temp_root("escapes");
+        let root_canon = root.canonicalize().expect("root");
+        // Plain descent works.
+        let inside = resolve_in_root(&root, "docs/a.txt").expect("inside");
+        assert!(inside.ends_with("a.txt"));
+        // `..` past the root is refused even though the leaf is missing.
+        assert!(resolve_in_root(&root, "../outside.txt").is_err());
+        assert!(resolve_in_root(&root, "docs/../../outside.txt").is_err());
+        // Absolute frontend paths are refused outright.
+        let abs = root_canon.join("docs").join("a.txt");
+        assert!(resolve_in_root(&root, abs.to_string_lossy().as_ref()).is_err());
+        // Missing leaf under an existing dir still resolves (for creates).
+        let fresh = resolve_in_root(&root, "docs/new.txt").expect("fresh leaf");
+        assert!(fresh.ends_with("new.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn copy_move_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("keres-files-test-{name}"));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs")).expect("temp root");
+        std::fs::create_dir_all(root.join("pics")).expect("temp root");
+        std::fs::write(root.join("docs").join("a.txt"), "hello").expect("temp file");
+        root
+    }
+
+    #[test]
+    fn copy_duplicates_files_without_overwriting() {
+        let root = copy_move_root("copy");
+        let dest = copy_file_in_root(&root, "docs/a.txt", "pics").expect("copy");
+        assert!(dest.ends_with("a.txt"));
+        assert_eq!(std::fs::read_to_string(&dest).expect("read"), "hello");
+        // Original stays, second copy is refused (no silent overwrite).
+        assert!(root.join("docs").join("a.txt").exists());
+        assert!(copy_file_in_root(&root, "docs/a.txt", "pics").is_err());
+        // Folders copy never: move them instead.
+        assert!(copy_file_in_root(&root, "docs", "pics").is_err());
+        // Escapes refused.
+        assert!(copy_file_in_root(&root, "docs/a.txt", "../out").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_relocates_files_and_folders_safely() {
+        let root = copy_move_root("move");
+        let dest = move_in_root(&root, "docs/a.txt", "pics").expect("move");
+        assert!(dest.ends_with("a.txt"));
+        assert!(!root.join("docs").join("a.txt").exists());
+        // A folder cannot move into itself.
+        assert!(move_in_root(&root, "docs", "docs").is_err());
+        assert!(move_in_root(&root, "", "pics").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inline_mime_covers_viewable_types() {
+        assert_eq!(inline_mime("png"), Some("image/png"));
+        assert_eq!(inline_mime("mp4"), Some("video/mp4"));
+        assert_eq!(inline_mime("pdf"), Some("application/pdf"));
+        assert_eq!(inline_mime("docx"), None);
+        assert_eq!(inline_mime("txt"), None);
+    }
+
+    #[test]
+    fn docx_text_reads_paragraphs_and_rejects_junk() {
+        use std::io::Write;
+        // Minimal docx: zip with word/document.xml.
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut buf);
+            zip.start_file(
+                "word/document.xml",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .expect("zip entry");
+            zip.write_all(
+                br#"<?xml version="1.0"?><w:document xmlns:w="x"><w:body><w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:t> world &amp; friends</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p></w:body></w:document>"#,
+            )
+            .expect("zip write");
+            zip.finish().expect("zip finish");
+        }
+        let text = docx_text(buf.get_ref()).expect("docx text");
+        assert!(text.contains("Hello world & friends"), "got: {text}");
+        assert!(text.contains('\n'), "paragraphs break lines: {text:?}");
+        assert!(docx_text(b"not a zip at all").is_err());
+    }
+
+    #[test]
+    fn names_reject_separators_and_dots() {
+        assert!(check_name("notes").is_ok());
+        assert!(check_name("my file (1).csv").is_ok());
+        assert!(check_name("").is_err());
+        assert!(check_name(".").is_err());
+        assert!(check_name("..").is_err());
+        assert!(check_name("a/b").is_err());
+        assert!(check_name("a\\b").is_err());
+        assert!(check_name(&"x".repeat(129)).is_err());
+    }
+}

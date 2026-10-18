@@ -104,6 +104,56 @@ pub fn resolve_sandboxed(root: &Path, raw: &str) -> Result<PathBuf, KeresError> 
     Ok(joined)
 }
 
+/// Resolves a model-supplied `upload_file` path to an absolute file the
+/// BROWSER may read. Workspace-first: bare names resolve inside the agent's
+/// private workspace (via [`resolve_sandboxed`], symlink-safe); absolute
+/// paths are accepted ONLY when they canonicalize inside the workspace.
+/// Everything must exist and be a file — the browser reads it, so missing
+/// files fail here with a model-actionable message (naming `list_files`)
+/// instead of the engine's bare "paths must be absolute". Pure over the
+/// filesystem, unit-tested.
+pub fn resolve_upload_path(root: &Path, raw: &str) -> Result<String, KeresError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid(
+            "upload needs a file: call list_files first, then pass {\"path\": \"name.ext\"}",
+        ));
+    }
+    if trimmed.len() > 512 {
+        return Err(invalid("file path is too long (up to 512 characters)"));
+    }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute() {
+        let canonical_root = root.canonicalize().map_err(|error| {
+            KeresError::storage(format!("unable to resolve workspace root: {error}"))
+        })?;
+        let canonical_file = candidate.canonicalize().map_err(|_| {
+            invalid(format!(
+                "upload path does not exist: {trimmed} — call list_files first"
+            ))
+        })?;
+        if !canonical_file.starts_with(&canonical_root) {
+            return Err(invalid(
+                "uploads stay inside your private workspace — call list_files and use one of those names",
+            ));
+        }
+        if !canonical_file.is_file() {
+            return Err(invalid(format!("upload path is not a file: {trimmed}")));
+        }
+        return Ok(canonical_file.to_string_lossy().to_string());
+    }
+    let joined = resolve_sandboxed(root, trimmed)?;
+    if !joined.is_file() {
+        return Err(invalid(format!(
+            "workspace file '{trimmed}' does not exist — call list_files first, never guess names"
+        )));
+    }
+    let canonical = joined
+        .canonicalize()
+        .map_err(|error| KeresError::storage(format!("unable to resolve path: {error}")))?;
+    Ok(canonical.to_string_lossy().to_string())
+}
+
 // --- files -------------------------------------------------------------------
 
 /// Lists entries under a (sub)directory of the sandbox, capped.
@@ -660,6 +710,34 @@ mod tests {
             );
         }
         assert!(resolve_sandboxed(&root, "notes/a b.txt").is_ok());
+    }
+
+    #[test]
+    fn upload_paths_resolve_inside_the_workspace_only() {
+        let (_guard, root) = temp_root("uploads");
+        std::fs::write(root.join("resume.pdf"), "%PDF").unwrap();
+        // Bare names resolve to absolute browser-readable paths.
+        let abs = resolve_upload_path(&root, "resume.pdf").expect("resolve");
+        assert!(std::path::Path::new(&abs).is_absolute(), "{abs}");
+        assert!(std::path::Path::new(&abs).is_file(), "{abs}");
+        // Missing names name the fix instead of the engine's bare error.
+        let missing = resolve_upload_path(&root, "nope.pdf").unwrap_err();
+        assert!(missing.message.contains("list_files"), "{missing:?}");
+        // Traversal, empties, and outside-absolute paths refuse.
+        for bad in ["", "  ", "../outside.txt", "a/b/../../x.pdf"] {
+            assert!(
+                resolve_upload_path(&root, bad).is_err(),
+                "'{bad}' must refuse"
+            );
+        }
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("evil.pdf");
+        std::fs::write(&outside_file, "x").unwrap();
+        let refused = resolve_upload_path(&root, &outside_file.to_string_lossy()).unwrap_err();
+        assert!(refused.message.contains("workspace"), "{refused:?}");
+        // Directories are not files.
+        std::fs::create_dir_all(root.join("subdir")).unwrap();
+        assert!(resolve_upload_path(&root, "subdir").is_err());
     }
 
     #[test]

@@ -39,8 +39,76 @@ use crate::storage::atomic_write;
 /// (AGENTS.md §42).
 /// v5 (ADR-027 Blueprint IR v2): locator regeneration prefers semantic live
 /// selectors (id / data-testid / aria-label hooks) over positional chains.
-/// Stale v4 artifacts recompile automatically.
-pub const COMPILED_SCHEMA_VERSION: u32 = 5;
+/// v6 (ADR-037): value provenance + step modes + planning-read skipping.
+/// Stale v5 artifacts recompile automatically.
+pub const COMPILED_SCHEMA_VERSION: u32 = 6;
+
+/// Tool calls that are planning-time discovery, never replayed. Their
+/// results (catalog listings) describe the world at plan time; replay pins
+/// the recorded `tool_slug` on the executing step instead (ADR-037 D5).
+pub const PLANNING_READ_TOOLS: &[&str] = &["composio_list_tools"];
+
+/// Where a replayed argument value came from (ADR-037 D2). Decided by pure
+/// comparison at compile time: query results first, then the goal text —
+/// anything else the model invented.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ValueProvenance {
+    /// Verbatim from the task goal. Replays literally (or substituted when
+    /// the re-run starts with a different goal value).
+    UserProvided,
+    /// Read from a query step and embedded. Re-read live via [`FlowEdge`].
+    PageProduced,
+    /// Neither: the model made it up. Regenerated or escalated on replay.
+    ModelInvented,
+}
+
+/// One classified argument value on a replayed step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProvenanceEntry {
+    pub seq: u32,
+    pub arg_path: String,
+    pub provenance: ValueProvenance,
+    /// Semantic role for invented values (drives regeneration policy).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// The recorded literal (substitution key; live values are never
+    /// stored in the artifact).
+    pub recorded_value: String,
+}
+
+/// Replay behavior class of one recorded step (ADR-037 D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepMode {
+    /// Replays literally (locators regenerated, values substituted).
+    Deterministic,
+    /// Re-runs its expression against the live page.
+    Query,
+    /// Carries model-invented values: regenerate what's regenerable, else
+    /// hand off to a full agent run.
+    Intelligence,
+    /// Planning-time discovery: skipped silently on replay.
+    SkippedPlanningRead,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StepModeEntry {
+    pub seq: u32,
+    pub mode: StepMode,
+}
+
+/// Which run source a compiled artifact came from (ADR-037 D1: one compile
+/// target for agent runs and human recordings).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompiledSource {
+    #[default]
+    AgentRun,
+    HumanRecording,
+}
 
 /// The class of a re-runnable query step: an operation whose result is a
 /// function of the live page and which therefore regenerates its values on
@@ -131,11 +199,19 @@ pub struct CompiledTask {
     pub schema_version: u32,
     pub recording_id: String,
     pub compiled_at_ms: u64,
+    #[serde(default)]
+    pub source: CompiledSource,
     pub nodes: Vec<QueryNode>,
     pub edges: Vec<FlowEdge>,
     /// Every snapshot target's semantic identity (flattened from the steps).
     #[serde(default)]
     pub locators: Vec<RefSelector>,
+    /// Per-value provenance for replayed argument leaves (ADR-037 D2).
+    #[serde(default)]
+    pub provenance: Vec<ProvenanceEntry>,
+    /// Per-step replay behavior (ADR-037 D4).
+    #[serde(default)]
+    pub step_modes: Vec<StepModeEntry>,
     pub stats: CompileStats,
 }
 
@@ -147,6 +223,10 @@ pub struct CompileStats {
     pub edge_count: usize,
     pub role_count: usize,
     pub locator_count: usize,
+    #[serde(default)]
+    pub provenance_count: usize,
+    #[serde(default)]
+    pub intelligence_count: usize,
 }
 
 /// Pure compilation pass: `TaskRecording` → `CompiledTask`. No I/O, no side
@@ -189,6 +269,11 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
         if step.status != StepStatus::Completed {
             continue;
         }
+        // Planning-time discovery is never replayed (ADR-037 D5): the
+        // recorded tool_slug on the executing step is the replay contract.
+        if PLANNING_READ_TOOLS.contains(&step.tool.as_str()) {
+            continue;
+        }
         if query_kind(&step.tool).is_some() || step.tool == "finish" {
             continue;
         }
@@ -226,22 +311,149 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
             && a.from_seq == b.from_seq
     });
 
+    // Provenance + modes (ADR-037 D2/D4): every substantial string leaf on
+    // a replayed consumer step is classified — query-produced (has an edge),
+    // goal-provided, or model-invented. Steps carrying invented non-link
+    // values become intelligence steps; planning reads are marked skipped.
+    let goal_lower = recording.goal.to_lowercase();
+    let mut provenance = Vec::new();
+    let mut step_modes = Vec::new();
+    for step in &recording.steps {
+        if step.status != StepStatus::Completed {
+            continue;
+        }
+        if PLANNING_READ_TOOLS.contains(&step.tool.as_str()) {
+            step_modes.push(StepModeEntry {
+                seq: step.seq,
+                mode: StepMode::SkippedPlanningRead,
+            });
+            continue;
+        }
+        if query_kind(&step.tool).is_some() {
+            step_modes.push(StepModeEntry {
+                seq: step.seq,
+                mode: StepMode::Query,
+            });
+            continue;
+        }
+        if step.tool == "finish" {
+            step_modes.push(StepModeEntry {
+                seq: step.seq,
+                mode: StepMode::Deterministic,
+            });
+            continue;
+        }
+        let mut arg_leaves = Vec::new();
+        collect_leaves(&step.arguments, "", &mut arg_leaves);
+        let mut has_invented = false;
+        for (arg_path, arg_value) in arg_leaves {
+            if arg_value.chars().count() < MIN_PROVENANCE_CHARS {
+                continue;
+            }
+            let edge_role = edges
+                .iter()
+                .find(|edge| edge.to_seq == step.seq && edge.to_arg_path == arg_path)
+                .and_then(|edge| edge.role.clone());
+            let (kind, role) = if edge_role.is_some() {
+                (ValueProvenance::PageProduced, edge_role)
+            } else if goal_lower.contains(&arg_value.to_lowercase()) {
+                (ValueProvenance::UserProvided, None)
+            } else {
+                let role = infer_role(&arg_path, &arg_value);
+                // Invented page addresses replay literally: a derived URL is
+                // stable by nature, not a judgment call (locator regeneration
+                // never applied to addresses anyway).
+                if role.as_deref() == Some("link") {
+                    (ValueProvenance::ModelInvented, role)
+                } else {
+                    has_invented = true;
+                    (ValueProvenance::ModelInvented, role)
+                }
+            };
+            provenance.push(ProvenanceEntry {
+                seq: step.seq,
+                arg_path,
+                provenance: kind,
+                role,
+                recorded_value: arg_value,
+            });
+        }
+        step_modes.push(StepModeEntry {
+            seq: step.seq,
+            mode: if has_invented {
+                StepMode::Intelligence
+            } else {
+                StepMode::Deterministic
+            },
+        });
+    }
+
+    let intelligence_count = step_modes
+        .iter()
+        .filter(|entry| entry.mode == StepMode::Intelligence)
+        .count();
     let stats = CompileStats {
         source_steps: recording.steps.len(),
         query_count: nodes.len(),
         edge_count: edges.len(),
         role_count,
         locator_count: locators.len(),
+        provenance_count: provenance.len(),
+        intelligence_count,
     };
 
     CompiledTask {
         schema_version: COMPILED_SCHEMA_VERSION,
         recording_id: recording.recording_id.clone(),
         compiled_at_ms: crate::runtime::model::now_millis(),
+        source: CompiledSource::AgentRun,
         nodes,
         edges,
         locators,
+        provenance,
+        step_modes,
         stats,
+    }
+}
+
+/// Minimum string length for provenance classification: shorter fragments
+/// ("OK", "12") match goal text and query results spuriously.
+pub(crate) const MIN_PROVENANCE_CHARS: usize = 4;
+
+/// Deterministic regeneration for model-invented values (ADR-037 D3).
+/// Passwords and one-time codes get fresh values with the recorded shape
+/// (all-digit → digits, else alphanumeric, same length, capped); every
+/// other role returns `None` so replay escalates to a full agent run
+/// instead of guessing.
+pub fn regenerate_value(role: Option<&str>, recorded: &str) -> Option<String> {
+    match role {
+        Some("password") | Some("code") => {
+            let len = recorded.chars().count().clamp(4, 64);
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as u64 ^ (d.as_secs() << 32))
+                .unwrap_or(0x9E37_79B9_7F4A_7C15);
+            let mut state = nanos | 1;
+            let mut out = String::with_capacity(len);
+            let digits_only = recorded.chars().all(|c| c.is_ascii_digit());
+            for _ in 0..len {
+                // splitmix64: std-only, good enough for throwaway secrets.
+                state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                let mut z = state;
+                z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                z ^= z >> 31;
+                if digits_only {
+                    out.push((b'0' + (z % 10) as u8) as char);
+                } else {
+                    const ALPHABET: &[u8] =
+                        b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+                    out.push(ALPHABET[(z % ALPHABET.len() as u64) as usize] as char);
+                }
+            }
+            Some(out)
+        }
+        _ => None,
     }
 }
 
@@ -548,7 +760,7 @@ fn decode_entity_name(name: &str) -> Option<char> {
 
 /// Conservative semantic role inference from the produced value's path and
 /// shape. Soft signal — replay falls back to exact/path matching regardless.
-fn infer_role(path: &str, value: &str) -> Option<String> {
+pub(crate) fn infer_role(path: &str, value: &str) -> Option<String> {
     let normalized_path = path.to_lowercase();
     let normalized_value = value.to_lowercase();
     if normalized_path.contains("email")
@@ -1488,5 +1700,205 @@ mod tests {
             "https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq".into(),
             "https://www.nairaland.com/register?email=new.fresh%40googlemail.com&validcode=NEWTKNZYXWVU".into()
         )));
+    }
+
+    fn provenance_recording() -> TaskRecording {
+        let mut writer = RecordingWriter::new(
+            "exec_1",
+            "agent_1",
+            "A",
+            "profile_1",
+            "Register an account for boss@company.com",
+        );
+        let steps = vec![
+            (
+                1,
+                "evaluate",
+                serde_json::json!({"script": "return inbox()"}),
+                Some(serde_json::json!({"inboxEmail": "fresh@tempmail.test"})),
+            ),
+            (
+                2,
+                "fill",
+                serde_json::json!({"value": "fresh@tempmail.test"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+            (
+                3,
+                "fill",
+                serde_json::json!({"value": "boss@company.com"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+            (
+                4,
+                "fill",
+                serde_json::json!({"value": "JohnDoe99"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+            (
+                5,
+                "fill",
+                serde_json::json!({"credentials": {"password": "s3cr3t!!"}}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+            (
+                6,
+                "navigate",
+                serde_json::json!({"url": "https://x.test/derived?token=abc"}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+            (
+                7,
+                "composio_list_tools",
+                serde_json::json!({"toolkit": "slack"}),
+                Some(serde_json::json!({"tools": []})),
+            ),
+            (
+                8,
+                "finish",
+                serde_json::json!({"success": true}),
+                Some(serde_json::json!({"status": "COMPLETED"})),
+            ),
+        ];
+        for (seq, tool, arguments, result) in steps {
+            assert_eq!(seq, writer.steps_len() as u32 + 1);
+            writer.begin_step(tool, arguments, Some("page_1".into()), vec![]);
+            writer.complete_step(
+                StepStatus::Completed,
+                None,
+                result,
+                1,
+                Some("page_1".into()),
+                Some("https://x.test".into()),
+            );
+        }
+        writer.finalize(
+            RecordingStatus::Completed,
+            crate::runtime::model::now_millis(),
+        )
+    }
+
+    fn provenance_of(compiled: &CompiledTask, seq: u32) -> Vec<&ProvenanceEntry> {
+        compiled
+            .provenance
+            .iter()
+            .filter(|entry| entry.seq == seq)
+            .collect()
+    }
+
+    fn mode_of(compiled: &CompiledTask, seq: u32) -> StepMode {
+        compiled
+            .step_modes
+            .iter()
+            .find(|entry| entry.seq == seq)
+            .expect("every completed step gets a mode")
+            .mode
+    }
+
+    #[test]
+    fn provenance_classifies_user_page_and_invented_values() {
+        let compiled = compile_recording(&provenance_recording());
+        assert_eq!(compiled.schema_version, COMPILED_SCHEMA_VERSION);
+        assert_eq!(compiled.source, CompiledSource::AgentRun);
+
+        // Query-produced value flows via an edge → PageProduced.
+        let step2 = provenance_of(&compiled, 2);
+        assert_eq!(step2.len(), 1);
+        assert_eq!(step2[0].provenance, ValueProvenance::PageProduced);
+
+        // Goal-provided value → UserProvided.
+        let step3 = provenance_of(&compiled, 3);
+        assert_eq!(step3.len(), 1);
+        assert_eq!(step3[0].provenance, ValueProvenance::UserProvided);
+
+        // Hallucinated handle → ModelInvented.
+        let step4 = provenance_of(&compiled, 4);
+        assert_eq!(step4.len(), 1);
+        assert_eq!(step4[0].provenance, ValueProvenance::ModelInvented);
+
+        // Nested password leaf keeps its role.
+        let step5 = provenance_of(&compiled, 5);
+        assert_eq!(step5.len(), 1);
+        assert_eq!(step5[0].provenance, ValueProvenance::ModelInvented);
+        assert_eq!(step5[0].role.as_deref(), Some("password"));
+
+        // Derived URL: invented but a link → recorded, not intelligence.
+        let step6 = provenance_of(&compiled, 6);
+        assert_eq!(step6.len(), 1);
+        assert_eq!(step6[0].provenance, ValueProvenance::ModelInvented);
+        assert_eq!(step6[0].role.as_deref(), Some("link"));
+    }
+
+    #[test]
+    fn step_modes_mark_intelligence_and_skip_discovery() {
+        let compiled = compile_recording(&provenance_recording());
+        assert_eq!(mode_of(&compiled, 1), StepMode::Query);
+        assert_eq!(mode_of(&compiled, 2), StepMode::Deterministic);
+        assert_eq!(mode_of(&compiled, 3), StepMode::Deterministic);
+        assert_eq!(mode_of(&compiled, 4), StepMode::Intelligence);
+        assert_eq!(mode_of(&compiled, 5), StepMode::Intelligence);
+        assert_eq!(
+            mode_of(&compiled, 6),
+            StepMode::Deterministic,
+            "invented links replay literally"
+        );
+        assert_eq!(mode_of(&compiled, 7), StepMode::SkippedPlanningRead);
+        assert_eq!(mode_of(&compiled, 8), StepMode::Deterministic);
+        assert_eq!(compiled.stats.intelligence_count, 2);
+        assert_eq!(compiled.stats.provenance_count, compiled.provenance.len());
+    }
+
+    #[test]
+    fn planning_read_steps_contribute_no_edges() {
+        let compiled = compile_recording(&provenance_recording());
+        assert!(
+            compiled
+                .edges
+                .iter()
+                .all(|edge| edge.to_seq != 7 && edge.from_seq != 7),
+            "discovery must not wire value flow"
+        );
+    }
+
+    #[test]
+    fn regenerate_value_refreshes_secrets_and_refuses_the_rest() {
+        let password = regenerate_value(Some("password"), "s3cr3t!!").expect("password");
+        assert_eq!(password.chars().count(), 8);
+        assert_ne!(password, "s3cr3t!!");
+        assert!(password.chars().all(|c| c.is_ascii_alphanumeric()));
+
+        let code = regenerate_value(Some("code"), "424242").expect("code");
+        assert_eq!(code.chars().count(), 6);
+        assert!(code.chars().all(|c| c.is_ascii_digit()));
+        assert_ne!(code, "424242");
+
+        assert!(regenerate_value(Some("username"), "JohnDoe99").is_none());
+        assert!(regenerate_value(Some("email"), "a@b.c").is_none());
+        assert!(regenerate_value(Some("link"), "https://x.test").is_none());
+        assert!(regenerate_value(None, "whatever").is_none());
+    }
+
+    #[test]
+    fn v5_artifacts_deserialize_with_v6_defaults() {
+        // Old artifacts (no provenance/modes/source) load with empty
+        // additions so compile_or_load recompiles them by version.
+        let raw = serde_json::json!({
+            "schemaVersion": 5,
+            "recordingId": "rec_old",
+            "compiledAtMs": 0,
+            "nodes": [],
+            "edges": [],
+            "stats": {
+                "sourceSteps": 0,
+                "queryCount": 0,
+                "edgeCount": 0,
+                "roleCount": 0,
+                "locatorCount": 0
+            }
+        });
+        let compiled: CompiledTask = serde_json::from_value(raw).expect("v5 loads");
+        assert!(compiled.provenance.is_empty());
+        assert!(compiled.step_modes.is_empty());
+        assert_eq!(compiled.source, CompiledSource::AgentRun);
     }
 }

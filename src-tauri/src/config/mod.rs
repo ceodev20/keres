@@ -95,6 +95,57 @@ pub struct AppConfig {
     /// older configs deserialize, `migrate` fills + validates it.
     #[serde(default)]
     pub account: AccountSettings,
+    /// Autonomy + notification preferences (ADR-037 D6-D7). `default` so
+    /// older configs deserialize; missing means Automatic + Keres-channel
+    /// reports. The preset changes prompting, never permissions.
+    #[serde(default)]
+    pub autonomy: AutonomySettings,
+}
+
+/// Global autonomy preset (ADR-037 D6). One choice, no per-task overrides:
+/// Automatic runs end-to-end (ASK becomes auto-deny + report), Supervised
+/// pauses on important decisions (current ASK behavior), AskAlways also
+/// escalates allowed non-trivial actions to approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyPreset {
+    #[default]
+    Automatic,
+    Supervised,
+    AskAlways,
+}
+
+/// One external report destination: a connected Composio account plus the
+/// resolved send-tool slug and the destination (email address, channel…).
+/// Identifiers only — no credential material.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReportChannel {
+    pub account_id: String,
+    pub tool_slug: String,
+    pub destination: String,
+}
+
+/// Autonomy + report preferences. `report_channels` empty = Keres built-in
+/// channel only (activity feed + run reports in-app).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutonomySettings {
+    pub preset: AutonomyPreset,
+    pub notify_on_completion: bool,
+    pub notify_on_failure: bool,
+    pub report_channels: Vec<ReportChannel>,
+}
+
+impl Default for AutonomySettings {
+    fn default() -> Self {
+        Self {
+            preset: AutonomyPreset::Automatic,
+            notify_on_completion: true,
+            notify_on_failure: true,
+            report_channels: Vec::new(),
+        }
+    }
 }
 
 /// Which account server the desktop verifies sign-in against.
@@ -286,6 +337,7 @@ impl Default for AppConfig {
             gateway: GatewaySettings::default(),
             developer_access: DeveloperAccessSettings::default(),
             account: AccountSettings::default(),
+            autonomy: AutonomySettings::default(),
         }
     }
 }
@@ -347,10 +399,7 @@ mod tests {
     #[test]
     fn default_account_server_is_production() {
         let config = AppConfig::default();
-        assert_eq!(
-            config.account.backend_url,
-            crate::auth::DEFAULT_BACKEND_URL
-        );
+        assert_eq!(config.account.backend_url, crate::auth::DEFAULT_BACKEND_URL);
         assert!(config.account.validate().is_ok());
     }
 

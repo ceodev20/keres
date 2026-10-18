@@ -27,6 +27,28 @@ impl KeresError {
         )
     }
 
+    /// The feed endpoint answered with an HTTP error status. Kept distinct
+    /// from transport failures so the manager can tell "no feed published
+    /// here" (404 on the built-in mirror) apart from "you appear offline".
+    pub fn update_check_http(status: u16) -> Self {
+        Self::new(
+            "UPDATE_CHECK_HTTP",
+            ErrorCategory::Updates,
+            format!("the update feed request failed: HTTP {status}"),
+        )
+    }
+
+    /// The built-in releases mirror holds no feed (public distribution is
+    /// disabled — see RELEASE.md §3). This is expected on pre-release builds,
+    /// not a malfunction and not a network problem on the user's side.
+    pub fn update_feed_unpublished() -> Self {
+        Self::new(
+            "UPDATE_FEED_UNPUBLISHED",
+            ErrorCategory::Updates,
+            "no update feed is published yet — you are running a pre-release build, which is up to date by definition. Keres will pick up releases automatically once publishing resumes; a custom feed can be set under Settings → Updates → Advanced",
+        )
+    }
+
     /// The feed was fetched but is not a valid update manifest.
     pub fn update_feed_invalid(reason: impl std::fmt::Display) -> Self {
         Self::new(
@@ -108,6 +130,11 @@ mod tests {
         assert_eq!(
             KeresError::update_check_failed("timeout").code,
             "UPDATE_CHECK_FAILED"
+        );
+        assert_eq!(KeresError::update_check_http(404).code, "UPDATE_CHECK_HTTP");
+        assert_eq!(
+            KeresError::update_feed_unpublished().code,
+            "UPDATE_FEED_UNPUBLISHED"
         );
         assert_eq!(
             KeresError::update_feed_invalid("bad json").code,

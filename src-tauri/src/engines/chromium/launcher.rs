@@ -52,6 +52,13 @@ pub struct LaunchSpec {
     /// The profile's browser environment (Stage 7). `None` for profile-less
     /// runtimes and legacy launches.
     pub environment: Option<EnvironmentManifest>,
+    /// True when the binary is the Keres-managed Chrome-for-Testing runtime.
+    /// CfT shows a non-removable "Chrome for Testing … only for automation
+    /// testing" branding banner; CfT ≥ v121 honors `--disable-infobars`
+    /// (a flag regular Chrome does not implement) to suppress it along with
+    /// any other non-interactive infobar. Gated to managed CfT only so a
+    /// user-supplied system Chrome never receives a flag it doesn't know.
+    pub chrome_for_testing: bool,
 }
 
 /// Builds the launch command from a spec. The devtools port is bound to
@@ -70,6 +77,12 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
         ));
     if spec.headless {
         command.arg("--headless=new");
+    }
+    if spec.chrome_for_testing {
+        // Suppresses CfT's branding banner ("Chrome for Testing … only for
+        // automation testing") and any other non-interactive infobar. CfT-only
+        // flag (regular Chrome doesn't implement it) — see LaunchSpec.
+        command.arg("--disable-infobars");
     }
     if let Some(proxy) = &spec.proxy {
         command.arg(format!("--proxy-server={proxy}"));
@@ -96,6 +109,7 @@ mod tests {
             proxy: None,
             startup_url: None,
             environment: None,
+            chrome_for_testing: false,
         }
     }
 
@@ -162,5 +176,31 @@ mod tests {
         assert!(args.contains(&"--lang=en-US".to_string()));
         assert!(args.contains(&"--window-size=1920,1080".to_string()));
         assert!(!args.iter().any(|arg| arg.starts_with("--user-agent=")));
+    }
+
+    #[test]
+    fn managed_cft_suppresses_the_branding_banner() {
+        // Chrome-for-Testing shows a non-removable "Chrome for Testing …
+        // only for automation testing" banner; CfT ≥ v121 honors
+        // `--disable-infobars` to suppress it (a flag regular Chrome does
+        // not implement — hence gated to the managed runtime).
+        let mut launch = spec(9222);
+        launch.chrome_for_testing = true;
+        let command = build_launch_command(&launch);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--disable-infobars".to_string()));
+    }
+
+    #[test]
+    fn system_chrome_never_receives_cft_only_flags() {
+        let command = build_launch_command(&spec(9222));
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|arg| arg == "--disable-infobars"));
     }
 }

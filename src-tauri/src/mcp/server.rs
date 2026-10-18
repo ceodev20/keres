@@ -1,4 +1,4 @@
-//! MCP server core (Stage 11).
+﻿//! MCP server core (Stage 11).
 //!
 //! Transport-independent dispatcher: JSON-RPC parsing, lifecycle, connection
 //! registry, access-preset enforcement, concurrency guarding, cancellation,
@@ -982,7 +982,11 @@ mod tests {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: BTreeMap::new(),
+            transform: None,
+            script: None,
+            run_recording: None,
         };
         let extract = HumanStep {
             seq: 2,
@@ -1002,7 +1006,11 @@ mod tests {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: BTreeMap::new(),
+            transform: None,
+            script: None,
+            run_recording: None,
         };
         HumanRecording {
             schema_version: 2,

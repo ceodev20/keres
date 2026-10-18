@@ -1,10 +1,13 @@
 pub mod app;
 pub mod automation;
+pub mod backup;
 pub mod config;
 pub mod engine;
 pub mod enterprise;
 pub mod environment;
+pub mod files;
 pub mod gateway;
+pub mod koofr;
 pub mod mcp;
 pub mod metrics;
 pub mod network;
@@ -23,4 +26,6 @@ pub mod task;
 // Recording/playback stage module.
 pub mod human;
 pub mod integrations;
+// Stage 31 module (operator broadcasts).
+pub mod notify;
 pub mod recording;

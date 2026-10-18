@@ -133,6 +133,10 @@ impl RuntimeProvider for ChromiumProvider {
             proxy,
             startup_url: config.startup_url.clone(),
             environment: config.environment.clone(),
+            // The managed runtime is the Keres-installed Chrome-for-Testing
+            // build (ADR-003), which shows a branding banner regular Chrome
+            // never shows — suppress it there, and only there.
+            chrome_for_testing: resolved.source == crate::engines::RuntimeSource::Managed,
         };
         let spawn_and_readiness_started = Instant::now();
         let mut command = launcher::build_launch_command(&spec);

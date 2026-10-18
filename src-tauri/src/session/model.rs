@@ -205,7 +205,10 @@ pub struct SessionCapabilities {
     pub page_ops: bool,
     /// The session receives navigation lifecycle events (url/title changes).
     pub navigation_events: bool,
-    /// The session can present an honest, non-automated `navigator.webdriver`.
+    /// Whether the session can declare the `navigator.webdriver` signal.
+    /// Always `false` on stock engines (each has a fixed posture: clean
+    /// Chromium presents false, BiDi Gecko is forced true, Camoufox masks
+    /// false); a patched runtime may control it.
     pub webdriver_disclosure: bool,
     /// The `navigator.webdriver` value the browser reports in this session.
     pub webdriver_value: bool,
@@ -222,11 +225,12 @@ impl SessionCapabilities {
                 // full per-page load lifecycle arrives with per-target sessions
                 // (Stage 10).
                 navigation_events: true,
-                // `navigator.webdriver` is controlled by launch flags; a session
-                // reports the resulting value honestly.
-                webdriver_disclosure: true,
-                // DevTools automation forces `navigator.webdriver = true`.
-                webdriver_value: true,
+                // Stage 30 (ADR-007 amendment): Keres never passes
+                // `--enable-automation`, so a clean Chromium launch reports
+                // `navigator.webdriver = false` and the signal is not
+                // controllable — same fixed posture as the other engines.
+                webdriver_disclosure: false,
+                webdriver_value: false,
             },
             Engine::Gecko => Self {
                 engine,
@@ -445,7 +449,11 @@ mod tests {
 
     #[test]
     fn capabilities_are_honest_per_engine() {
-        assert!(SessionCapabilities::for_engine(Engine::Chromium).webdriver_disclosure);
+        // Stage 30: no stock engine discloses automation anymore — Chromium
+        // launches clean (false, fixed), Gecko is forced true by BiDi,
+        // Camoufox masks false.
+        assert!(!SessionCapabilities::for_engine(Engine::Chromium).webdriver_disclosure);
+        assert!(!SessionCapabilities::for_engine(Engine::Chromium).webdriver_value);
         assert!(!SessionCapabilities::for_engine(Engine::Gecko).webdriver_disclosure);
         assert!(!SessionCapabilities::for_engine(Engine::Camoufox).webdriver_disclosure);
         assert!(!SessionCapabilities::for_engine(Engine::Camoufox).webdriver_value);

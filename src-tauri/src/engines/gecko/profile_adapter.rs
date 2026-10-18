@@ -57,6 +57,63 @@ pub const USER_CHROME_CSS: &str = "\
   background-image: none !important;\n\
 }\n";
 
+/// Camoufox-only profile prefs: the light theme default (Stage 30).
+/// Camoufox follows the host OS theme, so on a dark machine the whole
+/// browser — toolbars and every page — renders dark, which surprises fresh
+/// profiles and fights the light-first Keres UI. These native Firefox prefs
+/// force a light browser chrome and light web content
+/// (`prefers-color-scheme: light`). The content override is belt-and-braces
+/// next to the theme prefs: it is the purpose-built switch for page color
+/// schemes, independent of whatever theme the fork ships. They are NOT
+/// fingerprint masking: the chrome theme is never web-exposed, and the light
+/// content theme matches what stock Gecko's Resist Fingerprinting
+/// standardizes to. Stock Gecko launches never receive them — its private
+/// preset already standardizes via RFP, and every other preset deliberately
+/// follows the user's OS theme.
+pub const CAMOUFOX_THEME_PREFS: &[(&str, &str)] = &[
+    ("browser.theme.content-theme", "1"),
+    ("browser.theme.toolbar-theme", "1"),
+    ("layout.css.prefers-color-scheme.content-override", "1"),
+];
+
+/// Writes the Camoufox `user.js`: the base Gecko prefs plus the light-theme
+/// default — never the stock environment prefs, which would fight the
+/// variant's C++-level masking. Same proxy contract as
+/// [`write_profile_prefs`]: an explicit Direct reset, credentialed URLs
+/// refused by the network layer before they reach here.
+pub fn write_camoufox_profile_prefs(
+    profile_dir: &Path,
+    network_proxy: Option<&str>,
+) -> Result<(), KeresError> {
+    fs::create_dir_all(profile_dir).map_err(|error| {
+        KeresError::engine_startup_failed(format!(
+            "unable to create profile directory {}: {error}",
+            profile_dir.display()
+        ))
+    })?;
+    reset_stale_compatibility(profile_dir);
+    // Same robot-indicator suppression as stock Gecko: the variant is also
+    // driven through a remote port.
+    write_user_chrome(profile_dir)?;
+    let mut contents = String::from("// Keres-managed preferences (Camoufox runtime).\n");
+    for (name, value) in GECKO_PROFILE_PREFS {
+        contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+    }
+    for (name, value) in CAMOUFOX_THEME_PREFS {
+        contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+    }
+    if let Some(proxy_url) = network_proxy {
+        for (name, value) in network_prefs(proxy_url)? {
+            contents.push_str(&format!("user_pref(\"{name}\", {value});\n"));
+        }
+    } else {
+        write_direct_proxy_reset(&mut contents);
+    }
+    crate::storage::atomic_write(&profile_dir.join("user.js"), contents.as_bytes())
+}
+
+/// Writes the managed `user.js` into `profile_dir`, creating it if needed.
+
 /// Writes the managed `user.js` into `profile_dir`, creating it if needed.
 /// An optional environment manifest adds its translateable prefs (Stage 7).
 /// An optional credential-free proxy URL adds its `network.proxy.*` prefs
@@ -161,6 +218,43 @@ fn write_user_chrome(profile_dir: &Path) -> Result<(), KeresError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camoufox_prefs_default_to_light_theme() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile_dir = temp.path().join("profiles").join("p1");
+        write_camoufox_profile_prefs(&profile_dir, None).unwrap();
+
+        let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
+        assert!(user_js.contains("user_pref(\"browser.theme.content-theme\", 1);"));
+        assert!(user_js.contains("user_pref(\"browser.theme.toolbar-theme\", 1);"));
+        assert!(user_js.contains(
+            "user_pref(\"layout.css.prefers-color-scheme.content-override\", 1);"
+        ));
+        // Base prefs travel with the variant; stock env prefs never do.
+        assert!(user_js.contains("user_pref(\"app.update.enabled\", false);"));
+        assert!(!user_js.contains("intl.locale.requested"));
+        // Direct mode still resets cleanly on the variant path.
+        assert!(user_js.contains("user_pref(\"network.proxy.type\", 0);"));
+        // Robot-indicator suppression travels with the variant too.
+        let css =
+            std::fs::read_to_string(profile_dir.join("chrome").join("userChrome.css")).unwrap();
+        assert!(css.contains("#remote-control-box"));
+    }
+
+    #[test]
+    fn camoufox_theme_pref_list_has_no_duplicate_names() {
+        let mut names: Vec<&str> = CAMOUFOX_THEME_PREFS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), CAMOUFOX_THEME_PREFS.len());
+        for (name, _) in CAMOUFOX_THEME_PREFS {
+            assert!(
+                !GECKO_PROFILE_PREFS.iter().any(|(base, _)| base == name),
+                "theme pref {name} collides with a base pref"
+            );
+        }
+    }
 
     #[test]
     fn writes_allowlisted_user_js() {

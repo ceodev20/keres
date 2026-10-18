@@ -61,9 +61,17 @@ impl TaskStore {
         Ok(definition)
     }
 
-    /// Upsert used for edits and lifecycle transitions.
+    /// Upsert used for edits and lifecycle transitions. Refuses to write
+    /// when the task file is gone (TASK_NOT_FOUND): background paths — the
+    /// scheduler scan, attempt teardown — work from definitions snapshotted
+    /// before a delete, and saving one must never resurrect the deleted
+    /// task as a ghost row (`atomic_write` would recreate the directory).
     pub fn save(&self, mut definition: TaskDefinition) -> Result<TaskDefinition, KeresError> {
         definition.schema_version = TASK_SCHEMA_VERSION;
+        let path = self.task_file(&definition.id)?;
+        if !path.exists() {
+            return Err(KeresError::task_not_found(&definition.id));
+        }
         self.write_definition(&definition)?;
         Ok(definition)
     }
@@ -339,6 +347,12 @@ mod tests {
             finished_at_ms: Some(12),
             error: None,
             result_summary: None,
+            run_log: Vec::new(),
+            usage: crate::agent::model::ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         };
         let second = crate::tasks::model::AttemptRecord {
             attempt_id: "att_2".into(),
@@ -394,11 +408,30 @@ mod tests {
                 finished_at_ms: Some(12),
                 error: None,
                 result_summary: None,
+                run_log: Vec::new(),
+                usage: crate::agent::model::ModelUsage::default(),
+                model: String::new(),
+                provider: String::new(),
+                cost_micro_usd: None,
+                cost_exact: true,
             })
             .unwrap();
         store.delete("task_a").unwrap();
         assert!(store.load("task_a").is_err());
         assert!(store.list_attempts("task_a").unwrap().is_empty());
         assert_eq!(store.delete("task_a").unwrap_err().code, "TASK_NOT_FOUND");
+    }
+
+    #[test]
+    fn save_after_delete_refuses_instead_of_resurrecting() {
+        let temp = TempDir::new("no-resurrect");
+        let store = TaskStore::new(temp.0.clone());
+        let stale = store.create(sample("task_a")).unwrap();
+        store.delete("task_a").unwrap();
+        // A stale in-memory snapshot (scheduler scan, attempt teardown)
+        // must never recreate the directory as a ghost row.
+        assert_eq!(store.save(stale).unwrap_err().code, "TASK_NOT_FOUND");
+        assert!(!temp.0.join("task_a").exists());
+        assert!(store.list().unwrap().is_empty());
     }
 }

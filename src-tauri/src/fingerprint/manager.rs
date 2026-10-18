@@ -138,6 +138,175 @@ impl EnvironmentManager {
         Ok(EnvironmentDescriptor::from_model(profile_id, &model))
     }
 
+    /// Generates with an explicit OS choice AND an explicit device choice
+    /// (`--device mobile`, `Device` in creation UI). `None` device keeps the
+    /// legacy seed-drawn desktop/laptop class. Used by profile creation.
+    pub fn generate_with_os_and_device(
+        &self,
+        profile_id: &str,
+        preset: ProfileEnvironment,
+        engine: ProfileEngine,
+        target_os: Option<&str>,
+        device: Option<&str>,
+    ) -> Result<EnvironmentDescriptor, KeresError> {
+        let seed = generate_seed();
+        let environment_id = crate::runtime::id::next_environment_id();
+        let model = self.generator.generate_with_os_and_device(
+            &environment_id,
+            &seed,
+            preset,
+            engine,
+            target_os,
+            device,
+        )?;
+        self.validate_persist(profile_id, &model)?;
+        self.record(
+            profile_id,
+            EnvironmentEventKind::Created,
+            Some(format!(
+                "preset {preset} os {} device {}",
+                model.os.target_os, model.os.device_class
+            )),
+        );
+        Ok(EnvironmentDescriptor::from_model(profile_id, &model))
+    }
+
+    /// Changes a stopped profile's pinned OS (`Appears as`). Explicit and
+    /// refused while the profile has an active runtime: identity must never
+    /// mutate underneath a running browser. Regenerates OS-derived values
+    /// (platform, fonts, user agent) from the stored seed so the pin stays
+    /// deterministic; the device class is preserved, every other value too.
+    ///
+    /// The pin must stay coherent with the profile's device class: a mobile
+    /// OS pin on a desktop device (or vice versa) is refused with a message
+    /// that names the required order — change the device first, then the OS.
+    /// `engine` is the profile's real engine (not the stored family, which
+    /// cannot distinguish Camoufox from stock Gecko) so the Camoufox mobile
+    /// refusal applies here exactly as at creation.
+    pub fn set_appearance(
+        &self,
+        profile_id: &str,
+        target_os: &str,
+        engine: ProfileEngine,
+    ) -> Result<EnvironmentDescriptor, KeresError> {
+        use crate::fingerprint::model::{
+            is_mobile_platform, parse_target_os, DEVICE_MOBILE, DEVICE_TABLET, TARGET_OS_HOST,
+        };
+        self.ensure_unlocked(profile_id)?;
+        let pinned =
+            parse_target_os(target_os).map_err(KeresError::environment_generation_failed)?;
+        let mut model = self.repository.load(profile_id)?;
+        if pinned == model.os.target_os {
+            return Ok(EnvironmentDescriptor::from_model(profile_id, &model));
+        }
+        let pin_is_mobile = is_mobile_platform(&pinned);
+        let device_is_handheld =
+            model.os.device_class == DEVICE_MOBILE || model.os.device_class == DEVICE_TABLET;
+        if pin_is_mobile && !device_is_handheld {
+            return Err(KeresError::environment_generation_failed(format!(
+                "OS pin `{pinned}` needs device `mobile` or `tablet`; change the device first, then pin the OS"
+            )));
+        }
+        if !pin_is_mobile
+            && pinned != TARGET_OS_HOST
+            && model.os.device_class == DEVICE_MOBILE
+        {
+            return Err(KeresError::environment_generation_failed(format!(
+                "device `mobile` needs a mobile OS pin (`android`|`ios`); change the device to `tablet` or `desktop` first, then pin `{pinned}`"
+            )));
+        }
+        let previous = model.os.target_os.clone();
+        // Re-derive OS-coherent values from the stored seed: same seed +
+        // same choice = same environment on any machine. The current device
+        // class is preserved so pinning an OS never silently re-rolls a
+        // tablet/mobile screen back to a desktop draw.
+        let device = model.os.device_class.clone();
+        let fresh = self.generator.generate_with_os_and_device(
+            &model.environment_id,
+            &model.seed,
+            model.preset,
+            engine,
+            Some(&pinned),
+            Some(&device),
+        )?;
+        model.os = fresh.os;
+        model.browser.user_agent = fresh.browser.user_agent;
+        model.fonts = fresh.fonts;
+        if pinned == TARGET_OS_HOST {
+            // Unpinning restores the machine mirror for platform only; the
+            // rest of the identity (seed, locale, display) is untouched.
+            model.os.platform = crate::platform::os().to_string();
+        }
+        self.validate_persist(profile_id, &model)?;
+        self.record(
+            profile_id,
+            EnvironmentEventKind::Updated,
+            Some(format!("appearance {previous} -> {pinned}")),
+        );
+        Ok(EnvironmentDescriptor::from_model(profile_id, &model))
+    }
+
+    /// Changes a stopped profile's device class (`Device`). Explicit and
+    /// refused while the profile has an active runtime, like `set_appearance`.
+    /// Re-derives the display rows and the user agent from the stored seed so
+    /// the same seed + same device always yields the same screen; every other
+    /// value is preserved.
+    ///
+    /// The device must stay coherent with the pinned OS: `mobile` on a
+    /// desktop OS pin (or a desktop device on a mobile pin) is refused — pin
+    /// the OS first, then change the device. `engine` is the profile's real
+    /// engine so the Camoufox mobile refusal applies here as at creation.
+    pub fn set_device(
+        &self,
+        profile_id: &str,
+        device: &str,
+        engine: ProfileEngine,
+    ) -> Result<EnvironmentDescriptor, KeresError> {
+        use crate::fingerprint::model::{
+            is_mobile_platform, parse_device, DEVICE_MOBILE, DEVICE_TABLET,
+        };
+        self.ensure_unlocked(profile_id)?;
+        let picked =
+            parse_device(device).map_err(KeresError::environment_generation_failed)?;
+        let mut model = self.repository.load(profile_id)?;
+        if picked == model.os.device_class {
+            return Ok(EnvironmentDescriptor::from_model(profile_id, &model));
+        }
+        let effective = model.os.effective_platform().to_string();
+        let mobile_platform = is_mobile_platform(&effective);
+        let picked_handheld = picked == DEVICE_MOBILE || picked == DEVICE_TABLET;
+        if picked == DEVICE_MOBILE && !mobile_platform {
+            return Err(KeresError::environment_generation_failed(format!(
+                "device `mobile` needs a mobile OS pin (`android`|`ios`); pin the OS first, then change the device"
+            )));
+        }
+        if mobile_platform && !picked_handheld {
+            return Err(KeresError::environment_generation_failed(format!(
+                "OS pin `{effective}` needs device `mobile` or `tablet`; change the device to one of those instead of `{picked}`"
+            )));
+        }
+        let previous = model.os.device_class.clone();
+        // Re-derive device-coherent values from the stored seed.
+        let fresh = self.generator.generate_with_os_and_device(
+            &model.environment_id,
+            &model.seed,
+            model.preset,
+            engine,
+            Some(&model.os.target_os),
+            Some(&picked),
+        )?;
+        model.os.device_class = fresh.os.device_class;
+        model.display = fresh.display;
+        model.browser.user_agent = fresh.browser.user_agent;
+        self.validate_persist(profile_id, &model)?;
+        self.record(
+            profile_id,
+            EnvironmentEventKind::Updated,
+            Some(format!("device {previous} -> {picked}")),
+        );
+        Ok(EnvironmentDescriptor::from_model(profile_id, &model))
+    }
+
     /// Regenerates a profile's environment from a fresh seed. Explicit, refused
     /// while the profile has an active runtime.
     pub fn regenerate(
@@ -150,9 +319,17 @@ impl EnvironmentManager {
         let preset = previous.preset;
         let seed = generate_seed();
         let environment_id = crate::runtime::id::next_environment_id();
-        let model = self
-            .generator
-            .generate(&environment_id, &seed, preset, engine)?;
+        // Regeneration keeps the pinned OS and the device class: a fresh
+        // seed must never silently unpin a Windows-appearing profile back to
+        // the host, nor re-roll a mobile screen back to a desktop draw.
+        let model = self.generator.generate_with_os_and_device(
+            &environment_id,
+            &seed,
+            preset,
+            engine,
+            Some(&previous.os.target_os),
+            Some(&previous.os.device_class),
+        )?;
         self.validate_persist(profile_id, &model)?;
         self.record(profile_id, EnvironmentEventKind::Regenerated, None);
         Ok(EnvironmentDescriptor::from_model(profile_id, &model))
@@ -468,5 +645,115 @@ mod tests {
             )
             .unwrap();
         manager.delete("profile_1");
+    }
+
+    #[test]
+    fn generate_with_device_pins_handheld_screen() {
+        let (manager, _temp) = test_manager();
+        let descriptor = manager
+            .generate_with_os_and_device(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("android"),
+                Some("mobile"),
+            )
+            .unwrap();
+        assert_eq!(descriptor.os.device_class, "mobile");
+        assert_eq!(descriptor.os.target_os, "android");
+        assert!(descriptor.display.width <= 428);
+    }
+
+    #[test]
+    fn regenerate_preserves_device_and_os_pin() {
+        let (manager, _temp) = test_manager();
+        manager
+            .generate_with_os_and_device(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("android"),
+                Some("mobile"),
+            )
+            .unwrap();
+        let descriptor = manager
+            .regenerate("profile_1", ProfileEngine::Chromium)
+            .unwrap();
+        assert_eq!(descriptor.os.device_class, "mobile");
+        assert_eq!(descriptor.os.target_os, "android");
+    }
+
+    #[test]
+    fn set_device_rerolls_screen_from_stored_seed() {
+        let (manager, _temp) = test_manager();
+        manager
+            .generate(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+            )
+            .unwrap();
+        let descriptor = manager
+            .set_device("profile_1", "tablet", ProfileEngine::Automatic)
+            .unwrap();
+        assert_eq!(descriptor.os.device_class, "tablet");
+        assert!(descriptor.display.width <= 1024);
+        // Idempotent: same choice returns the stored descriptor unchanged.
+        let again = manager
+            .set_device("profile_1", "tablet", ProfileEngine::Automatic)
+            .unwrap();
+        assert_eq!(again, descriptor);
+    }
+
+    #[test]
+    fn set_device_mobile_on_desktop_os_is_refused() {
+        let (manager, _temp) = test_manager();
+        manager
+            .generate(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+            )
+            .unwrap();
+        let error = manager
+            .set_device("profile_1", "mobile", ProfileEngine::Automatic)
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn set_appearance_android_on_desktop_device_is_refused() {
+        let (manager, _temp) = test_manager();
+        manager
+            .generate(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Automatic,
+            )
+            .unwrap();
+        let error = manager
+            .set_appearance("profile_1", "android", ProfileEngine::Automatic)
+            .unwrap_err();
+        assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
+    }
+
+    #[test]
+    fn set_appearance_preserves_tablet_device() {
+        let (manager, _temp) = test_manager();
+        manager
+            .generate_with_os_and_device(
+                "profile_1",
+                ProfileEnvironment::Standard,
+                ProfileEngine::Chromium,
+                Some("windows"),
+                Some("tablet"),
+            )
+            .unwrap();
+        // windows -> linux keeps the tablet screen (Surface-style coherence).
+        let descriptor = manager
+            .set_appearance("profile_1", "linux", ProfileEngine::Chromium)
+            .unwrap();
+        assert_eq!(descriptor.os.target_os, "linux");
+        assert_eq!(descriptor.os.device_class, "tablet");
     }
 }

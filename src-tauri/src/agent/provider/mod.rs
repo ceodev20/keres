@@ -177,6 +177,10 @@ pub struct AdapterStatus {
     pub streaming: bool,
     pub configured: bool,
     pub models: Vec<ModelInfo>,
+    /// Model id the user chose for this provider (persisted, authoritative).
+    /// `None` means "no choice yet", in which case callers fall back to the
+    /// catalog's first entry.
+    pub selected_model: Option<String>,
     /// Present when listing failed (e.g. bad key) so the UI shows why.
     pub error: Option<String>,
 }
@@ -328,6 +332,17 @@ pub(crate) fn normalize_http_error(provider: &str, status: u16, body: &str) -> K
     match status {
         401 | 403 => KeresError::provider_auth_failed(provider),
         429 => KeresError::provider_rate_limited(provider),
+        // Billing walls are their own thing and must not read as "unexpected
+        // response": observed live, an aggregator (402, "this request requires
+        // more credits") and DeepSeek (402, "insufficient balance") both landed
+        // in the catch-all arm, so a run reported a provider fault where the
+        // account simply had nothing left to spend.
+        402 => KeresError::new(
+            "PROVIDER_OUT_OF_CREDITS",
+            crate::errors::ErrorCategory::Agent,
+            format!("the AI provider {provider} has no usable credit left for this request"),
+        )
+        .with_context(status_and_detail(status, detail)),
         408 => KeresError::new(
             "PROVIDER_TIMEOUT",
             crate::errors::ErrorCategory::Agent,
@@ -338,7 +353,7 @@ pub(crate) fn normalize_http_error(provider: &str, status: u16, body: &str) -> K
             crate::errors::ErrorCategory::Agent,
             format!("the AI provider {provider} is temporarily unavailable"),
         )
-        .with_context(format!("status {status}{detail}")),
+        .with_context(status_and_detail(status, detail)),
         400 | 404 | 413 | 422 => KeresError::new(
             "PROVIDER_REQUEST_REJECTED",
             crate::errors::ErrorCategory::Agent,
@@ -350,7 +365,18 @@ pub(crate) fn normalize_http_error(provider: &str, status: u16, body: &str) -> K
             crate::errors::ErrorCategory::Agent,
             format!("the AI provider {provider} returned an unexpected response"),
         )
-        .with_context(format!("status {status}{detail}")),
+        .with_context(status_and_detail(status, detail)),
+    }
+}
+
+/// Context line carrying both the status and the provider's own words, with a
+/// separator so the two never run together ("status 402Insufficient Balance"
+/// read as one token and hid the reason). Pure, unit-tested.
+fn status_and_detail(status: u16, detail: String) -> String {
+    if detail.is_empty() {
+        format!("status {status}")
+    } else {
+        format!("status {status}: {detail}")
     }
 }
 
@@ -414,6 +440,55 @@ mod tests {
         assert_eq!(
             normalize_http_error("google", 400, "model not found").code,
             "PROVIDER_REQUEST_REJECTED"
+        );
+    }
+
+    /// A billing wall is not a provider fault. Observed live: an aggregator
+    /// ("this request requires more credits") and DeepSeek ("insufficient
+    /// balance") both answered 402 and landed in the catch-all arm, so runs
+    /// reported "unexpected response" for what is simply an empty account.
+    #[test]
+    fn payment_required_reports_credits_not_a_provider_fault() {
+        let aggregator = normalize_http_error(
+            "OpenRouter",
+            402,
+            r#"{"error":{"message":"This request requires more credits, or fewer max_tokens."}}"#,
+        );
+        assert_eq!(aggregator.code, "PROVIDER_OUT_OF_CREDITS");
+        assert!(
+            aggregator.message.contains("credit"),
+            "message must name the real cause: {}",
+            aggregator.message
+        );
+        assert_eq!(
+            normalize_http_error(
+                "DeepSeek",
+                402,
+                r#"{"error":{"message":"Insufficient Balance"}}"#
+            )
+            .code,
+            "PROVIDER_OUT_OF_CREDITS"
+        );
+    }
+
+    /// Status and the provider's own words must not run together: "status
+    /// 402Insufficient Balance" read as one token and hid the reason.
+    #[test]
+    fn status_and_provider_detail_are_separated() {
+        assert_eq!(status_and_detail(402, String::new()), "status 402");
+        assert_eq!(
+            status_and_detail(402, "Insufficient Balance".to_string()),
+            "status 402: Insufficient Balance"
+        );
+        let error = normalize_http_error(
+            "DeepSeek",
+            402,
+            r#"{"error":{"message":"Insufficient Balance"}}"#,
+        );
+        let context = error.context.unwrap_or_default();
+        assert!(
+            context.contains("status 402: Insufficient Balance"),
+            "context: {context}"
         );
     }
 

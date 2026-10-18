@@ -15,10 +15,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use crate::agent::model::{ExecutionStatus, FailureCategory, FailureInfo};
+use crate::auth::AuthManager;
 use crate::errors::KeresError;
 use crate::tasks::events::{TaskEvent, TaskEventBus};
 use crate::tasks::model::{
@@ -89,6 +90,14 @@ pub struct TaskManager {
     inner: Mutex<Inner>,
     shutdown: AtomicBool,
     dispatcher: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Suspension enforcement (ADR-041 D2g): `queue` (manual runs, CLI
+    /// included) and `tick_at` (schedule scans, retries, dispatch) refuse
+    /// on a blocked machine — a suspended scheduler must not fire work
+    /// behind the user's back. The dispatcher thread tolerates tick
+    /// errors (warn + continue) and resumes on restore. Same
+    /// `set_auth_gate` precedent as Composio; `None` only in tests,
+    /// production always wires it.
+    auth_gate: RwLock<Option<Arc<AuthManager>>>,
 }
 
 impl TaskManager {
@@ -106,7 +115,23 @@ impl TaskManager {
             inner: Mutex::new(Inner::default()),
             shutdown: AtomicBool::new(false),
             dispatcher: Mutex::new(None),
+            auth_gate: RwLock::new(None),
         })
+    }
+
+    /// Installs suspension enforcement. Called once during startup,
+    /// desktop and CLI.
+    pub fn set_auth_gate(&self, auth: Arc<AuthManager>) {
+        if let Ok(mut gate) = self.auth_gate.write() {
+            *gate = Some(auth);
+        }
+    }
+
+    fn deny_if_suspended(&self) -> Result<(), KeresError> {
+        if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
+            auth.deny_if_suspended()?;
+        }
+        Ok(())
     }
 
     /// Wires the Stage 25 delivery executor (production only). Deliveries
@@ -298,6 +323,7 @@ impl TaskManager {
         task_id: &str,
         trigger: Option<ScheduledOccurrence>,
     ) -> Result<TaskDefinition, KeresError> {
+        self.deny_if_suspended()?;
         let mut definition = self.store.load(task_id)?;
         match definition.status {
             TaskStatus::Draft => {
@@ -469,12 +495,18 @@ impl TaskManager {
         Ok(definition)
     }
 
-    /// Copies the definition into a new DRAFT task: new id, fresh history,
-    /// fresh lifecycle (stage23.md §28). A schedule is copied as authoring
-    /// input with its runtime state reset — the copy never inherits the
-    /// original's cursor or trigger count.
+    /// Copies the definition into a new task: new id, fresh history, fresh
+    /// lifecycle (stage23.md §28). A schedule is copied as authoring input
+    /// with its runtime state reset — the copy never inherits the original's
+    /// cursor or trigger count. When the source is actively SCHEDULED, the
+    /// copy is armed the same way (Draft → Ready → Scheduled) so it behaves
+    /// like the task it was copied from instead of silently parking under
+    /// Saved as a draft that never fires. Arming failures are loud: the
+    /// Draft copy is left in place AND the error is returned.
     pub fn duplicate(&self, task_id: &str) -> Result<TaskDefinition, KeresError> {
         let existing = self.store.load(task_id)?;
+        let carry_schedule =
+            matches!(existing.status, TaskStatus::Scheduled) && existing.schedule.is_some();
         let copy = TaskDefinition {
             id: String::new(), // assigned by create()
             name: format!("{} (copy)", existing.name),
@@ -498,7 +530,16 @@ impl TaskManager {
             updated_at_ms: 0,
             schema_version: TASK_SCHEMA_VERSION,
         };
-        self.create(copy)
+        let created = self.create(copy)?;
+        if !carry_schedule {
+            return Ok(created);
+        }
+        let schedule = created
+            .schedule
+            .clone()
+            .expect("scheduled source carries a schedule");
+        self.activate(&created.id)?;
+        self.set_schedule(&created.id, schedule)
     }
 
     // --- schedules (Stage 24) ----------------------------------------------------
@@ -771,7 +812,11 @@ impl TaskManager {
                 definition.status != TaskStatus::Scheduled || self.is_occupied(&definition.id);
             let outcome = evaluate(&definition, &schedule, now, occupied);
             if let Err(error) = self.apply_scan_outcome(&mut definition, schedule, outcome, now) {
-                log::warn!("schedule scan for {} failed: {error}", definition.id);
+                // A delete that lands mid-scan is legitimate, not a failure:
+                // the snapshot is stale, the task is gone, stay silent.
+                if !deleted_mid_flight(&error) {
+                    log::warn!("schedule scan for {} failed: {error}", definition.id);
+                }
             }
         }
         Ok(())
@@ -849,6 +894,11 @@ impl TaskManager {
                         Ok(())
                     }
                     Err(error) => {
+                        // Deleted mid-scan: the snapshot is stale, nothing to
+                        // skip and nobody to notify — stay silent.
+                        if deleted_mid_flight(&error) {
+                            return Ok(());
+                        }
                         // Scheduler safety rule (§110): prefer not triggering
                         // over triggering something potentially unsafe. The
                         // occurrence is skipped (never silently retried hot).
@@ -916,6 +966,10 @@ impl TaskManager {
     /// Tick at an explicit instant. Production passes wall-clock time;
     /// tests pass fake time for deterministic schedule coverage.
     pub fn tick_at(&self, now: u64) -> Result<(), KeresError> {
+        // Suspended machines do no new work: no scans, no retries, no
+        // dispatch. Live-attempt polling also pauses (statuses refresh on
+        // restore); the dispatcher thread keeps ticking cheaply until then.
+        self.deny_if_suspended()?;
         // 0. Scheduler scan (Stage 24): due schedules become queue entries
         // through the same queue the manual "run now" uses. Throttled to the
         // scan cadence — ordinary ticks skip it cheaply.
@@ -1052,7 +1106,8 @@ impl TaskManager {
         // runs the agent as before (Stage 24 scheduler routes recordings here).
         let started = if definition.execution_target == ExecutionTarget::Recording {
             let recording_id = definition.recording_id.as_deref().unwrap_or("").to_string();
-            self.runner.start_recording(&recording_id, None)
+            self.runner
+                .start_recording(&recording_id, None, Some(&definition.agent_id))
         } else {
             self.runner.start(&definition.agent_id, &prompt)
         };
@@ -1074,6 +1129,12 @@ impl TaskManager {
                     finished_at_ms: None,
                     error: None,
                     result_summary: None,
+                    run_log: Vec::new(),
+                    usage: crate::agent::model::ModelUsage::default(),
+                    model: String::new(),
+                    provider: String::new(),
+                    cost_micro_usd: None,
+                    cost_exact: true,
                 };
                 self.store.save_attempt(&record)?;
                 self.clear_pending_occurrence(&mut definition);
@@ -1114,6 +1175,12 @@ impl TaskManager {
                     finished_at_ms: Some(crate::runtime::model::now_millis()),
                     error: Some(start_error_to_failure(&error)),
                     result_summary: None,
+                    run_log: Vec::new(),
+                    usage: crate::agent::model::ModelUsage::default(),
+                    model: String::new(),
+                    provider: String::new(),
+                    cost_micro_usd: None,
+                    cost_exact: true,
                 };
                 self.store.save_attempt(&record)?;
                 self.events.publish(TaskEvent::AttemptFinished {
@@ -1137,6 +1204,12 @@ impl TaskManager {
             Ok(finished) => {
                 record.status = map_execution_status(finished.status);
                 record.result_summary = finished.result_summary.clone();
+                record.run_log = finished.run_log.clone();
+                record.usage = finished.usage.clone();
+                record.model = finished.model.clone();
+                record.provider = finished.provider.clone();
+                record.cost_micro_usd = finished.cost_micro_usd;
+                record.cost_exact = finished.cost_exact;
                 record.error = match record.status {
                     AttemptStatus::Failed => {
                         Some(finished.failure.clone().unwrap_or(FailureInfo {
@@ -1496,6 +1569,11 @@ impl TaskManager {
             }
             definition.updated_at_ms = crate::runtime::model::now_millis();
             if let Err(error) = self.store.save(definition.clone()) {
+                // Deleted while the attempt tore down: nothing left to
+                // persist and nobody left to notify.
+                if deleted_mid_flight(&error) {
+                    return Ok(());
+                }
                 log::warn!(
                     "clearing expired schedule cursor for {} failed: {error}",
                     definition.id
@@ -1521,10 +1599,12 @@ impl TaskManager {
             }
             definition.updated_at_ms = crate::runtime::model::now_millis();
             if let Err(error) = self.store.save(definition.clone()) {
-                log::warn!(
-                    "clearing pending occurrence for {} failed: {error}",
-                    definition.id
-                );
+                if !deleted_mid_flight(&error) {
+                    log::warn!(
+                        "clearing pending occurrence for {} failed: {error}",
+                        definition.id
+                    );
+                }
             }
         }
     }
@@ -1628,6 +1708,14 @@ fn post_occurrence_status(definition: &TaskDefinition) -> TaskStatus {
         }
         _ => TaskStatus::Scheduled,
     }
+}
+
+/// A background path working from a definition snapshotted before a delete:
+/// the task is legitimately gone, so there is nothing to persist, nothing to
+/// queue, and nothing worth warning about. Callers stay silent on this one
+/// error and stay loud on everything else.
+fn deleted_mid_flight(error: &KeresError) -> bool {
+    error.code == "TASK_NOT_FOUND"
 }
 
 /// Fresh runtime half for a duplicated schedule: authoring inputs kept,
@@ -1858,8 +1946,14 @@ mod tests {
                         finished_at_ms: 2,
                         steps: Vec::new(),
                         result_summary: None,
+                        run_log: Vec::new(),
                         failure: None,
                         limit_hit: None,
+                        usage: crate::agent::model::ModelUsage::default(),
+                        model: String::new(),
+                        provider: String::new(),
+                        cost_micro_usd: None,
+                        cost_exact: true,
                     },
                 );
             }
@@ -1964,8 +2058,14 @@ mod tests {
             finished_at_ms: 2,
             steps: Vec::new(),
             result_summary: summary.map(|s| s.to_string()),
+            run_log: Vec::new(),
             failure: None,
             limit_hit: None,
+            usage: crate::agent::model::ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         }
     }
 
@@ -1979,6 +2079,24 @@ mod tests {
             runner,
             manager,
         }
+    }
+
+    /// Suspension floor (ADR-041 D2g): manual/CLI runs deny at `queue`,
+    /// and the dispatcher denies at `tick` — due schedules, retries, and
+    /// dispatch all stop behind the user's back while blocked. The
+    /// dispatcher thread tolerates tick errors and resumes on restore.
+    /// Definitions stay editable (data, not effects).
+    #[test]
+    fn suspended_machine_queues_nothing_and_ticks_nothing() {
+        use crate::auth::manager::AuthManager;
+        let h = harness("susp");
+        let (_dir, auth) = AuthManager::suspended_harness_for_tests();
+        h.manager.set_auth_gate(Arc::new(auth));
+        let error = h.manager.queue("task_nope").unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        assert!(error.message.contains("Nope."));
+        let error = h.manager.tick().unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
     }
 
     fn sample_request(agent_id: &str) -> TaskDefinition {
@@ -2845,15 +2963,50 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_resets_schedule_runtime() {
+    fn duplicate_of_scheduled_task_stays_scheduled_with_fresh_runtime() {
         use crate::tasks::schedule::ScheduleKind;
         let h = harness("sched-dupe");
         let task_id = schedule_ready(&h, ScheduleKind::Interval);
         let copy = h.manager.duplicate(&task_id).unwrap();
-        assert_eq!(copy.status, TaskStatus::Draft);
+        // The copy behaves like the task it was copied from — it stays
+        // under Scheduled, never silently parks as a draft that never fires.
+        assert_eq!(copy.status, TaskStatus::Scheduled);
+        assert_ne!(copy.id, task_id);
+        assert!(copy.name.ends_with("(copy)"));
         let schedule = copy.schedule.expect("schedule copied");
-        assert_eq!(schedule.next_run_at_ms, None);
         assert_eq!(schedule.pending_occurrence, None);
+        assert_eq!(schedule.last_triggered_at_ms, None);
         assert_eq!(schedule.trigger_count, 0);
+        assert_eq!(schedule.paused, false);
+        // Armed, not authoring-only: the cursor is anchored for the copy.
+        assert!(schedule.next_run_at_ms.is_some());
+        // The original is untouched.
+        assert_eq!(h.manager.get(&task_id).unwrap().status, TaskStatus::Scheduled);
+    }
+
+    #[test]
+    fn duplicate_of_unscheduled_task_stays_a_draft() {
+        let h = harness("dupe-draft");
+        let task = h.manager.create(sample_request("agent_1")).unwrap();
+        let copy = h.manager.duplicate(&task.id).unwrap();
+        assert_eq!(copy.status, TaskStatus::Draft);
+        assert!(copy.schedule.is_none());
+    }
+
+    #[test]
+    fn stale_snapshot_save_after_delete_never_resurrects_the_task() {
+        use crate::tasks::schedule::ScheduleKind;
+        let h = harness("delete-race");
+        let task_id = schedule_ready(&h, ScheduleKind::Interval);
+        // A background path (scheduler scan, attempt teardown) snapshotted
+        // this definition before the delete below.
+        let stale = h.manager.get(&task_id).unwrap();
+        h.manager.delete(&task_id).unwrap();
+        // Saving the stale snapshot must refuse, not recreate the directory
+        // as a ghost row.
+        let error = h.manager.store.save(stale).unwrap_err();
+        assert_eq!(error.code, "TASK_NOT_FOUND");
+        assert!(h.manager.get(&task_id).is_err());
+        assert_eq!(h.manager.list().unwrap().len(), 0);
     }
 }

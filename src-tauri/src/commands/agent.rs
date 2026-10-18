@@ -819,6 +819,34 @@ pub async fn ai_provider_set_base_url(
     .map_err(Into::into)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelChoiceRequest {
+    pub provider_id: ProviderKind,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// Persists the user's model choice for one provider. Without it every run
+/// used the provider catalog's first entry, which is arbitrary.
+#[tauri::command]
+pub async fn ai_provider_set_model(
+    state: State<'_, AppState>,
+    request: ModelChoiceRequest,
+) -> Result<(), KeresErrorDto> {
+    let providers = state.agents.providers();
+    tauri::async_runtime::spawn_blocking(move || {
+        providers.set_model(request.provider_id, request.model)
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "ai model choice task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
 // --- Built-in local model sidecar (ADR-023) ---------------------------------
 
 #[tauri::command]

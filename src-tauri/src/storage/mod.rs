@@ -85,6 +85,80 @@ impl StoragePaths {
         Ok(Self::from_base(data_dir, cache_dir, log_dir, temp_dir))
     }
 
+    /// Headless resolution for the Stage 28 CLI (`keres-cli`), which runs
+    /// without a Tauri app handle. Mirrors Tauri v2's `dirs`-based layout for
+    /// the `com.keres.browser` bundle identifier exactly, so the CLI and the
+    /// Desktop operate on the same directories:
+    ///
+    /// - Windows: data `%APPDATA%/<id>`, cache `%LOCALAPPDATA%/<id>`,
+    ///   logs `%LOCALAPPDATA%/<id>/logs`
+    /// - macOS: data `~/Library/Application Support/<id>`,
+    ///   cache `~/Library/Caches/<id>`, logs `~/Library/Logs/<id>`
+    /// - Linux/other: data `$XDG_DATA_HOME/<id>` (or `~/.local/share/<id>`),
+    ///   cache `$XDG_CACHE_HOME/<id>` (or `~/.cache/<id>`),
+    ///   logs `<data>/<id>/logs`
+    pub fn resolve_headless() -> Result<Self, KeresError> {
+        const BUNDLE_ID: &str = "com.keres.browser";
+
+        fn env_dir(name: &str) -> Option<PathBuf> {
+            std::env::var_os(name).map(PathBuf::from)
+        }
+
+        #[allow(dead_code)]
+        fn home_dir() -> Option<PathBuf> {
+            // Windows primary home; POSIX fallback. Mirrors `dirs::home_dir`
+            // closely enough for the documented layouts below.
+            env_dir("USERPROFILE")
+                .or_else(|| env_dir("HOME"))
+                .filter(|path| path.is_absolute() || !path.as_os_str().is_empty())
+        }
+
+        fn require(path: Option<PathBuf>, what: &str) -> Result<PathBuf, KeresError> {
+            path.filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| {
+                KeresError::storage("unable to resolve application directory")
+                    .with_context(format!("{what} is not set"))
+            })
+        }
+
+        #[cfg(target_os = "windows")]
+        let (data_dir, cache_dir, log_dir) = {
+            let data = require(env_dir("APPDATA"), "%APPDATA%")?.join(BUNDLE_ID);
+            let local = require(env_dir("LOCALAPPDATA"), "%LOCALAPPDATA%")?.join(BUNDLE_ID);
+            let logs = local.join("logs");
+            (data, local, logs)
+        };
+
+        #[cfg(target_os = "macos")]
+        let (data_dir, cache_dir, log_dir) = {
+            let home = require(home_dir(), "$HOME")?;
+            (
+                home.join("Library/Application Support").join(BUNDLE_ID),
+                home.join("Library/Caches").join(BUNDLE_ID),
+                home.join("Library/Logs").join(BUNDLE_ID),
+            )
+        };
+
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let (data_dir, cache_dir, log_dir) = {
+            let home = require(home_dir(), "$HOME")?;
+            let data = env_dir("XDG_DATA_HOME")
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join(BUNDLE_ID);
+            let cache = env_dir("XDG_CACHE_HOME")
+                .unwrap_or_else(|| home.join(".cache"))
+                .join(BUNDLE_ID);
+            let logs = data.join("logs");
+            (data, cache, logs)
+        };
+
+        Ok(Self::from_base(
+            data_dir,
+            cache_dir,
+            log_dir,
+            std::env::temp_dir(),
+        ))
+    }
+
     /// Builds paths from explicit base directories (used by tests).
     pub fn from_base(
         data_dir: PathBuf,

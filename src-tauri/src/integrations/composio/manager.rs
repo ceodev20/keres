@@ -17,6 +17,10 @@
 //!   `composio::api_key` (same store as proxy/provider credentials).
 //! - Connected-account OAuth tokens never pass through Keres at all —
 //!   Composio's hosted Connect Links create them server-side.
+//! - Provider credentials (e.g. an Apify API key) travel over IPC once,
+//!   are POSTed straight to Composio (which stores them on the connected
+//!   account), and are never persisted, logged, echoed in errors, or
+//!   returned. Only field *names* and value *lengths* are ever validated.
 //! - Nothing returned to agents, tasks, IPC, logs, or audit contains key
 //!   material. Identifiers (account nanoids) are the only references.
 
@@ -25,7 +29,8 @@ use std::sync::Arc;
 use super::client::ComposioClient;
 use super::model::{
     AuthConfig, ConnectedAccount, ConnectorHealth, ExecuteRequest, ExecuteResult, LinkSession,
-    ToolInfo, ToolkitInfo, MAX_RESULT_PREVIEW_CHARS,
+    ToolInfo, ToolkitAuth, ToolkitInfo, MAX_CREDENTIAL_FIELDS, MAX_CREDENTIAL_FIELD_NAME_LEN,
+    MAX_CREDENTIAL_VALUE_LEN, MAX_RESULT_PREVIEW_CHARS,
 };
 use crate::errors::KeresError;
 use crate::network::credential_store::CredentialStore;
@@ -44,6 +49,12 @@ pub struct ComposioManager {
     credentials: Arc<dyn CredentialStore>,
     client: Arc<dyn ComposioClient>,
     user_id: String,
+    /// Entitlement gate installed by the runtime (desktop + CLI). `None` in
+    /// unit tests, which bypass by construction; both production runtimes
+    /// install it, so every `execute` — IPC, recorder, CLI — passes through
+    /// the Pro-or-grandfathered check exactly once, inside the enterprise
+    /// audit of the calling command.
+    auth_gate: std::sync::RwLock<Option<Arc<crate::auth::AuthManager>>>,
 }
 
 impl ComposioManager {
@@ -60,6 +71,15 @@ impl ComposioManager {
             credentials,
             client,
             user_id,
+            auth_gate: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// Installs the entitlement gate (ADR-038 D1/D2). Called once by each
+    /// production runtime right after construction.
+    pub fn set_auth_gate(&self, auth: Arc<crate::auth::AuthManager>) {
+        if let Ok(mut gate) = self.auth_gate.write() {
+            *gate = Some(auth);
         }
     }
 
@@ -206,9 +226,9 @@ impl ComposioManager {
             .collect())
     }
 
-    /// Fetches one tool's schema. Reserved for the tool-detail surface and
-    /// delivery preflight (validate before invoking); not on the hot path.
-    #[allow(dead_code)]
+    /// Fetches one tool's schema. Powers the recorder's composio_get_tool
+    /// (read exact inputs before executing) and delivery preflight
+    /// (validate before invoking); not on the hot path.
     pub fn get_tool(&self, tool_slug: &str) -> Result<ToolInfo, KeresError> {
         let key = self.api_key()?;
         self.client.get_tool(&key, tool_slug)
@@ -228,7 +248,15 @@ impl ComposioManager {
     /// default-account resolution.
     pub fn execute(&self, request: &ExecuteRequest) -> Result<ExecuteResult, KeresError> {
         request.validate()?;
+        // Key first: "not connected" is the honest answer for a keyless
+        // setup, and a call that fails here must never burn a trial run.
         let key = self.api_key()?;
+        // ADR-039 taste-then-pay: Pro unlimited; grandfathered pre-existing
+        // setups unlimited; everyone else runs against the monthly trial
+        // meter (10 runs, then ENTITLEMENT_REQUIRED naming the quota).
+        if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
+            auth.integrations_run_allowed(self.has_api_key())?;
+        }
         let pinned = request
             .connected_account_id
             .as_deref()
@@ -304,6 +332,17 @@ impl ComposioManager {
     /// (its failure carries the guidance); only empty/absurd input is
     /// refused here. Compaction is comparison-only, never output.
     pub fn resolve_toolkit(&self, input: &str) -> Result<String, KeresError> {
+        self.resolve_toolkit_detailed(input).map(|(slug, _)| slug)
+    }
+
+    /// Resolve plus whether the live catalog actually contains the toolkit.
+    /// The flag lets failure paths tell "Composio never heard of this"
+    /// apart from "Composio hiccuped while describing it" — different
+    /// errors, different fixes.
+    pub(crate) fn resolve_toolkit_detailed(
+        &self,
+        input: &str,
+    ) -> Result<(String, bool), KeresError> {
         let trimmed = input.trim();
         if trimmed.is_empty() || trimmed.len() > 80 {
             return Err(KeresError::connector_invalid_request(
@@ -319,11 +358,11 @@ impl ComposioManager {
                     Self::compact_name(&toolkit.slug) == want
                         || Self::compact_name(&toolkit.name) == want
                 })
-                .map(|toolkit| toolkit.slug.clone())
-                .unwrap_or(lowered)),
+                .map(|toolkit| (toolkit.slug.clone(), true))
+                .unwrap_or((lowered, false))),
             Err(error) => {
                 log::info!("toolkit resolve fell back to typed name: {error}");
-                Ok(lowered)
+                Ok((lowered, false))
             }
         }
     }
@@ -357,8 +396,9 @@ impl ComposioManager {
     pub fn connect_service(&self, toolkit: &str) -> Result<(AuthConfig, LinkSession), KeresError> {
         // Resolve display names ("Google Drive") to slugs ("googledrive")
         // before anything else — the picker sends slugs, typed input sends
-        // whatever the user wrote.
-        let wanted = self.resolve_toolkit(toolkit)?;
+        // whatever the user wrote. The known flag travels to the failure
+        // path so it can blame the catalog or the network correctly.
+        let (wanted, known) = self.resolve_toolkit_detailed(toolkit)?;
         // Best-effort guard: a failed listing must never block connecting,
         // it only skips the duplicate check (logged, honest).
         match self.list_accounts() {
@@ -377,14 +417,221 @@ impl ComposioManager {
                 log::info!("connect dedup check skipped: {error}");
             }
         }
-        let config = match self.ensure_auth_config_for(&wanted) {
-            Ok(config) => config,
-            Err(error) => {
-                return Err(map_provision_failure(&wanted, error));
+        let (config, session) = match self.ensure_auth_config_for(&wanted) {
+            Ok(config) => {
+                let session = self.create_link(&config.id)?;
+                (config, session)
             }
+            Err(error) => self.fallback_connect(&wanted, known, error)?,
         };
-        let session = self.create_link(&config.id)?;
         Ok((config, session))
+    }
+
+    /// Second chance after managed-OAuth provisioning fails: ask the
+    /// toolkit how it DOES sign in and complete whatever needs no dashboard.
+    /// Credential schemes (API keys and friends) become key guidance for
+    /// the inline form; unmanaged OAuth with no creation requirements
+    /// (e.g. DCR toolkits like apify_mcp) gets a custom config provisioned
+    /// and links immediately — one click, same as managed. Anything needing
+    /// the user's own app credentials keeps the honest dashboard guidance.
+    fn fallback_connect(
+        &self,
+        toolkit: &str,
+        known: bool,
+        error: KeresError,
+    ) -> Result<(AuthConfig, LinkSession), KeresError> {
+        let auth = match self.toolkit_auth(toolkit) {
+            Ok(auth) => auth,
+            Err(_) if known => {
+                return Err(KeresError::connector_provider_error(format!(
+                    "couldn't read how {toolkit} signs in right now — check your connection and try again"
+                )));
+            }
+            Err(detail) if detail.code == "CONNECTOR_NOT_FOUND" => return Err(detail),
+            Err(_) => return Err(map_provision_failure(toolkit, error)),
+        };
+        let mut credentials: Vec<String> = auth
+            .credential_methods()
+            .map(|method| describe_scheme(&method.mode).to_string())
+            .collect();
+        credentials.sort();
+        credentials.dedup();
+        if let Some(first) = credentials.first() {
+            return Err(KeresError::connector_auth_required(format!(
+                "{} does not use browser sign-in — connect it with {} instead: pick the service again and paste the key",
+                auth.name, first,
+            )));
+        }
+        // Prefer plain OAuth2/OAuth1, then any other browser flow Composio
+        // can complete without app credentials (DCR registers dynamically).
+        let oauth = auth
+            .methods
+            .iter()
+            .filter(|method| method.is_oauth_flow() && method.creation_required.is_empty())
+            .min_by_key(|method| match method.mode.as_str() {
+                "OAUTH2" => 0,
+                "OAUTH1" => 1,
+                _ => 2,
+            });
+        if let Some(method) = oauth {
+            let key = self.api_key()?;
+            let config = self
+                .client
+                .create_custom_auth_config(
+                    &key,
+                    toolkit,
+                    &method.mode,
+                    &format!("Keres {}", auth.name),
+                )
+                .map_err(|failure| map_provision_failure(toolkit, failure))?;
+            let session = self.create_link(&config.id)?;
+            return Ok((config, session));
+        }
+        Err(map_provision_failure(toolkit, error))
+    }
+
+    /// How a toolkit signs in, resolved against the live catalog: whether
+    /// Composio manages browser sign-in for it, and which credential
+    /// methods it offers with which fields. Powers the key-connect form.
+    pub fn toolkit_auth(&self, toolkit: &str) -> Result<ToolkitAuth, KeresError> {
+        let wanted = self.resolve_toolkit(toolkit)?;
+        let key = self.api_key()?;
+        self.client.get_toolkit_auth(&key, &wanted).map_err(|error| {
+            if error.code == "CONNECTOR_NOT_FOUND" {
+                KeresError::connector_not_found(format!(
+                    "service {wanted} is not in the Composio catalog — check the spelling, or register it as a custom toolkit in the Composio dashboard"
+                ))
+            } else {
+                error
+            }
+        })
+    }
+
+    /// Existing custom (non-managed) auth config for a toolkit + scheme, so
+    /// repeated key connects reuse one config instead of stacking a new
+    /// `ac_…` row per click — the same duplicate-row concern as the OAuth
+    /// pending-guard, one layer down.
+    pub fn default_custom_config_for(
+        &self,
+        toolkit: &str,
+        scheme: &str,
+    ) -> Result<Option<AuthConfig>, KeresError> {
+        let wanted = toolkit.trim().to_ascii_lowercase();
+        let scheme = scheme.trim().to_ascii_uppercase();
+        Ok(self
+            .list_auth_configs(Some(&wanted))?
+            .into_iter()
+            .filter(|config| config.is_enabled() && config.toolkit.to_ascii_lowercase() == wanted)
+            .find(|config| {
+                !config.is_composio_managed
+                    && config.auth_scheme.trim().to_ascii_uppercase() == scheme
+            }))
+    }
+
+    /// Connects a credential-scheme service (API key, bearer, Basic) by
+    /// sending the user's provider credentials directly to Composio. The
+    /// full chain the old flow could not do for services like Apify:
+    /// resolve → read the toolkit's own field list → validate names/values
+    /// against it → reuse or create a custom auth config → create the
+    /// connected account in one call. Values are memory-only: validated by
+    /// length, never logged, never echoed, never stored.
+    pub fn connect_with_key(
+        &self,
+        toolkit: &str,
+        mode: &str,
+        fields: &[(String, String)],
+    ) -> Result<ConnectedAccount, KeresError> {
+        use super::model::{is_credential_scheme, normalize_auth_mode};
+        let wanted = self.resolve_toolkit(toolkit)?;
+        let scheme = normalize_auth_mode(mode);
+        if !is_credential_scheme(&scheme) {
+            return Err(KeresError::connector_invalid_request(format!(
+                "{wanted} does not connect with a pasted credential — use browser sign-in"
+            )));
+        }
+        if fields.len() > MAX_CREDENTIAL_FIELDS {
+            return Err(KeresError::connector_invalid_request(
+                "too many credential fields",
+            ));
+        }
+        // Field NAMES come from Composio's live detail, never from the
+        // caller: unknown names are refused (a typo must fail loudly, not
+        // post a key Composio will ignore), required ones must be present.
+        let auth = self.toolkit_auth(&wanted)?;
+        let method = auth
+            .methods
+            .iter()
+            .find(|method| method.mode.eq_ignore_ascii_case(&scheme))
+            .ok_or_else(|| {
+                KeresError::connector_invalid_request(format!(
+                    "{wanted} does not offer {} sign-in through Composio",
+                    describe_scheme(&scheme),
+                ))
+            })?;
+        let mut values: Vec<(String, String)> = Vec::with_capacity(fields.len());
+        for (name, value) in fields {
+            let name = name.trim();
+            if name.is_empty()
+                || name.len() > MAX_CREDENTIAL_FIELD_NAME_LEN
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+            {
+                return Err(KeresError::connector_invalid_request(
+                    "a credential field name is invalid",
+                ));
+            }
+            if !method.fields.iter().any(|field| field.name == name) {
+                return Err(KeresError::connector_invalid_request(format!(
+                    "{wanted} does not ask for a credential called '{name}'"
+                )));
+            }
+            let value = value.trim();
+            if value.is_empty() || value.len() > MAX_CREDENTIAL_VALUE_LEN {
+                return Err(KeresError::connector_invalid_request(format!(
+                    "the value for '{name}' looks incomplete"
+                )));
+            }
+            if !values.iter().any(|seen: &(String, String)| seen.0 == name) {
+                values.push((name.to_string(), value.to_string()));
+            }
+        }
+        for field in method.fields.iter().filter(|field| field.required) {
+            if !values.iter().any(|seen| seen.0 == field.name) {
+                return Err(KeresError::connector_invalid_request(format!(
+                    "{wanted} needs '{}' — paste it to connect",
+                    field.label_or_name()
+                )));
+            }
+        }
+        let key = self.api_key()?;
+        // A config-creation failure is plumbing (scheme refused, scoped
+        // project key), not a bad credential — keep the provisioning
+        // mapping, not the rejection one.
+        let config = match self.default_custom_config_for(&wanted, &scheme)? {
+            Some(config) => config,
+            None => self
+                .client
+                .create_custom_auth_config(&key, &wanted, &scheme, &format!("Keres {}", auth.name))
+                .map_err(|error| map_provision_failure(&wanted, error))?,
+        };
+        self.client
+            .create_account_with_key(&key, &self.user_id, &wanted, &config.id, &scheme, &values)
+            .map_err(|error| map_key_connect_failure(&wanted, error))
+    }
+
+    /// Test-only raw REST passthrough for live shape probing (arbitrary
+    /// method/path/body, raw JSON or normalized error back untouched).
+    /// Probe bodies contain no secret values — only shape keys.
+    #[cfg(test)]
+    pub fn debug_raw(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let key = self.api_key()?;
+        self.client.debug_raw(&key, method, path, body)
     }
 
     /// Starts a hosted Connect Link flow. Returns the URL the user must open;
@@ -443,6 +690,37 @@ impl ComposioManager {
             .into_iter()
             .filter(|account| account.is_usable() && account.toolkit.to_ascii_lowercase() == wanted)
             .collect())
+    }
+}
+
+/// User-facing noun for a credential scheme ("an API key", not "API_KEY").
+fn describe_scheme(scheme: &str) -> &'static str {
+    match scheme.trim().to_ascii_uppercase().as_str() {
+        "API_KEY" => "an API key",
+        "BEARER_TOKEN" => "a bearer token",
+        "BASIC" => "a username and password",
+        _ => "its sign-in credential",
+    }
+}
+
+/// Translates a key-connect account-creation failure into guidance. The
+/// request envelope is fixed and ours — the only variable part is the
+/// pasted credential — so a provider-side refusal means the credential,
+/// not the plumbing. The message is therefore fixed text naming the
+/// toolkit: Composio's own detail is deliberately NOT appended, because a
+/// provider message can echo the submitted value in shapes the transport
+/// screen does not recognize. Transport/rate errors pass through honestly.
+fn map_key_connect_failure(toolkit: &str, error: KeresError) -> KeresError {
+    match error.code {
+        "CONNECTOR_PERMISSION_DENIED" | "CONNECTOR_AUTH_REQUIRED" => {
+            KeresError::connector_permission_denied(format!(
+                "Composio refused to connect {toolkit}: the saved key may be scoped without account permissions — use a full-access project key"
+            ))
+        }
+        "CONNECTOR_TIMEOUT" | "CONNECTOR_NETWORK_ERROR" | "CONNECTOR_RATE_LIMITED" => error,
+        _ => KeresError::connector_auth_required(format!(
+            "{toolkit} rejected those credentials — check the key and try again"
+        )),
     }
 }
 
@@ -509,9 +787,14 @@ fn short_error(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::integrations::composio::model::{AuthField, AuthMethod};
     use crate::network::credential_store::InMemoryCredentialStore;
 
-    struct StubClient;
+    struct StubClient {
+        fail_managed: bool,
+        reject_keys: bool,
+        fail_detail: bool,
+    }
     impl ComposioClient for StubClient {
         fn list_toolkits(&self, _: &str) -> Result<Vec<ToolkitInfo>, KeresError> {
             Ok(vec![
@@ -522,6 +805,14 @@ mod tests {
                 ToolkitInfo {
                     slug: "googledrive".to_string(),
                     name: "Google Drive".to_string(),
+                },
+                ToolkitInfo {
+                    slug: "apify_mcp".to_string(),
+                    name: "Apify MCP".to_string(),
+                },
+                ToolkitInfo {
+                    slug: "needyoauth".to_string(),
+                    name: "Needy OAuth".to_string(),
                 },
             ])
         }
@@ -585,6 +876,11 @@ mod tests {
             _: &str,
             toolkit: &str,
         ) -> Result<AuthConfig, KeresError> {
+            if self.fail_managed {
+                return Err(KeresError::connector_invalid_request(format!(
+                    "managed OAuth is not available for {toolkit}"
+                )));
+            }
             Ok(AuthConfig {
                 id: format!("ac_new_{toolkit}"),
                 toolkit: toolkit.to_string(),
@@ -593,6 +889,129 @@ mod tests {
                 is_composio_managed: true,
                 status: "ENABLED".to_string(),
             })
+        }
+        fn get_toolkit_auth(&self, _: &str, slug: &str) -> Result<ToolkitAuth, KeresError> {
+            if self.fail_detail {
+                return Err(KeresError::connector_provider_error("boom"));
+            }
+            match slug {
+                "apify" => Ok(ToolkitAuth {
+                    slug: "apify".to_string(),
+                    name: "Apify".to_string(),
+                    managed_oauth: false,
+                    methods: vec![AuthMethod {
+                        mode: "API_KEY".to_string(),
+                        name: "API key".to_string(),
+                        hint_url: Some(
+                            "https://console.apify.com/account/integrations".to_string(),
+                        ),
+                        fields: vec![AuthField {
+                            name: "api_key".to_string(),
+                            label: "API token".to_string(),
+                            secret: true,
+                            required: true,
+                        }],
+                        creation_required: vec![],
+                    }],
+                    guide_url: None,
+                }),
+                "apify_mcp" => Ok(ToolkitAuth {
+                    slug: "apify_mcp".to_string(),
+                    name: "Apify MCP".to_string(),
+                    managed_oauth: false,
+                    methods: vec![AuthMethod {
+                        mode: "DCR_OAUTH".to_string(),
+                        name: "Apify MCP DCR OAuth".to_string(),
+                        hint_url: None,
+                        fields: vec![],
+                        creation_required: vec![],
+                    }],
+                    guide_url: None,
+                }),
+                "needyoauth" => Ok(ToolkitAuth {
+                    slug: "needyoauth".to_string(),
+                    name: "Needy OAuth".to_string(),
+                    managed_oauth: false,
+                    methods: vec![AuthMethod {
+                        mode: "OAUTH2".to_string(),
+                        name: "OAuth2".to_string(),
+                        hint_url: None,
+                        fields: vec![],
+                        creation_required: vec!["client_id".to_string()],
+                    }],
+                    guide_url: None,
+                }),
+                "slack" => Ok(ToolkitAuth {
+                    slug: "slack".to_string(),
+                    name: "Slack".to_string(),
+                    managed_oauth: true,
+                    methods: vec![AuthMethod {
+                        mode: "API_KEY".to_string(),
+                        name: "API key".to_string(),
+                        hint_url: None,
+                        fields: vec![AuthField {
+                            name: "api_key".to_string(),
+                            label: "API key".to_string(),
+                            secret: true,
+                            required: true,
+                        }],
+                        creation_required: vec![],
+                    }],
+                    guide_url: None,
+                }),
+                _ => Err(KeresError::connector_not_found(format!("toolkit {slug}"))),
+            }
+        }
+        fn create_custom_auth_config(
+            &self,
+            _: &str,
+            toolkit: &str,
+            auth_scheme: &str,
+            _: &str,
+        ) -> Result<AuthConfig, KeresError> {
+            Ok(AuthConfig {
+                id: format!("ac_custom_{toolkit}"),
+                toolkit: toolkit.to_string(),
+                name: "Keres key".to_string(),
+                auth_scheme: auth_scheme.to_string(),
+                is_composio_managed: false,
+                status: "ENABLED".to_string(),
+            })
+        }
+        fn create_account_with_key(
+            &self,
+            _: &str,
+            _: &str,
+            toolkit: &str,
+            auth_config_id: &str,
+            _: &str,
+            fields: &[(String, String)],
+        ) -> Result<ConnectedAccount, KeresError> {
+            if self.reject_keys {
+                // Mimics Composio's credential-validation rejection. The
+                // value must never survive into the surfaced error.
+                let _ = fields;
+                return Err(KeresError::connector_invalid_request(
+                    "ConnectedAccount_CredentialValidationRejected",
+                ));
+            }
+            Ok(ConnectedAccount {
+                id: format!("ca_key_{auth_config_id}"),
+                toolkit: toolkit.to_string(),
+                status: crate::integrations::composio::model::AccountStatus::Active,
+                auth_config_id: Some(auth_config_id.to_string()),
+                is_disabled: false,
+            })
+        }
+        #[cfg(test)]
+        fn debug_raw(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<serde_json::Value>,
+        ) -> Result<serde_json::Value, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
         }
         fn create_link(&self, _: &str, _: &str, _: &str) -> Result<LinkSession, KeresError> {
             Ok(LinkSession {
@@ -614,7 +1033,22 @@ mod tests {
     fn manager() -> ComposioManager {
         ComposioManager::new(
             Arc::new(InMemoryCredentialStore::new()),
-            Arc::new(StubClient),
+            Arc::new(StubClient {
+                fail_managed: false,
+                reject_keys: false,
+                fail_detail: false,
+            }),
+        )
+    }
+
+    fn key_manager(fail_managed: bool, reject_keys: bool, fail_detail: bool) -> ComposioManager {
+        ComposioManager::new(
+            Arc::new(InMemoryCredentialStore::new()),
+            Arc::new(StubClient {
+                fail_managed,
+                reject_keys,
+                fail_detail,
+            }),
         )
     }
 
@@ -642,6 +1076,84 @@ mod tests {
             .set_api_key("  \"Bearer sk-test-key-123\"  ")
             .unwrap();
         assert!(manager.has_api_key());
+    }
+
+    /// ADR-038: `execute` passes for Pro, and for Free with a saved key
+    /// (grandfathered pre-existing setup); Free with no key is refused with
+    /// upgrade copy. No gate installed (unit tests) behaves as before.
+    #[test]
+    fn execute_gate_is_trial_metered() {
+        use crate::auth::manager::AuthManager;
+        use crate::auth::model::Plan;
+        use crate::auth::provider::MockAuthProvider;
+
+        fn gated(plan: Plan) -> (tempfile::TempDir, ComposioManager) {
+            let dir = tempfile::tempdir().unwrap();
+            let auth = Arc::new(AuthManager::with_clock(
+                dir.path().to_path_buf(),
+                Arc::new(InMemoryCredentialStore::new()),
+                Arc::new(MockAuthProvider::with_plan(plan)),
+                Arc::new(|| 1_000_000u64),
+            ));
+            // The plan only takes effect signed in (signed-out evaluates
+            // as Free, by design).
+            let link = auth.begin_sign_in(None).unwrap();
+            assert!(auth.poll_sign_in(&link.link_id).unwrap());
+            let manager = manager();
+            manager.set_auth_gate(auth);
+            (dir, manager)
+        }
+        fn request() -> ExecuteRequest {
+            ExecuteRequest {
+                tool_slug: "SLACK_SEND_MESSAGE".to_string(),
+                arguments: serde_json::json!({}),
+                connected_account_id: None,
+            }
+        }
+
+        // No gate installed: historic behavior (key required by the API
+        // layer, no entitlement involved).
+        assert!(manager().execute(&request()).is_err());
+
+        // Free + saved key, no trial doc: grandfathered pre-existing setup,
+        // runs unlimited.
+        let (_tmp, keyed) = gated(Plan::Free);
+        keyed.set_api_key("sk-test-key-123").unwrap();
+        assert!(keyed.execute(&request()).is_ok());
+
+        // Free + no key: the key lookup speaks first ("not connected"),
+        // never the paywall — and it burns no trial run.
+        let (_tmp, fresh) = gated(Plan::Free);
+        let error = fresh.execute(&request()).unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_NOT_CONFIGURED");
+
+        // Pro + no key yet: passes the gate, fails later at the key lookup.
+        let (_tmp, pro) = gated(Plan::Pro);
+        let error = pro.execute(&request()).unwrap_err();
+        assert_ne!(error.code, "ENTITLEMENT_REQUIRED");
+    }
+
+    /// Suspension floor (ADR-041 D2g): a ban beats grandfathering — a
+    /// saved key must not keep executing while suspended, and no new
+    /// trial enrollment happens either.
+    #[test]
+    fn suspended_machine_executes_nothing_even_grandfathered() {
+        use crate::auth::manager::AuthManager;
+        let keyed = manager();
+        keyed.set_api_key("sk-test-key-123").unwrap();
+        let (_dir, auth) = AuthManager::suspended_harness_for_tests();
+        let error = auth.integrations_trial_enroll().unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        keyed.set_auth_gate(Arc::new(auth));
+        let error = keyed
+            .execute(&ExecuteRequest {
+                tool_slug: "SLACK_SEND_MESSAGE".to_string(),
+                arguments: serde_json::json!({}),
+                connected_account_id: None,
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "ACCOUNT_SUSPENDED");
+        assert!(error.message.contains("Nope."));
     }
 
     #[test]
@@ -740,6 +1252,39 @@ mod tests {
             Ok(vec![])
         }
         fn create_managed_auth_config(&self, _: &str, _: &str) -> Result<AuthConfig, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
+        fn get_toolkit_auth(&self, _: &str, slug: &str) -> Result<ToolkitAuth, KeresError> {
+            Err(KeresError::connector_not_found(format!("toolkit {slug}")))
+        }
+        fn create_custom_auth_config(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<AuthConfig, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
+        fn create_account_with_key(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[(String, String)],
+        ) -> Result<ConnectedAccount, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
+        #[cfg(test)]
+        fn debug_raw(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<serde_json::Value>,
+        ) -> Result<serde_json::Value, KeresError> {
             Err(KeresError::connector_invalid_request("unused"))
         }
         fn create_link(&self, _: &str, _: &str, _: &str) -> Result<LinkSession, KeresError> {
@@ -901,6 +1446,39 @@ mod tests {
                 status: "ENABLED".to_string(),
             })
         }
+        fn get_toolkit_auth(&self, _: &str, slug: &str) -> Result<ToolkitAuth, KeresError> {
+            Err(KeresError::connector_not_found(format!("toolkit {slug}")))
+        }
+        fn create_custom_auth_config(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<AuthConfig, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
+        fn create_account_with_key(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &[(String, String)],
+        ) -> Result<ConnectedAccount, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
+        #[cfg(test)]
+        fn debug_raw(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: Option<serde_json::Value>,
+        ) -> Result<serde_json::Value, KeresError> {
+            Err(KeresError::connector_invalid_request("unused"))
+        }
         fn create_link(&self, _: &str, _: &str, _: &str) -> Result<LinkSession, KeresError> {
             Ok(LinkSession {
                 id: "ca_new".to_string(),
@@ -940,5 +1518,171 @@ mod tests {
         manager.set_api_key("sk-test-key-123").unwrap();
         assert!(manager.disconnect("  ").is_err());
         assert!(manager.disconnect("ca_123").is_ok());
+    }
+
+    fn key_fields() -> Vec<(String, String)> {
+        vec![("api_key".to_string(), "apify-secret-token".to_string())]
+    }
+
+    #[test]
+    fn toolkit_auth_names_apify_key_sign_in() {
+        let manager = manager();
+        manager.set_api_key("sk-test-key-123").unwrap();
+        let auth = manager.toolkit_auth("apify").unwrap();
+        assert!(!auth.managed_oauth);
+        let methods: Vec<&AuthMethod> = auth.credential_methods().collect();
+        assert_eq!(methods.len(), 1);
+        assert_eq!(methods[0].mode, "API_KEY");
+        assert_eq!(methods[0].fields.len(), 1);
+        assert!(methods[0].fields[0].secret);
+        assert!(methods[0].fields[0].required);
+        // Managed services can offer both paths; the UI prefers the
+        // one-click link and reserves the form for key-only services.
+        let slack = manager.toolkit_auth("slack").unwrap();
+        assert!(slack.managed_oauth);
+        assert_eq!(slack.credential_methods().count(), 1);
+        // Truly unknown services stay honest, not "available".
+        let error = manager.toolkit_auth("some-new-thing").unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_NOT_FOUND");
+    }
+
+    #[test]
+    fn key_connect_reuses_the_existing_custom_config() {
+        let manager = manager();
+        manager.set_api_key("sk-test-key-123").unwrap();
+        // The stub lists ac_key (API_KEY, custom) for slack: no new config.
+        let account = manager
+            .connect_with_key("slack", "api_key", &key_fields())
+            .unwrap();
+        assert_eq!(account.id, "ca_key_ac_key");
+        assert_eq!(account.toolkit, "slack");
+        assert_eq!(
+            account.status,
+            crate::integrations::composio::model::AccountStatus::Active
+        );
+    }
+
+    #[test]
+    fn key_connect_provisions_a_custom_config_for_apify() {
+        let manager = manager();
+        manager.set_api_key("sk-test-key-123").unwrap();
+        // Apify has no pre-existing config: one custom config is created,
+        // then the account is created against it.
+        let account = manager
+            .connect_with_key("Apify", "API_KEY", &key_fields())
+            .unwrap();
+        assert_eq!(account.id, "ca_key_ac_custom_apify");
+        assert_eq!(account.toolkit, "apify");
+    }
+
+    #[test]
+    fn key_connect_refuses_bad_modes_and_fields() {
+        let manager = manager();
+        manager.set_api_key("sk-test-key-123").unwrap();
+        // OAuth modes stay on the browser flow.
+        let error = manager
+            .connect_with_key("apify", "oauth2", &key_fields())
+            .unwrap_err();
+        assert!(error.message.contains("browser sign-in"));
+        // Unknown field names fail loudly (never silently dropped keys).
+        let error = manager
+            .connect_with_key(
+                "apify",
+                "api_key",
+                &[("api-key-typo".to_string(), "x".to_string())],
+            )
+            .unwrap_err();
+        assert!(error.message.contains("api-key-typo"));
+        // Missing required fields name the label, not the wire name.
+        let error = manager
+            .connect_with_key("apify", "api_key", &[])
+            .unwrap_err();
+        assert!(error.message.contains("API token"));
+        // Empty values are incomplete pastes, not credentials.
+        let error = manager
+            .connect_with_key(
+                "apify",
+                "api_key",
+                &[("api_key".to_string(), "   ".to_string())],
+            )
+            .unwrap_err();
+        assert!(error.message.contains("incomplete"));
+        // Modes the toolkit does not offer stay guidance, not a form post.
+        let error = manager
+            .connect_with_key("slack", "basic", &key_fields())
+            .unwrap_err();
+        assert!(error.message.contains("does not offer"));
+    }
+
+    #[test]
+    fn key_rejection_never_echoes_the_secret() {
+        let manager = key_manager(false, true, false);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        let secret = "apify-live-secret-abc123";
+        let error = manager
+            .connect_with_key(
+                "apify",
+                "api_key",
+                &[("api_key".to_string(), secret.to_string())],
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_AUTH_REQUIRED");
+        assert!(error.message.contains("Apify") || error.message.contains("apify"));
+        assert!(!error.message.contains(secret));
+        assert!(!error.to_string().contains(secret));
+    }
+
+    #[test]
+    fn managed_failure_falls_back_to_key_guidance() {
+        let manager = key_manager(true, false, false);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        // Managed provisioning fails for apify, but the toolkit offers an
+        // API key: the error must route to the key form, not a dead end.
+        let error = manager.connect_service("apify").unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_AUTH_REQUIRED");
+        assert!(error.message.contains("API key"));
+        // Truly unknown services keep the honest not-found error.
+        let error = manager.connect_service("some-new-thing").unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_NOT_FOUND");
+    }
+
+    #[test]
+    fn managed_failure_auto_links_unmanaged_oauth() {
+        // apify_mcp (DCR, no creation requirements): managed provisioning
+        // fails, but the fallback provisions a custom config and links —
+        // one click, no dashboard.
+        let manager = key_manager(true, false, false);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        let (config, session) = manager.connect_service("apify_mcp").unwrap();
+        assert_eq!(config.id, "ac_custom_apify_mcp");
+        assert_eq!(config.auth_scheme, "DCR_OAUTH");
+        assert!(session.redirect_url.starts_with("https://"));
+    }
+
+    #[test]
+    fn oauth_needing_app_credentials_keeps_dashboard_guidance() {
+        // OAUTH2 with required creation fields cannot be self-provisioned:
+        // the error must name the dashboard action, never attempt a link.
+        let manager = key_manager(true, false, false);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        let error = manager.connect_service("needyoauth").unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_INVALID_REQUEST");
+        assert!(error.message.contains("dashboard"));
+    }
+
+    #[test]
+    fn known_service_with_failed_detail_blames_the_fetch() {
+        // Google Drive resolves from the stub catalog and has no stub auth
+        // config, but both provisioning and the detail fetch fail: the
+        // error must blame the hiccup, never the service's existence or
+        // the stale dashboard trip.
+        let manager = key_manager(true, false, true);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        let error = manager.connect_service("Google Drive").unwrap_err();
+        assert_eq!(error.code, "CONNECTOR_PROVIDER_ERROR");
+        assert!(error
+            .message
+            .contains("couldn't read how googledrive signs in"));
+        assert!(!error.message.contains("dashboard"));
     }
 }

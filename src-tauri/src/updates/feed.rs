@@ -32,7 +32,7 @@ impl FeedFetcher for UreqFetcher {
         let agent = builder.build();
 
         let response = agent.get(url).call().map_err(|error| match error {
-            ureq::Error::Status(code, _) => KeresError::update_check_failed(format!("HTTP {code}")),
+            ureq::Error::Status(code, _) => KeresError::update_check_http(code),
             ureq::Error::Transport(transport) => {
                 let message = transport
                     .message()

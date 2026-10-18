@@ -248,13 +248,21 @@ pub struct ProfileDescriptor {
 }
 
 /// Input for creating a profile. Only `name` is required; safe defaults are
-/// generated for everything else.
+/// generated for everything else. `appearance` pins the browser OS signals
+/// (`host` = this machine, `windows`/`linux`/`macos`/`android`/`ios` = pinned
+/// choice that travels with the profile, ADR-035); `None` mirrors the
+/// machine. `device` picks the device class (`desktop`/`laptop`/`tablet`/
+/// `mobile`, Stage 30); `None` keeps the legacy seed-drawn desktop/laptop.
+/// Mobile devices require a mobile OS pin and vice versa — incoherent pairs
+/// fail creation with a message, never silent coercion.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateProfileRequest {
     pub name: String,
     pub engine: Option<ProfileEngine>,
     pub environment: Option<ProfileEnvironment>,
+    pub appearance: Option<String>,
+    pub device: Option<String>,
     pub network: Option<ProfileNetwork>,
     pub startup_url: Option<String>,
     pub headless: Option<bool>,

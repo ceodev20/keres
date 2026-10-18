@@ -9,11 +9,13 @@
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::auth::manager::TrialStatus;
 use crate::enterprise::authz::Permission;
 use crate::enterprise::model::ResourceKind;
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::integrations::composio::{
     AccountStatus, AuthConfig, ConnectedAccount, ConnectorHealth, ExecuteRequest, ToolActionClass,
+    ToolkitAuth,
 };
 use crate::state::AppState;
 
@@ -87,6 +89,7 @@ pub fn integrations_set_key(
 ) -> Result<(), KeresErrorDto> {
     validate_api_key(&api_key)?;
     let enterprise = state.enterprise.clone();
+    let auth = state.auth.clone();
     enterprise
         .guarded(
             "connector.key_set",
@@ -94,6 +97,9 @@ pub fn integrations_set_key(
             None,
             None,
             || {
+                // ADR-039 taste-then-pay: saving a key enrolls the free
+                // trial (connects are free); runs are metered at execute.
+                auth.integrations_trial_enroll()?;
                 state.composio.set_api_key(&api_key)?;
                 let _ = enterprise.register_resource(ResourceKind::Connector, "composio");
                 Ok(())
@@ -343,6 +349,152 @@ pub struct ServiceLinkDto {
     pub auth_config_name: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthFieldDto {
+    pub name: String,
+    pub label: String,
+    pub secret: bool,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthMethodDto {
+    pub mode: String,
+    pub name: String,
+    pub hint_url: Option<String>,
+    pub fields: Vec<AuthFieldDto>,
+}
+
+/// How a service signs in: managed browser sign-in, pasted-credential
+/// methods with the provider's own field names, or both. Lets the UI show
+/// a key form for API-key services (Apify and friends) instead of failing
+/// on the OAuth-only path. Field labels are display-only; values never
+/// come back through this command.
+#[tauri::command]
+pub fn integrations_toolkit_auth(
+    state: State<'_, AppState>,
+    toolkit: String,
+) -> Result<ToolkitAuthDto, KeresErrorDto> {
+    if toolkit.trim().is_empty() || toolkit.len() > 160 {
+        return Err(KeresErrorDto::from(KeresError::connector_invalid_request(
+            "choose a service from the list, then press Connect",
+        )));
+    }
+    let enterprise = state.enterprise.clone();
+    enterprise
+        .guarded(
+            "connector.toolkit_auth",
+            Permission::ConnectorRead,
+            None,
+            None,
+            || Ok(to_toolkit_auth_dto(state.composio.toolkit_auth(&toolkit)?)),
+        )
+        .map_err(KeresErrorDto::from)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolkitAuthDto {
+    pub slug: String,
+    pub name: String,
+    pub managed_oauth: bool,
+    pub methods: Vec<AuthMethodDto>,
+    pub guide_url: Option<String>,
+}
+
+fn to_toolkit_auth_dto(auth: ToolkitAuth) -> ToolkitAuthDto {
+    ToolkitAuthDto {
+        slug: auth.slug,
+        name: auth.name,
+        managed_oauth: auth.managed_oauth,
+        methods: auth
+            .methods
+            .into_iter()
+            .map(|method| AuthMethodDto {
+                mode: method.mode,
+                name: method.name,
+                hint_url: method.hint_url,
+                fields: method
+                    .fields
+                    .into_iter()
+                    .map(|field| AuthFieldDto {
+                        name: field.name,
+                        label: field.label,
+                        secret: field.secret,
+                        required: field.required,
+                    })
+                    .collect(),
+            })
+            .collect(),
+        guide_url: auth.guide_url,
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CredentialFieldDto {
+    pub name: String,
+    pub value: String,
+}
+
+/// Connects a credential-scheme service (API key, bearer, Basic) with
+/// pasted provider credentials. The values travel over IPC once, are POSTed
+/// straight to Composio (stored on the connected account there), and are
+/// never persisted, logged, or returned. Returns the created account —
+/// identifiers only, never the credential.
+#[tauri::command]
+pub fn integrations_connect_with_key(
+    state: State<'_, AppState>,
+    toolkit: String,
+    mode: String,
+    fields: Vec<CredentialFieldDto>,
+) -> Result<ConnectedAccountDto, KeresErrorDto> {
+    if toolkit.trim().is_empty() || toolkit.len() > 160 {
+        return Err(KeresErrorDto::from(KeresError::connector_invalid_request(
+            "choose a service from the list, then press Connect",
+        )));
+    }
+    // Structural IPC bounds only; the manager revalidates names, values,
+    // and the mode against Composio's live toolkit detail.
+    if mode.trim().is_empty()
+        || mode.len() > 32
+        || !mode.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return Err(KeresErrorDto::from(KeresError::connector_invalid_request(
+            "the sign-in method is invalid",
+        )));
+    }
+    if fields.len() > 10 {
+        return Err(KeresErrorDto::from(KeresError::connector_invalid_request(
+            "too many credential fields",
+        )));
+    }
+    let owned: Vec<(String, String)> = fields
+        .into_iter()
+        .map(|field| (field.name, field.value))
+        .collect();
+    let enterprise = state.enterprise.clone();
+    let auth = state.auth.clone();
+    enterprise
+        .guarded(
+            "connector.connect_with_key",
+            Permission::ConnectorCreate,
+            None,
+            None,
+            || {
+                // ADR-039 taste-then-pay: new connected accounts enroll the
+                // free trial (connects are free); runs are metered at execute.
+                auth.integrations_trial_enroll()?;
+                Ok(to_dto(
+                    state.composio.connect_with_key(&toolkit, &mode, &owned)?,
+                ))
+            },
+        )
+        .map_err(KeresErrorDto::from)
+}
+
 /// One-click OAuth connect for a service: resolves the default sign-in
 /// method (Composio-managed OAuth preferred) and starts the hosted flow.
 /// Open `redirectUrl`, then poll `integrations_accounts` for the ACTIVE
@@ -362,6 +514,7 @@ pub fn integrations_connect_service(
         )));
     }
     let enterprise = state.enterprise.clone();
+    let auth = state.auth.clone();
     enterprise
         .guarded(
             "connector.connect_service",
@@ -369,6 +522,9 @@ pub fn integrations_connect_service(
             None,
             None,
             || {
+                // ADR-039 taste-then-pay: starting a new OAuth flow enrolls
+                // the free trial (connects are free); runs are metered.
+                auth.integrations_trial_enroll()?;
                 let (config, session) = state.composio.connect_service(&toolkit)?;
                 Ok(ServiceLinkDto {
                     account_id: session.id,
@@ -393,6 +549,7 @@ pub fn integrations_connect(
 ) -> Result<LinkSessionDto, KeresErrorDto> {
     validate_id(&auth_config_id, "integration")?;
     let enterprise = state.enterprise.clone();
+    let auth = state.auth.clone();
     enterprise
         .guarded(
             "connector.connect",
@@ -400,8 +557,10 @@ pub fn integrations_connect(
             None,
             None,
             || {
-                let session = state.composio.create_link(auth_config_id.trim())?;
-                Ok(LinkSessionDto {
+                // ADR-039 taste-then-pay: starting a hosted link flow
+                // enrolls the free trial (connects are free); runs metered.
+                auth.integrations_trial_enroll()?;
+                let session = state.composio.create_link(auth_config_id.trim())?;                Ok(LinkSessionDto {
                     id: session.id,
                     redirect_url: session.redirect_url,
                 })
@@ -495,6 +654,10 @@ pub fn integrations_execute_tool(
             None,
             None,
             || {
+                // Entitlement is enforced inside ComposioManager::execute
+                // (ADR-038: Pro or grandfathered by a saved key), the single
+                // seam every execute path — IPC, recorder, CLI — funnels
+                // through.
                 let result = state.composio.execute(&inner)?;
                 if result.successful {
                     Ok(ExecuteToolResultDto {
@@ -522,4 +685,15 @@ fn truncate(text: String, limit: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// Free-trial meter for the Settings UI (ADR-039). Local reads only — no
+/// network probe, no key material. Pro → unlimited; trial doc → metered
+/// runs; key without doc → grandfathered unlimited; neither → unenrolled
+/// (the meter appears on first connect).
+#[tauri::command]
+pub fn integrations_trial(state: State<'_, AppState>) -> Result<TrialStatus, KeresErrorDto> {
+    Ok(state
+        .auth
+        .integrations_trial_status(state.composio.has_api_key()))
 }

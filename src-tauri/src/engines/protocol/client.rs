@@ -129,8 +129,13 @@ impl ProtocolClient {
             payload,
             reply: reply_tx,
         });
+        // Never block forever here: a wedged socket task (browser stopped
+        // reading but never closed the connection) fills the bounded queue,
+        // and a blocking send would hang every automation caller forever —
+        // the "whole app hooks" failure. A full queue means the task is
+        // wedged, so fail fast and loud instead.
         self.tx
-            .blocking_send(message)
+            .try_send(message)
             .map_err(|_| self.connection_closed())?;
 
         match tauri::async_runtime::block_on(async {
@@ -148,9 +153,11 @@ impl ProtocolClient {
         self.events.subscribe()
     }
 
-    /// Closes the connection gracefully. Idempotent.
+    /// Closes the connection gracefully. Idempotent. Never blocks: on a
+    /// wedged task the queue may be full, and teardown (profile stop,
+    /// session close) must not hook behind it.
     pub fn close(&self) {
-        let _ = self.tx.blocking_send(ClientMessage::Shutdown);
+        let _ = self.tx.try_send(ClientMessage::Shutdown);
     }
 
     fn check_response(&self, value: serde_json::Value) -> Result<serde_json::Value, KeresError> {
@@ -219,7 +226,18 @@ async fn client_task<S>(
                     Some(ClientMessage::Command(command)) => {
                         pending.insert(command.id, command.reply);
                         let text = command.payload.to_string();
-                        if socket.send(Message::Text(text)).await.is_err() {
+                        // A socket that accepts nothing (wedged browser, full
+                        // kernel buffers) must not park the task forever: every
+                        // queued command would hang to its timeout and every
+                        // new caller would pile behind them. Bound the write;
+                        // on expiry shut down so pending callers resolve now.
+                        let send = tokio::time::timeout(
+                            Duration::from_secs(10),
+                            socket.send(Message::Text(text)),
+                        )
+                        .await;
+                        let failed = !matches!(send, Ok(Ok(())));
+                        if failed {
                             shutdown(&closed, protocol, pending);
                             return;
                         }

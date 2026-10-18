@@ -349,7 +349,10 @@ pub fn analyze(
 
 /// The webdriver honesty check encodes each engine's documented reality:
 ///
-/// - Chromium mirrors the declaration exactly (flag wiring is a Fail either way).
+/// - Chromium presents `false` on a clean launch; a stored `true`
+///   declaration (legacy Automation environments, Custom overrides) is a
+///   retired difference — disclosure needs `--enable-automation`, which
+///   summons the testing infobar Keres never shows (ADR-007 amendment).
 /// - Stock Gecko under BiDi always reports `true` (the RemoteAgent forces it);
 ///   a `false` declaration therefore lands as ExpectedDifference (ADR-007).
 /// - Camoufox always reports `false`; that is its documented limitation
@@ -375,6 +378,15 @@ fn webdriver_check(
         (_, Some(actual), declared) if actual == declared => base
             .passing()
             .with_detail(detail_for_match(engine, behavior_note)),
+        (Engine::Chromium, Some(false), true) => LabCheck::new(
+            test_id,
+            SUITE_CATEGORY,
+            LabStatus::ExpectedDifference,
+            Severity::Low,
+        )
+        .with_expected(json!(true))
+        .with_observed(observed_value)
+        .with_detail("automation disclosure retired: Keres never passes --enable-automation so the testing infobar never appears; stock Chromium presents false (ADR-007 amendment)"),
         (Engine::Gecko, Some(true), false) => LabCheck::new(
             test_id,
             SUITE_CATEGORY,
@@ -687,6 +699,26 @@ mod tests {
         );
         let check = status_of(&checks, "identity.behavior.webdriver");
         assert_eq!(check.status, LabStatus::ExpectedDifference);
+    }
+
+    #[test]
+    fn chromium_declared_disclosure_is_a_retired_difference() {
+        // A stored `true` declaration on stock Chromium observes `false`
+        // (clean launch, no testing infobar): retired difference, never a
+        // failure — the launch is exactly what Keres promises.
+        let mut manifest = factory::test_manifest(Engine::Chromium, "keres-lab-01");
+        manifest.behavior.navigator_webdriver = true;
+        let m = agreeing_measurements(&manifest, CHROME_UA);
+        let checks = analyze(
+            Engine::Chromium,
+            &chromium_capability_matrix(),
+            &manifest,
+            &m,
+        );
+        let check = status_of(&checks, "identity.behavior.webdriver");
+        assert_eq!(check.status, LabStatus::ExpectedDifference);
+        assert_eq!(check.severity, Severity::Low);
+        assert!(check.detail.as_deref().unwrap().contains("infobar"));
     }
 
     #[test]

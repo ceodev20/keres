@@ -44,7 +44,7 @@ use crate::agent::memory::model::{
 };
 use crate::agent::memory::{render_memory_block, MemoryStore};
 use crate::agent::model::{
-    ExecutionLimits, ExecutionRecord, ExecutionStatus, FailureCategory, FailureInfo,
+    ExecutionLimits, ExecutionRecord, ExecutionStatus, FailureCategory, FailureInfo, ModelUsage,
     ObservationLevel, RunningExecution, StepRecord, StepStatus,
 };
 use crate::agent::policy::{self as permission, Decision, Evaluation};
@@ -68,7 +68,7 @@ use crate::automation::manager::AutomationManager;
 use crate::automation::model::{
     ActionStatus, AutomationOperation, AutomationRequest, PageSnapshot, SnapshotLimits,
 };
-use crate::config::McpAccessPreset;
+use crate::config::{AutonomyPreset, AutonomySettings, McpAccessPreset};
 use crate::errors::KeresError;
 use crate::profile::manager::ProfileManager;
 use crate::runtime::manager::RuntimeManager;
@@ -171,6 +171,11 @@ pub struct AgentRuntime {
     /// NOT_CONFIGURED instead of executing.
     connectors: Mutex<Option<Arc<crate::integrations::composio::ComposioManager>>>,
     running: Mutex<HashMap<String, Arc<RunningExecution>>>,
+    /// Global autonomy + notification settings (ADR-037 D6-D7). Snapshotted
+    /// into each RunContext at spawn; live-applied from Settings without a
+    /// restart. Poisoned lock fails over to the default (Automatic), which
+    /// is the fail-closed direction for approvals.
+    autonomy: Mutex<AutonomySettings>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -250,7 +255,23 @@ impl AgentRuntime {
             compiled,
             connectors: Mutex::new(None),
             running: Mutex::new(HashMap::new()),
+            autonomy: Mutex::new(AutonomySettings::default()),
         })
+    }
+
+    /// Live-applies autonomy settings from the app config (Settings save +
+    /// startup sync). Best-effort: never fails the caller.
+    pub fn apply_autonomy_settings(&self, settings: &AutonomySettings) {
+        if let Ok(mut slot) = self.autonomy.lock() {
+            *slot = settings.clone();
+        }
+    }
+
+    fn autonomy_snapshot(&self) -> AutonomySettings {
+        self.autonomy
+            .lock()
+            .map(|slot| slot.clone())
+            .unwrap_or_default()
     }
 
     /// Wires the Stage 25 Composio boundary (production only; mirrors the
@@ -560,6 +581,8 @@ impl AgentRuntime {
             connectors: self.connectors.lock().expect("connectors lock").clone(),
             recording: recording_writer,
             replay_mode: playback.is_some(),
+            autonomy: self.autonomy_snapshot(),
+            usage: ModelUsage::default(),
             cancel,
             done,
             phase,
@@ -852,6 +875,12 @@ struct RunContext {
     /// Playback mode: Ask decisions fail closed (no human in a scheduled
     /// replay) instead of waiting on an approval funnel.
     replay_mode: bool,
+    /// Autonomy + notification snapshot for this execution (ADR-037 D6-D7).
+    autonomy: AutonomySettings,
+    /// Provider-billed usage accumulated by every model call this run makes
+    /// (loop turns, summarization, scoped repairs). Sealed onto the record
+    /// at finish with at-the-time pricing.
+    usage: ModelUsage,
     cancel: Arc<std::sync::atomic::AtomicBool>,
     done: Arc<std::sync::atomic::AtomicBool>,
     /// Shared live phase (read by `list_running` without joining the worker).
@@ -1113,6 +1142,11 @@ impl RunContext {
 
         let mut record = ctx.execute();
         record.finished_at_ms = crate::runtime::model::now_millis();
+        record.seal_usage(
+            ctx.definition.provider_id,
+            &ctx.definition.model,
+            &ctx.usage,
+        );
         ctx.finalize_recording(&record);
         let error_code = record
             .failure
@@ -1130,9 +1164,101 @@ impl RunContext {
             agent_id: record.agent_id.clone(),
             status: record.status,
             error_code,
+            usage: record.usage.clone(),
+            cost_micro_usd: record.cost_micro_usd,
+            cost_exact: record.cost_exact,
         });
+        ctx.maybe_send_run_report(&record);
         // Completion signal LAST so shutdown_all waits for persistence too.
         ctx.done.store(true, Ordering::SeqCst);
+    }
+
+    /// Pure autonomy adjustment (ADR-037 D6): replay fail-closed first, then the
+    /// global preset. Returns the replacement decision + reason, or `None` to
+    /// keep the policy evaluation. DENY is never touched and ALLOW is only ever
+    /// produced by policy, never here.
+    fn adjust_decision(
+        preset: AutonomyPreset,
+        replay_mode: bool,
+        risk: Option<crate::agent::policy::RiskLevel>,
+        decision: Decision,
+    ) -> Option<(Decision, &'static str)> {
+        if replay_mode && decision == Decision::Ask {
+            return Some((
+            Decision::Deny,
+            "this action was not pre-authorized for replay; approve the recording in an agent session instead",
+        ));
+        }
+        match preset {
+            AutonomyPreset::Automatic if decision == Decision::Ask => Some((
+                Decision::Deny,
+                "automatic mode: approval auto-denied instead of pausing; see the run report",
+            )),
+            AutonomyPreset::AskAlways
+                if decision == Decision::Allow
+                    && risk.is_some_and(|level| level != crate::agent::policy::RiskLevel::Low) =>
+            {
+                Some((
+                    Decision::Ask,
+                    "ask-on-everything mode: non-trivial action needs approval",
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// External run-report fan-out (ADR-037 D7). Gated by this execution's
+    /// autonomy snapshot: completion vs failure toggles, then one
+    /// schema-driven send per configured channel. Best-effort — delivery
+    /// failures log and the report stays in run history.
+    fn maybe_send_run_report(&self, record: &ExecutionRecord) {
+        let prefs = &self.autonomy;
+        let succeeded = matches!(
+            record.status,
+            ExecutionStatus::Completed | ExecutionStatus::PartialSuccess
+        );
+        if succeeded && !prefs.notify_on_completion {
+            return;
+        }
+        if !succeeded && !prefs.notify_on_failure {
+            return;
+        }
+        if prefs.report_channels.is_empty() {
+            return;
+        }
+        let Some(connectors) = self.connectors.as_ref() else {
+            return;
+        };
+        let mut completed_steps = 0usize;
+        let mut failed_steps = 0usize;
+        let mut denied_steps = 0usize;
+        let mut denied_tools: Vec<String> = Vec::new();
+        for step in &record.steps {
+            match step.status {
+                StepStatus::Completed => completed_steps += 1,
+                StepStatus::Failed => failed_steps += 1,
+                StepStatus::Denied => {
+                    denied_steps += 1;
+                    if denied_tools.len() < 5 && !denied_tools.contains(&step.tool) {
+                        denied_tools.push(step.tool.clone());
+                    }
+                }
+            }
+        }
+        let report = crate::agent::notify::RunReport {
+            agent_name: self.definition.name.clone(),
+            status: format!("{:?}", record.status).to_ascii_lowercase(),
+            completed_steps,
+            failed_steps,
+            denied_steps,
+            denied_tools,
+            summary: record.result_summary.clone(),
+        };
+        let subject = crate::agent::notify::build_report_subject(&report);
+        let body = crate::agent::notify::build_report_body(&report);
+        for channel in &prefs.report_channels {
+            crate::agent::notify::send_run_report(connectors, channel, &subject, &body);
+        }
     }
 
     /// Freezes and persists this execution's task recording. Best-effort:
@@ -1324,6 +1450,12 @@ impl RunContext {
     fn replay_and_finish(mut ctx: RunContext, plan: PlaybackPlan) {
         let mut record = ctx.execute_playback(&plan);
         record.finished_at_ms = crate::runtime::model::now_millis();
+        // Replays make no loop turns, but scoped repairs still bill.
+        record.seal_usage(
+            ctx.definition.provider_id,
+            &ctx.definition.model,
+            &ctx.usage,
+        );
         let error_code = record
             .failure
             .as_ref()
@@ -1340,7 +1472,11 @@ impl RunContext {
             agent_id: record.agent_id.clone(),
             status: record.status,
             error_code,
+            usage: record.usage.clone(),
+            cost_micro_usd: record.cost_micro_usd,
+            cost_exact: record.cost_exact,
         });
+        ctx.maybe_send_run_report(&record);
         ctx.done.store(true, Ordering::SeqCst);
     }
 
@@ -1406,6 +1542,20 @@ impl RunContext {
                 );
                 continue;
             }
+            // Planning-time discovery is pinned, not replayed (ADR-037 D5):
+            // the recorded tool_slug on the executing step is the contract.
+            if compiled.step_modes.iter().any(|entry| {
+                entry.seq == step.seq
+                    && entry.mode == crate::agent::compiler::StepMode::SkippedPlanningRead
+            }) {
+                log::info!(
+                    "recording replay {} step {} ({}): skipping planning-time discovery",
+                    self.execution_id,
+                    step.seq,
+                    step.tool
+                );
+                continue;
+            }
             if step.tool == "finish" {
                 let summary = step
                     .arguments
@@ -1460,6 +1610,49 @@ impl RunContext {
                 log::info!("{changed}");
                 if std::env::var_os("KERES_TEST_REAL_AGENTS").is_some() {
                     eprintln!("[replay-dbg] {changed}");
+                }
+            }
+            // ADR-037 D3/D4: intelligence steps regenerate what the model
+            // invented (passwords, codes). Anything else escalates to a
+            // full agent run with a structured, secret-free error — replay
+            // never guesses at meaningful invented values.
+            if compiled.step_modes.iter().any(|entry| {
+                entry.seq == step.seq
+                    && entry.mode == crate::agent::compiler::StepMode::Intelligence
+            }) {
+                for entry in compiled.provenance.iter().filter(|provenance| {
+                    provenance.seq == step.seq
+                        && provenance.provenance
+                            == crate::agent::compiler::ValueProvenance::ModelInvented
+                }) {
+                    match crate::agent::compiler::regenerate_value(
+                        entry.role.as_deref(),
+                        &entry.recorded_value,
+                    ) {
+                        Some(fresh) => substitute_dynamic_values(
+                            &mut arguments,
+                            &[(entry.recorded_value.clone(), fresh)],
+                        ),
+                        None => {
+                            self.audit.record(PermissionAuditEvent {
+                                action: "agent.replay_intelligence_required",
+                                agent_id: self.definition.id.clone(),
+                                execution_id: self.execution_id.clone(),
+                                outcome: "escalate".to_string(),
+                                tool: Some(step.tool.clone()),
+                                approval_id: None,
+                            });
+                            return Err(KeresError::replay_intelligence_required(
+                                step.tool.as_str(),
+                                format!(
+                                    "step {} ({}): {} value needs AI judgment",
+                                    step.seq,
+                                    step.tool,
+                                    entry.role.as_deref().unwrap_or(&entry.arg_path)
+                                ),
+                            ));
+                        }
+                    }
                 }
             }
             apply_ref_selectors(&mut arguments, &step.ref_selectors);
@@ -1891,8 +2084,10 @@ impl RunContext {
             Some(profile) => profile,
             None => return false,
         };
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Allow => {
                 self.audit.record(PermissionAuditEvent {
@@ -1997,7 +2192,7 @@ impl RunContext {
     /// from the live page excerpt. Bounded, sanitized, audited: the suggestion
     /// is untrusted input re-executed through the permission engine, and the
     /// attempt emits RECOVERY_STARTED/COMPLETED so traces show the tier path.
-    fn try_ai_relocate(&self, step: &crate::agent::recording::RecordingStep) -> Option<String> {
+    fn try_ai_relocate(&mut self, step: &crate::agent::recording::RecordingStep) -> Option<String> {
         use crate::agent::repair as repair_policy;
         let identity = step.ref_selectors.first()?;
         // Only attempt if provider is configured; otherwise deterministic path already exhausted.
@@ -2060,6 +2255,7 @@ impl RunContext {
             timeout_secs: Some(repair_policy::REPAIR_TIMEOUT_SECS),
         };
         let resp = adapter.complete(&connection, req).ok()?;
+        self.usage.note(resp.input_tokens, resp.output_tokens);
         let text = resp.text?.trim().to_string();
         let selector = repair_policy::sanitize_selector(&text);
         self.emit(&AgentEvent::RecoveryCompleted {
@@ -2385,8 +2581,10 @@ impl RunContext {
                 "unclassified local action requires human review",
             )
         })?;
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -2464,8 +2662,10 @@ impl RunContext {
                 "unclassified external action requires human review",
             )
         })?;
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -2585,8 +2785,10 @@ impl RunContext {
                 "unclassified tab action requires human review",
             )
         })?;
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -2663,8 +2865,10 @@ impl RunContext {
                 "unclassified wait action requires human review",
             )
         })?;
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -2737,8 +2941,10 @@ impl RunContext {
         let profile = permission::classify(&call.name).ok_or_else(|| {
             KeresError::agent_policy_denied(call.name.as_str(), "unclassified find action")
         })?;
-        let evaluation =
-            self.replay_evaluation(self.definition.approval_policy.evaluate(&profile, None));
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
         match evaluation.decision {
             Decision::Deny => {
                 self.audit.record(PermissionAuditEvent {
@@ -3035,19 +3241,32 @@ impl RunContext {
         (Some(page_id.clone()), url)
     }
 
+    /// Single post-policy funnel for every action evaluation (ADR-037 D6).
     /// Playback has no human in the loop: an ASK decision fails closed
     /// instead of waiting on the approval funnel (AGENTS.md §51 — never
-    /// weaken protections to make a feature easier).
-    fn replay_evaluation(&self, evaluation: Evaluation) -> Evaluation {
-        if self.replay_mode && evaluation.decision == Decision::Ask {
-            Evaluation {
-                decision: Decision::Deny,
-                reason:
-                    "this action was not pre-authorized for replay; approve the recording in an agent session instead"
-                        .to_string(),
-            }
-        } else {
-            evaluation
+    /// weaken protections to make a feature easier). The global autonomy
+    /// preset then applies: Automatic converts ASK to auto-deny (fail
+    /// closed + reported, never paused); AskAlways escalates allowed
+    /// non-trivial actions to approval. Supervised keeps policy as-is.
+    /// The preset changes prompting, never permissions: DENY stays denied
+    /// and nothing here can produce ALLOW.
+    fn apply_execution_mode(
+        &self,
+        profile: Option<permission::ActionProfile>,
+        evaluation: Evaluation,
+    ) -> Evaluation {
+        let risk = profile.map(|action| action.risk);
+        match Self::adjust_decision(
+            self.autonomy.preset,
+            self.replay_mode,
+            risk,
+            evaluation.decision,
+        ) {
+            None => evaluation,
+            Some((decision, reason)) => Evaluation {
+                decision,
+                reason: reason.to_string(),
+            },
         }
     }
 
@@ -3688,7 +3907,44 @@ impl RunContext {
                 ),
             ));
         }
-        let mut operation = match tools::build_operation(&call.name, page_id, &call.arguments) {
+        // Uploads resolve their file against the agent's private workspace
+        // BEFORE the browser sees a path: bare names resolve inside it,
+        // absolute paths must stay inside it, everything must exist. A
+        // refusal carries the fix (list_files first) instead of the engine's
+        // bare "paths must be absolute".
+        let arguments = if call.name == "upload_file" {
+            let root = crate::agent::workspace::workspace_root(
+                self.store.agents_dir(),
+                &self.definition.id,
+            );
+            let raw = call
+                .arguments
+                .as_object()
+                .and_then(|obj| {
+                    ["path", "filename", "file", "value"]
+                        .iter()
+                        .find_map(|key| obj.get(*key).and_then(|v| v.as_str()))
+                        .or_else(|| {
+                            obj.get("files")
+                                .and_then(|v| v.as_array())
+                                .and_then(|files| files.iter().find_map(|entry| entry.as_str()))
+                        })
+                })
+                .unwrap_or("");
+            let abs = crate::agent::workspace::resolve_upload_path(&root, raw)?;
+            let mut rewritten = call.arguments.clone();
+            if let Some(obj) = rewritten.as_object_mut() {
+                obj.insert("path".to_string(), serde_json::Value::String(abs));
+                obj.remove("files");
+                obj.remove("file");
+                obj.remove("filename");
+                obj.remove("value");
+            }
+            rewritten
+        } else {
+            call.arguments.clone()
+        };
+        let mut operation = match tools::build_operation(&call.name, page_id, &arguments) {
             Ok(operation) => operation,
             Err(error) => {
                 // Live-gate diagnostics: echo the exact args a real model sent
@@ -3736,7 +3992,7 @@ impl RunContext {
                 reason: "unclassified action requires human review".to_string(),
             },
         };
-        let evaluation = self.replay_evaluation(evaluation);
+        let evaluation = self.apply_execution_mode(profile_view, evaluation);
 
         let session_id = session_id.clone();
         let page_id = page_id.to_string();
@@ -3934,7 +4190,7 @@ impl LoopIo for RunContext {
             .providers
             .connection_for_run(self.definition.provider_id, &self.definition.model)?;
         let adapter = self.providers.adapter(self.definition.provider_id)?;
-        adapter.complete(
+        let response = adapter.complete(
             &connection,
             ChatRequest {
                 model: self.definition.model.clone(),
@@ -3949,7 +4205,12 @@ impl LoopIo for RunContext {
                 temperature: Some(AGENT_TEMPERATURE),
                 timeout_secs: Some(timeout_secs),
             },
-        )
+        )?;
+        // Every loop turn is provider-billed: fold the reported figures
+        // into this run's totals (never estimated).
+        self.usage
+            .note(response.input_tokens, response.output_tokens);
+        Ok(response)
     }
 
     fn lite_mode(&self) -> bool {
@@ -4398,13 +4659,17 @@ impl LoopIo for RunContext {
             )
         })();
         match result {
-            Ok(response) => match response.text.filter(|text| !text.trim().is_empty()) {
-                Some(summary) => {
-                    crate::runtime::metrics::global().record_agent_history_summary();
-                    Some(truncate_chars(summary.trim(), 800))
+            Ok(response) => {
+                self.usage
+                    .note(response.input_tokens, response.output_tokens);
+                match response.text.filter(|text| !text.trim().is_empty()) {
+                    Some(summary) => {
+                        crate::runtime::metrics::global().record_agent_history_summary();
+                        Some(truncate_chars(summary.trim(), 800))
+                    }
+                    None => None,
                 }
-                None => None,
-            },
+            }
             Err(error) => {
                 log::warn!(
                     "agent execution {}: history summarization unavailable ({error}); \
@@ -4566,6 +4831,35 @@ fn element_label(element: &crate::automation::model::SnapshotElement) -> String 
         .unwrap_or_default()
 }
 
+/// URL suffix for one snapshot node so scrapers see links without an extra
+/// round-trip: links render `-> href`, images render `-> src`. Without this
+/// the model correctly reported that snapshots hide URLs (observed live on
+/// nairaland.com: topic hrefs invisible, scraping declared impossible).
+/// Truncated — refs stay actionable, URLs stay readable.
+fn element_url_suffix(element: &crate::automation::model::SnapshotElement) -> String {
+    let href = element
+        .attributes
+        .get("href")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let src = element
+        .attributes
+        .get("src")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    if element.tag == "a" || element.role.as_deref() == Some("link") {
+        if let Some(url) = href {
+            return format!(" -> {}", truncate_chars(url, 100));
+        }
+    }
+    if element.tag == "img" {
+        if let Some(url) = src.or(href) {
+            return format!(" -> {}", truncate_chars(url, 100));
+        }
+    }
+    String::new()
+}
+
 /// One flat line per control (digest + interactive-first renderer share it).
 fn render_element_line(
     element: &crate::automation::model::SnapshotElement,
@@ -4575,7 +4869,8 @@ fn render_element_line(
     let pad = "  ".repeat(depth);
     let role = element.role.clone().unwrap_or_else(|| element.tag.clone());
     let label = element_label(element);
-    out.push(format!("{pad}[{}] {role}{label}", element.ref_id));
+    let url = element_url_suffix(element);
+    out.push(format!("{pad}[{}] {role}{label}{url}", element.ref_id));
 }
 
 /// Compact always-visible target list appended to unchanged observations so
@@ -5454,7 +5749,11 @@ fn render_element(
     let pad = "  ".repeat(depth.min(3));
     let role = element.role.clone().unwrap_or_else(|| element.tag.clone());
     let label = element_label(element);
-    out.push(format!("{}[{}] {}{}", pad, element.ref_id, role, label));
+    let url = element_url_suffix(element);
+    out.push(format!(
+        "{}[{}] {}{}{}",
+        pad, element.ref_id, role, label, url
+    ));
     for child in element.children.iter().take(12) {
         render_element(child, depth + 1, out);
     }
@@ -5755,8 +6054,14 @@ mod tests {
             finished_at_ms: 0,
             steps: Vec::new(),
             result_summary: None,
+            run_log: Vec::new(),
             failure: None,
             limit_hit: None,
+            usage: ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         }
     }
 
@@ -7136,6 +7441,27 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_links_render_their_href_for_scrapers() {
+        // Nairaland-shaped regression: topic hrefs must be visible inline or
+        // the model declares scraping impossible.
+        let mut link = element("el_t1", "a", Some("link"), None);
+        link.text = Some("First topic title".to_string());
+        link.attributes
+            .insert("href".to_string(), "/123456/first-topic".to_string());
+        let snapshot = PageSnapshot {
+            page_id: "page_t".to_string(),
+            url: "https://www.nairaland.com/".to_string(),
+            title: "Nairaland".to_string(),
+            elements: vec![link],
+            truncated: false,
+        };
+        let rendered = render_snapshot(&snapshot);
+        assert!(rendered.contains("[el_t1]"), "{rendered}");
+        assert!(rendered.contains("First topic title"), "{rendered}");
+        assert!(rendered.contains("/123456/first-topic"), "{rendered}");
+    }
+
+    #[test]
     fn history_budget_trims_oldest_into_marker_preserving_goal_and_tail() {
         let big = "x".repeat(400); // ~100 tokens each
         let mut io = FakeIo::new(vec![]);
@@ -7371,5 +7697,122 @@ mod tests {
         enforce_history_budget(&mut io, &mut history, 700, deadline);
         assert!(io.summarize_requests.is_empty());
         assert_eq!(history[1].text, HISTORY_MARKER);
+    }
+}
+
+#[cfg(test)]
+mod autonomy_tests {
+    use super::RunContext;
+    use crate::agent::policy::Decision;
+    use crate::agent::policy::RiskLevel;
+    use crate::config::AutonomyPreset;
+
+    fn adjust(
+        preset: AutonomyPreset,
+        replay: bool,
+        risk: RiskLevel,
+        decision: Decision,
+    ) -> Option<Decision> {
+        RunContext::adjust_decision(preset, replay, Some(risk), decision)
+            .map(|(decision, _)| decision)
+    }
+
+    #[test]
+    fn replay_ask_fails_closed_under_every_preset() {
+        for preset in [
+            AutonomyPreset::Automatic,
+            AutonomyPreset::Supervised,
+            AutonomyPreset::AskAlways,
+        ] {
+            assert_eq!(
+                adjust(preset, true, RiskLevel::High, Decision::Ask),
+                Some(Decision::Deny),
+                "preset {preset:?} must fail closed in replay"
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_converts_ask_to_deny_and_leaves_the_rest() {
+        assert_eq!(
+            adjust(
+                AutonomyPreset::Automatic,
+                false,
+                RiskLevel::High,
+                Decision::Ask
+            ),
+            Some(Decision::Deny)
+        );
+        assert_eq!(
+            adjust(
+                AutonomyPreset::Automatic,
+                false,
+                RiskLevel::Medium,
+                Decision::Allow
+            ),
+            None
+        );
+        assert_eq!(
+            adjust(
+                AutonomyPreset::Automatic,
+                false,
+                RiskLevel::Critical,
+                Decision::Deny
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn supervised_keeps_policy_verbatim() {
+        for decision in [Decision::Allow, Decision::Ask, Decision::Deny] {
+            assert_eq!(
+                adjust(AutonomyPreset::Supervised, false, RiskLevel::High, decision),
+                None,
+                "supervised must not rewrite {decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ask_always_escalates_non_trivial_allows_only() {
+        assert_eq!(
+            adjust(
+                AutonomyPreset::AskAlways,
+                false,
+                RiskLevel::Medium,
+                Decision::Allow
+            ),
+            Some(Decision::Ask)
+        );
+        assert_eq!(
+            adjust(
+                AutonomyPreset::AskAlways,
+                false,
+                RiskLevel::High,
+                Decision::Allow
+            ),
+            Some(Decision::Ask)
+        );
+        // Trivial reads stay automatic even in the strictest mode.
+        assert_eq!(
+            adjust(
+                AutonomyPreset::AskAlways,
+                false,
+                RiskLevel::Low,
+                Decision::Allow
+            ),
+            None
+        );
+        // Denials are never softened into questions.
+        assert_eq!(
+            adjust(
+                AutonomyPreset::AskAlways,
+                false,
+                RiskLevel::High,
+                Decision::Deny
+            ),
+            None
+        );
     }
 }

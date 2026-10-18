@@ -512,7 +512,10 @@ pub async fn task_resume(
     .map_err(Into::into)
 }
 
-/// Copies the definition into a fresh DRAFT task (new id, empty history).
+/// Copies the definition into a fresh task (new id, empty history; a
+/// scheduled source stays scheduled). Registration in the ownership
+/// registry happens on success (idempotent) — without it the copy is
+/// listed but every guarded operation denies with "does not exist".
 #[tauri::command]
 pub async fn task_duplicate(
     state: State<'_, AppState>,
@@ -522,9 +525,11 @@ pub async fn task_duplicate(
     let tasks = state.tasks.clone();
     let enterprise = state.enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
+        let copy = enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
             tasks.duplicate(&task_id)
-        })
+        })?;
+        let _ = enterprise.register_resource(ResourceKind::Task, &copy.id);
+        Ok::<_, KeresError>(copy)
     })
     .await
     .map_err(|error| {

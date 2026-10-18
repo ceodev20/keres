@@ -85,12 +85,15 @@ impl CdpSession {
 
     /// Ensures a target session is attached for `target_id`, enabling the
     /// domains automation needs. Returns the per-target session id.
+    ///
+    /// The target map is never held across protocol round-trips: every
+    /// command below can block up to the command timeout on a wedged page,
+    /// and holding the map would serialize the whole session behind one
+    /// stuck tab (the "recorder hooks the app" hang). State is re-checked
+    /// after I/O so concurrent attaches stay idempotent.
     fn ensure_target(&self, target_id: &str) -> Result<String, KeresError> {
-        let mut targets = self.targets.lock().expect("cdp target map poisoned");
-        if let Some(state) = targets.get(target_id) {
-            if state.domains_enabled {
-                return Ok(state.session_id.clone());
-            }
+        if let Some(session_id) = self.attached_session(target_id) {
+            return Ok(session_id);
         }
         let result = self
             .client
@@ -113,6 +116,15 @@ impl CdpSession {
             self.client
                 .command_with_session(domain, serde_json::json!({}), &session_id)?;
         }
+        // Another thread may have attached concurrently while we were on the
+        // wire — keep the first winner so the reverse index never points at
+        // a session this call doesn't own.
+        let mut targets = self.targets.lock().expect("cdp target map poisoned");
+        if let Some(state) = targets.get(target_id) {
+            if state.domains_enabled {
+                return Ok(state.session_id.clone());
+            }
+        }
         self.session_to_target
             .lock()
             .expect("cdp session map poisoned")
@@ -126,6 +138,17 @@ impl CdpSession {
             },
         );
         Ok(session_id)
+    }
+
+    /// Cached attach for a target, if any. Lock is released before returning —
+    /// callers must never do I/O while holding map guards.
+    fn attached_session(&self, target_id: &str) -> Option<String> {
+        self.targets
+            .lock()
+            .expect("cdp target map poisoned")
+            .get(target_id)
+            .filter(|state| state.domains_enabled)
+            .map(|state| state.session_id.clone())
     }
 
     /// Drops the cached flattened session for a target (and its reverse
@@ -1708,18 +1731,31 @@ impl AutomationBackend for CdpSession {
                     action: action.clone(),
                 });
         }
-        let mut targets = self.targets.lock().expect("cdp target map poisoned");
-        if let Some(state) = targets.get_mut(target_id) {
-            if !state.fetch_enabled {
-                self.client
-                    .command_with_session(
-                        "Fetch.enable",
-                        serde_json::json!({
-                            "patterns": [{ "urlPattern": "*", "requestStage": "Request" }]
-                        }),
-                        &state.session_id,
-                    )
-                    .map_err(|error| self.automation_error("Fetch.enable", error))?;
+        // The map is not held across the Fetch.enable round-trip (see
+        // ensure_target): a wedged tab must not serialize the session.
+        let session_id = self
+            .targets
+            .lock()
+            .expect("cdp target map poisoned")
+            .get(target_id)
+            .filter(|state| !state.fetch_enabled)
+            .map(|state| state.session_id.clone());
+        if let Some(session_id) = session_id {
+            self.client
+                .command_with_session(
+                    "Fetch.enable",
+                    serde_json::json!({
+                        "patterns": [{ "urlPattern": "*", "requestStage": "Request" }]
+                    }),
+                    &session_id,
+                )
+                .map_err(|error| self.automation_error("Fetch.enable", error))?;
+            if let Some(state) = self
+                .targets
+                .lock()
+                .expect("cdp target map poisoned")
+                .get_mut(target_id)
+            {
                 state.fetch_enabled = true;
             }
         }
@@ -1745,14 +1781,27 @@ impl AutomationBackend for CdpSession {
             }
         };
         if empty_now {
-            let mut targets = self.targets.lock().expect("cdp target map poisoned");
-            if let Some(state) = targets.get_mut(target_id) {
-                if state.fetch_enabled {
-                    let _ = self.client.command_with_session(
-                        "Fetch.disable",
-                        serde_json::json!({}),
-                        &state.session_id,
-                    );
+            // Same lock hygiene as add_route: resolve under the lock, talk
+            // without it, flip the flag after.
+            let session_id = self
+                .targets
+                .lock()
+                .expect("cdp target map poisoned")
+                .get(target_id)
+                .filter(|state| state.fetch_enabled)
+                .map(|state| state.session_id.clone());
+            if let Some(session_id) = session_id {
+                let _ = self.client.command_with_session(
+                    "Fetch.disable",
+                    serde_json::json!({}),
+                    &session_id,
+                );
+                if let Some(state) = self
+                    .targets
+                    .lock()
+                    .expect("cdp target map poisoned")
+                    .get_mut(target_id)
+                {
                     state.fetch_enabled = false;
                 }
             }

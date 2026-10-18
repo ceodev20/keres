@@ -1,6 +1,8 @@
 mod agent;
 mod auth;
 mod automation;
+mod backup;
+pub mod cli;
 mod commands;
 mod config;
 mod engines;
@@ -11,19 +13,21 @@ mod gateway;
 mod gateway_app;
 mod human;
 mod integrations;
+mod koofr;
 mod lab;
 mod logging;
 mod mcp;
 mod mcp_app;
 mod network;
+mod notifications;
 #[cfg(test)]
-mod perf;
-mod platform;
+mod perf;mod platform;
 mod profile;
 mod runtime;
 #[cfg(test)]
 mod security_baseline;
 mod session;
+mod session_vault;
 mod sidecar;
 mod state;
 mod storage;
@@ -64,18 +68,27 @@ use session::manager::SessionManager;
 use state::AppState;
 use storage::StoragePaths;
 
-fn build_runtime(app: &tauri::AppHandle, engines: &EngineRegistry) -> Arc<RuntimeManager> {
+/// Shared Core builders (Stage 28): every builder accepts an optional Tauri
+/// app handle. The Desktop passes `Some` so runtime events fan out to the
+/// frontend; the headless CLI passes `None` and the same managers run without
+/// any UI subscription. One wiring, two interfaces — never a second runtime.
+pub(crate) fn build_runtime(
+    app: Option<&tauri::AppHandle>,
+    engines: &EngineRegistry,
+) -> Arc<RuntimeManager> {
     let registry = Arc::new(RuntimeRegistry::new());
     let providers = Arc::new(ProviderRegistry::new());
     engines.register_into(&providers);
     log::debug!("runtime providers registered: {:?}", providers.list());
 
     let events = Arc::new(EventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &RuntimeEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(runtime::RUNTIME_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &RuntimeEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(runtime::RUNTIME_EVENT_CHANNEL, event);
+        }));
+    }
 
     let limits = ResourceLimits::default();
     let health = Arc::new(HealthMonitor::new(
@@ -89,8 +102,8 @@ fn build_runtime(app: &tauri::AppHandle, engines: &EngineRegistry) -> Arc<Runtim
     manager
 }
 
-fn build_profiles(
-    app: &tauri::AppHandle,
+pub(crate) fn build_profiles(
+    app: Option<&tauri::AppHandle>,
     profiles_dir: std::path::PathBuf,
     runtime: &Arc<RuntimeManager>,
     engines: &Arc<EngineRegistry>,
@@ -98,11 +111,13 @@ fn build_profiles(
     network: Arc<NetworkManager>,
 ) -> Arc<ProfileManager> {
     let events = Arc::new(ProfileEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &ProfileEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(profile::PROFILE_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &ProfileEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(profile::PROFILE_EVENT_CHANNEL, event);
+        }));
+    }
     let selector = Arc::new(RegistrySelector::new(Arc::clone(engines)));
     Arc::new(ProfileManager::new(
         ProfileRepository::new(profiles_dir),
@@ -114,45 +129,54 @@ fn build_profiles(
     ))
 }
 
-fn build_network(
-    app: &tauri::AppHandle,
+pub(crate) fn build_network(
+    app: Option<&tauri::AppHandle>,
     credentials: Arc<dyn CredentialStore>,
 ) -> Arc<NetworkManager> {
     let events = Arc::new(NetworkEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &NetworkEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(network::NETWORK_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &NetworkEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(network::NETWORK_EVENT_CHANNEL, event);
+        }));
+    }
     Arc::new(NetworkManager::new(credentials, events))
 }
 
-fn build_sessions(app: &tauri::AppHandle, runtime: &Arc<RuntimeManager>) -> Arc<SessionManager> {
+pub(crate) fn build_sessions(
+    app: Option<&tauri::AppHandle>,
+    runtime: &Arc<RuntimeManager>,
+) -> Arc<SessionManager> {
     let events = Arc::new(SessionEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &SessionEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(session::SESSION_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &SessionEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(session::SESSION_EVENT_CHANNEL, event);
+        }));
+    }
     let manager = SessionManager::new(Arc::clone(runtime), events);
     manager.arm_runtime_monitor();
     manager
 }
 
-fn build_automation(
-    app: &tauri::AppHandle,
+pub(crate) fn build_automation(
+    app: Option<&tauri::AppHandle>,
     sessions: &Arc<SessionManager>,
 ) -> Arc<AutomationManager> {
     let events = Arc::new(AutomationEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &AutomationEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(automation::AUTOMATION_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &AutomationEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(automation::AUTOMATION_EVENT_CHANNEL, event);
+        }));
+    }
     AutomationManager::new(Arc::clone(sessions), events)
 }
 
-fn build_updates(
+pub(crate) fn build_updates(
     staging_dir: std::path::PathBuf,
     current_version: String,
 ) -> Arc<updates::UpdateManager> {
@@ -166,8 +190,8 @@ fn build_updates(
 /// (keyring-backed), and the execution runtime. Events emit on
 /// `agent://event` through the same bus→Tauri pattern as every other layer.
 #[allow(clippy::too_many_arguments)]
-fn build_agents(
-    app: &tauri::AppHandle,
+pub(crate) fn build_agents(
+    app: Option<&tauri::AppHandle>,
     storage: &StoragePaths,
     runtime: &Arc<RuntimeManager>,
     profiles: &Arc<ProfileManager>,
@@ -181,11 +205,13 @@ fn build_agents(
     use agent::store::AgentStore;
 
     let events = Arc::new(agent::events::AgentEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &agent::AgentEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(agent::AGENT_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &agent::AgentEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(agent::AGENT_EVENT_CHANNEL, event);
+        }));
+    }
 
     let store = Arc::new(AgentStore::new(storage.agents_dir.clone()));
     let providers = Arc::new(AiProviderManager::new(
@@ -265,22 +291,28 @@ impl agent::approvals::PermissionAudit for EnterprisePermissionAudit {
 /// Wires the Stage 23 task system: durable store over `<data>/tasks`, the
 /// AgentService-backed dispatch seam, and the single dispatcher tick thread.
 /// Startup recovery reclassifies interrupted attempts deterministically.
-fn build_tasks(
-    app: &tauri::AppHandle,
+pub(crate) fn build_tasks(
+    app: Option<&tauri::AppHandle>,
     tasks_dir: std::path::PathBuf,
     agents: &Arc<agent::AgentService>,
     profiles: &Arc<ProfileManager>,
     recordings: Arc<agent::recording::RecordingStore>,
     composio: &Arc<integrations::composio::ComposioManager>,
+    sessions: &Arc<session::manager::SessionManager>,
+    automation: &Arc<automation::manager::AutomationManager>,
+    human_recordings: &Arc<human::recording::HumanRecordingStore>,
+    storage: &StoragePaths,
 ) -> Result<Arc<tasks::TaskManager>, KeresErrorBox> {
     use tasks::runner::RecordingRunner;
 
     let events = Arc::new(tasks::events::TaskEventBus::new());
-    let emitter = app.clone();
-    events.subscribe(Box::new(move |event: &tasks::TaskEvent| {
-        use tauri::Emitter;
-        let _ = emitter.emit(tasks::TASK_EVENT_CHANNEL, event);
-    }));
+    if let Some(app) = app {
+        let emitter = app.clone();
+        events.subscribe(Box::new(move |event: &tasks::TaskEvent| {
+            use tauri::Emitter;
+            let _ = emitter.emit(tasks::TASK_EVENT_CHANNEL, event);
+        }));
+    }
 
     let manager = tasks::TaskManager::new(
         tasks_dir,
@@ -288,6 +320,11 @@ fn build_tasks(
             Arc::clone(agents),
             Arc::clone(profiles),
             recordings,
+            Arc::clone(human_recordings),
+            Arc::clone(sessions),
+            Arc::clone(automation),
+            storage.clone(),
+            Arc::clone(composio),
         )),
         events,
     );
@@ -388,9 +425,9 @@ pub fn run() {
             log::set_max_level(config.logging.level.as_level_filter());
 
             let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
-            let runtime = build_runtime(app.handle(), &engines);
-            let sessions = build_sessions(app.handle(), &runtime);
-            let automation = build_automation(app.handle(), &sessions);
+            let runtime = build_runtime(Some(app.handle()), &engines);
+            let sessions = build_sessions(Some(app.handle()), &runtime);
+            let automation = build_automation(Some(app.handle()), &sessions);
             // Saved-workflow store is needed by the MCP backend (workflow_*
             // tools), so it is built before the backend below.
             let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
@@ -405,11 +442,11 @@ pub fn run() {
             ));
             // Production always wires the OS keyring for proxy credentials.
             let network = build_network(
-                app.handle(),
+                Some(app.handle()),
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
             );
             let profiles = build_profiles(
-                app.handle(),
+                Some(app.handle()),
                 storage.profiles_dir.clone(),
                 &runtime,
                 &engines,
@@ -472,14 +509,6 @@ pub fn run() {
                     .map(|descriptor| descriptor.id)
                     .collect::<Vec<_>>(),
             )?;
-            profiles.set_launch_policy(Arc::new(enterprise::EnterpriseLaunchGate {
-                active_runtimes: {
-                    let runtime = Arc::clone(&runtime);
-                    Arc::new(move || runtime.list_runtimes().len())
-                },
-                enterprise: Arc::clone(&enterprise),
-            }));
-
             // Built-in local model sidecar (ADR-023): one process, lazy
             // start, stopped in shutdown order beside MCP/gateway.
             let sidecar = Arc::new(sidecar::SidecarManager::new(
@@ -505,12 +534,46 @@ pub fn run() {
                 storage.data_dir.clone(),
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
                 &config.account.backend_url,
+                "desktop",
             ));
+            // Anonymous install heartbeat loop (ADR-042): beats now, then
+            // roughly every 10 minutes, on a background thread. Never
+            // blocks boot, never fails it. Suspension lands within minutes
+            // on a running app — no restart required.
+            {
+                let heartbeat = Arc::clone(&auth);
+                std::thread::spawn(move || heartbeat.install_heartbeat_loop());
+            }
+            // Operator broadcasts (Stage 31): local seen/dismissed state;
+            // the feed itself is polled from the frontend on a timer.
+            let notifications = Arc::new(notifications::NotificationManager::new(
+                &storage.data_dir,
+            ));
+            // ADR-038: every Composio execute — IPC, recorder, tasks — passes
+            // the Pro-or-grandfathered gate installed here.
+            composio.set_auth_gate(Arc::clone(&auth));
+            // Launch-policy gate (enterprise policy + Camoufox entitlement)
+            // onto the profile manager so every launch path — desktop or
+            // MCP — passes enforcement.
+            profiles.set_launch_policy(Arc::new(auth::EntitlementLaunchGate::wrapping(
+                enterprise::EnterpriseLaunchGate {
+                    active_runtimes: {
+                        let runtime = Arc::clone(&runtime);
+                        Arc::new(move || runtime.list_runtimes().len())
+                    },
+                    enterprise: Arc::clone(&enterprise),
+                },
+                Arc::clone(&auth),
+                {
+                    let engines = Arc::clone(&engines);
+                    Arc::new(move |engine| engines.is_usable(engine))
+                },
+            )));
 
             // Agent platform integration (Stage 19): definitions + provider
             // registry + execution runtime, all over the existing seams.
             let agents = build_agents(
-                app.handle(),
+                Some(app.handle()),
                 &storage,
                 &runtime,
                 &profiles,
@@ -546,14 +609,49 @@ pub fn run() {
             }));
             automation.set_mcp_capture(mcp_capture);
             let tasks = build_tasks(
-                app.handle(),
+                Some(app.handle()),
                 storage.tasks_dir.clone(),
                 &agents,
                 &profiles,
                 Arc::clone(&recordings),
                 &composio,
+                &sessions,
+                &automation,
+                &human_recordings,
+                &storage,
             )?;
+            // Heals tasks that reached disk without registry entries
+            // (pre-fix desktop duplicates): listed-but-undeletable ghosts
+            // become ordinary tasks on next launch. Best-effort — a
+            // listing failure must never fail startup.
+            match tasks.list() {
+                Ok(definitions) => {
+                    let ids = definitions
+                        .into_iter()
+                        .map(|task| task.id)
+                        .collect::<Vec<_>>();
+                    if let Err(error) = enterprise.adopt_tasks(&ids) {
+                        log::warn!("task ownership adoption failed: {error}");
+                    }
+                }
+                Err(error) => log::warn!("task listing for ownership adoption failed: {error}"),
+            };
 
+            // ADR-041 D2g: enforcement lives in the managers, not the UI.
+            // A suspended machine refuses spawning (runtime), new sessions,
+            // driving (automation — playback/replay/MCP funnel through it),
+            // agent effects, and task/schedule work from EVERY surface:
+            // desktop commands, CLI, MCP, and devtools-deleted overlays
+            // alike. Reads, stops, sign-out, and export stay open.
+            runtime.set_auth_gate(Arc::clone(&auth));
+            sessions.set_auth_gate(Arc::clone(&auth));
+            automation.set_auth_gate(Arc::clone(&auth));
+            agents.set_auth_gate(Arc::clone(&auth));
+            tasks.set_auth_gate(Arc::clone(&auth));
+
+            // Autonomy preset sync (ADR-037 D6): the agent runtime reads its
+            // snapshot at spawn, so seed it from disk config before manage.
+            let autonomy_settings = config.autonomy.clone();
             app.manage(AppState {
                 storage,
                 config: RwLock::new(config),
@@ -573,12 +671,20 @@ pub fn run() {
                 recordings,
                 compiled,
                 human_recordings,
+                replay_cancels: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+                promote_stash: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 updates,
                 sidecar,
                 composio,
                 auth,
+                notifications,
                 started_at: Instant::now(),
             });
+
+            app.state::<AppState>()
+                .agents
+                .runtime
+                .apply_autonomy_settings(&autonomy_settings);
 
             // Opt-in startup update check (no-op unless a feed is configured).
             run_startup_update_check(app.state::<AppState>().inner());
@@ -622,18 +728,25 @@ pub fn run() {
             commands::auth::auth_sign_in,
             commands::auth::auth_poll,
             commands::auth::auth_sign_out,
+            commands::auth::auth_disconnect_all,
             commands::auth::auth_devices,
+            commands::auth::auth_devices_refresh,
             commands::auth::auth_device_revoke,
+            commands::auth::auth_device_approve,
+            commands::auth::auth_telemetry,
+            commands::auth::auth_beat_now,
             commands::auth::auth_entitlements,
             commands::auth::auth_require_feature,
             commands::auth::auth_backend,
             commands::auth::auth_set_backend,
             commands::auth::auth_checkout,
+            commands::auth::auth_claim_purchase,
             commands::agent::ai_provider_status,
             commands::agent::ai_provider_configure,
             commands::agent::ai_provider_disconnect,
             commands::agent::ai_provider_test,
             commands::agent::ai_provider_set_base_url,
+            commands::agent::ai_provider_set_model,
             commands::agent::sidecar_status,
             commands::agent::sidecar_install,
             commands::agent::sidecar_start,
@@ -663,22 +776,49 @@ pub fn run() {
             commands::task::task_schedule_preview,
             commands::recording::recording_list,
             commands::recording::recording_get,
+            commands::recording::recording_compiled,
             commands::recording::recording_delete,
             commands::recording::recording_replay,
             commands::human::human_recording_list,
             commands::human::human_recording_get,
+            commands::human::human_recording_compiled,
             commands::human::human_recording_save,
             commands::human::human_recording_delete,
             commands::human::human_recording_capture_script,
             commands::human::human_recording_drain_script,
+            commands::human::human_script_verify,
+            commands::human::human_script_generate,
+            commands::human::human_recording_pause_script,
+            commands::human::human_recording_resume_script,
+            commands::human::human_recording_clear_capture_script,
             commands::human::human_recording_extract_preview_script,
             commands::human::human_recording_highlight_script,
             commands::human::human_recording_replay,
             commands::human::human_recording_replay_draft,
+            commands::human::human_recording_promote_preview,
+            commands::human::human_recording_promote_apply,
+            commands::human::human_recording_cancel_replay,
             commands::human::human_ai_clean,
             commands::human::human_ai_run,
             commands::human::human_file_preview,
+            commands::human::human_file_mapped_preview,
+            commands::files::human_files_list,
+            commands::files::human_files_abspath,
+            commands::files::human_files_mkdir,
+            commands::files::human_files_rename,
+            commands::files::human_files_delete,
+            commands::files::human_files_copy,
+            commands::files::human_files_move,
+            commands::files::human_files_read_text,
+            commands::files::human_files_read_bytes,
+            commands::files::human_files_sheet_preview,
+            commands::files::human_files_docx_text,
             commands::human::human_save_extract_file,
+            commands::human::human_stage_upload_file,
+            commands::human::human_clipboard_read,
+            commands::human::human_clipboard_write,
+            commands::human::human_resolve_upload_path,
+            commands::human::human_live_tabs,
             commands::engine::engine_status,
             commands::engine::engine_install,
             commands::engine::engine_discover,
@@ -710,6 +850,8 @@ pub fn run() {
             commands::environment::environment_get,
             commands::environment::environment_regenerate,
             commands::environment::environment_update,
+            commands::environment::environment_set_appearance,
+            commands::environment::environment_set_device,
             commands::environment::environment_validate,
             commands::environment::environment_audit,
             commands::network::network_get,
@@ -730,6 +872,21 @@ pub fn run() {
             commands::automation::automation_capabilities,
             commands::automation::automation_open_dialogs,
             commands::automation::automation_cancel,
+            commands::backup::backup_create,
+            commands::backup::backup_inspect,
+            commands::backup::backup_verify,
+            commands::backup::backup_restore,
+            commands::backup::backup_history,
+            commands::backup::backup_peek,
+            commands::backup::backup_restore_profile,
+            commands::koofr::koofr_status,
+            commands::koofr::koofr_connect,
+            commands::koofr::koofr_disconnect,
+            commands::koofr::koofr_test,
+            commands::koofr::koofr_list,
+            commands::koofr::koofr_upload,
+            commands::koofr::koofr_backup_now,
+            commands::koofr::koofr_download,
             commands::mcp::mcp_status,
             commands::mcp::mcp_configure,
             commands::mcp::mcp_rotate_token,
@@ -742,6 +899,10 @@ pub fn run() {
             commands::updates::update_status,
             commands::updates::update_check_now,
             commands::updates::update_install,
+            commands::notify::notif_refresh,
+            commands::notify::notif_mark_seen,
+            commands::notify::notif_mark_all_seen,
+            commands::notify::notif_dismiss,
             commands::enterprise::enterprise_status,
             commands::enterprise::enterprise_org_get,
             commands::enterprise::enterprise_org_rename,
@@ -754,6 +915,7 @@ pub fn run() {
             commands::enterprise::enterprise_policy_set,
             commands::enterprise::enterprise_audit_query,
             commands::integrations::integrations_status,
+            commands::integrations::integrations_trial,
             commands::integrations::integrations_set_key,
             commands::integrations::integrations_clear_key,
             commands::integrations::integrations_test,
@@ -763,6 +925,8 @@ pub fn run() {
             commands::integrations::integrations_auth_configs,
             commands::integrations::integrations_connect,
             commands::integrations::integrations_connect_service,
+            commands::integrations::integrations_toolkit_auth,
+            commands::integrations::integrations_connect_with_key,
             commands::integrations::integrations_disconnect,
             commands::integrations::integrations_set_account_enabled,
             commands::integrations::integrations_execute_tool,

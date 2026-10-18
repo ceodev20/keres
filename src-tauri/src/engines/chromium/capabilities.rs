@@ -94,8 +94,8 @@ pub fn chromium_capability_matrix() -> EngineCapabilities {
     );
     capabilities.push(
         CAP_FINGERPRINT_BEHAVIOR,
-        CapabilitySupport::Supported,
-        Some("via --enable-automation / --disable-blink-features=AutomationControlled"),
+        CapabilitySupport::Unsupported,
+        Some("automation disclosure retired (Stage 30): presenting navigator.webdriver=true needs --enable-automation, which forces a permanent testing infobar; stock Chromium presents false"),
     );
     capabilities
 }
@@ -193,9 +193,11 @@ mod tests {
             matrix.level(CAP_FINGERPRINT_MEDIA),
             CapabilitySupport::Unsupported
         );
+        // Stage 30: disclosure retired — no testing infobar may ever be
+        // summoned, so behavior joins the unsupported surfaces.
         assert_eq!(
             matrix.level(CAP_FINGERPRINT_BEHAVIOR),
-            CapabilitySupport::Supported
+            CapabilitySupport::Unsupported
         );
     }
 }

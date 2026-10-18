@@ -284,7 +284,7 @@ pub fn snapshot_expression(limits: &SnapshotLimits) -> String {
       if (text === "") text = null;
     }}
     const attributes = {{}};
-    for (const a of ["href","type","aria-label","placeholder","title","data-testid","name"]) {{
+    for (const a of ["href","src","alt","type","aria-label","placeholder","title","data-testid","name"]) {{
       const v = el.getAttribute(a);
       if (v !== null) attributes[a] = v;
     }}
@@ -458,6 +458,9 @@ pub fn scroll_into_view_expression() -> &'static str {
 /// frame, its same-origin document's body text is what a reader sees — an
 /// `<iframe>` element has no text of its own, so without this branch
 /// extracting "the email body" from an embedded viewer is impossible.
+/// Form fields report their live `value`: `innerText` only holds a
+/// textarea's *default* text, so copying a filled field returned stale or
+/// empty content (observed live: email bodies in viewer textareas).
 /// Cross-origin frames (and empty ones) yield null: an honest miss that the
 /// fallback chain can continue from, never fabricated text.
 pub fn get_text_expression() -> &'static str {
@@ -472,6 +475,20 @@ pub fn get_text_expression() -> &'static str {
       const text = ((doc.body.innerText || doc.body.textContent) || "").trim();
       return text === "" ? null : text;
     } catch (_) { return null; }
+  }
+  if (tag === "TEXTAREA" || tag === "SELECT") {
+    const v = (el.value || "").trim();
+    return v === "" ? null : v;
+  }
+  if (tag === "INPUT") {
+    const ty = (el.getAttribute("type") || "").toLowerCase();
+    if (ty === "checkbox" || ty === "radio") return el.checked ? "checked" : null;
+    if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset" || ty === "file" || ty === "hidden") {
+      const v = (el.value || "").trim();
+      return v === "" ? null : v;
+    }
+    const v = (el.value || "").trim();
+    return v === "" ? null : v;
   }
   return (el.innerText || el.textContent || "").trim();
 })"#

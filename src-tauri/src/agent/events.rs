@@ -8,7 +8,7 @@ use std::sync::RwLock;
 
 use serde::Serialize;
 
-use crate::agent::model::{ExecutionStatus, ObservationLevel};
+use crate::agent::model::{ExecutionStatus, ModelUsage, ObservationLevel};
 
 pub const AGENT_EVENT_CHANNEL: &str = "agent://event";
 
@@ -66,6 +66,11 @@ pub enum AgentEvent {
         agent_id: String,
         status: ExecutionStatus,
         error_code: Option<String>,
+        /// Provider-billed totals for this run (exact provider figures).
+        usage: ModelUsage,
+        /// Billed cost in micro-dollars; `None` = no known price.
+        cost_micro_usd: Option<u64>,
+        cost_exact: bool,
     },
     /// A model-proposed memory passed the admission gate (Stage 21). Carries
     /// ids only — never item content.
