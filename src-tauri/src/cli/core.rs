@@ -1,0 +1,357 @@
+//! Headless Keres Core for the CLI (Stage 28).
+//!
+//! Builds the exact same manager stack as the Desktop (`run()` in the crate
+//! root) through the shared `build_*` constructors, minus the Tauri event
+//! fan-out. Same storage dirs (see `StoragePaths::resolve_headless`), same
+//! keyring, same dispatcher threads — one Keres, two interfaces.
+
+use std::sync::Arc;
+
+use crate::agent;
+use crate::auth::AuthManager;
+use crate::automation::manager::AutomationManager;
+use crate::config::manager::ConfigManager;
+use crate::config::AppConfig;
+use crate::engines::EngineRegistry;
+use crate::enterprise::EnterpriseManager;
+use crate::errors::KeresError;
+use crate::fingerprint::manager::EnvironmentManager;
+use crate::fingerprint::repository::EnvironmentRepository;
+use crate::gateway::auth::TokenService as GatewayTokenService;
+use crate::gateway::core::GatewayCore;
+use crate::gateway_app::GatewayState;
+use crate::human;
+use crate::integrations;
+use crate::mcp::auth::TokenService;
+use crate::mcp::backend::ManagerToolBackend;
+use crate::mcp::server::ServerCore;
+use crate::mcp_app::McpState;
+use crate::network::credential_store::{CredentialStore, KeyringCredentialStore};
+use crate::network::manager::NetworkManager;
+use crate::profile::manager::ProfileManager;
+use crate::runtime::manager::RuntimeManager;
+use crate::session::manager::SessionManager;
+use crate::sidecar::SidecarManager;
+use crate::state::AppState;
+use crate::storage::StoragePaths;
+use crate::updates::UpdateManager;
+use crate::{
+    build_agents, build_automation, build_network, build_profiles, build_runtime, build_sessions,
+    build_tasks, build_updates,
+};
+
+/// The full headless Core. Field names mirror [`AppState`] so Desktop/CLI
+/// behavior can be compared side by side during review.
+#[allow(dead_code)]
+pub struct CliCore {
+    pub storage: StoragePaths,
+    pub config: AppConfig,
+    pub config_manager: ConfigManager,
+    pub runtime: Arc<RuntimeManager>,
+    pub sessions: Arc<SessionManager>,
+    pub automation: Arc<AutomationManager>,
+    pub profiles: Arc<ProfileManager>,
+    pub environments: Arc<EnvironmentManager>,
+    pub network: Arc<NetworkManager>,
+    pub engines: Arc<EngineRegistry>,
+    pub mcp: Arc<McpState>,
+    pub gateway: Arc<GatewayState>,
+    pub enterprise: Arc<EnterpriseManager>,
+    pub agents: Arc<agent::AgentService>,
+    pub tasks: Arc<crate::tasks::TaskManager>,
+    pub recordings: Arc<agent::recording::RecordingStore>,
+    pub compiled: Arc<agent::compiler::CompiledStore>,
+    pub human_recordings: Arc<human::recording::HumanRecordingStore>,
+    pub updates: Arc<UpdateManager>,
+    pub sidecar: Arc<SidecarManager>,
+    pub composio: Arc<integrations::composio::ComposioManager>,
+    pub auth: Arc<AuthManager>,
+}
+
+impl CliCore {
+    /// Boots the Core exactly like Desktop startup: dirs, sweeps, config,
+    /// managers, dispatcher threads. No windows, no prompts, no fakes.
+    pub fn open() -> Result<Self, KeresError> {
+        let storage = StoragePaths::resolve_headless()?;
+        storage.ensure_dirs()?;
+
+        // Same startup hygiene as the Desktop: reclaim orphaned browser
+        // processes and regenerable caches before spawning anything new.
+        let sweep_report = crate::runtime::orphan::sweep_managed_dirs(
+            &storage.runtime_dir,
+            &crate::runtime::orphan::SystemInspector,
+        );
+        if sweep_report.scanned > 0 {
+            log::warn!(
+                "startup orphan sweep: scanned {}, reclaimed {:?}",
+                sweep_report.scanned,
+                sweep_report.terminated,
+            );
+        }
+        let cache_report =
+            crate::profile::housekeeping::sweep_profile_caches(&storage.profiles_dir);
+        if !cache_report.is_empty() {
+            log::info!(
+                "startup cache sweep: {} profiles, reclaimed {}",
+                cache_report.profiles_scanned,
+                crate::profile::housekeeping::format_bytes(cache_report.bytes_reclaimed),
+            );
+        }
+
+        let config_manager = ConfigManager::new(storage.config_file.clone());
+        let config = config_manager.load()?;
+
+        let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
+        let runtime = build_runtime(None, &engines);
+        let sessions = build_sessions(None, &runtime);
+        let automation = build_automation(None, &sessions);
+        let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
+            storage.human_recordings_dir.clone(),
+        ));
+        let environment_runtime = runtime.clone();
+        let environments = Arc::new(EnvironmentManager::new(
+            EnvironmentRepository::new(storage.profiles_dir.clone()),
+            Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+        ));
+        let network = build_network(
+            None,
+            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        );
+        let profiles = build_profiles(
+            None,
+            storage.profiles_dir.clone(),
+            &runtime,
+            &engines,
+            Arc::clone(&environments),
+            Arc::clone(&network),
+        );
+        profiles.arm_crash_auto_restart();
+
+        let backend = Arc::new(ManagerToolBackend {
+            sessions: Arc::clone(&sessions),
+            profiles: Arc::clone(&profiles),
+            automation: Arc::clone(&automation),
+            human_recordings: Arc::clone(&human_recordings),
+        });
+        let mcp = Arc::new(McpState::new(
+            Arc::new(ServerCore::new(
+                Arc::clone(&backend) as Arc<dyn crate::mcp::backend::ToolBackend>
+            )),
+            Arc::new(TokenService::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
+            )),
+            storage.data_dir.clone(),
+        ));
+        mcp.apply_settings(&config.mcp)?;
+
+        let gateway_core = Arc::new(GatewayCore::new(
+            Arc::clone(&backend) as Arc<dyn crate::mcp::backend::ToolBackend>
+        ));
+        gateway_core.set_preset(config.mcp.default_preset);
+        let gateway = Arc::new(GatewayState::new(
+            gateway_core,
+            Arc::new(GatewayTokenService::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
+            )),
+            storage.data_dir.clone(),
+        ));
+        gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
+
+        let updates = build_updates(
+            storage.cache_dir.join("updates"),
+            env!("CARGO_PKG_VERSION").to_string(),
+        );
+
+        let enterprise = EnterpriseManager::open(&storage.data_dir)?;
+        enterprise.adopt_profiles(
+            &profiles
+                .list()
+                .into_iter()
+                .map(|descriptor| descriptor.id)
+                .collect::<Vec<_>>(),
+        )?;
+
+        let sidecar = Arc::new(SidecarManager::new(storage.runtime_dir.join("keres-local")));
+
+        let composio = Arc::new(integrations::composio::ComposioManager::new(
+            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+            Arc::new(integrations::composio::HttpComposioClient::new(
+                integrations::composio::DEFAULT_BASE_URL,
+            )),
+        ));
+
+        let auth = Arc::new(AuthManager::production(
+            storage.data_dir.clone(),
+            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+            &config.account.backend_url,
+            "cli",
+        ));
+        // Same once-daily anonymous heartbeat as the desktop (ADR-042),
+        // synchronous here: CLI processes exit in milliseconds, so a
+        // background thread would die mid-report. At most one short call
+        // per day; unconfigured/opted-out installs return immediately.
+        // Never in tests (hermetic suites phone nothing home).
+        if !cfg!(test) {
+            auth.report_install_heartbeat();
+        }
+        // ADR-038: `connectors run` passes the Pro-or-grandfathered gate.
+        composio.set_auth_gate(Arc::clone(&auth));
+        // Launch-policy gate (enterprise policy + Camoufox entitlement).
+        profiles.set_launch_policy(Arc::new(
+            crate::auth::EntitlementLaunchGate::wrapping(
+                crate::enterprise::EnterpriseLaunchGate {
+                    active_runtimes: {
+                        let runtime = Arc::clone(&runtime);
+                        Arc::new(move || runtime.list_runtimes().len())
+                    },
+                    enterprise: Arc::clone(&enterprise),
+                },
+                Arc::clone(&auth),
+                {
+                    let engines = Arc::clone(&engines);
+                    Arc::new(move |engine| engines.is_usable(engine))
+                },
+            ),
+        ));
+
+        let agents = build_agents(
+            None,
+            &storage,
+            &runtime,
+            &profiles,
+            &sessions,
+            &automation,
+            &enterprise,
+            &sidecar,
+        )?;
+        agents.runtime.attach_connectors(Arc::clone(&composio));
+
+        let recordings = Arc::new(agent::recording::RecordingStore::new(
+            storage.recordings_dir.clone(),
+        ));
+        let compiled = Arc::new(agent::compiler::CompiledStore::new(
+            storage.recordings_dir.clone(),
+        ));
+        // Note: the Desktop wires MCP workflow capture here (session events →
+        // human recordings). The CLI skips it deliberately: capture is a
+        // best-effort observation hook, and automation runs identically
+        // without it.
+        let tasks = build_tasks(
+            None,
+            storage.tasks_dir.clone(),
+            &agents,
+            &profiles,
+            Arc::clone(&recordings),
+            &composio,
+            &sessions,
+            &automation,
+            &human_recordings,
+            &storage,
+        )?;
+        // Same ghost-healing adoption as the desktop: tasks on disk
+        // without registry entries become deletable again. Best-effort.
+        match tasks.list() {
+            Ok(definitions) => {
+                let ids = definitions
+                    .into_iter()
+                    .map(|task| task.id)
+                    .collect::<Vec<_>>();
+                if let Err(error) = enterprise.adopt_tasks(&ids) {
+                    log::warn!("task ownership adoption failed: {error}");
+                }
+            }
+            Err(error) => log::warn!("task listing for ownership adoption failed: {error}"),
+        };
+
+        // ADR-041 D2g: same enforcement floors as the desktop — a
+        // suspended machine refuses spawning, sessions, driving, agent
+        // effects, and task work from the CLI too. Reads, stops, sign-out,
+        // and export stay open.
+        runtime.set_auth_gate(Arc::clone(&auth));
+        sessions.set_auth_gate(Arc::clone(&auth));
+        automation.set_auth_gate(Arc::clone(&auth));
+        agents.set_auth_gate(Arc::clone(&auth));
+        tasks.set_auth_gate(Arc::clone(&auth));
+
+        log::info!(
+            "keres-cli {} headless core ready",
+            env!("CARGO_PKG_VERSION")
+        );
+        Ok(Self {
+            storage,
+            config,
+            config_manager,
+            runtime,
+            sessions,
+            automation,
+            profiles,
+            environments,
+            network,
+            engines,
+            mcp,
+            gateway,
+            enterprise,
+            agents,
+            tasks,
+            recordings,
+            compiled,
+            human_recordings,
+            updates,
+            sidecar,
+            composio,
+            auth,
+        })
+    }
+
+    /// Ordered shutdown mirroring the Desktop `ExitRequested` handler:
+    /// interfaces first, then tasks (so attempts persist), agents, sidecar,
+    /// sessions, and finally the browser runtimes.
+    pub fn shutdown(&self) {
+        self.mcp.stop();
+        self.gateway.stop();
+        self.tasks.shutdown_all();
+        self.agents.shutdown_all();
+        self.sidecar.stop();
+        self.sessions.shutdown_all();
+        self.runtime.shutdown_all();
+    }
+
+    /// Enforces the Stage 26 monetization boundary: the CLI surface needs
+    /// Keres Pro (`Feature::cli`). Auth, diagnostics, and updates stay
+    /// ungated so users can always sign in, inspect, and patch.
+    pub fn require_cli(&self) -> Result<(), KeresError> {
+        match crate::auth::model::Feature::from_key("cli") {
+            Some(feature) => self.auth.require_feature(feature),
+            None => Err(KeresError::internal("CLI feature flag is not defined")),
+        }
+    }
+
+    /// Keeps `AppState` field parity compiler-checked: every field the
+    /// Desktop wires must exist here too (except Tauri-only plumbing).
+    #[allow(dead_code)]
+    fn _assert_parity(state: &AppState) -> Self {
+        let _ = (
+            &state.storage,
+            &state.runtime,
+            &state.sessions,
+            &state.automation,
+            &state.profiles,
+            &state.environments,
+            &state.network,
+            &state.engines,
+            &state.mcp,
+            &state.gateway,
+            &state.enterprise,
+            &state.agents,
+            &state.tasks,
+            &state.recordings,
+            &state.compiled,
+            &state.human_recordings,
+            &state.updates,
+            &state.sidecar,
+            &state.composio,
+            &state.auth,
+        );
+        unreachable!("parity assertion only — never called")
+    }
+}
