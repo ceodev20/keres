@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RecordingsPanel } from "./RecordingsPanel";
-import type { AgentSummary, RecordingStep, TaskRecording } from "../types";
+import type { AgentSummary, CompiledTask, RecordingStep, TaskRecording } from "../types";
 
 const agent: AgentSummary = {
   id: "agent_1",
@@ -58,12 +58,53 @@ const state = {
   busyId: null as string | null,
   error: null as string | null,
   activeReplays: {} as Record<string, string>,
+  compiledById: {} as Record<string, CompiledTask>,
+  compiledLoadingId: null as string | null,
   load: vi.fn(),
   remove: vi.fn(),
   replay: vi.fn(async () => "exec_replay"),
   clearReplay: vi.fn(),
   clearError: vi.fn(),
+  loadCompiled: vi.fn(async () => undefined),
 };
+
+const compiledFor = (recordingId: string, intelligenceCount: number): CompiledTask => ({
+  schemaVersion: 6,
+  recordingId,
+  compiledAtMs: 2_000,
+  source: "agent_run",
+  nodes: [{ seq: 1, kind: "snapshot", expr: null, roles: ["email"] }],
+  provenance: [
+    {
+      seq: 2,
+      argPath: "value",
+      provenance: "page_produced",
+      role: "email",
+      recordedValue: "fresh@tempmail.test",
+    },
+    {
+      seq: 2,
+      argPath: "other",
+      provenance: "user_provided",
+      role: null,
+      recordedValue: "boss@company.com",
+    },
+  ],
+  stepModes: [
+    { seq: 1, mode: "query" },
+    { seq: 2, mode: intelligenceCount > 0 ? "intelligence" : "deterministic" },
+    { seq: 3, mode: "deterministic" },
+  ],
+  stats: {
+    sourceSteps: 3,
+    queryCount: 1,
+    edgeCount: 1,
+    roleCount: 1,
+    locatorCount: 0,
+    provenanceCount: 2,
+    intelligenceCount,
+  },
+});
 
 vi.mock("../stores/recordingStore", () => {
   const hook = (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state);
@@ -80,9 +121,12 @@ describe("RecordingsPanel", () => {
     state.recordings = [];
     state.busyId = null;
     state.activeReplays = {};
+    state.compiledById = {};
+    state.compiledLoadingId = null;
     state.load.mockClear();
     state.remove.mockClear();
     state.replay.mockClear();
+    state.loadCompiled.mockClear();
   });
 
   it("shows a replaying badge while a replay is live", async () => {
@@ -125,6 +169,55 @@ describe("RecordingsPanel", () => {
     expect(within(steps).getByText(/1\. navigate/)).toBeInTheDocument();
     expect(within(steps).getByText(/2\. fill/)).toBeInTheDocument();
     expect(within(steps).getByText(/3\. finish/)).toBeInTheDocument();
+  });
+
+  it("loads the compiled plan on expand and shows the free-replay badge", async () => {
+    state.recordings = [recording({ recordingId: "rec_5" })];
+    state.compiledById = { rec_5: compiledFor("rec_5", 0) };
+    render(<RecordingsPanel agents={[agent]} />);
+    // Badge appears once the compiled plan is known…
+    expect(screen.getByTestId("freereplay-rec_5")).toHaveTextContent("Free replay");
+    fireEvent.click(screen.getByTestId("recording-steps-toggle-rec_5"));
+    const plan = screen.getByTestId("replaypath-rec_5");
+    expect(within(plan).getByText(/runs fully free/)).toBeInTheDocument();
+    expect(within(plan).getByText(/1 live value flow/)).toBeInTheDocument();
+    expect(screen.getByTestId("stepmode-rec_5-1")).toHaveTextContent("Re-reads live");
+    expect(screen.getByTestId("stepmode-rec_5-2")).toHaveTextContent("Runs free");
+  });
+
+  it("labels the run button Run free when no step needs the AI", async () => {
+    state.recordings = [recording({ recordingId: "rec_8" })];
+    state.compiledById = { rec_8: compiledFor("rec_8", 0) };
+    render(<RecordingsPanel agents={[agent]} />);
+    const button = screen.getByTestId("recording-replay-rec_8");
+    expect(button).toHaveTextContent("Run free");
+    expect(button).toHaveAttribute("title", "Run without the AI — no model calls");
+  });
+
+  it("labels the run button Replay when steps need the AI", async () => {
+    state.recordings = [recording({ recordingId: "rec_9" })];
+    state.compiledById = { rec_9: compiledFor("rec_9", 2) };
+    render(<RecordingsPanel agents={[agent]} />);
+    const button = screen.getByTestId("recording-replay-rec_9");
+    expect(button).toHaveTextContent("Replay");
+    expect(button).toHaveAttribute("title", "Replay — uses the AI for 2 steps");
+  });
+
+  it("shows the needs-AI badge and per-step verdicts for intelligence steps", async () => {
+    state.recordings = [recording({ recordingId: "rec_6" })];
+    state.compiledById = { rec_6: compiledFor("rec_6", 1) };
+    render(<RecordingsPanel agents={[agent]} />);
+    expect(screen.getByTestId("aisteps-rec_6")).toHaveTextContent("Uses AI for 1");
+    fireEvent.click(screen.getByTestId("recording-steps-toggle-rec_6"));
+    expect(screen.getByTestId("stepmode-rec_6-2")).toHaveTextContent("Needs AI");
+  });
+
+  it("fetches the compiled plan lazily when expanding", async () => {
+    state.recordings = [recording({ recordingId: "rec_7" })];
+    render(<RecordingsPanel agents={[agent]} />);
+    expect(screen.queryByTestId("freereplay-rec_7")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("recording-steps-toggle-rec_7"));
+    await waitFor(() => expect(state.loadCompiled).toHaveBeenCalledWith("rec_7"));
   });
 
   it("replays a compiled task LLM-free", async () => {

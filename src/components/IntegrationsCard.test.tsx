@@ -3,9 +3,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntegrationsCard } from "./IntegrationsCard";
 import { resetIntegrationStore, useIntegrationStore } from "../stores/integrationStore";
+import { resetAuthStore, useAuthStore } from "../stores/authStore";
+import { resetUpgradeStore, useUpgradeStore } from "../stores/upgradeStore";
+import type { AuthStatus } from "../types";
+
+const FREE_STATUS = {
+  signedIn: false,
+  displayLabel: null,
+  plan: "free",
+  stale: false,
+  deviceCount: 0,
+  profileCap: 3,
+  syncAvailable: false,
+  cliAvailable: true,
+} as AuthStatus;
 
 const mock = vi.hoisted(() => ({
   integrationsStatus: vi.fn(),
+  integrationsTrial: vi.fn(),
   setIntegrationsKey: vi.fn(),
   clearIntegrationsKey: vi.fn(),
   testIntegrations: vi.fn(),
@@ -15,8 +30,11 @@ const mock = vi.hoisted(() => ({
   listAuthConfigs: vi.fn(),
   connectAccount: vi.fn(),
   connectService: vi.fn(),
+  getToolkitAuth: vi.fn(),
+  connectServiceWithKey: vi.fn(),
   disconnectAccount: vi.fn(),
   setAccountEnabled: vi.fn(),
+  executeIntegrationTool: vi.fn(),
   COMPOSIO_KEY_PAGE_URL: "https://dashboard.composio.dev/login",
 }));
 
@@ -33,11 +51,51 @@ vi.mock("../services/opener", () => openerMock);
 beforeEach(() => {
   vi.clearAllMocks();
   resetIntegrationStore();
+  resetAuthStore();
+  resetUpgradeStore();
   mock.listToolkits.mockResolvedValue([]);
+  // Default: no trial doc yet (fresh machine, nothing connected).
+  mock.integrationsTrial.mockResolvedValue({ state: "unenrolled", used: 0, quota: 10 });
+  // Default: managed-OAuth services keep the one-click link flow.
+  mock.getToolkitAuth.mockImplementation((toolkit: string) =>
+    Promise.resolve({
+      slug: toolkit,
+      name: toolkit,
+      managedOauth: true,
+      methods: [],
+      guideUrl: null,
+    }),
+  );
   openerMock.openExternalUrl.mockResolvedValue(true);
   openerMock.tryOpenExternalUrl.mockResolvedValue({ ok: true, method: "system" });
   openerMock.copyText.mockResolvedValue(true);
 });
+
+const apifyAuth = {
+  slug: "apify",
+  name: "Apify",
+  managedOauth: false,
+  methods: [
+    {
+      mode: "API_KEY",
+      name: "API Key",
+      hintUrl: "https://console.apify.com/account/integrations",
+      fields: [{ name: "api_key", label: "API token", secret: true, required: true }],
+    },
+  ],
+  guideUrl: null,
+};
+
+async function renderConfigured() {
+  mock.integrationsStatus.mockResolvedValue({
+    configured: true,
+    health: "healthy",
+    accountCount: 0,
+  });
+  mock.listAccounts.mockResolvedValue([]);
+  render(<IntegrationsCard />);
+  await screen.findByTestId("service-picker");
+}
 
 describe("IntegrationsCard", () => {
   it("offers the API key form when nothing is connected", async () => {
@@ -108,6 +166,66 @@ describe("IntegrationsCard", () => {
     await waitFor(() =>
       expect((screen.getByLabelText(/project api key/i) as HTMLInputElement).value).toBe(""),
     );
+  });
+
+  it("saves a first key on Free and shows the trial meter, no paywall", async () => {
+    useAuthStore.setState({ status: FREE_STATUS });
+    mock.integrationsStatus.mockResolvedValue({
+      configured: false,
+      health: "disconnected",
+      accountCount: 0,
+    });
+    mock.listAccounts.mockResolvedValue([]);
+    mock.setIntegrationsKey.mockResolvedValue(undefined);
+    render(<IntegrationsCard />);
+    // Before connecting: unenrolled, and the invite names the deal.
+    expect(await screen.findByTestId("trial-invite")).toHaveTextContent(/10 runs/i);
+    // Saving the key enrolls the trial backend-side: the meter arrives.
+    mock.integrationsTrial.mockResolvedValue({ state: "trial", used: 0, quota: 10 });
+    const input = await screen.findByLabelText(/project api key/i);
+    fireEvent.change(input, { target: { value: "sk-test-key-123" } });
+    fireEvent.click(screen.getByRole("button", { name: /save key/i }));
+    await waitFor(() => expect(mock.setIntegrationsKey).toHaveBeenCalledWith("sk-test-key-123"));
+    expect(useUpgradeStore.getState().feature).toBeNull();
+    expect(await screen.findByTestId("trial-meter")).toHaveTextContent(
+      /10 of 10 free runs left/i,
+    );
+  });
+
+  it("a spent trial names the upgrade with a button, not a dead end", async () => {
+    useAuthStore.setState({ status: FREE_STATUS });
+    mock.integrationsStatus.mockResolvedValue({
+      configured: true,
+      health: "healthy",
+      accountCount: 1,
+    });
+    mock.listAccounts.mockResolvedValue([
+      { id: "ca_1", toolkit: "slack", status: "active", disabled: false },
+    ]);
+    mock.integrationsTrial.mockResolvedValue({ state: "trial", used: 10, quota: 10 });
+    render(<IntegrationsCard />);
+    const meter = await screen.findByTestId("trial-meter");
+    expect(meter).toHaveTextContent(/free runs used up/i);
+    fireEvent.click(screen.getByTestId("trial-upgrade"));
+    expect(useUpgradeStore.getState().feature).toBe("App integrations");
+  });
+
+  it("lets a grandfathered setup keep connecting on Free", async () => {
+    useAuthStore.setState({ status: FREE_STATUS });
+    mock.integrationsStatus.mockResolvedValue({
+      configured: true,
+      health: "healthy",
+      accountCount: 1,
+    });
+    mock.listAccounts.mockResolvedValue([
+      { id: "ca_1", toolkit: "slack", status: "active", disabled: false },
+    ]);
+    mock.integrationsTrial.mockResolvedValue({ state: "grandfathered", used: 0, quota: 10 });
+    mock.setIntegrationsKey.mockResolvedValue(undefined);
+    render(<IntegrationsCard />);
+    expect(await screen.findByTestId("integrations-grandfathered")).toBeInTheDocument();
+    expect(screen.queryByTestId("trial-meter")).not.toBeInTheDocument();
+    expect(useUpgradeStore.getState().feature).toBeNull();
   });
 
   it("lists connected accounts with health once configured", async () => {
@@ -257,5 +375,79 @@ describe("IntegrationsCard", () => {
     ]);
     render(<IntegrationsCard />);
     expect(await screen.findByRole("button", { name: /slack ✓/i })).toBeInTheDocument();
+  });
+
+  it("shows an inline key form for API-key services instead of failing", async () => {
+    mock.getToolkitAuth.mockResolvedValue(apifyAuth);
+    mock.listToolkits.mockResolvedValue([{ slug: "apify", name: "Apify" }]);
+    await renderConfigured();
+    const search = await screen.findByLabelText(/search services/i);
+    fireEvent.change(search, { target: { value: "apify" } });
+    fireEvent.mouseDown(await screen.findByRole("button", { name: /^apify/i }));
+    // No browser link for key services — the form asks for the key inline,
+    // secret field masked, with a pointer to where the key lives.
+    const form = await screen.findByTestId("key-connect-form");
+    expect(form).toHaveTextContent(/signs in with api key/i);
+    const secret = screen.getByLabelText(/api token/i) as HTMLInputElement;
+    expect(secret.type).toBe("password");
+    expect(form).toHaveTextContent(/never\s*saves it/i);
+    fireEvent.click(screen.getByRole("button", { name: /where do i find this/i }));
+    await waitFor(() =>
+      expect(openerMock.tryOpenExternalUrl).toHaveBeenCalledWith(
+        "https://console.apify.com/account/integrations",
+      ),
+    );
+    expect(mock.connectService).not.toHaveBeenCalled();
+  });
+
+  it("connects with the pasted key and clears it from the form", async () => {
+    mock.getToolkitAuth.mockResolvedValue(apifyAuth);
+    mock.listToolkits.mockResolvedValue([{ slug: "apify", name: "Apify" }]);
+    mock.connectServiceWithKey.mockResolvedValue({
+      id: "ca_key_1",
+      toolkit: "apify",
+      status: "active",
+      disabled: false,
+    });
+    await renderConfigured();
+    const search = await screen.findByLabelText(/search services/i);
+    fireEvent.change(search, { target: { value: "apify" } });
+    fireEvent.mouseDown(await screen.findByRole("button", { name: /^apify/i }));
+    await screen.findByTestId("key-connect-form");
+    fireEvent.change(screen.getByLabelText(/api token/i), {
+      target: { value: "apify-secret-token" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /connect apify/i }));
+    await waitFor(() =>
+      expect(mock.connectServiceWithKey).toHaveBeenCalledWith("apify", "API_KEY", [
+        { name: "api_key", value: "apify-secret-token" },
+      ]),
+    );
+    // Success closes the form (values gone with it) and names the service.
+    await waitFor(() =>
+      expect(screen.queryByTestId("key-connect-form")).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(/apify connected/i);
+  });
+
+  it("surfaces a rejected key without echoing it", async () => {
+    mock.getToolkitAuth.mockResolvedValue(apifyAuth);
+    mock.listToolkits.mockResolvedValue([{ slug: "apify", name: "Apify" }]);
+    mock.connectServiceWithKey.mockRejectedValue({
+      code: "CONNECTOR_AUTH_REQUIRED",
+      message: "apify rejected those credentials — check the key and try again",
+    });
+    await renderConfigured();
+    const search = await screen.findByLabelText(/search services/i);
+    fireEvent.change(search, { target: { value: "apify" } });
+    fireEvent.mouseDown(await screen.findByRole("button", { name: /^apify/i }));
+    await screen.findByTestId("key-connect-form");
+    fireEvent.change(screen.getByLabelText(/api token/i), {
+      target: { value: "wrong-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /connect apify/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/rejected those credentials/i);
+    expect(alert.textContent).not.toMatch(/wrong-key/);
   });
 });

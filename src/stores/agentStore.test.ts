@@ -123,6 +123,9 @@ describe("agentStore", () => {
       agentId: "agent_1",
       status: "completed",
       errorCode: null,
+      usage: { inputTokens: 0, outputTokens: 0, modelCalls: 0, unmeasuredCalls: 0 },
+      costMicroUsd: null,
+      costExact: true,
     });
     state = useAgentStore.getState();
     expect(state.running).toHaveLength(0);

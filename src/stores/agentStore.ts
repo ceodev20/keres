@@ -32,6 +32,9 @@ interface AgentStore {
 
   providers: AdapterStatus[];
   providersLoading: boolean;
+  /** True after the first provider-status fetch settles: the chips never
+   * flash a "Connect AI provider" CTA while the real list is in flight. */
+  providersLoaded: boolean;
   providerBusyId: string | null;
 
   /** Stage 21: per-agent long-term memory, loaded on demand. */
@@ -71,6 +74,10 @@ interface AgentStore {
   setProviderBaseUrl: (
     providerId: AdapterStatus["providerId"],
     baseUrl: string | null,
+  ) => Promise<boolean>;
+  setProviderModel: (
+    providerId: AdapterStatus["providerId"],
+    model: string | null,
   ) => Promise<boolean>;
   /** One-shot connect: save key (+ optional URL), auto-test, refresh. Returns
    * a success line or null (error lands in store state). */
@@ -159,6 +166,7 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
 
   providers: [],
   providersLoading: false,
+  providersLoaded: false,
   providerBusyId: null,
 
   memoryByAgent: {},
@@ -181,9 +189,9 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     set({ providersLoading: true });
     try {
       const providers = await api.providerStatus();
-      set({ providers, providersLoading: false });
+      set({ providers, providersLoading: false, providersLoaded: true });
     } catch (cause) {
-      set({ error: toKeresError(cause).message, providersLoading: false });
+      set({ error: toKeresError(cause).message, providersLoading: false, providersLoaded: true });
     }
   },
 
@@ -390,6 +398,19 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     }
   },
 
+  setProviderModel: async (providerId, model) => {
+    set({ providerBusyId: providerId, error: null });
+    try {
+      await api.setProviderModel(providerId, model);
+      await get().loadProviders();
+      set({ providerBusyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, providerBusyId: null });
+      return false;
+    }
+  },
+
   // Stage 22 UX round: opencode-style one-shot connect.
   connectProvider: async (providerId, apiKey, baseUrl) => {
     set({ providerBusyId: providerId, error: null });
@@ -490,6 +511,7 @@ export function resetAgentStore(): void {
     activity: [],
     providers: [],
     providersLoading: false,
+    providersLoaded: false,
     providerBusyId: null,
     memoryByAgent: {},
     memoryLoadingId: null,

@@ -46,6 +46,7 @@ const mock = vi.hoisted(() => {
       activity: [],
       providers: [],
       providersLoading: false,
+      providersLoaded: true,
       providerBusyId: null as string | null,
       load: vi.fn(async () => {}),
       loadProviders: vi.fn(),
@@ -75,6 +76,7 @@ vi.mock("../stores/agentStore", () => {
 const taskState = {
   tasks: [],
   loading: false,
+  loaded: true,
   busyId: null,
   error: null,
   attemptsByTask: {},
@@ -157,12 +159,21 @@ describe("AgentDetail", () => {
         resultSummary: "done",
         failure: null,
         limitHit: null,
+        usage: { inputTokens: 1200, outputTokens: 300, modelCalls: 2, unmeasuredCalls: 0 },
+        model: "claude-sonnet-4-5",
+        provider: "anthropic",
+        costMicroUsd: 6000,
+        costExact: true,
       },
     ]);
     renderPage();
     expect(await screen.findByTestId("run-history")).toBeInTheDocument();
     expect(screen.getByTestId("delete-run-exec_1")).toBeInTheDocument();
     expect(screen.getByTestId("clear-history")).toBeInTheDocument();
+    // Billed spend renders on the run line: 1200+300 tok, 6000 micro = $0.0060.
+    expect(
+      screen.getByText((content) => content.includes("1.5k tok · $0.0060")),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("delete-run-exec_1"));
     fireEvent.click(screen.getByRole("button", { name: "Delete run" }));

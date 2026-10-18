@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { openUpgradeForEntitlement } from "../lib/entitlement";
 import { toKeresError } from "../lib/errors";
 import {
   checkEngineUpdate,
@@ -69,7 +70,11 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
       set({ updates });
       return result;
     } catch (cause) {
-      set({ error: toKeresError(cause).message });
+      // Only the Camoufox install is plan-gated, so a plan refusal here can
+      // only mean that — the upgrade moment beats an error line.
+      if (!openUpgradeForEntitlement(cause, "Camoufox hardened browser")) {
+        set({ error: toKeresError(cause).message });
+      }
       return null;
     } finally {
       set({ installing: null });

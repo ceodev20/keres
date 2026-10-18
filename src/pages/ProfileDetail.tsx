@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Fingerprint, Globe2, Play, Square, TerminalSquare, Video, Wifi } from "lucide-react";
+import { ArrowLeft, Fingerprint, Globe2, Play, Square, TerminalSquare, Wifi } from "lucide-react";
 
 import { EnvironmentCard } from "../components/EnvironmentCard";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { NetworkCard } from "../components/NetworkCard";
 import { SessionSection } from "../components/SessionSection";
-import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { ENGINE_LABELS } from "../lib/engines";
 import { useProfileStore } from "../stores/profileStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
@@ -53,8 +52,6 @@ export function ProfileDetail() {
   const [editOpen, setEditOpen] = useState(
     new URLSearchParams(window.location.search).get("edit") === "1",
   );
-  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
-
   useEffect(() => {
     initRuntimeEvents();
     void load();
@@ -108,15 +105,6 @@ export function ProfileDetail() {
           <>
             <Button variant="secondary" size="sm" onClick={() => setEditOpen(true)}>
               Edit
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => openRecorder(profile.id)}
-              data-testid="detail-record"
-              title="Open floating recorder — drag anywhere, captures live browser clicks"
-            >
-              <Video size={12} /> Record
             </Button>
             {running ? (
               <Button
@@ -228,18 +216,18 @@ export function ProfileDetail() {
                 <Card>
                   <CardBody>
                     <p className="text-sm text-muted">
-                      Record a flow by using this browser — clicks and typing are captured. Save text as variables
-                      with <strong>Extract</strong>, add <strong>If</strong> to wait for content, then replay anytime.
+                      Flows recorded with this browser live here. To record a new one, pick this
+                      profile in the recorder on the{" "}
+                      <button
+                        type="button"
+                        onClick={() => navigate("/agents")}
+                        className="font-medium text-brand-600 hover:text-brand-700 focus-visible:outline-2 focus-visible:outline-brand-500 dark:text-brand-300 dark:hover:text-brand-200"
+                        data-testid="goto-workflows-record"
+                      >
+                        Workflows page
+                      </button>
+                      .
                     </p>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => openRecorder(profile.id)}
-                      className="mt-3"
-                      data-testid="open-human-recorder"
-                    >
-                      <Video size={12} /> New recording
-                    </Button>
                   </CardBody>
                 </Card>
                 <HumanRecordingsPanel filterProfileId={profile.id} />

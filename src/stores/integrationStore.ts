@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import { openUpgradeForEntitlement } from "../lib/entitlement";
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/integrations";
 import type {
@@ -10,11 +11,15 @@ import type {
   IntegrationTool,
   LinkSession,
   ServiceLink,
+  ToolkitAuth,
   ToolkitInfo,
+  TrialStatus,
 } from "../types";
 
 interface IntegrationStore {
   status: IntegrationsStatus | null;
+  /** Free-trial meter (null until loaded). Local reads, refreshed with status. */
+  trial: TrialStatus | null;
   accounts: ConnectedAccount[];
   toolkits: ToolkitInfo[];
   tools: IntegrationTool[];
@@ -29,6 +34,7 @@ interface IntegrationStore {
   lastTest: number | null;
 
   load: () => Promise<void>;
+  loadTrial: () => Promise<void>;
   loadToolkits: () => Promise<void>;
   loadCatalog: (toolkit?: string | null) => Promise<void>;
   loadAuthConfigs: (toolkit?: string | null) => Promise<void>;
@@ -37,6 +43,15 @@ interface IntegrationStore {
   test: () => Promise<boolean>;
   connect: (authConfigId: string) => Promise<LinkSession | null>;
   connectService: (toolkit: string) => Promise<ServiceLink | null>;
+  toolkitAuth: ToolkitAuth | null;
+  toolkitAuthFor: string | null;
+  loadToolkitAuth: (toolkit: string) => Promise<ToolkitAuth | null>;
+  connectWithKey: (
+    toolkit: string,
+    mode: string,
+    fields: Array<{ name: string; value: string }>,
+  ) => Promise<ConnectedAccount | null>;
+  clearToolkitAuth: () => void;
   disconnect: (accountId: string) => Promise<boolean>;
   setEnabled: (accountId: string, enabled: boolean) => Promise<boolean>;
   executeTool: (
@@ -47,14 +62,17 @@ interface IntegrationStore {
   clearError: () => void;
 }
 
-export const useIntegrationStore = create<IntegrationStore>((set) => ({
+export const useIntegrationStore = create<IntegrationStore>((set, get) => ({
   status: null,
+  trial: null,
   accounts: [],
   toolkits: [],
   tools: [],
   toolsFor: null,
   authConfigs: [],
   authConfigsFor: null,
+  toolkitAuth: null,
+  toolkitAuthFor: null,
   loading: false,
   busy: false,
   error: null,
@@ -77,6 +95,17 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
       }
     } catch (cause) {
       set({ error: toKeresError(cause).message, loading: false });
+    }
+  },
+
+  loadTrial: async () => {
+    // Silent: the meter is decoration, never a blocker — a failed read
+    // leaves the last (or absent) meter rather than erroring the card.
+    try {
+      const trial = await api.integrationsTrial();
+      set({ trial });
+    } catch {
+      /* keep the previous meter */
     }
   },
 
@@ -123,9 +152,16 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
         }
       }
       set({ status, accounts, keyNotice, busy: false });
+      // Saving a key enrolls the free trial backend-side — re-read the
+      // meter so the card shows it immediately.
+      void get().loadTrial();
       return true;
     } catch (cause) {
-      set({ error: toKeresError(cause).message, busy: false });
+      if (!openUpgradeForEntitlement(cause, "App integrations")) {
+        set({ error: toKeresError(cause).message, busy: false });
+      } else {
+        set({ busy: false });
+      }
       return false;
     }
   },
@@ -135,6 +171,7 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
     try {
       await api.clearIntegrationsKey();
       set({ status: null, accounts: [], toolkits: [], tools: [], busy: false });
+      void get().loadTrial();
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
@@ -170,9 +207,14 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
     try {
       const session = await api.connectAccount(authConfigId);
       set({ busy: false });
+      void get().loadTrial();
       return session;
     } catch (cause) {
-      set({ error: toKeresError(cause).message, busy: false });
+      if (!openUpgradeForEntitlement(cause, "App integrations")) {
+        set({ error: toKeresError(cause).message, busy: false });
+      } else {
+        set({ busy: false });
+      }
       return null;
     }
   },
@@ -182,12 +224,49 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
     try {
       const link = await api.connectService(toolkit);
       set({ busy: false });
+      void get().loadTrial();
       return link;
     } catch (cause) {
-      set({ error: toKeresError(cause).message, busy: false });
+      if (!openUpgradeForEntitlement(cause, "App integrations")) {
+        set({ error: toKeresError(cause).message, busy: false });
+      } else {
+        set({ busy: false });
+      }
       return null;
     }
   },
+
+  loadToolkitAuth: async (toolkit) => {
+    set({ busy: true, error: null });
+    try {
+      const auth = await api.getToolkitAuth(toolkit);
+      set({ toolkitAuth: auth, toolkitAuthFor: toolkit, busy: false });
+      return auth;
+    } catch (cause) {
+      set({ toolkitAuth: null, toolkitAuthFor: null, error: toKeresError(cause).message, busy: false });
+      return null;
+    }
+  },
+
+  connectWithKey: async (toolkit, mode, fields) => {
+    set({ busy: true, error: null });
+    try {
+      const account = await api.connectServiceWithKey(toolkit, mode, fields);
+      const [status, accounts] = await Promise.all([api.integrationsStatus(), api.listAccounts()]);
+      set({ status, accounts, toolkitAuth: null, toolkitAuthFor: null, busy: false });
+      void get().loadTrial();
+      return account;
+    } catch (cause) {
+      if (!openUpgradeForEntitlement(cause, "App integrations")) {
+        set({ error: toKeresError(cause).message, busy: false });
+      } else {
+        set({ busy: false });
+      }
+      return null;
+    }
+  },
+
+  clearToolkitAuth: () => set({ toolkitAuth: null, toolkitAuthFor: null }),
 
   disconnect: async (accountId) => {
     set({ busy: true, error: null });
@@ -220,9 +299,16 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
     try {
       const result = await api.executeIntegrationTool(toolSlug, args, connectedAccountId ?? null);
       set({ busy: false });
+      // Every execution consumes one trial run backend-side — re-read so
+      // the meter never shows a stale count.
+      void get().loadTrial();
       return result;
     } catch (cause) {
-      set({ error: toKeresError(cause).message, busy: false });
+      if (!openUpgradeForEntitlement(cause, "App integrations")) {
+        set({ error: toKeresError(cause).message, busy: false });
+      } else {
+        set({ busy: false });
+      }
       return null;
     }
   },
@@ -234,12 +320,15 @@ export const useIntegrationStore = create<IntegrationStore>((set) => ({
 export function resetIntegrationStore(): void {
   useIntegrationStore.setState({
     status: null,
+    trial: null,
     accounts: [],
     toolkits: [],
     tools: [],
     toolsFor: null,
     authConfigs: [],
     authConfigsFor: null,
+    toolkitAuth: null,
+    toolkitAuthFor: null,
     loading: false,
     busy: false,
     error: null,

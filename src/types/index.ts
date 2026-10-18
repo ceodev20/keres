@@ -112,6 +112,21 @@ export interface GatewayUpdates {
   port?: number;
 }
 
+export type AutonomyPreset = "automatic" | "supervised" | "ask_always";
+
+export interface ReportChannel {
+  accountId: string;
+  toolSlug: string;
+  destination: string;
+}
+
+export interface AutonomySettings {
+  preset: AutonomyPreset;
+  notifyOnCompletion: boolean;
+  notifyOnFailure: boolean;
+  reportChannels: ReportChannel[];
+}
+
 export interface AppConfig {
   schemaVersion: number;
   application: ApplicationSettings;
@@ -123,6 +138,7 @@ export interface AppConfig {
   gateway: GatewaySettings;
   developerAccess: DeveloperAccessSettings;
   account: AccountSettings;
+  autonomy: AutonomySettings;
 }
 
 /** Which account server sign-in is verified against. Blank = local-only. */
@@ -137,6 +153,10 @@ export interface ConfigUpdates {
   feedUrl?: string;
   updatesEnabled?: boolean;
   checkOnStartup?: boolean;
+  autonomyPreset?: AutonomyPreset;
+  notifyOnCompletion?: boolean;
+  notifyOnFailure?: boolean;
+  reportChannels?: ReportChannel[];
 }
 
 export interface PlatformInfo {
@@ -598,6 +618,10 @@ export interface CreateProfileRequest {
   name: string;
   engine?: ProfileEngine;
   environment?: ProfileEnvironment;
+  /** Pinned browser OS signals (host/windows/linux/macos/android/ios). */
+  appearance?: string;
+  /** Device class (desktop/laptop/tablet/mobile). */
+  device?: string;
   network?: ProfileNetwork;
   startupUrl?: string;
   headless?: boolean;
@@ -637,7 +661,13 @@ export interface EnvironmentBrowserIdentity {
   userAgent: string | null;
 }
 
+export type ProfileDevice = "desktop" | "laptop" | "tablet" | "mobile";
+
+export type PinnedOs = "host" | "windows" | "linux" | "macos" | "android" | "ios";
+
 export interface EnvironmentOperatingSystem {
+  /** Pinned OS choice (absent on fixtures predating Stage 30). */
+  targetOs?: string;
   platform: string;
   architecture: string;
   deviceClass: string;
@@ -750,7 +780,10 @@ export type Locator =
   | { type: "placeholder"; text: string }
   | { type: "testId"; id: string };
 
-export type ElementTarget = { type: "locator"; locator: Locator } | { type: "ref"; refId: string };
+export type ElementTarget =
+  | { type: "locator"; locator: Locator }
+  | { type: "ref"; refId: string }
+  | { type: "frame"; frame: Locator; locator: Locator };
 
 export type NavigationWaitUntil = "COMMIT" | "DOM_CONTENT_LOADED" | "LOAD" | "network_idle";
 
@@ -967,6 +1000,7 @@ export type AutomationOperation =
   | { type: "dialogDismiss"; pageId: string }
   | { type: "dialogInput"; pageId: string; text: string }
   | { type: "listDownloads" }
+  | { type: "setInputFiles"; pageId: string; target: ElementTarget; files: string[] }
   | { type: "listNetworkRequests"; pageId: string }
   | { type: "batch"; actions: BatchAction[] };
 
@@ -1264,6 +1298,21 @@ export interface FailureInfo {
   message: string;
 }
 
+/** Provider-billed tokens for one run, summed from provider-reported figures. */
+export interface ModelUsage {
+  inputTokens: number;
+  outputTokens: number;
+  modelCalls: number;
+  unmeasuredCalls: number;
+}
+
+/** Usage attributed to one (provider, model) pair. */
+export interface UsageSlice {
+  provider: string;
+  model: string;
+  usage: ModelUsage;
+}
+
 export interface ExecutionRecord {
   executionId: string;
   agentId: string;
@@ -1276,6 +1325,13 @@ export interface ExecutionRecord {
   resultSummary: string | null;
   failure: FailureInfo | null;
   limitHit: string | null;
+  /** Provider-billed totals (zero for pre-tracking runs and free replays). */
+  usage: ModelUsage;
+  model: string;
+  provider: string;
+  /** Billed micro-dollars at finish-time list prices; null = no known price. */
+  costMicroUsd?: number | null;
+  costExact: boolean;
 }
 
 // --- Human interactive recordings ----------------------------------------
@@ -1303,10 +1359,14 @@ export type HumanStepKind =
   | "ai"
   | "read"
   | "write"
+  | "delete"
   | "setVariable"
   | "restart"
   | "loop"
-  | "loopEnd";
+  | "loopEnd"
+  | "transform"
+  | "script"
+  | "runRecording";
 
 export type ConditionSource =
   "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
@@ -1321,6 +1381,7 @@ export type ConditionOperator =
   | "hidden";
 
 export interface HumanCondition {
+  frameSelector?: string | null;
   source: ConditionSource;
   selector?: string | null;
   locator?: Locator | null;
@@ -1360,7 +1421,58 @@ export interface HumanStep {
   condition?: HumanCondition | null;
   resilience?: StepResilience | null;
   pageUrl?: string | null;
+  /** Top-document CSS of the iframe holding the target (frame-aware picker). */
+  frameSelector?: string | null;
   meta: Record<string, string>;
+  /** Anonymous-tool spec for Transform steps (promoted cached cleanups). */
+  transform?: ValueTransform | null;
+  /** Rhai recipe spec for Script steps (AI-authored, verified at authoring). */
+  script?: ScriptSpec | null;
+  /** Sub-flow spec for Run-another-recording steps (explicit composition). */
+  runRecording?: RunRecordingSpec | null;
+}
+
+/** Cached anonymous tool: pure recomputation of a model-composed value. */
+export interface ValueTransform {
+  op: string;
+  args: string[];
+}
+
+/** AI-authored Rhai recipe over fixed Rust primitives (zero-token replay). */
+export interface ScriptSpec {
+  source: string;
+  version?: number;
+  verifiedOutputHash?: string | null;
+}
+
+/** Explicit sub-flow call: run another saved recording inline (cycle-guarded). */
+export interface RunRecordingSpec {
+  recordingId: string;
+  recordingName: string;
+}
+
+/** Authoring-gate result for a Script-step candidate. */
+export interface ScriptVerifyResult {
+  ok: boolean;
+  output?: string | null;
+  hash?: string | null;
+  error?: string | null;
+  errorCode?: string | null;
+}
+
+/** Plain-English generation outcome for a Script-step draft. */
+export interface ScriptGenerateResult {
+  source: string;
+  syntaxOk: boolean;
+  syntaxError?: string | null;
+  providerUsed?: string | null;
+  error?: string | null;
+  /** True when a draft parsed AND ran cleanly against the live variables —
+   * the editor can mark it verified immediately (one-click Generate). */
+  verified?: boolean;
+  output?: string | null;
+  hash?: string | null;
+  attempts?: number;
 }
 
 export interface HumanRecording {
@@ -1394,6 +1506,67 @@ export interface HumanPlaybackResult {
   variables: Record<string, string>;
   aiFixes?: HumanPlaybackAssist[];
   restarts?: number;
+  /** The tab the run ended on - the recorder adopts it for continued work. */
+  finalPageId?: string | null;
+  /** Provider-billed usage per answering model (empty = fully free run). */
+  usage?: UsageSlice[] | null;
+  /** Billed micro-dollars; null = a slice has no known price. */
+  costMicroUsd?: number | null;
+  costExact?: boolean | null;
+  /** AI step seqs with a convertible promotion verdict from this run. */
+  promotableAiSteps?: number[] | null;
+}
+
+/** One replay step converted from an AI-performed browser action. */
+export interface MaterializedStep {
+  kind: string;
+  url?: string | null;
+  selector?: string | null;
+  locator?: unknown | null;
+  value?: string | null;
+  key?: string | null;
+  meta?: Record<string, string> | null;
+  variable?: string | null;
+  attribute?: string | null;
+}
+
+/** One promoted replay step: the cached browser action + data provenance. */
+export interface PromotedStep {
+  step: MaterializedStep;
+  /** Runs free | Re-reads live… | Cleans: <op> | Re-reads live page. */
+  origin: string;
+  transform?: ValueTransform | null;
+}
+
+/** One AI step's promotion verdict ("Save actions as steps"). */
+export interface PromotedCandidate {
+  stepSeq: number;
+  steps: PromotedStep[];
+  convertible: boolean;
+  reason: string;
+  /** Caveat on convertible verdicts (e.g. the answer text is not reproduced). */
+  note?: string | null;
+  /** The cached copy keeps the original AI step after the promoted prefix. */
+  residualAi?: boolean | null;
+}
+
+/** A newly saved "(cached)" copy of a recording. */
+export interface PromotedCopy {
+  recordingId: string;
+  name: string;
+  steps: number;
+}
+
+/** One live event from a replay run (`human-replay://progress` channel). */
+export interface HumanReplayProgress {
+  runId: string;
+  /** started | step | healing | ai_call | ai_answer | finished | cancelled */
+  event: string;
+  message: string;
+  stepSeq?: number | null;
+  stepIndex?: number | null;
+  stepTotal?: number | null;
+  ok?: boolean | null;
 }
 
 // --- Task recordings (recording/playback) ------------------------------------
@@ -1418,6 +1591,54 @@ export interface RecordingStep {
   pageId: string | null;
   pageUrl: string | null;
   refSelectors: RecordingRefSelector[];
+}
+
+export type CompiledSource = "agent_run" | "human_recording";
+
+export type StepMode = "deterministic" | "query" | "intelligence" | "skipped_planning_read";
+
+export interface StepModeEntry {
+  seq: number;
+  mode: StepMode;
+}
+
+export type ValueProvenance = "user_provided" | "page_produced" | "model_invented";
+
+export interface ProvenanceEntry {
+  seq: number;
+  argPath: string;
+  provenance: ValueProvenance;
+  role?: string | null;
+  recordedValue: string;
+}
+
+export interface CompileStats {
+  sourceSteps: number;
+  queryCount: number;
+  edgeCount: number;
+  roleCount: number;
+  locatorCount: number;
+  provenanceCount: number;
+  intelligenceCount: number;
+}
+
+export interface CompiledQueryNode {
+  seq: number;
+  kind: string;
+  expr?: string | null;
+  roles: string[];
+}
+
+/** The compiled IR: how a recording replays without the AI. */
+export interface CompiledTask {
+  schemaVersion: number;
+  recordingId: string;
+  compiledAtMs: number;
+  source: CompiledSource;
+  nodes: CompiledQueryNode[];
+  provenance: ProvenanceEntry[];
+  stepModes: StepModeEntry[];
+  stats: CompileStats;
 }
 
 /** The compiled task: provenance + the ordered, replayable step stream. */
@@ -1451,6 +1672,9 @@ export interface AdapterStatus {
   streaming: boolean;
   configured: boolean;
   models: ModelInfo[];
+  /** Model id the user chose for this provider. `null` means the runtime falls
+   * back to the catalog's first entry. */
+  selectedModel: string | null;
   error: string | null;
 }
 
@@ -1492,6 +1716,9 @@ export type AgentEventPayload =
       agentId: string;
       status: ExecutionStatus;
       errorCode: string | null;
+      usage: ModelUsage;
+      costMicroUsd?: number | null;
+      costExact: boolean;
     }
   // Stage 21 memory events (ids/counts only — never item content).
   | {
@@ -1652,6 +1879,14 @@ export interface AttemptRecord {
   finishedAtMs?: number | null;
   error?: FailureInfo | null;
   resultSummary?: string | null;
+  /** Step-by-step run history (scheduled replays). Structural lines only. */
+  runLog?: string[] | null;
+  /** Provider-billed totals copied from the execution record at finalize. */
+  usage?: ModelUsage | null;
+  model?: string | null;
+  provider?: string | null;
+  costMicroUsd?: number | null;
+  costExact?: boolean | null;
 }
 
 // --- Stage 24: scheduler ----------------------------------------------------
@@ -1794,6 +2029,16 @@ export interface IntegrationsStatus {
   keyLen?: number | null;
 }
 
+/** Free-trial meter (ADR-039): pro/grandfathered are unlimited (no meter),
+ * trial counts down the monthly runs, unenrolled means no doc yet. */
+export type TrialState = "pro" | "grandfathered" | "trial" | "unenrolled";
+
+export interface TrialStatus {
+  state: TrialState;
+  used: number;
+  quota: number;
+}
+
 export interface ToolkitInfo {
   slug: string;
   name: string;
@@ -1833,12 +2078,37 @@ export interface AuthConfig {
   enabled: boolean;
 }
 
-export interface ServiceLink {
-  accountId: string;
-  redirectUrl: string;
-  toolkit: string;
-  authConfigName: string;
-}
+  export interface ServiceLink {
+    accountId: string;
+    redirectUrl: string;
+    toolkit: string;
+    authConfigName: string;
+  }
+
+  /** One credential field a service asks for (names come from Composio). */
+  export interface ToolkitAuthField {
+    name: string;
+    label: string;
+    secret: boolean;
+    required: boolean;
+  }
+
+  /** One way to sign in: browser OAuth or a pasted credential. */
+  export interface ToolkitAuthMethod {
+    mode: string;
+    name: string;
+    hintUrl?: string | null;
+    fields: ToolkitAuthField[];
+  }
+
+  /** How a service signs in (managed OAuth, credential methods, or both). */
+  export interface ToolkitAuth {
+    slug: string;
+    name: string;
+    managedOauth: boolean;
+    methods: ToolkitAuthMethod[];
+    guideUrl?: string | null;
+  }
 
 export interface ExecuteToolResult {
   successful: boolean;
@@ -1860,16 +2130,33 @@ export interface AuthStatus {
    * still inside the 30-day grace window. Warning, not a denial. */
   stale: boolean;
   deviceCount: number;
-  /** Free = capped (5); Pro = null (unlimited). */
+  /** Free = capped (3); Pro = null (unlimited). */
   profileCap?: number | null;
   syncAvailable: boolean;
   cliAvailable: boolean;
+  /** True while this machine waits for owner approval (ADR-040). Optional
+   * so older backends still parse; absent means not pending. */
+  approvalRequired?: boolean;
+  /** True while the operator suspended the whole account (ADR-041).
+   * Optional; absent means clear. */
+  suspended?: boolean;
+  /** Operator-authored notice shown in-app on suspended machines. */
+  suspendedMessage?: string;
 }
 
 export interface SignInLink {
   linkId: string;
   url: string;
   expiresAtMs: number;
+}
+
+/**
+ * Disconnect-everything wipe report (auth_disconnect_all): plain-language
+ * item names only — never key material or identifiers.
+ */
+export interface DisconnectAllReport {
+  cleared: string[];
+  failed: string[];
 }
 
 export interface AuthDevice {
@@ -1879,6 +2166,17 @@ export interface AuthDevice {
   revoked: boolean;
   lastSeenMs: number;
   isThisDevice: boolean;
+  /** Interfaces seen on this machine ("desktop" and/or "cli"). Optional so
+   * older cached payloads still parse; absent means unknown. */
+  clientsSeen?: string[];
+  /** True while this machine waits for owner approval (ADR-040). */
+  pending: boolean;
+  /** Trust standing from the last registry sync (local rows only). */
+  status?: string;
+  /** Last interface that registered the row server-side. */
+  client?: string;
+  /** 2-letter country of the last heartbeat (never an IP). */
+  lastCountry?: string;
 }
 
 export interface EntitlementInfo {
@@ -1905,4 +2203,140 @@ export interface BackendInfo {
   url: string | null;
   defaultUrl: string;
   envOverride: boolean;
+}
+
+// ---- Workspace backup & restore (Stage 30) ----
+
+export interface BackupScopeSelection {
+  profileIds?: string[] | null;
+  includeAgents: boolean;
+  includeTasks: boolean;
+  includeConfig: boolean;
+  includeEnterprise: boolean;
+  includeRecordings: boolean;
+}
+
+export interface BackupCreateRequest extends BackupScopeSelection {
+  outputPath: string;
+  encrypt: boolean;
+  password?: string | null;
+}
+
+export interface BackupHistoryEntry {
+  backupId: string;
+  createdAtMs: number;
+  appVersion: string;
+  encrypted: boolean;
+  profiles: number;
+  files: number;
+  totalPlainBytes: number;
+  archiveBytes: number;
+  archiveSha256: string;
+  destination: string;
+}
+
+export interface BackupInspectReport {
+  backupId: string;
+  exportedAtMs: number;
+  appVersion: string;
+  encrypted: boolean;
+  profiles: string[];
+  agents: boolean;
+  tasks: boolean;
+  config: boolean;
+  enterprise: boolean;
+  recordings: boolean;
+  fileCount: number;
+  totalPlainBytes: number;
+  keyringRefs: string[];
+  warnings: string[];
+}
+
+export interface BackupVerifyReport {
+  backupId: string;
+  valid: boolean;
+  fileCount: number;
+  checkedFiles: number;
+  failures: string[];
+}
+
+export interface BackupRestoreReport {
+  restoredProfiles: string[];
+  restoredAgents: string[];
+  restoredTasks: string[];
+  restoredConfig: boolean;
+  restoredEnterprise: boolean;
+  skippedExisting: string[];
+  needsReauth: string[];
+}
+
+export interface BackupRestoreRequest {
+  path: string;
+  only: string[];
+  exclude: string[];
+  replace: boolean;
+  renameProfileTo?: string | null;
+  password?: string | null;
+}
+
+export interface SingleVaultInfo {
+  vaultProfile: string;
+  vaultTargetOs: string;
+  vaultEngine: string;
+  warnings: string[];
+}
+
+export interface SingleRestoreReport {
+  profileId: string;
+  profileName: string;
+  vault: SingleVaultInfo | null;
+}
+
+export interface BackupPeek {
+  format: string;
+  backupId: string | null;
+  profileName: string | null;
+  profileId: string | null;
+  encrypted: boolean;
+  hasVault: boolean;
+  integrity: boolean;
+}
+
+// ---- Koofr backup sync (manual; Stage 29 setup surface) ----
+
+export interface KoofrStatus {
+  connected: boolean;
+  email: string | null;
+}
+
+export interface KoofrRemoteFile {
+  name: string;
+  size: number;
+}
+
+export interface KoofrTestReport {
+  ok: boolean;
+  remoteFiles: number;
+}
+
+export interface KoofrUploadResult {
+  name: string;
+  bytes: number;
+}
+
+// ---- Operator broadcasts (Stage 31) ----
+
+export type BroadcastPriority = "low" | "normal" | "high";
+
+/** One announcement merged with local read state. */
+export interface BroadcastFeedItem {
+  id: string;
+  title: string;
+  body: string;
+  priority: string;
+  audiences: string[];
+  link: string | null;
+  createdAtMs: number;
+  seen: boolean;
+  dismissed: boolean;
 }

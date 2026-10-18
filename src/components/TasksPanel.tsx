@@ -12,9 +12,10 @@ import {
   Trash2,
 } from "lucide-react";
 
-import { Badge, Card, ConfirmDialog } from "./ui";
+import { Badge, Card, ConfirmDialog, toast } from "./ui";
 import { DeliveryEditor } from "./DeliveryEditor";
 import { EmptyState } from "./EmptyState";
+import { RunCost } from "./RunCost";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { useTaskStore } from "../stores/taskStore";
 import type { AgentSummary, TaskDefinition, TaskStatus } from "../types";
@@ -77,7 +78,7 @@ export function TasksPanel({
   filterAgentId?: string | null;
   compact?: boolean;
 }) {
-  const { tasks, loading, load, initTaskEvents } = useTaskStore();
+  const { tasks, loaded, load, initTaskEvents } = useTaskStore();
   const [deleteTarget, setDeleteTarget] = useState<TaskDefinition | null>(null);
 
   useEffect(() => {
@@ -113,15 +114,17 @@ export function TasksPanel({
 
   const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "agent";
 
-  if (loading && visible.length === 0) {
-    return <p className="px-1 text-sm text-muted">Loading history...</p>;
+  // Spinner only before the first fetch settles — an empty list renders
+  // its empty state below, never a stuck "Loading...".
+  if (!loaded) {
+    return <p className="px-1 text-sm text-muted">Loading tasks...</p>;
   }
 
-  // Compact inline usage (inside an agent card / detail): no section headers for empty groups.
+  // Compact inline usage (detail views): no section headers for empty groups.
   if (compact && visible.length === 0) {
     return (
       <p className="rounded-lg bg-surface2 px-3 py-2 text-xs text-muted">
-        No jobs yet — run this agent with a goal and history will appear here.
+        No runs yet — schedule this task and history will appear here.
       </p>
     );
   }
@@ -130,8 +133,8 @@ export function TasksPanel({
     <div className="space-y-4" data-testid="tasks-panel">
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
-          Jobs are runs of an agent. Give an agent a goal on its page — Keres keeps retries and
-          history here.
+          Every task lands here with its run history — run it now, change when it fires,
+          or switch it off.
         </p>
       )}
 
@@ -206,11 +209,11 @@ export function TasksPanel({
       {visible.length === 0 ? (
         <EmptyState
           icon={<ListChecks size={20} aria-hidden="true" />}
-          title={filterAgentId ? "No jobs for this agent yet" : "No jobs yet"}
+          title={filterAgentId ? "No runs here yet" : "No tasks yet"}
           description={
             filterAgentId
-              ? "Run this agent with a goal — Keres keeps retries and history here."
-              : "Runs of your agents will appear here with retries and history."
+              ? "Schedule this task — Keres keeps every run and its history here."
+              : "Create a task from a recording and its runs will appear here with full history."
           }
         />
       ) : null}
@@ -219,12 +222,30 @@ export function TasksPanel({
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) void useTaskStore.getState().remove(deleteTarget.id);
+          // A refusal (a run started a heartbeat ago) must be loud — the
+          // dialog closes either way, so a silent failure looks exactly
+          // like a stale row that "didn't delete".
+          const target = deleteTarget;
           setDeleteTarget(null);
+          if (target) {
+            void useTaskStore
+              .getState()
+              .remove(target.id)
+              .then((ok) => {
+                if (!ok) {
+                  toast(
+                    "error",
+                    useTaskStore.getState().error ?? `Could not delete "${target.name}".`,
+                  );
+                }
+              });
+          }
         }}
-        title={`Delete "${deleteTarget?.name ?? "job"}"?`}
-        confirmLabel="Delete job"
-        message={<>The job and its attempt history will be removed. Agents are not touched.</>}
+        title={`Delete "${deleteTarget?.name ?? "task"}"?`}
+        confirmLabel="Delete task"
+        message={
+          <>The task and its run history will be removed. Other tasks are not touched.</>
+        }
       />
     </div>
   );
@@ -278,15 +299,22 @@ function TaskRow({
                 {isReplay ? <Badge tone="neutral">Replay</Badge> : null}
                 <p className="truncate text-sm font-medium text-text">{task.name}</p>
               </div>
-              <p className="mt-1 truncate text-xs text-muted" title={`${agentName} · ${task.goal}`}>
-                {agentName}
-                {isReplay ? " · recorded replay" : ""}
+              <p
+                className="mt-1 truncate text-xs text-muted"
+                title={isReplay ? `Recorded replay · ${task.goal}` : `${agentName} · ${task.goal}`}
+              >
+                {/* Replay runners are invisible by design — the row is the
+                    recording, not whoever owns it under the hood. */}
+                {isReplay ? "Recorded replay" : agentName}
                 {task.instructions ? " · with instructions" : ""}
                 {task.retry.maxAttempts > 1 ? ` · up to ${task.retry.maxAttempts} attempts` : ""}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {task.status === "running" ? (
+              {/* Replays run synchronously start-to-finish — pause/resume
+                  only exist for agent runs, so they stay hidden here instead
+                  of erroring. Cancel still works while queued. */}
+              {task.status === "running" && !isReplay ? (
                 <>
                   <IconAction
                     label="Pause"
@@ -303,6 +331,15 @@ function TaskRow({
                     <Square size={14} aria-hidden="true" />
                   </IconAction>
                 </>
+              ) : null}
+              {task.status === "running" && isReplay ? (
+                <IconAction
+                  label="Cancel"
+                  onClick={() => void useTaskStore.getState().cancel(task.id)}
+                  disabled={busy}
+                >
+                  <Square size={14} aria-hidden="true" />
+                </IconAction>
               ) : null}
               {task.status === "paused" ? (
                 <>
@@ -336,13 +373,25 @@ function TaskRow({
               ) : null}
               <IconAction
                 label="Duplicate"
-                onClick={() => void useTaskStore.getState().duplicate(task.id)}
+                onClick={() =>
+                  void useTaskStore
+                    .getState()
+                    .duplicate(task.id)
+                    .then((ok) => {
+                      if (!ok) {
+                        toast(
+                          "error",
+                          useTaskStore.getState().error ?? `Could not copy "${task.name}".`,
+                        );
+                      }
+                    })
+                }
                 disabled={busy}
               >
                 <Copy size={14} aria-hidden="true" />
               </IconAction>
               {!isActive(task.status) ? (
-                <IconAction label="Delete job" onClick={onDelete} disabled={busy}>
+                <IconAction label="Delete task" onClick={onDelete} disabled={busy}>
                   <Trash2 size={14} aria-hidden="true" />
                 </IconAction>
               ) : null}
@@ -398,6 +447,14 @@ function TaskRow({
                         {attempt.startedAtMs
                           ? ` · ${new Date(attempt.startedAtMs).toLocaleTimeString()}`
                           : ""}
+                        {attempt.usage ? (
+                          <RunCost
+                            usage={attempt.usage}
+                            costMicroUsd={attempt.costMicroUsd}
+                            costExact={attempt.costExact}
+                            model={attempt.model}
+                          />
+                        ) : null}
                       </p>
                       {attempt.resultSummary ? (
                         <p className="mt-0.5 line-clamp-2 text-muted">{attempt.resultSummary}</p>
@@ -406,6 +463,23 @@ function TaskRow({
                         <p className="mt-0.5 line-clamp-2 text-danger-strong dark:text-danger">
                           {attempt.error.message}
                         </p>
+                      ) : null}
+                      {(attempt.runLog ?? []).length > 0 ? (
+                        <details
+                          className="mt-1"
+                          data-testid={`task-runlog-${attempt.attemptNumber}`}
+                        >
+                          <summary className="cursor-pointer text-muted hover:text-text">
+                            Run log · {(attempt.runLog ?? []).length} lines
+                          </summary>
+                          <ol className="mt-1 max-h-48 space-y-0.5 overflow-y-auto rounded-lg bg-surface2/60 p-2 font-mono text-[11px] leading-relaxed">
+                            {(attempt.runLog ?? []).map((line, index) => (
+                              <li key={index} className="break-words text-muted">
+                                {line}
+                              </li>
+                            ))}
+                          </ol>
+                        </details>
                       ) : null}
                     </div>
                   </div>

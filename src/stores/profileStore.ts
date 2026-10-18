@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { createCoalesced } from "../lib/coalesce";
+import { openUpgradeForEntitlement } from "../lib/entitlement";
 import { toKeresError } from "../lib/errors";
 import {
   createProfile as createProfileService,
@@ -73,6 +74,13 @@ export const useProfileStore = create<ProfileStore>((set, get) => ({
       await get().load();
       return profile;
     } catch (cause) {
+      // Over-cap Free creation is the only plan gate on this path — funnel
+      // it to the upgrade moment instead of an error line. Everything else
+      // keeps the backend's own message so the UI shows what actually
+      // happened (never a generic "could not be created").
+      if (openUpgradeForEntitlement(cause, "Unlimited profiles")) {
+        return null;
+      }
       set({ error: toKeresError(cause).message });
       return null;
     } finally {
@@ -110,6 +118,16 @@ export const useProfileStore = create<ProfileStore>((set, get) => ({
       await launchProfile(profileId);
       await get().load();
     } catch (cause) {
+      // A plan refusal at launch can only be the hardened browser (the only
+      // plan-gated engine) — name it from the profile's own engine field
+      // rather than guessing. Anything else renders as before.
+      const engine = get().profiles.find((profile) => profile.id === profileId)?.engine;
+      if (
+        engine === "camoufox" &&
+        openUpgradeForEntitlement(cause, "Camoufox hardened browser")
+      ) {
+        return;
+      }
       set({ error: toKeresError(cause).message });
     } finally {
       set({ busyId: null });

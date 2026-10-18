@@ -1,4 +1,4 @@
-import type { AgentProviderKind } from "../types";
+import type { AdapterStatus, AgentProviderKind } from "../types";
 
 /**
  * Opencode-style provider catalog (Stage 22 UX round). The BACKEND owns
@@ -131,4 +131,29 @@ export function catalogEntry(id: AgentProviderKind): ProviderCatalogEntry {
       tagline: "",
     }
   );
+}
+
+/**
+ * A provider counts as connected only when credentials are saved AND the
+ * last live probe (the backend's model listing) succeeded. A saved
+ * key — or a local runtime's stored placeholder — with a probe error
+ * (Ollama/LM Studio not running, a rejected cloud key, no network) is
+ * "saved but not reachable", never connected. The backend already probes
+ * on every status call; the UI just has to stop ignoring `error`.
+ */
+export function isProviderLive(
+  status: Pick<AdapterStatus, "configured" | "error"> | undefined | null,
+): boolean {
+  return status?.configured === true && !status.error;
+}
+
+/**
+ * Best provider for automatic runs: a live one first, any saved one as a
+ * fallback (its run fails loudly with the probe error instead of silently
+ * picking nothing).
+ */
+export function preferredProvider<T extends Pick<AdapterStatus, "configured" | "error">>(
+  providers: readonly T[],
+): T | null {
+  return providers.find((provider) => isProviderLive(provider)) ?? providers.find((provider) => provider.configured) ?? null;
 }

@@ -13,6 +13,7 @@ import type { AdapterStatus } from "../types";
 const service = vi.hoisted(() => ({
   configureProvider: vi.fn(),
   setProviderBaseUrl: vi.fn(),
+  setProviderModel: vi.fn(),
   testProvider: vi.fn(),
   disconnectProvider: vi.fn(),
   providerStatus: vi.fn(async () => [] as never[]),
@@ -29,6 +30,7 @@ function status(id: AdapterStatus["providerId"], configured = false): AdapterSta
     models: configured
       ? [{ id: "m-1", supportsTools: true, contextWindow: null, vision: false }]
       : [],
+    selectedModel: null,
     error: null,
   };
 }
@@ -96,6 +98,21 @@ describe("ProviderGrid", () => {
       />,
     );
     expect(screen.queryByTestId(/^detail-/)).not.toBeInTheDocument();
+  });
+
+  it("marks a saved-but-unreachable runtime as not reachable, never connected", () => {
+    // Ollama "connected" with no server running: placeholder saved, live
+    // probe refused. The grid must not claim a saved key, let alone a
+    // connection.
+    useAgentStore.setState({
+      providers: [
+        { ...status("ollama_local", true), error: "connection refused by localhost:11434" },
+      ],
+    });
+    render(<ProviderGrid selected={null} onSelect={() => undefined} />);
+    const tile = screen.getByTestId("provider-choice-ollama_local");
+    expect(tile).toHaveTextContent("not reachable");
+    expect(tile).not.toHaveTextContent("key saved");
   });
 });
 
@@ -211,6 +228,45 @@ describe("ProviderManagePanel", () => {
     expect(service.disconnectProvider).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Yes, disconnect" }));
     await waitFor(() => expect(service.disconnectProvider).toHaveBeenCalledWith("anthropic"));
+  });
+
+  it("saves the chosen model so runs stop guessing from the catalog", async () => {
+    const many = status("openrouter", true);
+    many.models = [
+      { id: "flagship", supportsTools: true, contextWindow: null, vision: false },
+      { id: "cheap", supportsTools: true, contextWindow: null, vision: false },
+    ];
+    useAgentStore.setState({ providers: [many] });
+    render(<ProviderManagePanel status={many} />);
+    fireEvent.change(screen.getByTestId("provider-model-openrouter"), {
+      target: { value: "cheap" },
+    });
+    service.setProviderModel.mockResolvedValue(undefined);
+    service.providerStatus.mockResolvedValue([]);
+    fireEvent.click(screen.getByTestId("provider-save-model-openrouter"));
+    await waitFor(() => expect(service.setProviderModel).toHaveBeenCalledWith("openrouter", "cheap"));
+  });
+
+  it("shows the stored choice as the selected model", () => {
+    const chosen = status("openrouter", true);
+    chosen.models = [{ id: "cheap", supportsTools: true, contextWindow: null, vision: false }];
+    chosen.selectedModel = "cheap";
+    useAgentStore.setState({ providers: [chosen] });
+    render(<ProviderManagePanel status={chosen} />);
+    expect(screen.getByTestId("provider-model-openrouter")).toHaveValue("cheap");
+  });
+
+  it("never shows the Connected note for a saved-but-unreachable runtime", () => {
+    const dead = status("ollama_local", true);
+    dead.error = "connection refused by localhost:11434 — is Ollama running?";
+    useAgentStore.setState({ providers: [dead] });
+    render(<ProviderManagePanel status={dead} />);
+    expect(screen.queryByTestId("provider-connected-note-ollama_local")).not.toBeInTheDocument();
+    expect(screen.getByTestId("provider-unreachable-note-ollama_local")).toHaveTextContent(
+      /can't reach it/,
+    );
+    // The probe error itself is still shown so the user knows why.
+    expect(screen.getByText(/is Ollama running/)).toBeInTheDocument();
   });
 });
 

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronRight, KeyRound, PlugZap, Search, Trash2 } from "lucide-react";
 
 import { Badge, Button, ConfirmDialog, Field, Input, Modal, StatusDot } from "./ui";
-import { catalogEntry, PROVIDER_CATALOG } from "../lib/providers";
+import { catalogEntry, isProviderLive, PROVIDER_CATALOG } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
 import type { AdapterStatus, AgentProviderKind } from "../types";
 
@@ -101,6 +101,8 @@ export function ProviderGrid({
             {group.ids.map((id) => {
               const entry = catalogEntry(id);
               const status = statusFor(providers, id);
+              const live = isProviderLive(status);
+              const unreachable = status?.configured === true && !live;
               return (
                 <Fragment key={id}>
                   <button
@@ -113,15 +115,17 @@ export function ProviderGrid({
                     }`}
                     data-testid={`provider-choice-${id}`}
                   >
-                    <StatusDot state={status?.configured ? "ok" : "idle"} />
+                    <StatusDot state={live ? "ok" : unreachable ? "error" : "idle"} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-text">
                         {entry.label}
                       </span>
                       <span className="block truncate text-xs text-muted">{entry.tagline}</span>
                     </span>
-                    {status?.configured ? (
+                    {live ? (
                       <Badge tone="success">key saved</Badge>
+                    ) : unreachable ? (
+                      <Badge tone="warning">not reachable</Badge>
                     ) : (
                       <ChevronRight size={13} aria-hidden="true" className="shrink-0 text-faint" />
                     )}
@@ -283,6 +287,7 @@ export function ProviderManagePanel({
     configureProvider,
     testProvider,
     setProviderBaseUrl,
+    setProviderModel,
     disconnectProvider,
     providerBusyId,
     error,
@@ -293,6 +298,7 @@ export function ProviderManagePanel({
   const [testNote, setTestNote] = useState<string | null>(null);
   const [testOk, setTestOk] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [modelChoice, setModelChoice] = useState("");
 
   useEffect(() => {
     setApiKey("");
@@ -300,11 +306,16 @@ export function ProviderManagePanel({
     setSavedNote(null);
     setTestNote(null);
     setTestOk(false);
-  }, [id]);
+    setModelChoice(status?.selectedModel ?? "");
+  }, [id, status?.selectedModel]);
 
   if (!id) return null;
   const entry = catalogEntry(id);
   const configured = Boolean(status?.configured);
+  // Saved credentials with a failed live probe (Ollama not running, a
+  // rejected key, no network) are NOT connected — say so plainly instead
+  // of showing the green "Connected." note next to the probe error.
+  const live = isProviderLive(status);
   const needsUrl = Boolean(entry.needsBaseUrl);
   const isLocal = Boolean(entry.local);
   const busy = providerBusyId === id;
@@ -363,7 +374,7 @@ export function ProviderManagePanel({
 
   return (
     <div className="space-y-3" data-testid={`provider-manage-panel-${id}`}>
-      {configured ? (
+      {live ? (
         <p
           className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-3 py-2 text-xs text-success-strong dark:text-success"
           data-testid={`provider-connected-note-${id}`}
@@ -371,6 +382,15 @@ export function ProviderManagePanel({
           <Check size={13} aria-hidden="true" />
           Connected. Paste a new key below and Save to replace it — the new key takes effect on the
           next run.
+        </p>
+      ) : null}
+      {configured && !live ? (
+        <p
+          className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-strong dark:text-warning"
+          data-testid={`provider-unreachable-note-${id}`}
+        >
+          Saved, but Keres can't reach it right now — start the server (or check the key) and Test
+          the connection below.
         </p>
       ) : null}
 
@@ -484,6 +504,44 @@ export function ProviderManagePanel({
         <p className="text-xs text-faint">
           {PROVIDER_CATALOG.find((candidate) => candidate.id === id)?.tagline ?? ""}
         </p>
+      ) : null}
+
+      {configured && status && status.models.length > 0 ? (
+        <Field
+          label="Model"
+          htmlFor={`provider-model-${id}`}
+          hint="Runs use this model. Without a choice, Keres takes the first model the provider lists — which is not always one your plan can run."
+        >
+          <div className="flex gap-2">
+            <select
+              id={`provider-model-${id}`}
+              value={modelChoice}
+              onChange={(event) => setModelChoice(event.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-sm text-text focus-visible:outline-2 focus-visible:outline-brand-500"
+              data-testid={`provider-model-${id}`}
+            >
+              <option value="">
+                {status.models.length > 400
+                  ? `First listed of ${status.models.length} (not recommended)`
+                  : "First listed (provider default)"}
+              </option>
+              {status.models.map((candidate) => (
+                <option key={candidate.id} value={candidate.id}>
+                  {candidate.id}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy || modelChoice === (status.selectedModel ?? "")}
+              onClick={() => void setProviderModel(id as AgentProviderKind, modelChoice || null)}
+              data-testid={`provider-save-model-${id}`}
+            >
+              Save model
+            </Button>
+          </div>
+        </Field>
       ) : null}
 
       <ConfirmDialog

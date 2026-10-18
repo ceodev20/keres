@@ -2,12 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import { PlugZap } from "lucide-react";
 
 import { useIntegrationStore } from "../stores/integrationStore";
+import { useUpgradeStore } from "../stores/upgradeStore";
+import { useIsKnownFree } from "../lib/entitlement";
 import { COMPOSIO_KEY_PAGE_URL } from "../services/integrations";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
 import type {
   ConnectedAccount,
   ConnectorHealth,
   IntegrationActionClass,
+  ToolkitAuth,
   ToolkitInfo,
 } from "../types";
 import { Badge, Button, Card, CardBody, CardHeader, Field, Input, Select, StatusDot } from "./ui";
@@ -24,6 +27,14 @@ const ACTION_TONES: Record<IntegrationActionClass, "neutral" | "brand" | "danger
   write: "brand",
   destructive: "danger",
 };
+
+/** Next calendar month name for the trial meter ("resets November"). */
+function resetMonthName(): string {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleString(undefined, {
+    month: "long",
+  });
+}
 
 /** One-click OAuth services. Slugs match Composio toolkit slugs. */
 const POPULAR_SERVICES: Array<{ slug: string; label: string }> = [
@@ -44,6 +55,7 @@ const POPULAR_SERVICES: Array<{ slug: string; label: string }> = [
 export function IntegrationsCard() {
   const {
     status,
+    trial,
     accounts,
     toolkits,
     tools,
@@ -53,12 +65,17 @@ export function IntegrationsCard() {
     keyNotice,
     lastTest,
     load,
+    loadTrial,
     loadToolkits,
     loadCatalog,
     setKey,
     clearKey,
     test,
     connectService,
+    toolkitAuth,
+    loadToolkitAuth,
+    connectWithKey,
+    clearToolkitAuth,
     disconnect,
     setEnabled,
     clearError,
@@ -71,10 +88,14 @@ export function IntegrationsCard() {
   const [toolkitFilter, setToolkitFilter] = useState("");
   const [showCatalog, setShowCatalog] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  /** Toolkit slug whose key form is open (API-key services like Apify). */
+  const [keyFormFor, setKeyFormFor] = useState<string | null>(null);
+  const [connectedNotice, setConnectedNotice] = useState<string | null>(null);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadTrial();
+  }, [load, loadTrial]);
 
   // While any account is still settling on Composio's side, re-check on a
   // timer instead of leaving it stuck on "finishing". Capped so a wedged
@@ -100,6 +121,21 @@ export function IntegrationsCard() {
   const configured = status?.configured === true;
   const health: ConnectorHealth = status?.health ?? "disconnected";
 
+  // ADR-039 taste-then-pay: connecting is free for everyone (the first
+  // connect enrolls the monthly trial); RUNS are metered at execute, where
+  // exhaustion opens the upgrade moment. No connect-time paywall remains —
+  // the meter below and the modal carry the Pro story. Pre-existing setups
+  // (saved key, no trial doc) keep working unlimited.
+  const isFree = useIsKnownFree();
+  const openUpgrade = useUpgradeStore((state) => state.open);
+  // Grandfathering is backend-authoritative (trial state): the local
+  // key/accounts check cannot tell a pre-existing setup apart from a trial
+  // user who just connected — and the nudge must never promise "unlimited"
+  // to a metered trial.
+  const grandfathered = trial?.state === "grandfathered";
+  const trialRunsLeft =
+    trial?.state === "trial" ? Math.max(0, trial.quota - trial.used) : null;
+
   // Toolkit catalog for the service picker: loaded once per configured
   // session, silently in the background (the picker shows its own loading
   // state; the card never blocks on it).
@@ -114,10 +150,57 @@ export function IntegrationsCard() {
     if (ok) setApiKey("");
   }
 
+  /** Methods completable by pasting a credential (never browser OAuth). */
+  function keyableMethods(auth: ToolkitAuth) {
+    return auth.methods.filter((method) =>
+      ["API_KEY", "BEARER_TOKEN", "BASIC"].includes(method.mode.toUpperCase()),
+    );
+  }
+
   async function handleConnectService(toolkit: string) {
     clearError();
     setLinkNotice(null);
     setCopiedLink(false);
+    setConnectedNotice(null);
+    setKeyFormFor(null);
+    clearToolkitAuth();
+    // Ask the service how it signs in BEFORE choosing a flow: OAuth
+    // services keep the one-click link, API-key services (Apify and
+    // friends) get an inline key form instead of the old dead-end error.
+    const auth = await loadToolkitAuth(toolkit.trim().toLowerCase());
+    if (!auth) return;
+    if (!auth.managedOauth && keyableMethods(auth).length > 0) {
+      setKeyFormFor(auth.slug);
+      return;
+    }
+    // Managed OAuth — or nothing recognizable, in which case the attempt
+    // itself returns the backend's honest guidance as the error.
+    await startLinkFlow(toolkit);
+  }
+
+  async function handleConnectWithKey(
+    toolkit: string,
+    mode: string,
+    fields: Array<{ name: string; value: string }>,
+  ) {
+    const name = toolkitAuth?.name ?? toolkit;
+    const account = await connectWithKey(toolkit, mode, fields);
+    if (account) {
+      setKeyFormFor(null);
+      setConnectedNotice(
+        `${name} connected — its actions are ready under Browse available actions below.`,
+      );
+      // Fresh names, not ids: the next connect of the same service shows ✓.
+      void load();
+    }
+  }
+
+  function handleCancelKeyForm() {
+    setKeyFormFor(null);
+    clearToolkitAuth();
+  }
+
+  async function startLinkFlow(toolkit: string) {
     const link = await connectService(toolkit.trim().toLowerCase());
     if (link) {
       setPendingLink({
@@ -188,11 +271,52 @@ export function IntegrationsCard() {
           <span className="flex items-center gap-2">
             <PlugZap size={14} className="text-brand-500" aria-hidden="true" />
             External integrations
+            {trial?.state === "trial" || trial?.state === "unenrolled" ? (
+              <Badge>Free trial</Badge>
+            ) : null}
           </span>
         }
         description="Send finished task results to Slack, email, and other apps. Keys stay in your OS keyring."
       />
       <CardBody className="space-y-4">
+        {isFree && grandfathered ? (
+          <p
+            className="rounded-lg border border-line bg-surface2 p-3 text-xs text-muted"
+            data-testid="integrations-grandfathered"
+          >
+            Connected before Pro — your setup keeps working, unlimited. New connections start a
+            free trial.
+          </p>
+        ) : null}
+        {isFree && !grandfathered && trial?.state === "unenrolled" ? (
+          <p
+            className="rounded-lg border border-line bg-surface2 p-3 text-xs text-muted"
+            data-testid="trial-invite"
+          >
+            Connect any service free — every month includes 10 runs, then Pro for unlimited.
+          </p>
+        ) : null}
+        {trialRunsLeft !== null ? (
+          <div
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-line bg-surface2 p-3"
+            data-testid="trial-meter"
+          >
+            <p className="text-xs text-muted">
+              {trialRunsLeft > 0
+                ? `${trialRunsLeft} of ${trial?.quota} free runs left — resets ${resetMonthName()}.`
+                : "Free runs used up — upgrade to Pro for unlimited runs."}
+            </p>
+            {trialRunsLeft === 0 ? (
+              <Button
+                size="sm"
+                onClick={() => openUpgrade("App integrations")}
+                data-testid="trial-upgrade"
+              >
+                Upgrade to Pro
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-2" data-testid="integrations-status">
           <StatusDot
             state={health === "healthy" ? "ok" : health === "disconnected" ? "idle" : "error"}
@@ -282,6 +406,7 @@ export function IntegrationsCard() {
             <p className="text-xs text-muted">
               Stored in your OS keyring, never shown again. Afterwards every service below connects
               with one click — no more keys.
+              {isFree ? " Connecting apps needs Keres Pro — saving a key will ask you to upgrade." : null}
             </p>
           </div>
         ) : (
@@ -370,11 +495,11 @@ export function IntegrationsCard() {
 
             <div className="space-y-2">
               <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
-                Step 2 — connect a service (OAuth, one click each)
+                Step 2 — connect a service
               </h3>
               <p className="-mt-1 text-xs text-muted">
-                Keres sets up each service&apos;s sign-in automatically — you just approve in your
-                browser. No dashboard visits.
+                Browser sign-in opens automatically; key-based services ask for the key right here.
+                No dashboard visits either way.
               </p>
               <div className="flex flex-wrap gap-2" data-testid="service-picker">
                 {POPULAR_SERVICES.map((service) => {
@@ -410,6 +535,20 @@ export function IntegrationsCard() {
                 }
                 onPick={(slug) => void handleConnectService(slug)}
               />
+              {connectedNotice ? (
+                <p className="text-xs text-text" role="status">
+                  {connectedNotice}
+                </p>
+              ) : null}
+              {keyFormFor && toolkitAuth && keyFormFor === toolkitAuth.slug ? (
+                <KeyConnectPanel
+                  auth={toolkitAuth}
+                  methods={keyableMethods(toolkitAuth)}
+                  busy={busy}
+                  onConnect={(mode, fields) => void handleConnectWithKey(toolkitAuth.slug, mode, fields)}
+                  onCancel={handleCancelKeyForm}
+                />
+              ) : null}
               {pendingLink ? (
                 <div className="space-y-2 text-xs text-muted" data-testid="connection-link">
                   <p>
@@ -577,6 +716,120 @@ function AccountRow({
         </button>
       </span>
     </li>
+  );
+}
+
+/**
+ * Inline key form for credential-scheme services (Apify and friends):
+ * the provider's own field names render as inputs — secrets as password
+ * fields — and the values leave state the moment the call settles.
+ * Nothing here persists: the key travels once into Composio, which stores
+ * it on the connection there.
+ */
+function KeyConnectPanel({
+  auth,
+  methods,
+  busy,
+  onConnect,
+  onCancel,
+}: {
+  auth: ToolkitAuth;
+  methods: ToolkitAuth["methods"];
+  busy: boolean;
+  onConnect: (mode: string, fields: Array<{ name: string; value: string }>) => void;
+  onCancel: () => void;
+}) {
+  const [mode, setMode] = useState(methods[0]?.mode ?? "");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const method = methods.find((candidate) => candidate.mode === mode) ?? methods[0];
+
+  function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!method || busy) return;
+    const missing = method.fields.some(
+      (field) => field.required && (values[field.name] ?? "").trim().length === 0,
+    );
+    if (missing) return;
+    onConnect(method.mode, method.fields.map((field) => ({
+      name: field.name,
+      value: (values[field.name] ?? "").trim(),
+    })));
+  }
+
+  if (!method) return null;
+  const hintUrl = method.hintUrl ?? auth.guideUrl ?? null;
+  return (
+    <form
+      onSubmit={submit}
+      className="space-y-3 rounded-lg border border-line bg-surface2 p-3"
+      data-testid="key-connect-form"
+    >
+      <div className="space-y-1">
+        <h4 className="text-sm font-medium text-text">Connect {auth.name}</h4>
+        <p className="text-xs text-muted">
+          {auth.name} signs in with {method.name.toLowerCase()} instead of a browser page — paste
+          it below. It goes straight to Composio and lives on the connection there; Keres never
+          saves it.
+        </p>
+      </div>
+      {methods.length > 1 ? (
+        <Field label="Sign-in method" htmlFor="key-connect-mode">
+          <Select
+            id="key-connect-mode"
+            value={mode}
+            onChange={(event) => setMode(event.target.value)}
+            disabled={busy}
+            className="max-w-xs"
+          >
+            {methods.map((candidate) => (
+              <option key={candidate.mode} value={candidate.mode}>
+                {candidate.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      ) : null}
+      {method.fields.map((field) => (
+        <Field
+          key={field.name}
+          label={`${field.label || field.name}${field.required ? " (required)" : " (optional)"}`}
+          htmlFor={`key-connect-${field.name}`}
+        >
+          <Input
+            id={`key-connect-${field.name}`}
+            type={field.secret ? "password" : "text"}
+            value={values[field.name] ?? ""}
+            onChange={(event) =>
+              setValues((current) => ({ ...current, [field.name]: event.target.value }))
+            }
+            autoComplete="off"
+            spellCheck={false}
+            disabled={busy}
+            className="max-w-md"
+          />
+        </Field>
+      ))}
+      {hintUrl ? (
+        <p className="text-xs text-muted">
+          <button
+            type="button"
+            className="text-brand-600 hover:underline dark:text-brand-300"
+            disabled={busy}
+            onClick={() => void tryOpenExternalUrl(hintUrl)}
+          >
+            Where do I find this?
+          </button>
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy}>
+          {busy ? "Connecting…" : `Connect ${auth.name}`}
+        </Button>
+        <Button type="button" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 

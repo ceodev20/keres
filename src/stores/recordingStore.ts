@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/recording";
-import type { TaskRecording } from "../types";
+import type { CompiledTask, TaskRecording } from "../types";
 
 interface RecordingStore {
   recordings: TaskRecording[];
@@ -12,6 +12,9 @@ interface RecordingStore {
   /** Replay executions we launched (executionId -> recordingId) so the UI can
    *  show live status and toast the terminal outcome. */
   activeReplays: Record<string, string>;
+  /** Compiled replay plans by recording id (step modes + provenance). */
+  compiledById: Record<string, CompiledTask>;
+  compiledLoadingId: string | null;
 
   load: () => Promise<void>;
   remove: (recordingId: string) => Promise<boolean>;
@@ -19,6 +22,8 @@ interface RecordingStore {
   replay: (recordingId: string) => Promise<string | null>;
   clearReplay: (executionId: string) => void;
   clearError: () => void;
+  /** Loads (and caches) the compiled replay plan for one recording. */
+  loadCompiled: (recordingId: string) => Promise<void>;
 }
 
 export const useRecordingStore = create<RecordingStore>((set) => ({
@@ -27,6 +32,8 @@ export const useRecordingStore = create<RecordingStore>((set) => ({
   busyId: null,
   error: null,
   activeReplays: {},
+  compiledById: {},
+  compiledLoadingId: null,
 
   load: async () => {
     set({ loading: true, error: null });
@@ -79,6 +86,19 @@ export const useRecordingStore = create<RecordingStore>((set) => ({
     }),
 
   clearError: () => set({ error: null }),
+
+  loadCompiled: async (recordingId) => {
+    set({ compiledLoadingId: recordingId, error: null });
+    try {
+      const compiled = await api.getCompiledRecording(recordingId);
+      set((state) => ({
+        compiledById: { ...state.compiledById, [recordingId]: compiled },
+        compiledLoadingId: null,
+      }));
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, compiledLoadingId: null });
+    }
+  },
 }));
 
 /** Refresh helper: call after a replay/agent run completes. */

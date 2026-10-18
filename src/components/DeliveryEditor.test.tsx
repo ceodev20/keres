@@ -87,6 +87,7 @@ describe("DeliveryEditor", () => {
     useTaskStore.setState({ tasks: [current] });
     taskMock.updateTask.mockResolvedValue({ ...current, delivery: { channels: [] } });
     render(<DeliveryEditor task={current} />);
+    fireEvent.click(screen.getByRole("button", { name: /notify somewhere else/i }));
     fireEvent.change(screen.getByLabelText(/service/i), { target: { value: "slack" } });
     fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "slack_send_message" } });
     fireEvent.click(screen.getByRole("button", { name: /add destination/i }));
@@ -113,6 +114,7 @@ describe("DeliveryEditor", () => {
     const current = task();
     useTaskStore.setState({ tasks: [current] });
     render(<DeliveryEditor task={current} />);
+    fireEvent.click(screen.getByRole("button", { name: /notify somewhere else/i }));
     fireEvent.change(screen.getByLabelText(/service/i), { target: { value: "slack" } });
     fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "x" } });
     fireEvent.change(screen.getByLabelText(/extra arguments/i), { target: { value: "{nope" } });

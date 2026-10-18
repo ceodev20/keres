@@ -36,6 +36,32 @@ export function runAutomation(
   return executeAutomation({ sessionId, actionId: null, operation });
 }
 
+/**
+ * Same as {@link runAutomation} but gives up after `timeoutMs` and rejects.
+ * Tauri invokes never time out on their own: when the browser wedges (modal
+ * dialog, dead renderer), the backend holds the call up to its own command
+ * ceiling while the UI awaits a promise that cannot settle — every poll
+ * cycle then piles another dead promise behind it and the app feels hooked.
+ * Poll paths (drain, picker, tab lists) use this so a stuck page costs one
+ * skipped cycle, never the recorder. The backend call still finishes on its
+ * own; only the waiter is released.
+ */
+export function runAutomationSoon(
+  sessionId: string,
+  operation: AutomationOperation,
+  timeoutMs = 15000,
+): Promise<ActionResult> {
+  let timer: number | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      reject(new Error(`automation timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+  return Promise.race([runAutomation(sessionId, operation), timeout]).finally(() => {
+    if (timer != null) window.clearTimeout(timer);
+  });
+}
+
 /** Subscribes to engine-neutral automation events from the Rust runtime. */
 export function subscribeAutomationEvents(
   handler: (payload: AutomationEventPayload) => void,

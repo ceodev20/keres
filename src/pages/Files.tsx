@@ -1,0 +1,532 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ChevronRight,
+  Copy,
+  Folder,
+  FolderPlus,
+  Home,
+  Move,
+  Pencil,
+  Trash2,
+  Upload,
+} from "lucide-react";
+
+import { EmptyState } from "../components/EmptyState";
+import { FileKindIcon } from "../components/FileKindIcon";
+import { ConfirmDialog, Modal, toast } from "../components/ui";
+import { WorkspaceFilePicker } from "../components/WorkspaceFilePicker";
+import { stageUploadFile } from "../services/humanRecording";
+import {
+  copyFile,
+  deleteFile,
+  formatSize,
+  joinRel,
+  listFiles,
+  mkdir,
+  moveFile,
+  readBytesFile,
+  readDocxText,
+  readSheetPreview,
+  readTextFile,
+  renameFile,
+  viewKind,
+  type FileEntry,
+} from "../services/files";
+
+/**
+ * Saved files: the AI workspace on disk, browsable. One root, folders and
+ * files, plain operations (new folder, rename, delete with verify, text
+ * preview, upload). Everything here is also reachable to recorder steps by
+ * file name — what you see is what the AI sees.
+ */
+export function Files() {
+  const [rel, setRel] = useState("");
+  const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [newFolder, setNewFolder] = useState(false);
+  const [folderName, setFolderName] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [deleting, setDeleting] = useState<FileEntry | null>(null);
+  const [previewing, setPreviewing] = useState<
+    | { name: string; kind: "text"; content: string }
+    | { name: string; kind: "media"; mime: string; base64: string }
+    | { name: string; kind: "sheet"; headers: string[]; rows: string[][]; note: string }
+    | null
+  >(null);
+  const [uploading, setUploading] = useState(false);
+  // Copy/move: the entry plus which operation, then a folder picker.
+  const [relocating, setRelocating] = useState<{
+    entry: FileEntry;
+    mode: "copy" | "move";
+  } | null>(null);
+
+  const load = useCallback(async (target: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await listFiles(target || null);
+      setRel(res.rel);
+      setEntries(res.entries);
+    } catch (e) {
+      setError(String((e as Error)?.message ?? e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load("");
+  }, [load]);
+
+  const crumbs = rel ? rel.split("/").filter(Boolean) : [];
+
+  const handleMkdir = async () => {
+    const name = folderName.trim();
+    if (!name) return;
+    try {
+      const res = await mkdir(rel || null, name);
+      setRel(res.rel);
+      setEntries(res.entries);
+      setNewFolder(false);
+      setFolderName("");
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleRename = async (entry: FileEntry) => {
+    const name = renameValue.trim();
+    if (!name || name === entry.name) {
+      setRenaming(null);
+      return;
+    }
+    try {
+      const res = await renameFile(joinRel(rel, entry.name), name);
+      setRel(res.rel);
+      setEntries(res.entries);
+      setRenaming(null);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleting) return;
+    try {
+      const res = await deleteFile(joinRel(rel, deleting.name));
+      setRel(res.rel);
+      setEntries(res.entries);
+      toast("success", `Deleted ${deleting.name}`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    } finally {
+      setDeleting(null);
+    }
+  };
+
+  const handlePreview = async (entry: FileEntry) => {
+    const path = joinRel(rel, entry.name);
+    try {
+      const kind = viewKind(entry.name);
+      if (kind === "media") {
+        const res = await readBytesFile(path);
+        setPreviewing({ name: entry.name, kind: "media", mime: res.mime, base64: res.base64 });
+      } else if (kind === "sheet") {
+        const res = await readSheetPreview(path);
+        setPreviewing({
+          name: entry.name,
+          kind: "sheet",
+          headers: res.headers,
+          rows: res.rows,
+          note: `${res.totalRows} row${res.totalRows === 1 ? "" : "s"}${res.truncated ? " · showing first 200" : ""}`,
+        });
+      } else if (kind === "docx") {
+        const res = await readDocxText(path);
+        setPreviewing({
+          name: entry.name,
+          kind: "text",
+          content: res.content + (res.truncated ? "\n… (truncated preview)" : ""),
+        });
+      } else if (kind === "text") {
+        const res = await readTextFile(path);
+        setPreviewing({
+          name: entry.name,
+          kind: "text",
+          content: res.content + (res.truncated ? "\n… (truncated preview)" : ""),
+        });
+      } else {
+        toast("info", `${entry.name}: no inline viewer — recorder and AI steps can still use it.`);
+      }
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleRelocate = async (destDirRel: string) => {
+    if (!relocating) return;
+    const { entry, mode } = relocating;
+    try {
+      const res =
+        mode === "copy"
+          ? await copyFile(joinRel(rel, entry.name), destDirRel)
+          : await moveFile(joinRel(rel, entry.name), destDirRel);
+      // The backend returns the destination listing — follow it so the user
+      // sees where the file landed.
+      setRel(res.rel);
+      setEntries(res.entries);
+      toast("success", `${mode === "copy" ? "Copied" : "Moved"} ${entry.name}`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    } finally {
+      setRelocating(null);
+    }
+  };
+
+  /** Document families Keres works with: sheets the recorder reads/writes,
+   * text the AI and preview read, office files uploads carry by name. */
+  const UPLOAD_FILTERS = [
+    {
+      name: "Documents",
+      extensions: [
+        "txt",
+        "md",
+        "csv",
+        "tsv",
+        "json",
+        "xlsx",
+        "xls",
+        "ods",
+        "doc",
+        "docx",
+        "pdf",
+        "rtf",
+        "odt",
+        "ppt",
+        "pptx",
+        "png",
+        "jpg",
+        "jpeg",
+      ],
+    },
+    { name: "All files", extensions: ["*"] },
+  ];
+
+  const handleUpload = async () => {
+    try {
+      const mod: unknown = await import("@tauri-apps/plugin-dialog");
+      const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
+      const picked = await dlg.open({ multiple: true, filters: UPLOAD_FILTERS });
+      const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (!paths.length) return;
+      setUploading(true);
+      for (const p of paths) {
+        try {
+          await stageUploadFile(p);
+        } catch {
+          toast("error", `Could not add ${p.split(/[/\\]/).pop() ?? p}`);
+        }
+      }
+      await load(rel);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4" data-testid="files-page">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-lg font-semibold text-text">Saved files</h1>
+          <p className="text-xs text-muted">
+            The AI workspace on disk — uploads, extracts, and anything the recorder saved.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setNewFolder(true);
+              setFolderName("");
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2"
+            data-testid="files-new-folder"
+          >
+            <FolderPlus size={13} /> New folder
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleUpload()}
+            disabled={uploading}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2 disabled:opacity-40"
+            data-testid="files-upload"
+          >
+            <Upload size={13} /> {uploading ? "Adding…" : "Add files"}
+          </button>
+        </div>
+      </div>
+
+      <nav aria-label="Location" className="flex flex-wrap items-center gap-1 text-xs">
+        <button
+          type="button"
+          onClick={() => void load("")}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-muted hover:bg-surface2 hover:text-text"
+          title="Workspace root"
+        >
+          <Home size={13} />
+        </button>
+        {crumbs.map((crumb, i) => (
+          <span key={crumb} className="inline-flex items-center gap-1">
+            <ChevronRight size={12} className="text-faint" aria-hidden="true" />
+            <button
+              type="button"
+              onClick={() => void load(crumbs.slice(0, i + 1).join("/"))}
+              className={`rounded-lg px-2 py-1 hover:bg-surface2 hover:text-text ${
+                i === crumbs.length - 1 ? "font-medium text-text" : "text-muted"
+              }`}
+            >
+              {crumb}
+            </button>
+          </span>
+        ))}
+      </nav>
+
+      {error ? (
+        <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+          {error}
+        </p>
+      ) : null}
+
+      {newFolder ? (
+        <div className="flex items-center gap-2 rounded-xl border border-line bg-surface2/50 p-3">
+          <Folder size={14} className="shrink-0 text-faint" aria-hidden="true" />
+          <input
+            autoFocus
+            value={folderName}
+            onChange={(e) => setFolderName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleMkdir();
+              if (e.key === "Escape") setNewFolder(false);
+            }}
+            placeholder="Folder name"
+            className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            data-testid="files-folder-name"
+          />
+          <button
+            type="button"
+            onClick={() => void handleMkdir()}
+            disabled={!folderName.trim()}
+            className="rounded-xl bg-brand-500 px-3 py-2 text-xs font-medium text-white disabled:opacity-40"
+          >
+            Create
+          </button>
+          <button
+            type="button"
+            onClick={() => setNewFolder(false)}
+            className="text-[11px] text-faint hover:text-text"
+          >
+            Cancel
+          </button>
+        </div>
+      ) : null}
+
+      {loading && !entries.length ? (
+        <p className="px-1 text-sm text-muted">Loading saved files…</p>
+      ) : !entries.length && !newFolder ? (
+        <EmptyState
+          icon={<Folder size={20} aria-hidden="true" />}
+          title="No files here yet"
+          description="Add files above, or pick some when a recorder step asks — uploads land here."
+        />
+      ) : (
+        <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {entries.map((entry) => (
+            <li
+              key={entry.name}
+              className="flex items-center gap-3 px-4 py-2.5"
+              data-testid={`files-row-${entry.name}`}
+            >
+              <FileKindIcon name={entry.name} isDir={entry.isDir} size={15} />
+              <div className="min-w-0 flex-1">
+                {renaming === entry.name ? (
+                  <input
+                    autoFocus
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleRename(entry);
+                      if (e.key === "Escape") setRenaming(null);
+                    }}
+                    onBlur={() => setRenaming(null)}
+                    className="w-full max-w-xs rounded-lg border border-line bg-surface2 px-2 py-1 text-sm"
+                    data-testid="files-rename-input"
+                  />
+                ) : entry.isDir ? (
+                  <button
+                    type="button"
+                    onClick={() => void load(joinRel(rel, entry.name))}
+                    className="truncate text-sm font-medium text-text hover:underline"
+                  >
+                    {entry.name}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handlePreview(entry)}
+                    className="truncate text-sm font-medium text-text hover:underline"
+                    title="View"
+                  >
+                    {entry.name}
+                  </button>
+                )}
+                <p className="text-[11px] text-faint">
+                  {entry.isDir
+                    ? "Folder"
+                    : `${formatSize(entry.size)} · ${new Date(entry.modifiedMs).toLocaleString()}`}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                {entry.isDir ? null : (
+                  <button
+                    type="button"
+                    onClick={() => setRelocating({ entry, mode: "copy" })}
+                    className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                    aria-label={`Copy ${entry.name} to another folder`}
+                    title="Copy to another folder"
+                    data-testid={`files-copy-${entry.name}`}
+                  >
+                    <Copy size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setRelocating({ entry, mode: "move" })}
+                  className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                  aria-label={`Move ${entry.name} to another folder`}
+                  title="Move to another folder"
+                  data-testid={`files-move-${entry.name}`}
+                >
+                  <Move size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRenaming(entry.name);
+                    setRenameValue(entry.name);
+                  }}
+                  className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                  aria-label={`Rename ${entry.name}`}
+                  data-testid={`files-rename-${entry.name}`}
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeleting(entry)}
+                  className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-danger"
+                  aria-label={`Delete ${entry.name}`}
+                  data-testid={`files-delete-${entry.name}`}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <ConfirmDialog
+        open={deleting !== null}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => void handleDelete()}
+        title={`Delete ${deleting?.name ?? "file"}?`}
+        confirmLabel="Delete"
+        message={
+          <>
+            <strong>{deleting?.name}</strong>
+            {deleting?.isDir ? " and everything inside it" : ""} will be removed from saved files.
+            This cannot be undone.
+          </>
+        }
+      />
+
+      {relocating ? (
+        <WorkspaceFilePicker
+          foldersOnly
+          onPick={() => undefined}
+          onPickRel={(destDirRel) => void handleRelocate(destDirRel)}
+          onClose={() => setRelocating(null)}
+          title={`${relocating.mode === "copy" ? "Copy" : "Move"} ${relocating.entry.name} to…`}
+        />
+      ) : null}
+
+      <Modal
+        open={previewing !== null}
+        onClose={() => setPreviewing(null)}
+        title={previewing?.name ?? "Preview"}
+      >
+        <div data-testid="files-preview">
+          {!previewing || previewing.kind === "text" ? (
+            <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted">
+              {previewing?.kind === "text" ? previewing.content : ""}
+            </pre>
+          ) : previewing.kind === "sheet" ? (
+            <div className="max-h-[60vh] space-y-1 overflow-auto">
+              <p className="text-[11px] text-faint">{previewing.note}</p>
+              <table className="w-full border-collapse text-[11px]">
+                <thead>
+                  <tr>
+                    {previewing.headers.map((h, i) => (
+                      <th
+                        key={i}
+                        className="sticky top-0 border border-line bg-surface2 px-2 py-1 text-left font-medium text-text"
+                      >
+                        {h || `col${i + 1}`}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {previewing.rows.map((row, ri) => (
+                    <tr key={ri}>
+                      {row.map((cell, ci) => (
+                        <td key={ci} className="border border-line px-2 py-1 text-muted">
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : previewing.mime.startsWith("image/") ? (
+            <img
+              src={`data:${previewing.mime};base64,${previewing.base64}`}
+              alt={previewing.name}
+              className="max-h-[60vh] w-full rounded-xl object-contain"
+            />
+          ) : previewing.mime.startsWith("audio/") ? (
+            <audio
+              controls
+              src={`data:${previewing.mime};base64,${previewing.base64}`}
+              className="w-full"
+            />
+          ) : previewing.mime.startsWith("video/") ? (
+            <video
+              controls
+              src={`data:${previewing.mime};base64,${previewing.base64}`}
+              className="max-h-[60vh] w-full rounded-xl"
+            />
+          ) : (
+            <embed
+              src={`data:${previewing.mime};base64,${previewing.base64}`}
+              type={previewing.mime}
+              className="h-[60vh] w-full rounded-xl"
+            />
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}

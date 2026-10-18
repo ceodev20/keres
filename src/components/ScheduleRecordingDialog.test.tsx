@@ -34,7 +34,10 @@ const agentMock = vi.hoisted(() => {
       models: { id: string }[];
     }[],
     loadProviders: vi.fn(async () => {}),
-    create: vi.fn(async (_request: unknown) => true),
+    create: vi.fn(async (request: unknown) => {
+      void request;
+      return true;
+    }),
   };
 });
 
@@ -76,12 +79,19 @@ describe("ScheduleRecordingDialog", () => {
     });
   });
 
-  it("prefers agents on the recording's own profile", () => {
+  it("offers no runner picker — the profile's runner is used quietly", async () => {
     render(<ScheduleRecordingDialog recording={recording()} open onClose={() => {}} />);
     expect(screen.getByTestId("schedule-recording-hrec_1")).toBeInTheDocument();
-    // agent_1 shares profile_1; agent_9 (other profile) is not offered.
-    expect(screen.getByText("Agent agent_1")).toBeInTheDocument();
-    expect(screen.queryByText("Agent agent_9")).toBeNull();
+    expect(screen.queryByText(/run as/i)).toBeNull();
+    expect(screen.queryByText("Agent agent_1")).toBeNull();
+    await waitFor(() => expect(taskMock.state.previewSchedule).toHaveBeenCalled());
+    fireEvent.click(screen.getByText("Schedule replays"));
+    await waitFor(() => expect(taskMock.state.scheduleRecordingReplay).toHaveBeenCalled());
+    const calls = taskMock.state.scheduleRecordingReplay.mock.calls as unknown as [
+      { agentId: string },
+    ][];
+    // agent_1 shares profile_1, so it owns the replay — never agent_9.
+    expect(calls[0]![0]).toMatchObject({ agentId: "agent_1" });
   });
 
   it("sets up a quiet runner when no agent exists yet", async () => {
@@ -108,7 +118,7 @@ describe("ScheduleRecordingDialog", () => {
     });
     try {
       render(<ScheduleRecordingDialog recording={recording()} open onClose={() => {}} />);
-      expect(await screen.findByText(/set one up automatically/i)).toBeInTheDocument();
+      expect(screen.queryByText(/run as/i)).toBeNull();
       await waitFor(() => expect(taskMock.state.previewSchedule).toHaveBeenCalled());
       fireEvent.click(screen.getByText("Schedule replays"));
       await waitFor(() => expect(agentMock.create).toHaveBeenCalled());
@@ -159,6 +169,6 @@ describe("ScheduleRecordingDialog", () => {
       recordingId: "hrec_1",
     });
     // Success state tells the user where to watch the runs.
-    await waitFor(() => expect(screen.getByText(/watch it under jobs/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/watch it under schedules/i)).toBeInTheDocument());
   });
 });

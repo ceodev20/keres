@@ -24,15 +24,18 @@ import {
   Switch,
   type BadgeTone,
 } from "../components/ui";
-import { getConfig } from "../services/ipc";
+import { getConfig, updateConfig } from "../services/ipc";
 import { listProfiles, sweepProfileCaches, type HousekeepingReport } from "../services/profile";
 import { getMetricsSnapshot, getRuntimeBidiStatus, getRuntimeCdpStatus } from "../services/runtime";
+import { useIsKnownFree } from "../lib/entitlement";
+import { useUpgradeStore } from "../stores/upgradeStore";
 import { useEngineStore } from "../stores/engineStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
 import type {
   Engine,
   EngineSource,
   EngineUpdateInfo,
+  LogLevel,
   MetricsSnapshot,
   ProfileDescriptor,
   ProtocolStatus,
@@ -40,6 +43,8 @@ import type {
   RuntimeEndpoint,
   RuntimeState,
 } from "../types";
+
+const LOG_LEVELS: LogLevel[] = ["error", "warn", "info", "debug", "trace"];
 
 const ENGINES: Engine[] = ["chromium", "gecko", "camoufox"];
 
@@ -142,6 +147,84 @@ function StorageCard() {
   );
 }
 
+/**
+ * Log verbosity (moved here from the retired Settings → General card — a
+ * log level is a diagnostic control, not a preference). Quieter levels keep
+ * the log files smaller on disk.
+ */
+function LoggingCard() {
+  const [level, setLevel] = useState<LogLevel>("info");
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getConfig()
+      .then((config) => setLevel(config.logging.level))
+      .catch(() => undefined);
+  }, []);
+
+  async function handleApply() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const config = await updateConfig({ logLevel: level });
+      setLevel(config.logging.level);
+      setNotice(`Log level is ${config.logging.level}.`);
+    } catch {
+      setNotice("Couldn't save — try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card data-testid="logging-card">
+      <CardBody className="flex flex-wrap items-center gap-3 py-3.5">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface2 text-muted">
+          <Activity size={16} aria-hidden="true" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-medium text-text">Logging</p>
+          <p className="mt-0.5 text-xs text-muted">
+            Verbosity of the app log. Quieter levels stay smaller on disk.
+          </p>
+        </div>
+        <Select
+          id="log-level"
+          aria-label="Log level"
+          value={level}
+          onChange={(event) => {
+            setLevel(event.target.value as LogLevel);
+            setNotice(null);
+          }}
+          className="max-w-36"
+          data-testid="log-level-select"
+        >
+          {LOG_LEVELS.map((option) => (
+            <option key={option} value={option}>
+              {option.toUpperCase()}
+            </option>
+          ))}
+        </Select>
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={saving}
+          onClick={() => void handleApply()}
+          data-testid="log-level-apply"
+        >
+          {saving ? "Saving…" : "Apply"}
+        </Button>
+      </CardBody>
+      {notice ? (
+        <p className="px-4 pb-3 text-xs text-muted" role="status">
+          {notice}
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
 export function Diagnostics() {
   const { runtimes, busyId, error, load, create, start, stop, restart, recover, clearError } =
     useRuntimeStore();
@@ -184,6 +267,18 @@ export function Diagnostics() {
 
   const selectedProfile = profiles.find((profile) => profile.id === profileId) ?? null;
 
+  // ADR-038: installing Camoufox is Pro. Updates to an installed runtime are
+  // maintenance, not new installs, so only a missing runtime gates.
+  const isFree = useIsKnownFree();
+  const openUpgrade = useUpgradeStore((state) => state.open);
+  function handleInstall(item: Engine) {
+    if (item === "camoufox" && isFree && (descriptors[item]?.source ?? "none") === "none") {
+      openUpgrade("Camoufox hardened browser");
+      return;
+    }
+    void install(item);
+  }
+
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     await create({
@@ -218,7 +313,7 @@ export function Diagnostics() {
             version={descriptors[item]?.version ?? null}
             compatible={descriptors[item]?.compatibility.compatible ?? null}
             installing={installing === item}
-            onInstall={() => void install(item)}
+            onInstall={() => handleInstall(item)}
             updateInfo={updates[item] ?? null}
             checking={checking[item] ?? false}
             rollingBack={rollingBack[item] ?? false}
@@ -234,6 +329,8 @@ export function Diagnostics() {
       {error ? <Banner message={error} onDismiss={clearError} /> : null}
 
       <StorageCard />
+
+      <LoggingCard />
 
       <Card data-testid="runtime-launcher">
         <CardBody>

@@ -1,0 +1,130 @@
+import { invoke } from "@tauri-apps/api/core";
+
+export interface FileEntry {
+  name: string;
+  isDir: boolean;
+  size: number;
+  modifiedMs: number;
+}
+
+export interface FilesList {
+  /** Root-relative display path ("" = workspace root). */
+  rel: string;
+  entries: FileEntry[];
+}
+
+export function listFiles(rel?: string | null): Promise<FilesList> {
+  return invoke("human_files_list", { rel: rel ?? null });
+}
+
+export function mkdir(rel: string | null, name: string): Promise<FilesList> {
+  return invoke("human_files_mkdir", { rel: rel ?? null, name });
+}
+
+export function renameFile(rel: string, newName: string): Promise<FilesList> {
+  return invoke("human_files_rename", { rel, newName });
+}
+
+export function deleteFile(rel: string): Promise<FilesList> {
+  return invoke("human_files_delete", { rel });
+}
+
+/** Copy one saved file into another saved folder (folders move instead). */
+export function copyFile(rel: string, destDir: string): Promise<FilesList> {
+  return invoke("human_files_copy", { rel, destDir });
+}
+
+/** Move one saved file or folder into another saved folder. */
+export function moveFile(rel: string, destDir: string): Promise<FilesList> {
+  return invoke("human_files_move", { rel, destDir });
+}
+
+/** Icon key for a file name: folders, sheets, documents, media, archives,
+ * code, or a plain file. Pure. */
+export function fileKind(name: string): string {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["csv", "xlsx", "xls", "tsv", "ods"].includes(ext)) return "sheet";
+  if (["doc", "docx", "pdf", "txt", "md", "rtf", "odt", "ppt", "pptx"].includes(ext)) return "doc";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].includes(ext)) return "image";
+  if (["mp3", "wav", "ogg", "flac", "m4a"].includes(ext)) return "audio";
+  if (["mp4", "webm", "mkv", "avi", "mov"].includes(ext)) return "video";
+  if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
+  if (["json", "js", "ts", "tsx", "jsx", "html", "css", "xml", "yml", "yaml", "log"].includes(ext))
+    return "code";
+  return "file";
+}
+
+export function readTextFile(rel: string): Promise<{ content: string; truncated: boolean }> {
+  return invoke("human_files_read_text", { rel });
+}
+
+/** Media/PDF bytes as base64 for inline viewing. */
+export function readBytesFile(rel: string): Promise<{ mime: string; base64: string }> {
+  return invoke("human_files_read_bytes", { rel });
+}
+
+/** First grid of a spreadsheet for table preview. */
+export function readSheetPreview(rel: string): Promise<{
+  headers: string[];
+  rows: string[][];
+  totalRows: number;
+  truncated: boolean;
+}> {
+  return invoke("human_files_sheet_preview", { rel });
+}
+
+/** A .docx read as plain text. */
+export function readDocxText(rel: string): Promise<{ content: string; truncated: boolean }> {
+  return invoke("human_files_docx_text", { rel });
+}
+
+/** How the Files page opens a file: inline media, sheet table, document
+ * text, plain text, or not at all (honest). Pure. */
+export function viewKind(name: string): "media" | "sheet" | "docx" | "text" | "none" {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (
+    [
+      "png",
+      "jpg",
+      "jpeg",
+      "gif",
+      "webp",
+      "bmp",
+      "svg",
+      "mp3",
+      "wav",
+      "ogg",
+      "flac",
+      "m4a",
+      "mp4",
+      "webm",
+      "mkv",
+      "avi",
+      "mov",
+      "pdf",
+    ].includes(ext)
+  )
+    return "media";
+  if (["xlsx", "xls", "ods", "csv", "tsv"].includes(ext)) return "sheet";
+  if (["docx"].includes(ext)) return "docx";
+  if (["txt", "md", "json", "log", "xml", "yml", "yaml", "html", "css", "js", "ts"].includes(ext))
+    return "text";
+  return "none";
+}
+
+/** Absolute path for a workspace file (for recorder steps, sandboxed). */
+export function workspaceAbspath(rel: string): Promise<string> {
+  return invoke("human_files_abspath", { rel });
+}
+
+/** Joins path segments with "/" (workspace-relative, never absolute). */
+export function joinRel(base: string, name: string): string {
+  return base ? `${base}/${name}` : name;
+}
+
+/** Human-readable file size. Pure. */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

@@ -3,15 +3,17 @@ import { CalendarClock } from "lucide-react";
 
 import { useAgentStore } from "../stores/agentStore";
 import { useTaskStore } from "../stores/taskStore";
+import { isProviderLive, preferredProvider } from "../lib/providers";
 import type { HumanRecording, ScheduleRequest } from "../types";
-import { Button, Field, Modal, Select } from "./ui";
+import { Button, Modal } from "./ui";
 import { WhenPicker } from "./WhenPicker";
 
 /**
- * Turns a human recording into a scheduled replay task: pick the agent that
- * owns the run (its profile anchors permissions), pick when it repeats, and
- * Keres creates + arms the replay task in one step. Replays run LLM-free
- * through the recording runner — no AI reasoning per run.
+ * Turns a human recording into a scheduled replay task: pick when it
+ * repeats, and Keres creates + arms the replay task in one step. The replay
+ * quietly reuses a runner on the recording's profile (or sets one up — no
+ * agent concept to learn). Replays run LLM-free through the recording
+ * runner — no AI reasoning per run.
  */
 export function ScheduleRecordingDialog({
   recording,
@@ -23,10 +25,13 @@ export function ScheduleRecordingDialog({
   onClose: () => void;
 }) {
   const agents = useAgentStore((s) => s.agents);
-  const loadAgents = useAgentStore((s) => s.load);
   const providers = useAgentStore((s) => s.providers);
+  const loadAgents = useAgentStore((s) => s.load);
   const loadProviders = useAgentStore((s) => s.loadProviders);
-  const [agentId, setAgentId] = useState("");
+  // A saved-but-unreachable provider (Ollama not running, a rejected key)
+  // can't mint the quiet runner: require a live one, and auto-pick the
+  // live one first.
+  const needsProvider = agents.length === 0 && !providers.some(isProviderLive);
   const [when, setWhen] = useState<ScheduleRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
@@ -35,7 +40,6 @@ export function ScheduleRecordingDialog({
     if (open) {
       void loadAgents();
       void loadProviders();
-      setAgentId("");
       // No setWhen(null) here: the picker remounts with the dialog and
       // emits its fresh value; resetting after the child emits (child
       // effects run first) would wipe it and strand the save button.
@@ -44,52 +48,39 @@ export function ScheduleRecordingDialog({
     }
   }, [open, loadAgents, loadProviders]);
 
-  // Default to agents bound to the recording's own profile — the replay
-  // touches that profile's browser, so its agents are the sane choice.
-  const compatible = agents.filter((agent) => agent.profileId === recording.profileId);
-  const options = compatible.length > 0 ? compatible : agents;
-  useEffect(() => {
-    if (open && !agentId && options.length > 0) {
-      setAgentId(options[0]!.id);
-    }
-  }, [open, agentId, options]);
-
-  // No agent exists yet (creation UI is gone by design): set up a quiet
-  // replay runner on save — one click, no agent concept to learn. Needs a
-  // connected AI provider for the runner's model.
-  const autoProvider = providers.find((provider) => provider.configured) ?? null;
-  const canAutoProvision = options.length === 0 && !!autoProvider?.models[0];
+  // Resolve the quiet replay owner on save: prefer an existing runner on the
+  // recording's profile, else set one up from the first connected provider.
+  const resolveOwnerId = async (): Promise<string> => {
+    const store = useAgentStore.getState();
+    const existing =
+      store.agents.find((agent) => agent.profileId === recording.profileId) ?? store.agents[0];
+    if (existing) return existing.id;
+    const provider = preferredProvider(store.providers);
+    const model = provider?.models[0]?.id;
+    if (!provider || !model) return "";
+    const created = await store.create({
+      name: `${recording.name} runner`,
+      profileId: recording.profileId,
+      providerId: provider.providerId,
+      model,
+      permissionPreset: "browse_and_interact",
+    });
+    if (!created) return "";
+    return (
+      useAgentStore.getState().agents.find((agent) => agent.profileId === recording.profileId)
+        ?.id ?? ""
+    );
+  };
 
   const save = async () => {
     if (!when) return;
-    let id = agentId;
-    if (!id) {
-      const provider = autoProvider;
-      const model = provider?.models[0]?.id;
-      if (!provider || !model) return;
-      setSaving(true);
-      try {
-        const created = await useAgentStore.getState().create({
-          name: `${recording.name} runner`,
-          profileId: recording.profileId,
-          providerId: provider.providerId,
-          model,
-          permissionPreset: "browse_and_interact",
-        });
-        if (!created) return;
-        id =
-          useAgentStore.getState().agents.find((agent) => agent.profileId === recording.profileId)
-            ?.id ?? "";
-        if (!id) return;
-      } finally {
-        setSaving(false);
-      }
-    }
     setSaving(true);
     try {
+      const ownerId = await resolveOwnerId();
+      if (!ownerId) return;
       const task = await useTaskStore.getState().scheduleRecordingReplay({
         name: recording.name,
-        agentId: id,
+        agentId: ownerId,
         recordingId: recording.recordingId,
         schedule: when,
       });
@@ -125,7 +116,7 @@ export function ScheduleRecordingDialog({
             </Button>
             <Button
               size="sm"
-              disabled={(!agentId && !canAutoProvision) || !when || saving}
+              disabled={!when || saving || needsProvider}
               onClick={() => void save()}
             >
               {saving ? "Scheduling..." : "Schedule replays"}
@@ -137,38 +128,19 @@ export function ScheduleRecordingDialog({
       <div className="space-y-3" data-testid={`schedule-recording-${recording.recordingId}`}>
         {done ? (
           <p className="text-sm text-text">
-            Scheduled. The replay runs on its own from here — watch it under Jobs, where you can
-            pause or change the schedule any time.
+            Scheduled. The replay runs on its own from here — watch it under Schedules,
+            where you can change when it fires.
           </p>
         ) : (
           <>
             <p className="text-xs text-muted">
               {recording.steps.length} recorded steps · replays without the AI, exactly as captured.
             </p>
-            {options.length > 0 ? (
-              <Field
-                label="Run as"
-                hint={
-                  compatible.length > 0
-                    ? "Agents on this recording's browser profile."
-                    : "No agent uses this recording's profile yet — any agent works, but prefer one bound to it."
-                }
-              >
-                <Select value={agentId} onChange={(event) => setAgentId(event.target.value)}>
-                  {options.map((agent) => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.name}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            ) : (
+            {needsProvider ? (
               <p className="text-xs text-muted">
-                {canAutoProvision
-                  ? "No runner yet — Keres will set one up automatically when you schedule."
-                  : "Connect an AI provider first (Workflows → Connect AI provider), then schedule."}
+                Connect an AI provider first (Workflows → AI providers), then schedule.
               </p>
-            )}
+            ) : null}
             <div>
               <p className="mb-1 block text-xs font-medium text-muted">When</p>
               <WhenPicker onChange={setWhen} testIdPrefix={`recording-${recording.recordingId}`} />

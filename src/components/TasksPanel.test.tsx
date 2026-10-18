@@ -61,6 +61,7 @@ const mock = vi.hoisted(() => {
     state: {
       tasks: [] as TaskDefinition[],
       loading: false,
+      loaded: true,
       busyId: null as string | null,
       error: null as string | null,
       attemptsByTask: {} as Record<string, AttemptRecord[]>,
@@ -68,13 +69,13 @@ const mock = vi.hoisted(() => {
       deliveriesByTask: {} as Record<string, DeliveryRecord[]>,
       load: vi.fn(),
       create: vi.fn(),
-      remove: vi.fn(),
+      remove: vi.fn(async () => true),
       run: vi.fn(),
       rearm: vi.fn(),
       cancel: vi.fn(),
       pause: vi.fn(),
       resume: vi.fn(),
-      duplicate: vi.fn(),
+      duplicate: vi.fn(async () => true),
       setSchedule: vi.fn(),
       clearSchedule: vi.fn(),
       pauseSchedule: vi.fn(),
@@ -106,6 +107,7 @@ describe("TasksPanel", () => {
   beforeEach(() => {
     mock.state.tasks = [];
     mock.state.attemptsByTask = {};
+    (mock.state as unknown as { loaded: boolean }).loaded = true;
     Object.values(mock.state).forEach((value) => {
       if (typeof value === "function") value.mockClear();
     });
@@ -117,11 +119,19 @@ describe("TasksPanel", () => {
     expect(mock.state.initTaskEvents).toHaveBeenCalled();
   });
 
-  it("is history-only: no duplicate prompt, creation lives on the agent", () => {
+  it("is history-only: no duplicate prompt, creation lives on the recording", () => {
     renderPanel();
     expect(screen.queryByTestId("task-create-goal")).toBeNull();
     expect(screen.queryByTestId("task-run-now")).toBeNull();
-    expect(screen.getByText(/Jobs are runs of an agent/i)).toBeInTheDocument();
+    expect(screen.getByText(/every task lands here/i)).toBeInTheDocument();
+  });
+
+  it("hides the runner owner on replay rows", () => {
+    mock.state.tasks = [mock.task({ id: "task_replay", executionTarget: "recording" })];
+    renderPanel();
+    const row = screen.getByTestId("task-row-task_replay");
+    expect(within(row).getByText("Recorded replay")).toBeInTheDocument();
+    expect(within(row).queryByText(/Research Assistant/i)).toBeNull();
   });
 
   it("filters by agent when filterAgentId is set", () => {
@@ -148,11 +158,11 @@ describe("TasksPanel", () => {
     expect(screen.getByRole("button", { name: /Pause/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument();
     const doneRow = screen.getByTestId("task-row-task_done");
-    expect(within(doneRow).getByRole("button", { name: /Delete job/i })).toBeInTheDocument();
+    expect(within(doneRow).getByRole("button", { name: /Delete task/i })).toBeInTheDocument();
     const draftRow = screen.getByTestId("task-row-task_draft");
-    expect(within(draftRow).getByRole("button", { name: /Delete job/i })).toBeInTheDocument();
+    expect(within(draftRow).getByRole("button", { name: /Delete task/i })).toBeInTheDocument();
     const runRow = screen.getByTestId("task-row-task_run");
-    expect(within(runRow).queryByRole("button", { name: /Delete job/i })).toBeNull();
+    expect(within(runRow).queryByRole("button", { name: /Delete task/i })).toBeNull();
   });
 
   it("wires the row actions to store commands", async () => {
@@ -166,6 +176,29 @@ describe("TasksPanel", () => {
     const runAgainButtons = screen.getAllByRole("button", { name: /Run again/i });
     fireEvent.click(runAgainButtons[runAgainButtons.length - 1]);
     await waitFor(() => expect(mock.state.run).toHaveBeenCalledWith("task_done"));
+  });
+
+  it("deletes through the confirm dialog", async () => {
+    mock.state.tasks = [mock.task({ id: "task_gone", status: "draft" })];
+    renderPanel();
+    fireEvent.click(
+      within(screen.getByTestId("task-row-task_gone")).getByRole("button", {
+        name: /Delete task/i,
+      }),
+    );
+    // The dialog's confirm is the second "Delete task" button on screen.
+    const confirms = screen.getAllByRole("button", { name: "Delete task" });
+    fireEvent.click(confirms[confirms.length - 1]);
+    await waitFor(() => expect(mock.state.remove).toHaveBeenCalledWith("task_gone"));
+  });
+
+  it("copies through the duplicate action", async () => {
+    mock.state.tasks = [mock.task({ id: "task_src", status: "scheduled" })];
+    renderPanel();
+    fireEvent.click(
+      within(screen.getByTestId("task-row-task_src")).getByRole("button", { name: /Duplicate/i }),
+    );
+    await waitFor(() => expect(mock.state.duplicate).toHaveBeenCalledWith("task_src"));
   });
 
   it("expands attempt history with summaries and errors", async () => {
@@ -194,6 +227,43 @@ describe("TasksPanel", () => {
 
   it("shows the empty state when nothing exists", () => {
     renderPanel();
-    expect(screen.getByText(/No jobs yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No tasks yet/i)).toBeInTheDocument();
+  });
+
+  it("never shows a stuck spinner for an empty list after the first fetch", () => {
+    mock.state.tasks = [];
+    renderPanel();
+    expect(screen.queryByText(/loading/i)).toBeNull();
+    expect(screen.getByText(/No tasks yet/i)).toBeInTheDocument();
+  });
+
+  it("shows the spinner only before the first fetch settles", () => {
+    (mock.state as unknown as { loaded: boolean }).loaded = false;
+    renderPanel();
+    expect(screen.getByText(/loading tasks/i)).toBeInTheDocument();
+  });
+
+  it("expands the per-attempt run log for scheduled replays", () => {
+    mock.state.tasks = [
+      mock.task({
+        id: "task_log",
+        status: "completed" satisfies TaskStatus,
+        executionTarget: "recording",
+      }),
+    ];
+    mock.state.attemptsByTask = {
+      task_log: [
+        mock.attempt(1, {
+          status: "completed",
+          resultSummary: "replay completed 2/2 steps",
+          runLog: ["Step 1/2: Setting a value", "Step 2/2: Checking a condition"],
+        }),
+      ],
+    };
+    renderPanel();
+    fireEvent.click(screen.getByTestId("task-history-toggle-task_log"));
+    expect(screen.getByTestId("task-runlog-1")).toBeInTheDocument();
+    expect(screen.getByText(/Run log · 2 lines/i)).toBeInTheDocument();
+    expect(screen.getByText("Step 1/2: Setting a value")).toBeInTheDocument();
   });
 });

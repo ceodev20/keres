@@ -1,10 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { ExecutionDescriptor, TaskRecording } from "../types";
+import type { CompiledTask, ExecutionDescriptor, TaskRecording } from "../types";
 
 /** Lists compiled task recordings, newest first. */
 export function listRecordings(): Promise<TaskRecording[]> {
   return invoke("recording_list");
+}
+
+/** Fetches the compiled replay plan (step modes + value provenance). */
+export function getCompiledRecording(recordingId: string): Promise<CompiledTask> {
+  return invoke("recording_compiled", { recordingId });
 }
 
 export function getRecording(recordingId: string): Promise<TaskRecording> {

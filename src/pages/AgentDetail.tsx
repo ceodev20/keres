@@ -26,6 +26,7 @@ import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { MemoryCard } from "../components/MemoryCard";
 import { RecordingsPanel } from "../components/RecordingsPanel";
+import { RunCost } from "../components/RunCost";
 import { TasksPanel } from "../components/TasksPanel";
 import { catalogEntry } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
@@ -104,8 +105,11 @@ function formatDuration(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms} ms`;
 }
 
-/** Plain-language rendering of one sanitized trace event. */
+/** Plain-language rendering of one sanitized trace event. Never throws on
+ * malformed wire data — a bad trace line must not blank the app. */
 function describeTrace(event: TraceEvent): string {
+  if (!event?.kind) return "Noted.";
+
   const duration = event.durationMs !== undefined ? ` · ${formatDuration(event.durationMs)}` : "";
   const tool = event.tool ? `${event.tool.replace(/_/g, " ")}` : null;
   switch (event.kind) {
@@ -142,7 +146,7 @@ function describeTrace(event: TraceEvent): string {
     case "finished":
       return `Finished: ${STATUS_LABELS[event.status ?? ""] ?? event.status}`;
     default:
-      return event.kind.replace(/_/g, " ");
+      return (event.kind ?? "event").replace(/_/g, " ");
   }
 }
 
@@ -505,6 +509,14 @@ export function AgentDetail() {
                       <span className="text-xs text-faint">
                         {new Date(record.startedAtMs).toLocaleString()} · {record.steps.length} step
                         {record.steps.length === 1 ? "" : "s"}
+                        {record.usage ? (
+                          <RunCost
+                            usage={record.usage}
+                            costMicroUsd={record.costMicroUsd}
+                            costExact={record.costExact}
+                            model={record.model}
+                          />
+                        ) : null}
                       </span>
                       {record.limitHit ? (
                         <Badge tone="warning">hit {record.limitHit} limit</Badge>
@@ -563,15 +575,17 @@ export function AgentDetail() {
                           </p>
                         ) : (
                           <ol className="space-y-1">
-                            {trace.map((event) => (
-                              <li key={event.seq} className="flex items-baseline gap-2 text-xs">
-                                <StatusDot state={TRACE_DOT[event.kind] ?? "idle"} />
-                                <span className="shrink-0 tabular-nums text-faint">
-                                  {new Date(event.tsMs).toLocaleTimeString()}
-                                </span>
-                                <span className="text-text">{describeTrace(event)}</span>
-                              </li>
-                            ))}
+                            {trace
+                              .filter((event) => !!event?.kind)
+                              .map((event) => (
+                                <li key={event.seq} className="flex items-baseline gap-2 text-xs">
+                                  <StatusDot state={TRACE_DOT[event.kind] ?? "idle"} />
+                                  <span className="shrink-0 tabular-nums text-faint">
+                                    {new Date(event.tsMs).toLocaleTimeString()}
+                                  </span>
+                                  <span className="text-text">{describeTrace(event)}</span>
+                                </li>
+                              ))}
                           </ol>
                         )}
                       </div>

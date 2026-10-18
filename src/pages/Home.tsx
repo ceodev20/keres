@@ -11,6 +11,7 @@ import { useUpdateStore } from "../stores/updateStore";
 import { Button, Card, CardBody, SectionHeader, StatCard, StatusDot } from "../components/ui";
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
+import { TourOffer } from "../components/TourOffer";
 import { ENGINE_LABELS, RUNTIME_ENGINE_LABELS } from "../lib/engines";
 import type { Engine, ProfileDescriptor, ProfileState } from "../types";
 
@@ -90,9 +91,10 @@ export function Home() {
         </Button>
       </div>
 
+      <TourOffer />
+
       {availableUpdate ? (
-        <Card className="border-success/40 bg-success/5" data-testid="update-available">
-          <CardBody className="flex items-center gap-3 py-3">
+        <Card className="border-success/40 bg-success/5" data-testid="update-available">          <CardBody className="flex items-center gap-3 py-3">
             <Download
               size={16}
               aria-hidden="true"
@@ -278,10 +280,10 @@ export function Home() {
               <Bot size={16} aria-hidden="true" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-text">Agents</p>
+              <p className="text-sm font-medium text-text">Workflows</p>
               <p className="mt-0.5 text-xs text-muted">
-                Give a browser profile a goal and a permission level â€” agents run inside Keres on
-                the profiles you already trust.
+                Record a browser workflow once, then replay it on demand or on a schedule — AI steps
+                in wherever you allow it.
               </p>
               <div className="mt-2">
                 <Link
@@ -289,7 +291,7 @@ export function Home() {
                   data-testid="home-agents-link"
                   className="text-xs font-semibold text-brand-600 underline-offset-2 transition-colors hover:underline dark:text-brand-300"
                 >
-                  Open Agents â†’
+                  Open Workflows →
                 </Link>
               </div>
             </div>

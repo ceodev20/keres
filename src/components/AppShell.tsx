@@ -1,11 +1,14 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
-  Activity,
+  BookOpen,
   ChevronDown,
   Command,
+  DatabaseBackup,
+  FolderOpen,
   Home,
   LayoutGrid,
+  PanelRight,
   Search,
   Settings2,
   TerminalSquare,
@@ -18,17 +21,26 @@ import { useAppStore } from "../stores/appStore";
 import { initActivityFeed } from "../stores/activityStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
 import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
+import { ActivityRail } from "./ActivityRail";
 import { CommandBar } from "./CommandBar";
 import { FloatingHumanRecorder } from "./FloatingHumanRecorder";
+import { HighPriorityNotice } from "./HighPriorityNotice";
+import { NotificationBell } from "./NotificationBell";
+import { SuspendedOverlay } from "./SuspendedOverlay";
+import { TourOverlay } from "./TourOverlay";
 import { ThemeSwitcher } from "./ThemeSwitcher";
+import { UpgradeModal } from "./UpgradeModal";
 import { VersionBadge } from "./VersionBadge";
 import { Toaster } from "./ui";
+import { initNotificationPolling } from "../stores/notificationStore";
 
 const PRIMARY_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
   { to: "/agents", label: "Workflows", icon: WorkflowIcon, end: false },
-  { to: "/activity", label: "Activity", icon: Activity, end: false },
+  { to: "/backups", label: "Backups", icon: DatabaseBackup, end: false },
+  { to: "/files", label: "Files", icon: FolderOpen, end: false },
+  { to: "/guide", label: "Guide", icon: BookOpen, end: false },
 ];
 
 const DEVELOPER_NAV = [
@@ -45,11 +57,19 @@ export function AppShell() {
   );
   const [commandOpen, setCommandOpen] = useState(false);
   const [developerOpen, setDeveloperOpen] = useState(true);
+  const [railOpen, setRailOpen] = useState(() => {
+    try {
+      return window.localStorage.getItem("keres.railOpen") !== "0";
+    } catch {
+      return true;
+    }
+  });
   const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
 
   useEffect(() => {
     initRuntimeEvents();
     initActivityFeed();
+    initNotificationPolling();
   }, []);
 
   useEffect(() => {
@@ -170,12 +190,31 @@ export function AppShell() {
             </kbd>
           </button>
           <div className="ml-auto flex items-center gap-3">
+            {railOpen ? null : (
+              <button
+                type="button"
+                onClick={() => {
+                  setRailOpen(true);
+                  try {
+                    window.localStorage.setItem("keres.railOpen", "1");
+                  } catch {
+                    // Private mode: rail simply reopens next launch.
+                  }
+                }}
+                data-testid="activity-rail-expand"
+                title="Show activity panel"
+                aria-label="Show activity panel"
+                className="rounded-lg p-1.5 text-muted transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-brand-500"
+              >
+                <PanelRight size={15} aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openRecorder(null)}
               data-testid="global-record-button"
               className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-500/15 dark:text-brand-300"
-              title="Open human recorder — drag anywhere, capture clicks in the live browser"
+              title="Open workflow recorder — drag anywhere, capture clicks in the live browser"
             >
               <Video size={12} /> Record
             </button>
@@ -194,18 +233,36 @@ export function AppShell() {
               </button>
             ) : null}
             <ThemeSwitcher />
+            <NotificationBell />
           </div>
         </header>
 
         <main className="flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-4xl px-8 py-8">
+          <div className="mx-auto max-w-5xl px-8 py-8">
             <Outlet />
           </div>
         </main>
       </div>
 
+      {railOpen ? (
+        <ActivityRail
+          onCollapse={() => {
+            setRailOpen(false);
+            try {
+              window.localStorage.setItem("keres.railOpen", "0");
+            } catch {
+              // Private mode: rail simply reopens next launch.
+            }
+          }}
+        />
+      ) : null}
+
       <CommandBar open={commandOpen} onClose={() => setCommandOpen(false)} />
       <FloatingHumanRecorder />
+      <SuspendedOverlay />
+      <HighPriorityNotice />
+      <UpgradeModal />
+      <TourOverlay />
       <Toaster />
     </div>
   );

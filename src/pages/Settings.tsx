@@ -1,7 +1,7 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Bot,
+  CloudUpload,
   Lock,
   Palette,
   ShieldCheck,
@@ -11,68 +11,17 @@ import {
 } from "lucide-react";
 
 import { AccountCard } from "../components/AccountCard";
+import { AutonomyCard } from "../components/AutonomyCard";
 
 import { GatewayCard } from "../components/GatewayCard";
 import { IntegrationsCard } from "../components/IntegrationsCard";
+import { KoofrCard } from "../components/KoofrCard";
 import { McpCard } from "../components/McpCard";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { UpdatesCard } from "../components/UpdatesCard";
-import {
-  Button,
-  Card,
-  CardBody,
-  CardHeader,
-  Field,
-  Input,
-  SectionHeader,
-  Select,
-} from "../components/ui";
-import { toKeresError } from "../lib/errors";
-import { updateConfig } from "../services/ipc";
-import { logError, logInfo } from "../services/logger";
-import { useAppStore } from "../stores/appStore";
-import type { LogLevel } from "../types";
-
-const LOG_LEVELS: LogLevel[] = ["error", "warn", "info", "debug", "trace"];
+import { Card, CardBody, CardHeader, SectionHeader } from "../components/ui";
 
 export function Settings() {
-  const config = useAppStore((state) => state.config);
-  const load = useAppStore((state) => state.load);
-
-  const [language, setLanguage] = useState<string>(config?.application.language ?? "en");
-  const [logLevel, setLogLevel] = useState<LogLevel>(config?.logging.level ?? "info");
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState<{ kind: "success" | "error"; message: string } | null>(null);
-
-  if (config === null) {
-    return (
-      <div className="space-y-5">
-        <SectionHeader title="Settings" />
-        <Card>
-          <CardBody className="py-10 text-center text-sm text-muted">Loading settings…</CardBody>
-        </Card>
-      </div>
-    );
-  }
-
-  async function handleSave(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
-    setStatus(null);
-    try {
-      await updateConfig({ language, logLevel });
-      await load();
-      setStatus({ kind: "success", message: "Saved." });
-      logInfo("settings saved");
-    } catch (cause) {
-      const error = toKeresError(cause);
-      setStatus({ kind: "error", message: error.message });
-      logError("failed to save settings", error.code);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className="space-y-6">
       <SectionHeader
@@ -93,63 +42,6 @@ export function Settings() {
         <CardBody className="flex items-center justify-between">
           <p className="text-sm text-muted">Theme</p>
           <ThemeSwitcher />
-        </CardBody>
-      </Card>
-
-      <Card data-testid="general-section">
-        <CardHeader
-          title={
-            <span className="flex items-center gap-2">
-              <SlidersHorizontal size={14} className="text-brand-500" aria-hidden="true" />
-              General
-            </span>
-          }
-        />
-        <CardBody>
-          <form onSubmit={handleSave} className="space-y-4" id="general-settings">
-            <Field label="Language" htmlFor="language" hint='A short code such as "en" or "fr".'>
-              <Input
-                id="language"
-                value={language}
-                onChange={(event) => setLanguage(event.target.value)}
-                placeholder="en"
-                className="max-w-40"
-              />
-            </Field>
-
-            <Field label="Log level" htmlFor="logLevel">
-              <Select
-                id="logLevel"
-                value={logLevel}
-                onChange={(event) => setLogLevel(event.target.value as LogLevel)}
-                className="max-w-40"
-              >
-                {LOG_LEVELS.map((option) => (
-                  <option key={option} value={option}>
-                    {option.toUpperCase()}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-
-            <div className="flex items-center gap-3">
-              <Button type="submit" disabled={saving}>
-                {saving ? "Saving..." : "Save"}
-              </Button>
-              {status ? (
-                <p
-                  className={`text-sm ${
-                    status.kind === "success"
-                      ? "text-success-strong dark:text-success"
-                      : "text-danger-strong dark:text-danger"
-                  }`}
-                  role={status.kind === "error" ? "alert" : "status"}
-                >
-                  {status.message}
-                </p>
-              ) : null}
-            </div>
-          </form>
         </CardBody>
       </Card>
 
@@ -188,12 +80,28 @@ export function Settings() {
         <IntegrationsCard />
       </div>
 
+      <div data-testid="automation-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <Bot size={13} className="text-brand-500" aria-hidden="true" />
+          Automation
+        </h2>
+        <AutonomyCard />
+      </div>
+
       <div data-testid="developer-access-section">
         <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
           <Lock size={13} className="text-brand-500" aria-hidden="true" />
           Developer access
         </h2>
         <GatewayCard />
+      </div>
+
+      <div data-testid="backup-sync-section">
+        <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-faint">
+          <CloudUpload size={13} className="text-brand-500" aria-hidden="true" />
+          Backup sync
+        </h2>
+        <KoofrCard />
       </div>
 
       <div data-testid="updates-section">

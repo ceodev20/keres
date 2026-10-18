@@ -52,8 +52,8 @@ const mock = vi.hoisted(() => {
       protocol: "cdp",
       pageOps: true,
       navigationEvents: true,
-      webdriverDisclosure: true,
-      webdriverValue: true,
+      webdriverDisclosure: false,
+      webdriverValue: false,
     },
     pageCount: 1,
     createdAtMs: 0,
@@ -150,7 +150,7 @@ describe("SessionSection", () => {
     expect(screen.getByTestId("session-state-badge")).toHaveTextContent("ACTIVE");
     expect(screen.getByText(/user \(local\)/)).toBeInTheDocument();
     expect(screen.getByText(/CDP/)).toBeInTheDocument();
-    expect(screen.getByText(/navigator\.webdriver = true/)).toBeInTheDocument();
+    expect(screen.getByText(/navigator\.webdriver = false \(clean browser default\)/)).toBeInTheDocument();
   });
 
   it("expands pages and creates and closes a page", async () => {

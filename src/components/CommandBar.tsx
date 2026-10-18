@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Activity, Home, LayoutGrid, Plus, Search, Settings2, TerminalSquare } from "lucide-react";
+import {
+  FolderOpen,
+  Home,
+  LayoutGrid,
+  Plus,
+  Search,
+  Settings2,
+  TerminalSquare,
+} from "lucide-react";
 
 import { useProfileStore } from "../stores/profileStore";
 
@@ -44,10 +52,10 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         run: () => navigate("/profiles"),
       },
       {
-        id: "nav-activity",
-        label: "Go to Activity",
-        icon: Activity,
-        run: () => navigate("/activity"),
+        id: "nav-files",
+        label: "Go to Files",
+        icon: FolderOpen,
+        run: () => navigate("/files"),
       },
       {
         id: "nav-diagnostics",

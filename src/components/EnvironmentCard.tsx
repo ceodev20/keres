@@ -48,7 +48,12 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
+function capitalize(value: string): string {
+  return value.length === 0 ? value : value.charAt(0).toUpperCase() + value.slice(1);
+}
+
 export function EnvironmentSummary({ environment }: { environment: EnvironmentDescriptor }) {
+  const pinned = environment.os.targetOs !== undefined && environment.os.targetOs !== "host";
   return (
     <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 sm:grid-cols-3">
       <Fact
@@ -56,6 +61,10 @@ export function EnvironmentSummary({ environment }: { environment: EnvironmentDe
         value={`${environment.browser.family} ${environment.browser.version}`}
       />
       <Fact label="System" value={`${environment.os.platform} · ${environment.os.architecture}`} />
+      <Fact label="Device" value={capitalize(environment.os.deviceClass)} />
+      {pinned && environment.os.targetOs ? (
+        <Fact label="Appears as" value={capitalize(environment.os.targetOs)} />
+      ) : null}
       <Fact
         label="Screen"
         value={`${environment.display.width}×${environment.display.height} @${environment.display.devicePixelRatio}`}

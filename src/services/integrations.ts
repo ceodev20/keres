@@ -8,7 +8,9 @@ import type {
   IntegrationTool,
   LinkSession,
   ServiceLink,
+  ToolkitAuth,
   ToolkitInfo,
+  TrialStatus,
 } from "../types";
 
 /**
@@ -21,6 +23,11 @@ export const COMPOSIO_KEY_PAGE_URL = "https://dashboard.composio.dev/login";
 /** Connection status: key presence + health probe. Never key material. */
 export function integrationsStatus(): Promise<IntegrationsStatus> {
   return invoke("integrations_status");
+}
+
+/** Free-trial meter (ADR-039): local reads only, no network. */
+export function integrationsTrial(): Promise<TrialStatus> {
+  return invoke("integrations_trial");
 }
 
 /** Stores the Composio API key in the OS keyring. Travels over IPC once. */
@@ -72,6 +79,24 @@ export function listAuthConfigs(toolkit?: string | null): Promise<AuthConfig[]> 
  */
 export function connectService(toolkit: string): Promise<ServiceLink> {
   return invoke("integrations_connect_service", { toolkit });
+}
+
+/** How a service signs in (managed OAuth vs pasted credential + fields). */
+export function getToolkitAuth(toolkit: string): Promise<ToolkitAuth> {
+  return invoke("integrations_toolkit_auth", { toolkit });
+}
+
+/**
+ * Connects a credential-scheme service (API key, bearer, Basic). Values
+ * travel over IPC once into Composio and are never stored locally —
+ * clear them from UI state as soon as the call settles.
+ */
+export function connectServiceWithKey(
+  toolkit: string,
+  mode: string,
+  fields: Array<{ name: string; value: string }>,
+): Promise<ConnectedAccount> {
+  return invoke("integrations_connect_with_key", { toolkit, mode, fields });
 }
 
 export function disconnectAccount(accountId: string): Promise<void> {

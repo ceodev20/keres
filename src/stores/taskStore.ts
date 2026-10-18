@@ -15,6 +15,9 @@ import type {
 interface TaskStore {
   tasks: TaskDefinition[];
   loading: boolean;
+  /** True after the first list fetch settles (even empty/error): tabs show
+   * their empty state instead of a perpetual "Loading..." when empty. */
+  loaded: boolean;
   busyId: string | null;
   error: string | null;
 
@@ -52,6 +55,16 @@ interface TaskStore {
     recordingId: string;
     schedule: ScheduleRequest;
   }) => Promise<TaskDefinition | null>;
+  /**
+   * Creates an LLM-free replay task for a human recording without a schedule:
+   * create → activate, ready for manual runs. Returns the task, or null with
+   * `error` set when any step fails.
+   */
+  createRecordingReplay: (request: {
+    name: string;
+    agentId: string;
+    recordingId: string;
+  }) => Promise<TaskDefinition | null>;
   loadAttempts: (taskId: string, force?: boolean) => Promise<void>;
   loadDeliveries: (taskId: string, force?: boolean) => Promise<void>;
   /**
@@ -71,6 +84,7 @@ let taskEventsInitialized = false;
 export const useTaskStore = create<TaskStore>((set, get) => ({
   tasks: [],
   loading: false,
+  loaded: false,
   busyId: null,
   error: null,
 
@@ -87,9 +101,9 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     set({ loading: !hasData, error: null });
     try {
       const tasks = await api.listTasks();
-      set({ tasks, loading: false });
+      set({ tasks, loading: false, loaded: true });
     } catch (cause) {
-      set({ error: toKeresError(cause).message, loading: false });
+      set({ error: toKeresError(cause).message, loading: false, loaded: true });
     }
   },
 
@@ -310,6 +324,29 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
+  createRecordingReplay: async ({ name, agentId, recordingId }) => {
+    set({ busyId: "new", error: null });
+    try {
+      const task = await api.createTask({
+        name,
+        description: "",
+        agentId,
+        goal: `Replay "${name}"`,
+        instructions: "",
+        executionTarget: "recording",
+        recordingId,
+      });
+      // Draft → Ready (arming). No schedule, no run queued.
+      await api.activateTask(task.id);
+      await get().load();
+      set({ busyId: null });
+      return task;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return null;
+    }
+  },
+
   loadAttempts: async (taskId, force = false) => {
     if (!force && get().attemptsByTask[taskId]) return;
     set({ attemptsLoadingId: taskId });
@@ -427,6 +464,7 @@ export function resetTaskStore(): void {
   useTaskStore.setState({
     tasks: [],
     loading: false,
+    loaded: false,
     busyId: null,
     error: null,
     attemptsByTask: {},

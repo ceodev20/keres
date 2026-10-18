@@ -187,6 +187,15 @@ export function setProviderBaseUrl(
   return invoke("ai_provider_set_base_url", { request: { providerId, baseUrl } });
 }
 
+/** Stores the user's model choice for a provider. `null` clears it, which
+ * returns the runtime to catalog-driven selection. */
+export function setProviderModel(
+  providerId: AgentProviderKind,
+  model: string | null,
+): Promise<void> {
+  return invoke("ai_provider_set_model", { request: { providerId, model } });
+}
+
 /** Subscribes to `agent://event`; returns an unsubscribe function. */
 export async function subscribeAgentEvents(
   handler: (event: AgentEventPayload) => void,

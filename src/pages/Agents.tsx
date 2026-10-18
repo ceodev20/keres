@@ -1,57 +1,57 @@
-﻿import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight, Bot, KeyRound, Play, Trash2 } from "lucide-react";
+﻿import { useEffect, useState } from "react";
+import { Bot, KeyRound, ListPlus } from "lucide-react";
 
 import { ConnectProviderModal } from "../components/ProviderConnect";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
+import { NewTaskDialog } from "../components/NewTaskDialog";
+import { SchedulesTab } from "../components/SchedulesTab";
 import { TasksPanel } from "../components/TasksPanel";
-import { Badge, Button, Card, ConfirmDialog, SectionHeader, StatusDot } from "../components/ui";
-import { EmptyState } from "../components/EmptyState";
-import { LoadingState } from "../components/LoadingState";
-import { catalogEntry } from "../lib/providers";
+import { Button, Card, SectionHeader, StatusDot, Tabs, toast } from "../components/ui";
+import { catalogEntry, isProviderLive } from "../lib/providers";
 import { useAgentStore } from "../stores/agentStore";
+import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { useProfileStore } from "../stores/profileStore";
 import { useTaskStore } from "../stores/taskStore";
-import type { AgentProviderKind, AgentSummary, ApprovalPreset, McpAccessPreset } from "../types";
-
-const PRESET_LABELS: Record<McpAccessPreset, string> = {
-  observe_only: "Observe only",
-  browse_and_interact: "Browse & interact",
-  fully_automate: "Fully automate",
-};
-
-const APPROVAL_LABELS: Record<ApprovalPreset, string> = {
-  safe: "Asks before page actions",
-  balanced: "Asks about powerful actions",
-  autonomous: "Runs without asking",
-};
+import type { AgentProviderKind } from "../types";
 
 function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind | null) => void }) {
   const providers = useAgentStore((state) => state.providers);
-  const connected = providers.filter((provider) => provider.configured);
+  const providersLoaded = useAgentStore((state) => state.providersLoaded);
+  // Every saved provider stays visible: a saved-but-unreachable runtime
+  // (Ollama not running, a rejected key) wears an honest error dot with
+  // the probe failure as its title — it must never vanish as if unconfigured.
+  const configured = providers.filter((provider) => provider.configured);
+
+  if (!providersLoaded) {
+    return <p className="text-xs text-faint">Checking providers…</p>;
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-testid="provider-chips">
-      {connected.map((provider) => (
-        <button
-          key={provider.providerId}
-          type="button"
-          onClick={() => onManage(provider.providerId)}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-text transition-colors hover:border-brand-500/40 hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-brand-500"
-          data-testid={`chip-${provider.providerId}`}
-        >
-          <StatusDot state="ok" />
-          {catalogEntry(provider.providerId).label}
-        </button>
-      ))}
+      {configured.map((provider) => {
+        const live = isProviderLive(provider);
+        return (
+          <button
+            key={provider.providerId}
+            type="button"
+            onClick={() => onManage(provider.providerId)}
+            title={live ? undefined : (provider.error ?? "Saved but unreachable — select to fix.")}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs font-medium text-text transition-colors hover:border-brand-500/40 hover:bg-surface2 focus-visible:outline-2 focus-visible:outline-brand-500"
+            data-testid={`chip-${provider.providerId}`}
+          >
+            <StatusDot state={live ? "ok" : "error"} />
+            {catalogEntry(provider.providerId).label}
+          </button>
+        );
+      })}
       <Button
-        variant={connected.length === 0 ? "primary" : "secondary"}
+        variant={configured.length === 0 ? "primary" : "secondary"}
         size="sm"
         onClick={() => onManage(null)}
         data-testid="add-provider"
       >
         <KeyRound size={12} aria-hidden="true" />
-        {connected.length === 0 ? "Connect AI provider" : "Add provider"}
+        {configured.length === 0 ? "Connect AI provider" : "Add provider"}
       </Button>
     </div>
   );
@@ -60,25 +60,25 @@ function ProviderChips({ onManage }: { onManage: (kind: AgentProviderKind | null
 /**
  * Workflows page (route stays `/agents` for existing links).
  *
- * Two ways to automate, ordered by reliability:
- * 1. Recorded workflows — show Keres once by using a browser, replay forever
- *    (deterministic, ~free). This is the primary story.
- * 2. AI agents — give a goal in plain words for exploratory work. Every
- *    finished run can be kept as a replayable recording, so one-off agent
- *    work becomes tomorrow's reliable workflow.
- * Job history lives with each agent; recordings live in one list above.
+ * Three tabs, one word each: Tasks are the runnable units (run now or on a
+ * schedule), Schedules is every task that runs on its own, Recordings are
+ * the raw captures tasks replay. Connected AI providers fuel AI-decide steps
+ * and the quiet replay runners; agents still exist under the hood (a task
+ * needs an owner) but are created automatically and never shown here.
  */
 export function Agents() {
-  const navigate = useNavigate();
-  const { agents, running, loading, load, initAgentEvents, loadProviders, providersLoading } =
-    useAgentStore();
-  const tasks = useTaskStore((state) => state.tasks);
-  const tasksLoading = useTaskStore((state) => state.loading);
+  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
+  const agents = useAgentStore((state) => state.agents);
+  const loadAgents = useAgentStore((state) => state.load);
+  const loadProviders = useAgentStore((state) => state.loadProviders);
+  const providers = useAgentStore((state) => state.providers);
+  const tasksLoaded = useTaskStore((state) => state.loaded);
   const initTaskEvents = useTaskStore((state) => state.initTaskEvents);
   const loadTasks = useTaskStore((state) => state.load);
-  const [deleteTarget, setDeleteTarget] = useState<AgentSummary | null>(null);
   const [manageKind, setManageKind] = useState<AgentProviderKind | null>(null);
   const [providerModalOpen, setProviderModalOpen] = useState(false);
+  const [tab, setTab] = useState("tasks");
+  const [newTaskOpen, setNewTaskOpen] = useState(false);
   // Opens the provider modal: the kind (or null for the full list) selects
   // the starting stage, while the modal's visibility is owned separately so
   // "Add provider" can always show the chooser.
@@ -86,158 +86,106 @@ export function Agents() {
     setManageKind(kind);
     setProviderModalOpen(true);
   };
-  const providers = useAgentStore((state) => state.providers);
-  const anyConnected = useMemo(
-    () => providers.some((provider) => provider.configured),
-    [providers],
-  );
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-
-  const jobsByAgent = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of tasks) map.set(t.agentId, (map.get(t.agentId) ?? 0) + 1);
-    return map;
-  }, [tasks]);
+  const anyConnected = providers.some(isProviderLive);
 
   useEffect(() => {
-    void initAgentEvents();
-    void load();
+    void loadAgents();
     void loadProviders();
     void initTaskEvents();
     void loadTasks();
-    // The Setup step needs the profile registry; without this a user coming
-    // straight to Agents sees an empty list with Continue locked.
+    // The record flow needs the profile registry; without this a user coming
+    // straight to Workflows sees an empty profile list downstream.
     void useProfileStore.getState().load();
-  }, [load, initAgentEvents, loadProviders, initTaskEvents, loadTasks]);
-
-  if (loading && agents.length === 0) {
-    return <LoadingState label="Loading workflows..." />;
-  }
-
-  const hasAny = agents.length > 0;
-  const showNudge = !providersLoading && !anyConnected && !hasAny;
+  }, [loadAgents, loadProviders, initTaskEvents, loadTasks]);
 
   return (
     <div className="space-y-5">
       <SectionHeader
         title="Workflows"
-        description="Show Keres once — replay forever. Record a workflow by using a browser, replay it any time, and let AI step in when a page changes."
+        description="Tasks do the work — run one now or put it on a schedule. Recordings are the raw captures tasks replay."
         actions={
           <div className="flex items-center gap-2">
             <Button
               size="sm"
-              onClick={() => void navigate("/profiles")}
-              data-testid="record-workflow-link"
+              onClick={() => setNewTaskOpen(true)}
+              data-testid="new-task-link"
+              title="Name a task, attach a recording, optionally schedule it"
             >
-              Record a workflow
+              <ListPlus size={12} aria-hidden="true" /> New task
             </Button>
           </div>
         }
       />
 
-      {showNudge ? (
-        <Card data-testid="connect-ai-nudge">
+      {/* 1 — AI providers first: they fuel AI-decide steps and scheduled replays. */}
+      <section className="space-y-2" data-testid="providers-section">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">AI providers</h2>
+        <Card data-testid="provider-setup">
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-gradient text-white shadow-glow-sm">
               <Bot size={16} aria-hidden="true" />
             </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-text">Connect an AI to get started</p>
+            {/* min-w-52: the copy never squeezes into a sliver beside the
+                chips — when the row can't fit both, the chips wrap below. */}
+            <div className="min-w-52 flex-1">
+              <p className="text-sm font-medium text-text">
+                {anyConnected ? "AI is connected" : "Connect an AI to unlock smart replays"}
+              </p>
               <p className="mt-0.5 text-xs text-muted">
-                Pick a provider and paste its API key — that's it. Keys stay in this machine's
-                credential vault.
+                {anyConnected
+                  ? "Connected providers handle AI steps when a page changes. Select one to update its key."
+                  : "Pick a provider and paste its API key — that's it. Keys stay in this machine's credential vault."}
               </p>
             </div>
             <ProviderChips onManage={openProviderModal} />
           </div>
         </Card>
-      ) : null}
-
-      {/* 1 — Recorded workflows: the reliable default. */}
-      <section className="space-y-3" data-testid="workflows-section">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">
-          Recorded workflows
-        </h2>
-        <p className="text-xs text-muted">
-          Open any profile, hit Record, and use the browser normally — clicks, typing, and picks
-          become steps. Replay them any time without AI; AI steps in automatically where you allow
-          it.
-        </p>
-        <HumanRecordingsPanel />
       </section>
 
-      {/* 2 — AI agents: for exploratory work. Finished runs can be kept as recordings above. */}
-      <section className="space-y-3 pt-1" data-testid="agents-section">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-faint">AI agents</h2>
-        <p className="text-xs text-muted">
-          An agent is one AI + one browser profile + what it's allowed to do. Open it, give it a
-          goal, run — history and retries stay with the agent.
-        </p>
-        {hasAny || anyConnected ? (
-          <div className="flex items-center justify-between gap-2">
-            <ProviderChips onManage={openProviderModal} />
-            {tasks.length > 0 ? (
-              <span className="text-xs text-faint" data-testid="jobs-count">
-                {tasks.length} job{tasks.length === 1 ? "" : "s"} total
-              </span>
-            ) : null}
-          </div>
-        ) : null}
-
-        {hasAny ? (
-          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2" data-testid="agent-grid">
-            {agents.map((agent) => {
-              const isRunning = running.some((entry) => entry.agentId === agent.id);
-              const jobCount = jobsByAgent.get(agent.id) ?? 0;
-              const expanded = expandedId === agent.id;
-              return (
-                <li key={agent.id} className="flex flex-col gap-2">
-                  <AgentCard
-                    agent={agent}
-                    running={isRunning}
-                    jobCount={jobCount}
-                    expanded={expanded}
-                    onToggleHistory={() => setExpandedId(expanded ? null : agent.id)}
-                    onDelete={() => setDeleteTarget(agent)}
-                  />
-                  {expanded ? (
-                    <div className="rounded-xl border border-line bg-surface2/50 p-3">
-                      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-faint">
-                        Jobs for {agent.name}
-                      </p>
-                      <TasksPanel agents={agents} filterAgentId={agent.id} compact />
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <EmptyState
-            icon={<Bot size={20} aria-hidden="true" />}
-            title="No agents yet"
-            description="Agents are created automatically when you schedule a workflow — record one above and Keres handles the rest."
-            action={
-              <Button size="sm" onClick={() => void navigate("/profiles")}>
-                Record a workflow
-              </Button>
-            }
-          />
-        )}
-
-        {hasAny && tasks.length > 0 ? (
-          <div className="space-y-3 pt-1">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">
-              Recent jobs
-            </h3>
-            {tasksLoading ? (
-              <p className="text-sm text-muted">Loading history...</p>
+      {/* 2 — Tasks, schedules, recordings: one tab each, one word each. */}
+      <Tabs
+        testId="workflows-tabs"
+        active={tab}
+        onChange={setTab}
+        items={[
+          {
+            id: "tasks",
+            label: "Tasks",
+            // Spinner only before the first fetch settles: an empty task
+            // list shows its empty state, never a perpetual "Loading...".
+            content: !tasksLoaded ? (
+              <p className="text-sm text-muted">Loading tasks...</p>
             ) : (
               <TasksPanel agents={agents} compact={false} />
-            )}
-          </div>
-        ) : null}
-      </section>
+            ),
+          },
+          {
+            id: "schedules",
+            label: "Schedules",
+            content: <SchedulesTab onNewTask={() => setNewTaskOpen(true)} />,
+          },
+          {
+            id: "recordings",
+            label: "Recordings",
+            content: <HumanRecordingsPanel />,
+          },
+        ]}
+      />
+
+      <NewTaskDialog
+        open={newTaskOpen}
+        onClose={() => setNewTaskOpen(false)}
+        onCreated={() => {
+          // Stay where the user is: the dialog already says where to find
+          // the task, and every tab refreshes itself. No tab jumps.
+          setNewTaskOpen(false);
+          toast("success", "Task created.");
+        }}
+        onRecordNew={() => {
+          setNewTaskOpen(false);
+          openRecorder(null);
+        }}
+      />
 
       <ConnectProviderModal
         open={providerModalOpen}
@@ -247,112 +195,6 @@ export function Agents() {
         }}
         initialKind={manageKind}
       />
-
-      <ConfirmDialog
-        open={deleteTarget !== null}
-        onClose={() => setDeleteTarget(null)}
-        onConfirm={() => {
-          if (deleteTarget) void useAgentStore.getState().remove(deleteTarget.id);
-          setDeleteTarget(null);
-        }}
-        title={`Delete ${deleteTarget?.name ?? "agent"}?`}
-        confirmLabel="Delete agent"
-        message={<>The agent and its run history will be removed. Profiles are not touched.</>}
-      />
     </div>
-  );
-}
-
-function AgentCard({
-  agent,
-  running,
-  jobCount,
-  expanded,
-  onToggleHistory,
-  onDelete,
-}: {
-  agent: AgentSummary;
-  running: boolean;
-  jobCount: number;
-  expanded: boolean;
-  onToggleHistory: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <Card
-      className="h-full transition-all duration-150 hover:border-brand-500/40 hover:shadow-glow-sm"
-      data-testid="agent-card"
-    >
-      <div className="px-5 pt-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <Link
-                to={`/agents/${agent.id}`}
-                className="truncate text-base font-semibold text-text hover:text-brand-600 focus-visible:outline-2 focus-visible:outline-brand-500 dark:hover:text-brand-300"
-                data-testid="agent-name-link"
-              >
-                {agent.name}
-              </Link>
-              <ArrowUpRight size={13} aria-hidden="true" className="shrink-0 text-faint" />
-            </div>
-            {agent.description ? (
-              <p className="mt-1 line-clamp-2 text-xs text-muted">{agent.description}</p>
-            ) : null}
-            <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-              <Badge tone="brand">{catalogEntry(agent.providerId).label}</Badge>
-              <span>{agent.model}</span>
-              <span aria-hidden="true">·</span>
-              <span>{PRESET_LABELS[agent.permissionPreset]}</span>
-              <span aria-hidden="true">·</span>
-              <span data-testid="agent-card-policy">
-                {APPROVAL_LABELS[agent.approvalPolicy.preset]}
-              </span>
-              {jobCount > 0 ? (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-faint">
-                    {jobCount} job{jobCount === 1 ? "" : "s"}
-                  </span>
-                </>
-              ) : null}
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label={`Delete ${agent.name}`}
-            onClick={onDelete}
-            disabled={running}
-            className="shrink-0 rounded-lg p-1.5 text-faint transition-colors hover:bg-surface2 hover:text-danger-strong focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-40 dark:hover:text-danger"
-          >
-            <Trash2 size={15} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-      <div className="flex items-center justify-between gap-2 px-5 pb-4 pt-3">
-        <div className="flex items-center gap-2">
-          <span className={`text-xs font-medium ${running ? "text-success" : "text-faint"}`}>
-            {running ? "Running" : "Idle"}
-          </span>
-          {jobCount > 0 ? (
-            <button
-              type="button"
-              onClick={onToggleHistory}
-              className="rounded-full border border-line bg-surface px-2 py-0.5 text-xs text-muted hover:border-brand-500/40 hover:text-text"
-              data-testid={`toggle-history-${agent.id}`}
-              aria-expanded={expanded}
-            >
-              {expanded ? "Hide jobs" : "Jobs"}
-            </button>
-          ) : null}
-        </div>
-        <Link
-          to={`/agents/${agent.id}`}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-gradient px-3 py-1.5 text-xs font-medium text-white shadow-glow-sm transition-all hover:brightness-110"
-        >
-          <Play size={11} aria-hidden="true" /> Open &amp; run
-        </Link>
-      </div>
-    </Card>
   );
 }

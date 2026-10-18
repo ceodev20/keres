@@ -11,9 +11,11 @@ import {
 
 import { Badge, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
-import { subscribeAgentEvents } from "../services/agent";
+import { ReplayBadge, ReplayPathBreakdown } from "./ReplayPathBreakdown";
+import { describeRunCost } from "../lib/cost";
+import { getExecution, subscribeAgentEvents } from "../services/agent";
 import { useRecordingStore } from "../stores/recordingStore";
-import type { AgentSummary, RecordingStatus, TaskRecording } from "../types";
+import type { AgentSummary, ExecutionRecord, RecordingStatus, TaskRecording } from "../types";
 
 const STATUS_LABELS: Record<RecordingStatus, string> = {
   completed: "Compiled",
@@ -65,11 +67,19 @@ export function RecordingsPanel({
       const recordingId = useRecordingStore.getState().activeReplays[event.executionId];
       if (!recordingId) return;
       useRecordingStore.getState().clearReplay(event.executionId);
+      const spend = describeRunCost({
+        usage: event.usage,
+        costMicroUsd: event.costMicroUsd,
+        costExact: event.costExact,
+      });
       if (event.status === "completed") {
-        toast("success", "Replay finished successfully.");
+        toast("success", `Replay finished — ${spend.line}.`);
       } else {
         const detail = event.errorCode ? `: ${event.errorCode}` : "";
-        toast("error", `Replay failed (${event.status.replace("_", " ")}${detail}).`);
+        toast(
+          "error",
+          `Replay failed (${event.status.replace("_", " ")}${detail}) — ${spend.line}.`,
+        );
       }
       void useRecordingStore.getState().load();
     }).then((unsub) => {
@@ -154,9 +164,42 @@ function RecordingRow({
   onDelete: () => void;
 }) {
   const busy = useRecordingStore((state) => state.busyId) === recording.recordingId;
+  const compiled = useRecordingStore((state) => state.compiledById[recording.recordingId]);
+  const compiledLoading =
+    useRecordingStore((state) => state.compiledLoadingId) === recording.recordingId;
   const [expanded, setExpanded] = useState(false);
+  const [firstRun, setFirstRun] = useState<ExecutionRecord | null>(null);
 
   const completedSteps = recording.steps.filter((step) => step.status === "completed").length;
+
+  function toggleExpanded() {
+    const next = !expanded;
+    setExpanded(next);
+    if (next && !compiled && !compiledLoading) {
+      void useRecordingStore.getState().loadCompiled(recording.recordingId);
+    }
+    // First-run spend comes from the source execution record (billed once,
+    // at finish, with at-the-time prices — never re-priced or estimated).
+    if (next && !firstRun) {
+      void (async () => {
+        try {
+          const record = await getExecution(recording.agentId, recording.sourceExecutionId);
+          setFirstRun(record);
+        } catch {
+          // Old or pruned history: the breakdown stands without it.
+        }
+      })();
+    }
+  }
+
+  const firstRunLine = firstRun
+    ? describeRunCost({
+        usage: firstRun.usage,
+        costMicroUsd: firstRun.costMicroUsd,
+        costExact: firstRun.costExact,
+        model: firstRun.model,
+      }).line
+    : null;
 
   return (
     <li>
@@ -176,6 +219,9 @@ function RecordingRow({
                     Replaying…
                   </Badge>
                 ) : null}
+                {compiled ? (
+                  <ReplayBadge idPrefix={recording.recordingId} compiled={compiled} />
+                ) : null}
                 <p className="truncate text-sm font-medium text-text">
                   {recording.goal || "Untitled task"}
                 </p>
@@ -190,8 +236,20 @@ function RecordingRow({
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <IconAction
-                label="Replay without the AI"
+              <button
+                type="button"
+                aria-label={
+                  compiled && compiled.stats.intelligenceCount === 0
+                    ? "Run free without the AI"
+                    : "Replay without the AI"
+                }
+                title={
+                  compiled && compiled.stats.intelligenceCount === 0
+                    ? "Run without the AI — no model calls"
+                    : compiled
+                      ? `Replay — uses the AI for ${compiled.stats.intelligenceCount} step${compiled.stats.intelligenceCount === 1 ? "" : "s"}`
+                      : "Replay without the AI"
+                }
                 onClick={() => {
                   void (async () => {
                     const id = await useRecordingStore.getState().replay(recording.recordingId);
@@ -208,20 +266,26 @@ function RecordingRow({
                   })();
                 }}
                 disabled={busy || replaying}
-                testId={`recording-replay-${recording.recordingId}`}
+                data-testid={`recording-replay-${recording.recordingId}`}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+                  compiled && compiled.stats.intelligenceCount === 0
+                    ? "border-success/40 bg-success/10 text-success-strong hover:bg-success/20 dark:text-success"
+                    : "border-line text-text hover:bg-surface2"
+                }`}
               >
                 {replaying ? (
-                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <Play size={14} aria-hidden="true" />
+                  <Play size={13} aria-hidden="true" />
                 )}
-              </IconAction>
+                {compiled && compiled.stats.intelligenceCount === 0 ? "Run free" : "Replay"}
+              </button>
               <IconAction label="Delete compiled task" onClick={onDelete} disabled={busy}>
                 <Trash2 size={14} aria-hidden="true" />
               </IconAction>
               <IconAction
                 label={expanded ? "Hide steps" : "Show steps"}
-                onClick={() => setExpanded((value) => !value)}
+                onClick={toggleExpanded}
                 testId={`recording-steps-toggle-${recording.recordingId}`}
               >
                 {expanded ? (
@@ -238,6 +302,13 @@ function RecordingRow({
               className="mt-3 space-y-1 border-t border-line pt-3"
               data-testid={`recording-steps-${recording.recordingId}`}
             >
+              <ReplayPathBreakdown
+                idPrefix={recording.recordingId}
+                steps={recording.steps.map((step) => ({ seq: step.seq, tool: step.tool }))}
+                compiled={compiled}
+                loading={compiledLoading}
+                firstRunLine={firstRunLine}
+              />
               {recording.steps.map((step) => (
                 <div key={step.seq} className="flex items-start gap-2 text-xs">
                   {step.status === "completed" ? (

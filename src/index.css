@@ -38,20 +38,27 @@
   --color-muted: var(--muted);
   --color-faint: var(--faint);
 
-  --color-brand-50: #f4f2ff;
-  --color-brand-100: #ebe6ff;
-  --color-brand-200: #d9d0ff;
-  --color-brand-300: #bcabff;
-  --color-brand-400: #9c7dff;
-  --color-brand-500: #7c4dff;
-  --color-brand-600: #6d28ee;
-  --color-brand-700: #5c1fd1;
-  --color-brand-800: #4c1caa;
-  --color-brand-900: #401c86;
-  --color-brand-950: #270e5c;
+  --color-brand-50: #faf5f6;
+  --color-brand-100: #f3e6e9;
+  --color-brand-200: #e5c9cf;
+  --color-brand-300: #d3a7b0;
+  --color-brand-400: #bd7f8b;
+  --color-brand-500: #9b666f;
+  --color-brand-600: #8a5560;
+  --color-brand-700: #74454e;
+  --color-brand-800: #5f3940;
+  --color-brand-900: #4e3036;
+  --color-brand-950: #2f1b1f;
 
   --color-accent-400: #22d3ee;
   --color-accent-500: #06b6d4;
+
+  /* Dusty-rose provenance ramp (human-verified data, cached steps): warm
+   * and distinct from the AI-purple brand. Text uses clay-600 on light,
+   * clay-300 on dark for contrast; clay-500 is the tint base. */
+  --color-clay-300: #d3a7b0;
+  --color-clay-500: #9b666f;
+  --color-clay-600: #8a5560;
 
   --color-success: #10b981;
   --color-success-strong: #059669;
@@ -64,8 +71,8 @@
 
 @theme {
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --shadow-glow-sm: 0 0 18px -4px rgb(124 77 255 / 0.45);
-  --shadow-glow-md: 0 8px 40px -12px rgb(124 77 255 / 0.55);
+  --shadow-glow-sm: 0 0 18px -4px rgb(155 102 111 / 0.45);
+  --shadow-glow-md: 0 8px 40px -12px rgb(155 102 111 / 0.55);
 }
 
 html,
@@ -101,13 +108,13 @@ summary {
   }
 }
 
-/* Aurora gradient helpers */
+/* Clay gradient helpers (dusty rose — no purple/blue) */
 .bg-brand-gradient {
-  background-image: linear-gradient(135deg, #7c4dff 0%, #5b2fe0 55%, #4338ca 100%);
+  background-image: linear-gradient(135deg, #9b666f 0%, #8a5560 55%, #74454e 100%);
 }
 
 .text-brand-gradient {
-  background-image: linear-gradient(120deg, #9c7dff 0%, #7c4dff 50%, #22d3ee 100%);
+  background-image: linear-gradient(120deg, #d3a7b0 0%, #9b666f 50%, #74454e 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -115,8 +122,8 @@ summary {
 
 .dark .bg-app-canvas {
   background-image:
-    radial-gradient(900px 480px at 85% -10%, rgb(124 77 255 / 0.16), transparent 60%),
-    radial-gradient(700px 420px at -10% 100%, rgb(34 211 238 / 0.08), transparent 60%);
+    radial-gradient(900px 480px at 85% -10%, rgb(155 102 111 / 0.16), transparent 60%),
+    radial-gradient(700px 420px at -10% 100%, rgb(155 102 111 / 0.08), transparent 60%);
 }
 
 .bg-app-canvas {

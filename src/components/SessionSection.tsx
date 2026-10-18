@@ -54,6 +54,9 @@ function webdriverNote(capabilities: SessionCapabilities): string {
   if (capabilities.engine === "camoufox") {
     return `navigator.webdriver = ${value} (fixed by the engine)`;
   }
+  if (capabilities.engine === "chromium") {
+    return `navigator.webdriver = ${value} (clean browser default)`;
+  }
   return `navigator.webdriver = ${value} (fixed by the engine's remote control)`;
 }
 

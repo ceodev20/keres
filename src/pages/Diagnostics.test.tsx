@@ -148,6 +148,7 @@ const mock = vi.hoisted(() => {
     listProfiles: vi.fn(),
     sweepProfileCaches: vi.fn(),
     getConfig: vi.fn(),
+    updateConfig: vi.fn(),
     state: {
       runtimes: [] as RuntimeDescriptor[],
       loading: false,
@@ -214,6 +215,7 @@ vi.mock("../services/profile", () => ({
 
 vi.mock("../services/ipc", () => ({
   getConfig: mock.getConfig,
+  updateConfig: mock.updateConfig,
 }));
 
 vi.mock("../services/runtime", () => ({
@@ -301,6 +303,7 @@ describe("Diagnostics", () => {
       mock.listProfiles,
       mock.sweepProfileCaches,
       mock.getConfig,
+      mock.updateConfig,
     ].forEach((fn) => fn.mockReset());
     mock.engineState.descriptors = {};
     mock.engineState.installing = null;
@@ -335,8 +338,7 @@ describe("Diagnostics", () => {
     expect(await screen.findByTestId("storage-result")).toHaveTextContent(/2\.0 GiB/);
   });
 
-  it("reports honestly when there is nothing to clean", async () => {
-    renderPage();
+  it("reports honestly when there is nothing to clean", async () => {    renderPage();
     mock.sweepProfileCaches.mockResolvedValue({
       profilesScanned: 2,
       entriesRemoved: 0,
@@ -345,6 +347,24 @@ describe("Diagnostics", () => {
     });
     fireEvent.click(screen.getByTestId("storage-sweep"));
     expect(await screen.findByTestId("storage-result")).toHaveTextContent(/nothing to clean/);
+  });
+
+  it("loads and applies the log level from the logging card", async () => {
+    mock.getConfig.mockResolvedValue({
+      developerAccess: { showEndpoints: false },
+      logging: { level: "warn" },
+    });
+    mock.updateConfig.mockImplementation(async (updates: unknown) => ({
+      developerAccess: { showEndpoints: false },
+      logging: { level: (updates as { logLevel: string }).logLevel },
+    }));
+    renderPage();
+    expect(await screen.findByTestId("logging-card")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("log-level-select")).toHaveValue("warn"));
+    fireEvent.change(screen.getByTestId("log-level-select"), { target: { value: "error" } });
+    fireEvent.click(screen.getByTestId("log-level-apply"));
+    await waitFor(() => expect(mock.updateConfig).toHaveBeenCalledWith({ logLevel: "error" }));
+    expect(await screen.findByText(/log level is error/i)).toBeInTheDocument();
   });
 
   it("creates a runtime from the form", async () => {
@@ -425,6 +445,35 @@ describe("Diagnostics", () => {
     expect(within(bannerCard).getByTestId("engine-banner")).toHaveTextContent("not installed");
     fireEvent.click(within(bannerCard).getByRole("button", { name: "Install" }));
     expect(mock.engineState.install).toHaveBeenCalledWith("chromium");
+  });
+
+  it("opens the upgrade moment instead of installing Camoufox on Free", async () => {
+    const { useAuthStore } = await import("../stores/authStore");
+    const { useUpgradeStore } = await import("../stores/upgradeStore");
+    useAuthStore.setState({
+      status: {
+        signedIn: false,
+        displayLabel: null,
+        plan: "free",
+        stale: false,
+        deviceCount: 0,
+        profileCap: 3,
+        syncAvailable: false,
+        cliAvailable: true,
+      },
+    });
+    useUpgradeStore.setState({ feature: null });
+    mock.engineState.descriptors = {
+      camoufox: mock.descriptor("camoufox", "none", null),
+    };
+
+    renderPage();
+    const bannerCard = screen.getByTestId("engine-banner-card-camoufox");
+    fireEvent.click(within(bannerCard).getByRole("button", { name: "Install" }));
+    expect(mock.engineState.install).not.toHaveBeenCalled();
+    expect(useUpgradeStore.getState().feature).toBe("Camoufox hardened browser");
+    useAuthStore.setState({ status: null });
+    useUpgradeStore.setState({ feature: null });
   });
 
   it("shows the managed engine version when available", () => {

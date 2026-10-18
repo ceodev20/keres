@@ -29,3 +29,14 @@ export function validateEnvironment(environment: unknown): Promise<ValidationRep
 export function auditEnvironment(profileId: string): Promise<EnvironmentAudit> {
   return invoke("environment_audit", { profileId });
 }
+
+export function setAppearance(
+  profileId: string,
+  targetOs: string,
+): Promise<EnvironmentDescriptor> {
+  return invoke("environment_set_appearance", { profileId, targetOs });
+}
+
+export function setDevice(profileId: string, device: string): Promise<EnvironmentDescriptor> {
+  return invoke("environment_set_device", { profileId, device });
+}

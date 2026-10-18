@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -24,6 +24,12 @@ const mock = vi.hoisted(() => {
     mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
     gateway: { enabled: true, port: 9379 },
     developerAccess: { showEndpoints: false },
+    autonomy: {
+      preset: "automatic",
+      notifyOnCompletion: true,
+      notifyOnFailure: true,
+      reportChannels: [],
+    },
   } as const;
   return {
     config,
@@ -121,6 +127,14 @@ vi.mock("../services/auth", () => ({
   authRevokeDevice: vi.fn(),
   authEntitlements: vi.fn(),
   authRequireFeature: vi.fn(),
+  authBackend: vi.fn().mockResolvedValue({
+    mode: "connected",
+    url: "https://api.keresruntime.com",
+    defaultUrl: "https://api.keresruntime.com",
+    envOverride: false,
+  }),
+  authSetBackend: vi.fn(),
+  authCheckout: vi.fn(),
 }));
 
 vi.mock("../services/opener", () => ({
@@ -141,17 +155,19 @@ describe("Settings", () => {
     resetAuthStore();
   });
 
-  it("renders the intent-organized sections", () => {
+  it("renders the intent-organized sections (no dead General card)", () => {
     renderSettings();
 
     expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
-    expect(screen.getByTestId("general-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
     expect(screen.getByTestId("account-section")).toBeInTheDocument();
     expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
     expect(screen.getByTestId("integrations-section")).toBeInTheDocument();
     expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
-    expect(screen.getByLabelText("Language")).toHaveValue("en");
-    expect(screen.getByLabelText("Log level")).toHaveValue("info");
+    // The dead Language field is gone with it; log level lives on
+    // Diagnostics now.
+    expect(screen.queryByLabelText("Language")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Log level")).not.toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
   });
 
@@ -166,40 +182,5 @@ describe("Settings", () => {
       expect(document.documentElement.classList.contains("dark")).toBe(true);
     });
     expect(mock.updateConfig).not.toHaveBeenCalled();
-  });
-
-  it("saves general changes and reports success", async () => {
-    mock.updateConfig.mockResolvedValue(mock.config);
-
-    renderSettings();
-    const general = within(screen.getByTestId("general-section"));
-    fireEvent.change(general.getByLabelText("Language"), { target: { value: "fr" } });
-    fireEvent.click(general.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(mock.updateConfig).toHaveBeenCalledWith({
-        language: "fr",
-        logLevel: "info",
-      }),
-    );
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
-  });
-
-  it("shows an error message when saving fails", async () => {
-    mock.updateConfig.mockRejectedValue({
-      code: "STORAGE_ERROR",
-      category: "STORAGE",
-      message: "unable to write config",
-      context: null,
-      recoverable: true,
-    });
-
-    renderSettings();
-    const general = within(screen.getByTestId("general-section"));
-    fireEvent.click(general.getByRole("button", { name: "Save" }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("unable to write config"),
-    );
   });
 });

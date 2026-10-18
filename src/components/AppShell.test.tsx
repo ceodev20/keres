@@ -57,6 +57,28 @@ vi.mock("../stores/profileStore", () => {
   return { useProfileStore: hook };
 });
 
+vi.mock("./ActivityRail", () => ({
+  ActivityRail: ({ onCollapse }: { onCollapse: () => void }) => (
+    <aside data-testid="activity-rail">
+      <button type="button" data-testid="activity-rail-collapse" onClick={onCollapse}>
+        collapse
+      </button>
+    </aside>
+  ),
+}));
+
+vi.mock("../stores/agentStore", () => ({
+  useAgentStore: () => [],
+}));
+
+vi.mock("../stores/taskStore", () => ({
+  useTaskStore: () => [],
+}));
+
+vi.mock("../stores/humanRecorderOverlayStore", () => ({
+  useHumanRecorderOverlay: () => vi.fn(),
+}));
+
 describe("AppShell", () => {
   beforeEach(() => {
     mock.state.error = null;
@@ -76,10 +98,23 @@ describe("AppShell", () => {
 
     expect(screen.getByText("Home")).toBeInTheDocument();
     expect(screen.getByText("Profiles")).toBeInTheDocument();
-    expect(screen.getByText("Activity")).toBeInTheDocument();
+    expect(screen.queryByText("Activity")).not.toBeInTheDocument();
     expect(screen.getByText("Diagnostics")).toBeInTheDocument();
     expect(screen.getByText("Settings")).toBeInTheDocument();
     expect(screen.getByText("Keres v0.1.0")).toBeInTheDocument();
+  });
+
+  it("shows the activity rail by default and collapses it on demand", () => {
+    window.localStorage.removeItem("keres.railOpen");
+    renderShell();
+
+    expect(screen.getByTestId("activity-rail")).toBeInTheDocument();
+    expect(screen.queryByTestId("activity-rail-expand")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("activity-rail-collapse"));
+    expect(screen.queryByTestId("activity-rail")).not.toBeInTheDocument();
+    expect(screen.getByTestId("activity-rail-expand")).toBeInTheDocument();
+    expect(window.localStorage.getItem("keres.railOpen")).toBe("0");
   });
 
   it("renders the theme switcher with system selected by default", () => {

@@ -36,6 +36,9 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
   const [message, setMessage] = useState("{task} {status}: {summary}");
   const [extraArgs, setExtraArgs] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  // The destination form stays tucked away until asked for — most tasks
+  // never notify anywhere, and the form is the tallest thing on the row.
+  const [adding, setAdding] = useState(false);
 
   const channels = task.delivery?.channels ?? [];
 
@@ -90,6 +93,7 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
       setToolSlug("");
       setAccountId("");
       setExtraArgs("");
+      setAdding(false);
     } else {
       setFormError(useTaskStore.getState().error ?? "Could not save delivery.");
     }
@@ -143,7 +147,12 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
         </ul>
       ) : null}
 
-      {editable ? (
+      {editable && !adding ? (
+        <Button variant="ghost" size="sm" onClick={() => setAdding(true)}>
+          + Notify somewhere else
+        </Button>
+      ) : null}
+      {editable && adding ? (
         <form onSubmit={handleAdd} className="space-y-2 rounded-lg border border-line p-3">
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Service" htmlFor={`del-toolkit-${task.id}`}>
@@ -213,9 +222,14 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
               {formError}
             </p>
           ) : null}
-          <Button type="submit" disabled={busy}>
-            Add destination
-          </Button>
+          <div className="flex gap-1.5">
+            <Button type="submit" disabled={busy}>
+              Add destination
+            </Button>
+            <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
         </form>
       ) : null}
 

@@ -3,7 +3,7 @@ import { create } from "zustand";
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/auth";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
-import type { AuthDevice, AuthStatus, BackendInfo, EntitlementInfo, SignInLink } from "../types";
+import type { AuthDevice, AuthStatus, BackendInfo, DisconnectAllReport, EntitlementInfo, SignInLink } from "../types";
 
 interface AuthStore {
   status: AuthStatus | null;
@@ -14,6 +14,8 @@ interface AuthStore {
   /** Pending browser sign-in handoff (link opened, completion polling). */
   pendingLink: SignInLink | null;
   polling: boolean;
+  /** Last Pro checkout URL (kept so a blocked auto-open is never a dead end). */
+  checkoutUrl: string | null;
   loading: boolean;
   busy: boolean;
   error: string | null;
@@ -26,8 +28,14 @@ interface AuthStore {
   pollOnce: () => Promise<boolean>;
   cancelSignIn: () => void;
   signOut: () => Promise<boolean>;
+  /** Disconnect-everything wipe (best-effort sweep, see services/auth). */
+  disconnectAll: () => Promise<DisconnectAllReport | null>;
   loadDevices: () => Promise<void>;
+  /** Pulls the authoritative registry (standing/pending rows) and merges. */
+  refreshDevices: () => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<boolean>;
+  /** Owner approval: approves (or denies) a pending device from this machine. */
+  approveDevice: (deviceId: string, approved: boolean) => Promise<boolean>;
   refreshEntitlements: () => Promise<boolean>;
   openPendingLink: () => Promise<boolean>;
   copyPendingLink: () => Promise<boolean>;
@@ -35,8 +43,13 @@ interface AuthStore {
   loadBackend: () => Promise<void>;
   /** Switches the account server (null/blank = local-only). */
   setBackend: (url: string | null) => Promise<boolean>;
+  /** This machine's anonymous install identity (ADR-042). Null until loaded. */
+  telemetry: { installId: string; lastBeatMs: number } | null;
+  loadTelemetry: () => Promise<void>;
   /** Opens a Pro checkout for the signed-in account. */
   checkout: () => Promise<boolean>;
+  openCheckoutLink: () => Promise<boolean>;
+  copyCheckoutLink: () => Promise<boolean>;
 }
 
 export const useAuthStore = create<AuthStore>((set, get) => ({
@@ -46,11 +59,13 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   backend: null,
   pendingLink: null,
   polling: false,
+  checkoutUrl: null,
   loading: false,
   busy: false,
   error: null,
   linkNotice: null,
   copiedLink: false,
+  telemetry: null,
 
   load: async () => {
     set({ loading: true, error: null });
@@ -66,16 +81,10 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     set({ busy: true, error: null, linkNotice: null, copiedLink: false });
     try {
       const link = await api.authSignIn(email ?? null);
+      // The email carries the sign-in: the app stays put and polls. No
+      // browser opens automatically — the portal link stays visible and
+      // copyable below in case the email goes astray.
       set({ pendingLink: link, polling: true, busy: false });
-      // Open immediately (same gesture-friendly pattern as Composio links);
-      // the URL stays visible + copyable when the open fails.
-      const opened = await get().openPendingLink();
-      if (!opened) {
-        set({
-          linkNotice:
-            "We couldn't open the sign-in page automatically — open the link below manually, then keep this window open while you finish signing in.",
-        });
-      }
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
@@ -112,7 +121,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     try {
       await api.authSignOut();
       const status = await api.authStatus();
-      set({ status, devices: [], entitlement: null, busy: false });
+      set({ status, devices: [], entitlement: null, busy: false, checkoutUrl: null, linkNotice: null, copiedLink: false });
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
@@ -120,10 +129,32 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
   },
 
+  disconnectAll: async () => {
+    set({ busy: true, error: null });
+    try {
+      const report = await api.authDisconnectAll();
+      const status = await api.authStatus();
+      set({ status, devices: [], entitlement: null, busy: false, checkoutUrl: null, linkNotice: null, copiedLink: false });
+      return report;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busy: false });
+      return null;
+    }
+  },
+
   loadDevices: async () => {
     try {
       const devices = await api.authDevices();
       set({ devices });
+    } catch (cause) {
+      set({ error: toKeresError(cause).message });
+    }
+  },
+
+  refreshDevices: async () => {
+    try {
+      const [devices, status] = await Promise.all([api.authDevicesRefresh(), api.authStatus()]);
+      set({ devices, status });
     } catch (cause) {
       set({ error: toKeresError(cause).message });
     }
@@ -142,9 +173,37 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
   },
 
+  approveDevice: async (deviceId, approved) => {
+    set({ busy: true, error: null });
+    try {
+      await api.authApproveDevice(deviceId, approved);
+      const [status, devices] = await Promise.all([api.authStatus(), api.authDevices()]);
+      set({ status, devices, busy: false });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busy: false });
+      return false;
+    }
+  },
+
   refreshEntitlements: async () => {
     set({ busy: true, error: null });
     try {
+      // Paid restore first: a completed purchase heals the owner-approval
+      // dead end (pending device, Pro account, zero active devices) before
+      // the entitlement snapshot is read — so Refresh actually resolves
+      // instead of re-showing the same notice. Explicit verdicts (NOT_PRO,
+      // NEEDS_APPROVAL) ride inside the outcome; only transport failures
+      // reject, and those fail soft here — the snapshot read below still
+      // runs so offline Refresh degrades to "unchanged", never to an error
+      // wall. Signed-out: nothing to claim, skip straight to the snapshot.
+      if (get().status?.signedIn) {
+        try {
+          await api.authClaimPurchase();
+        } catch {
+          // Offline or backend hiccup — snapshot read still runs below.
+        }
+      }
       const [entitlement, status] = await Promise.all([api.authEntitlements(), api.authStatus()]);
       set({ entitlement, status, busy: false });
       return true;
@@ -185,6 +244,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     }
   },
 
+  loadTelemetry: async () => {
+    try {
+      const telemetry = await api.authTelemetry();
+      set({ telemetry });
+    } catch (cause) {
+      set({ error: toKeresError(cause).message });
+    }
+  },
+
   setBackend: async (url) => {
     set({ busy: true, error: null });
     try {
@@ -202,17 +270,40 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
   checkout: async () => {
     try {
       const { url } = await api.authCheckout();
+      // Kept visible: if the browser won't open automatically, the checkout
+      // link stays on screen with a copy button instead of vanishing.
+      set({ checkoutUrl: url, linkNotice: null, copiedLink: false });
       const result = await tryOpenExternalUrl(url);
       if (!result.ok) {
-        set({
-          linkNotice: `Couldn't open the checkout automatically (${result.error ?? "blocked"}).`,
-        });
+      set({
+        linkNotice: `Couldn't open the checkout automatically (${result.error ?? "blocked"}). Use the link below instead.`,
+      });
       }
       return result.ok;
     } catch (cause) {
       set({ error: toKeresError(cause).message });
       return false;
     }
+  },
+
+  openCheckoutLink: async () => {
+    const { checkoutUrl } = get();
+    if (!checkoutUrl) return false;
+    const result = await tryOpenExternalUrl(checkoutUrl);
+    if (!result.ok) {
+      set({
+        linkNotice: `Couldn't open the checkout automatically (${result.error ?? "blocked"}). Copy the link below into your browser instead.`,
+      });
+    }
+    return result.ok;
+  },
+
+  copyCheckoutLink: async () => {
+    const { checkoutUrl } = get();
+    if (!checkoutUrl) return false;
+    const ok = await copyText(checkoutUrl);
+    set({ copiedLink: ok });
+    return ok;
   },
 }));
 
@@ -225,10 +316,12 @@ export function resetAuthStore(): void {
     backend: null,
     pendingLink: null,
     polling: false,
+    checkoutUrl: null,
     loading: false,
     busy: false,
     error: null,
     linkNotice: null,
     copiedLink: false,
+    telemetry: null,
   });
 }
