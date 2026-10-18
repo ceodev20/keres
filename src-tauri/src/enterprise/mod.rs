@@ -139,6 +139,39 @@ mod tests {
     }
 
     #[test]
+    fn adopt_tasks_heals_unregistered_tasks_without_touching_existing_ones() {
+        let manager = personal_manager();
+        // A ghost: on disk (listed) but unknown to the guard — every
+        // guarded operation denies with "does not exist".
+        assert!(manager
+            .enforce_local(
+                Permission::TaskDelete,
+                Some((&ResourceKind::Task, "ghost_1"))
+            )
+            .is_err());
+        manager
+            .adopt_tasks(&["ghost_1".to_string(), "ghost_2".to_string()])
+            .unwrap();
+        assert!(manager
+            .enforce_local(
+                Permission::TaskDelete,
+                Some((&ResourceKind::Task, "ghost_1"))
+            )
+            .is_ok());
+        assert!(manager
+            .enforce_local(
+                Permission::TaskUpdate,
+                Some((&ResourceKind::Task, "ghost_2"))
+            )
+            .is_ok());
+        // Second adoption is a no-op, and genuinely foreign ids still deny.
+        manager.adopt_tasks(&["ghost_1".to_string()]).unwrap();
+        assert!(manager
+            .enforce_local(Permission::TaskDelete, Some((&ResourceKind::Task, "stranger")))
+            .is_err());
+    }
+
+    #[test]
     fn guarded_records_denied_failed_and_allowed_outcomes() {
         let manager = personal_manager();
         // Denied before the operation runs.

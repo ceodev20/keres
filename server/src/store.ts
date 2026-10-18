@@ -1,5 +1,5 @@
-// Pending sign-in link store. Production uses Supabase (service role);
-// tests use the in-memory implementation. The store holds identifiers +
+// Pending sign-in link store. Production uses Workers KV (service data
+// only); tests use the in-memory implementation. The store holds identifiers +
 // expiry only — never tokens, never workspace data.
 
 export interface PendingLink {
@@ -15,12 +15,22 @@ export interface PendingLink {
   accessToken: string | null;
   refreshToken: string | null;
   accessExpiresAtMs: number;
+  /** Device descriptors for trust registration at completion (ADR-040).
+   * Optional so links written by older clients still load. */
+  name?: string;
+  platform?: string;
+  client?: string;
+  appVersion?: string;
+  /** Anonymous install reporting this device (ADR-042 claim link). */
+  installId?: string;
 }
 
 export interface LinkStore {
   save(link: PendingLink): Promise<void>;
   load(linkId: string): Promise<PendingLink | null>;
   remove(linkId: string): Promise<void>;
+  /** All stored links for an email (exact match, caller normalizes). */
+  findByEmail(email: string): Promise<PendingLink[]>;
 }
 
 export function createMemoryLinkStore(): LinkStore {
@@ -35,6 +45,9 @@ export function createMemoryLinkStore(): LinkStore {
     },
     async remove(linkId: string): Promise<void> {
       links.delete(linkId);
+    },
+    async findByEmail(email: string): Promise<PendingLink[]> {
+      return [...links.values()].filter((link) => link.email === email).map((link) => ({ ...link }));
     },
   };
 }
@@ -59,6 +72,25 @@ export function createKvLinkStore(kv: KVNamespace): LinkStore {
     },
     async remove(linkId: string): Promise<void> {
       await kv.delete(key(linkId));
+    },
+    async findByEmail(email: string): Promise<PendingLink[]> {
+      const found: PendingLink[] = [];
+      let cursor: string | undefined;
+      do {
+        const page: KVNamespaceListResult<unknown> = await kv.list({ prefix: "link:", cursor });
+        for (const entry of page.keys) {
+          const raw = await kv.get(entry.name);
+          if (!raw) continue;
+          try {
+            const link = JSON.parse(raw) as PendingLink;
+            if (link.email === email) found.push(link);
+          } catch {
+            continue;
+          }
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+      return found;
     },
   };
 }

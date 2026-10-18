@@ -10,10 +10,15 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Free profiles before Pro is required (ADR-031 D4, `opencode_input.txt`).
-pub const FREE_PROFILE_CAP: usize = 5;
-/// Maximum registered devices per account (ADR-031 D4).
-pub const MAX_DEVICES: usize = 5;
+/// Free profiles before Pro is required (ADR-038 D1: the pricing table is
+/// the contract; was 5 under ADR-031 D4).
+pub const FREE_PROFILE_CAP: usize = 3;
+/// Registered devices per account on the Free plan (user decision, Oct 2026:
+/// Free covers a personal pair of machines; Pro is unlimited). Pro has no
+/// cap — abuse is handled by device approval + the anomaly ladder, not a
+/// number. Enforced locally in `AuthManager::upsert_device` and at the DB
+/// layer (`server/supabase/migrations/0002_plan_aware_device_cap.sql`).
+pub const FREE_DEVICE_CAP: usize = 2;
 /// Offline entitlement grace window: 30 days (user-chosen default).
 pub const GRACE_PERIOD_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 /// After 7 days without revalidation the cache is flagged stale (warning,
@@ -80,6 +85,10 @@ impl AuthSession {
 }
 
 /// A registered device. Revoking one device never revokes the account.
+/// `clients_seen` records which Keres interfaces have signed in from this
+/// machine (`"desktop"`, `"cli"` — CLI and desktop share one store per
+/// machine, so one entry covers both). Additive with a serde default so
+/// pre-existing `devices.json` files load unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -89,6 +98,17 @@ pub struct Device {
     pub registered_at_ms: u64,
     pub last_seen_ms: u64,
     pub revoked: bool,
+    #[serde(default)]
+    pub clients_seen: Vec<String>,
+    /// True while the server has this machine pending owner approval
+    /// (ADR-040). Additive with a serde default so older files load.
+    #[serde(default)]
+    pub pending: bool,
+    /// 2-letter country of the last server heartbeat (ADR-040). Local
+    /// mirror of the registry value so the owner can review where each
+    /// machine was last seen. Never an IP, never precise.
+    #[serde(default)]
+    pub last_country: String,
 }
 
 /// The cached entitlement snapshot. `valid_until_ms` bounds the 30-day
@@ -114,7 +134,9 @@ impl Entitlement {
             plan_version: PLAN_VERSION,
             profile_cap: Some(FREE_PROFILE_CAP),
             sync_enabled: false,
-            cli_enabled: false,
+            // ADR-038 D1: the CLI is free. The gate stays structurally in
+            // place and now passes for Free.
+            cli_enabled: true,
             cloud_enabled: false,
             cached_at_ms: now_ms,
             valid_until_ms: now_ms.saturating_add(GRACE_PERIOD_MS),
@@ -135,6 +157,12 @@ pub enum Feature {
     Sync,
     Cli,
     Cloud,
+    /// Composio integrations: connecting apps and running their actions
+    /// (ADR-038 D1). Browsing the catalog is always free.
+    Integrations,
+    /// Camoufox hardened engine: install and launch (ADR-038 D1). Listed
+    /// as an engine option for everyone.
+    Camoufox,
 }
 
 impl Feature {
@@ -144,6 +172,8 @@ impl Feature {
             "sync" => Some(Feature::Sync),
             "cli" => Some(Feature::Cli),
             "cloud" => Some(Feature::Cloud),
+            "integrations" => Some(Feature::Integrations),
+            "camoufox" => Some(Feature::Camoufox),
             _ => None,
         }
     }
@@ -155,6 +185,8 @@ impl Feature {
             Feature::Sync => "sync across devices",
             Feature::Cli => "CLI access",
             Feature::Cloud => "cloud execution",
+            Feature::Integrations => "app integrations",
+            Feature::Camoufox => "the Camoufox hardened browser",
         }
     }
 
@@ -190,6 +222,43 @@ pub struct AuthStatusDto {
     pub profile_cap: Option<usize>,
     pub sync_available: bool,
     pub cli_available: bool,
+    /// True while this machine waits for owner approval (ADR-040). The UI
+    /// shows a "waiting for approval" banner; Pro gates fail on the
+    /// Free-shaped cache until approval lands.
+    pub approval_required: bool,
+    /// True while the operator suspended the whole account (ADR-041). The
+    /// UI shows a suspension notice; Pro gates fail on the downgraded cache.
+    pub suspended: bool,
+    /// Operator-authored notice shown in-app on suspended machines. `None`
+    /// when clear or when no custom message was set.
+    pub suspended_message: Option<String>,
+}
+
+/// Outcome of a dead-end purchase claim (paid restore). The `code` tells the
+/// UI the next step without another round-trip: `ACTIVATED` (done),
+/// `ALREADY_ACTIVE` (nothing to do), `NOT_PRO` (show the upgrade funnel),
+/// `NEEDS_APPROVAL` (an active device exists — ask there).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimOutcome {
+    pub activated: bool,
+    pub code: String,
+}
+
+impl ClaimOutcome {
+    pub fn activated() -> Self {
+        Self {
+            activated: true,
+            code: "ACTIVATED".to_string(),
+        }
+    }
+
+    pub fn inactive(code: &str) -> Self {
+        Self {
+            activated: false,
+            code: code.to_string(),
+        }
+    }
 }
 
 /// IPC-safe device row. No secrets.
@@ -202,6 +271,9 @@ pub struct DeviceDto {
     pub revoked: bool,
     pub last_seen_ms: u64,
     pub is_this_device: bool,
+    pub clients_seen: Vec<String>,
+    pub pending: bool,
+    pub last_country: String,
 }
 
 impl From<Device> for DeviceDto {
@@ -213,6 +285,9 @@ impl From<Device> for DeviceDto {
             revoked: device.revoked,
             last_seen_ms: device.last_seen_ms,
             is_this_device: false,
+            clients_seen: device.clients_seen,
+            pending: device.pending,
+            last_country: device.last_country,
         }
     }
 }
@@ -227,7 +302,8 @@ mod tests {
         assert_eq!(entitlement.plan, Plan::Free);
         assert_eq!(entitlement.profile_cap, Some(FREE_PROFILE_CAP));
         assert!(!entitlement.sync_enabled);
-        assert!(!entitlement.cli_enabled);
+        // ADR-038 D1: the CLI is free.
+        assert!(entitlement.cli_enabled);
         assert!(!entitlement.cloud_enabled);
         assert_eq!(entitlement.valid_until_ms, 1_000 + GRACE_PERIOD_MS);
     }
@@ -281,6 +357,9 @@ mod tests {
             profile_cap: Some(5),
             sync_available: false,
             cli_available: false,
+            approval_required: false,
+            suspended: false,
+            suspended_message: None,
         };
         let json = serde_json::to_value(&dto).unwrap();
         assert_eq!(json["signedIn"], false);

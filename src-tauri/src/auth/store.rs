@@ -4,6 +4,7 @@
 //! - `account.json` — signed-in account + active session (no secrets).
 //! - `devices.json` — device registry including the stable local device id.
 //! - `entitlement_cache.json` — sealed entitlement snapshot (payload + seal).
+//! - `suspension.json` — operator suspension flag (ADR-041; absent = clear).
 //!
 //! Refresh tokens and the seal key live only in the OS keyring. Corrupt
 //! files are reported, never silently rewritten (profile-data convention).
@@ -36,6 +37,27 @@ pub struct SealedEntitlement {
     pub seal: String,
 }
 
+/// Anonymous install record (ADR-042). The id is generated once and never
+/// rotated; `last_beat_ms` gates re-beats (10 minutes) so a restart storms
+/// nothing and presence stays coarse. Old files carrying `last_beat_hour`
+/// or the removed opt-out flag still parse (unknown fields are ignored).
+#[derive(Debug, Clone)]
+pub struct InstallDoc {
+    pub install_id: String,
+    pub last_beat_ms: u64,
+}
+
+/// Free-trial meter for integrations (ADR-039): calendar-month bucket plus
+/// runs consumed. Absent file = never metered (pre-existing setups stay
+/// grandfathered). Corrupt file = honest error, same convention as the
+/// account files (delete it and the next run re-enrolls a fresh month).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrialDoc {
+    pub schema_version: u32,
+    pub month: String,
+    pub used: u32,
+}
+
 pub struct AuthStore {
     dir: PathBuf,
 }
@@ -55,6 +77,18 @@ impl AuthStore {
 
     fn entitlement_path(&self) -> PathBuf {
         self.dir.join("entitlement_cache.json")
+    }
+
+    fn trial_path(&self) -> PathBuf {
+        self.dir.join("trial.json")
+    }
+
+    fn suspension_path(&self) -> PathBuf {
+        self.dir.join("suspension.json")
+    }
+
+    fn install_path(&self) -> PathBuf {
+        self.dir.join("install.json")
     }
 
     fn read_json<T: serde::de::DeserializeOwned>(
@@ -162,6 +196,111 @@ impl AuthStore {
         self.write_json(&self.entitlement_path(), sealed)
     }
 
+    pub fn load_trial(&self) -> Result<Option<TrialDoc>, KeresError> {
+        let file: Option<TrialDoc> = self.read_json(&self.trial_path())?;
+        match file {
+            None => Ok(None),
+            Some(file) => {
+                if file.schema_version != AUTH_SCHEMA_VERSION {
+                    return Err(KeresError::storage(
+                        "trial data uses an unsupported version; delete trial.json to re-enroll",
+                    ));
+                }
+                Ok(Some(file))
+            }
+        }
+    }
+
+    pub fn save_trial(&self, doc: &TrialDoc) -> Result<(), KeresError> {
+        self.write_json(&self.trial_path(), doc)
+    }
+
+    /// Operator suspension flag + user-facing notice + origin (ADR-041).
+    /// Absent file = clear (pre-existing installs behave); corrupt file =
+    /// honest error like the other files. Origin is `"account"`,
+    /// `"install"`, or `""` (legacy account-origin flags).
+    pub fn load_suspended(&self) -> Result<(bool, String, String), KeresError> {
+        #[derive(Deserialize)]
+        struct SuspensionFile {
+            suspended: bool,
+            #[serde(default)]
+            message: String,
+            #[serde(default)]
+            origin: String,
+        }
+        let file: Option<SuspensionFile> = self.read_json(&self.suspension_path())?;
+        Ok(file
+            .map(|file| (file.suspended, file.message, file.origin))
+            .unwrap_or((false, String::new(), String::new())))
+    }
+
+    pub fn save_suspended(&self, suspended: bool, message: &str, origin: &str) -> Result<(), KeresError> {
+        #[derive(Serialize)]
+        struct SuspensionFile {
+            schema_version: u32,
+            suspended: bool,
+            message: String,
+            origin: String,
+        }
+        self.write_json(
+            &self.suspension_path(),
+            &SuspensionFile {
+                schema_version: AUTH_SCHEMA_VERSION,
+                suspended,
+                message: message.to_string(),
+                origin: origin.to_string(),
+            },
+        )
+    }
+
+    /// Anonymous install record (ADR-042): stable random id + last
+    /// heartbeat hour. Created once, never rotated — the id is the
+    /// install's identity and rotating it would fork its history.
+    /// Reporting is always on (owner decision): there is no opt-out flag.
+    /// Old files carrying one still parse (serde ignores it).
+    pub fn load_install(&self) -> Result<InstallDoc, KeresError> {
+        #[derive(Deserialize)]
+        struct InstallFile {
+            #[allow(dead_code)]
+            schema_version: u32,
+            install_id: String,
+            #[serde(default)]
+            last_beat_ms: u64,
+        }
+        let file: Option<InstallFile> = self.read_json(&self.install_path())?;
+        match file {
+            Some(file) if !file.install_id.trim().is_empty() => Ok(InstallDoc {
+                install_id: file.install_id,
+                last_beat_ms: file.last_beat_ms,
+            }),
+            _ => {
+                let doc = InstallDoc {
+                    install_id: format!("install_{}", crate::mcp::auth::generate_token()),
+                    last_beat_ms: 0,
+                };
+                self.save_install(&doc)?;
+                Ok(doc)
+            }
+        }
+    }
+
+    pub fn save_install(&self, doc: &InstallDoc) -> Result<(), KeresError> {
+        #[derive(Serialize)]
+        struct InstallFile {
+            schema_version: u32,
+            install_id: String,
+            last_beat_ms: u64,
+        }
+        self.write_json(
+            &self.install_path(),
+            &InstallFile {
+                schema_version: AUTH_SCHEMA_VERSION,
+                install_id: doc.install_id.clone(),
+                last_beat_ms: doc.last_beat_ms,
+            },
+        )
+    }
+
     /// Full reset for account-data repair flows (corrupt/tampered cache).
     /// Not wired to any command in Stage 26; sign-out covers the normal path.
     #[allow(dead_code)]
@@ -229,6 +368,9 @@ mod tests {
             registered_at_ms: 1_000,
             last_seen_ms: 1_000,
             revoked: false,
+            clients_seen: vec!["desktop".to_string()],
+            pending: false,
+            last_country: String::new(),
         };
         store.save_devices("dev_1", &[device.clone()]).unwrap();
         let (local, devices) = store.load_devices().unwrap().unwrap();

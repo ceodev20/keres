@@ -4,8 +4,10 @@
 
 import type { ErrorBody } from "./types.js";
 
-export const FREE_PROFILE_CAP = 5;
-export const MAX_DEVICES = 5;
+export const FREE_PROFILE_CAP = 3;
+// Free accounts cover a personal pair of machines; Pro is unlimited
+// (abuse is handled by approval + anomaly signals, not a number).
+export const FREE_DEVICE_CAP = 2;
 export const LINK_TTL_MS = 10 * 60 * 1000;
 
 const LINK_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;

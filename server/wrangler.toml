@@ -13,6 +13,12 @@ compatibility_date = "2024-06-14"
 
 [env.staging]
 name = "keres-backend-staging"
+# Custom domain (Stage 31): the worker answers on its own hostname.
+# Deploying with `custom_domain = true` provisions the certificate and the
+# DNS record automatically — the domain must already be on this account.
+[[env.staging.routes]]
+pattern = "staging-api.keresruntime.com"
+custom_domain = true
 [env.staging.vars]
 KERES_API_VERSION = "v1"
 LEMON_SQUEEZY_STORE_ID = "475284"
@@ -25,6 +31,9 @@ id = "84b1903c3e3c447b913385db6edae231"
 
 [env.production]
 name = "keres-backend-production"
+[[env.production.routes]]
+pattern = "api.keresruntime.com"
+custom_domain = true
 [env.production.vars]
 KERES_API_VERSION = "v1"
 LEMON_SQUEEZY_STORE_ID = "475284"

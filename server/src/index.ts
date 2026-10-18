@@ -5,24 +5,68 @@
 
 import { entitlementForPlan } from "./entitlements.js";
 import {
+  createKvBroadcastStore,
+  createMemoryBroadcastStore,
+  parseSlice,
+  sanitizeBroadcast,
+  visibleTo,
+  type BroadcastStore,
+} from "./notifications.js";
+import {
+  accountAnomalies,
+  adminAuthorized,
+  deleteAdminAccount,
+  deleteAdminInstall,
+  fetchAuditTail,
+  fetchSuspension,
+  getAdminAccount,
+  listAdminAccounts,
+  setAccountPlan,
+  setSuspended,
+} from "./admin.js";
+import {
   applyBillingEvent,
   createProCheckout,
+  isProGrant,
   verifyWebhookSignature,
 } from "./billing.js";
-import { billingSuccessPage, signedInPage, signInPage } from "./portal.js";
+import { adminPage, billingSuccessPage, callbackPage, landingPage, signedInPage, signInPage } from "./portal.js";
+import {
+  deviceAlerts,
+  MemoryDeviceRegistry,
+  type DeviceRegistry,
+} from "./devices.js";
+import {
+  MemoryTelemetryStore,
+  SupabaseTelemetryStore,
+  validInstallId,
+  type TelemetryStore,
+} from "./telemetry.js";
 import {
   bearerToken,
   fail,
+  FREE_DEVICE_CAP,
+  FREE_PROFILE_CAP,
   json,
   LINK_TTL_MS,
-  MAX_DEVICES,
   newLinkId,
   validDeviceId,
   validLinkId,
 } from "./security.js";
-import { createMemoryLinkStore, createKvLinkStore, type LinkStore } from "./store.js";
-import { configured, ensureAccount, fetchEntitlement, listDevices } from "./supabase.js";
-import { sendMagicLink, validEmail, verifyCallbackToken } from "./supabase-auth.js";
+import { createMemoryLinkStore, createKvLinkStore, type LinkStore, type PendingLink } from "./store.js";
+import {
+  configured,
+  ensureAccount,
+  fetchEntitlement,
+  SupabaseDeviceRegistry,
+} from "./supabase.js";
+import {
+  sendMagicLink,
+  validateSessionTokens,
+  validEmail,
+  verifyCallbackToken,
+  verifyCaller,
+} from "./supabase-auth.js";
 import type { Env, PollResponse, SignInLinkResponse } from "./types.js";
 
 // --- minimal fixed-window rate limiting (per isolate) -----------------------
@@ -40,9 +84,90 @@ function rateLimit(key: string, limit: number, windowMs: number): boolean {
   return entry.count <= limit;
 }
 
-export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
+export function createApp(deps?: { links?: LinkStore; now?: () => number; devices?: DeviceRegistry; telemetry?: TelemetryStore; broadcasts?: BroadcastStore }) {
   const links: LinkStore = deps?.links ?? createMemoryLinkStore();
   const now = deps?.now ?? Date.now;
+  // Device trust registry. Production uses Supabase (per-request instance,
+  // stateless REST); local dev and hermetic tests share one in-memory
+  // registry per app instance. Unconfigured deployments skip caller
+  // verification — that mode is dev/test only, never production.
+  const memoryDevices = new MemoryDeviceRegistry();
+  const registryFor = (env: Env): DeviceRegistry =>
+    deps?.devices ?? (configured(env) ? new SupabaseDeviceRegistry(env) : memoryDevices);
+  // Anonymous install telemetry (ADR-042): same selection rule.
+  const memoryTelemetry = new MemoryTelemetryStore();
+  const telemetryFor = (env: Env): TelemetryStore =>
+    deps?.telemetry ?? (configured(env) ? new SupabaseTelemetryStore(env) : memoryTelemetry);
+  // Operator broadcasts (Stage 31): KV-backed in deployed environments so
+  // every isolate serves the same announcements; memory otherwise.
+  const memoryBroadcasts = createMemoryBroadcastStore();
+  const broadcastsFor = (env: Env): BroadcastStore =>
+    deps?.broadcasts ?? (env.LINKS ? createKvBroadcastStore(env.LINKS) : memoryBroadcasts);
+
+  /** 2-letter country from Cloudflare (no IP is ever read or stored). */
+  const requestCountry = (req: Request): string => {
+    const raw = req.headers.get("cf-ipcountry") ?? "";
+    return /^[A-Za-z]{2}$/.test(raw) ? raw.toUpperCase() : "";
+  };
+
+  /**
+   * The strict value gate (ADR-040): Pro value flows only to active
+   * devices. Unknown devices are registered as pending on first contact so
+   * the owner sees the attempt; pending and revoked devices get structured
+   * denials, never Pro data. Suspended accounts (ADR-041) are denied first,
+   * before any device logic. Returns the device when access is granted.
+   */
+  async function gateDevice(
+    env: Env,
+    accountId: string,
+    deviceId: string,
+    req: Request,
+  ): Promise<
+    | { ok: true; status: "active" }
+    | { ok: false; response: Response }
+  > {
+    if (configured(env)) {
+      const suspension = await fetchSuspension(env, accountId);
+      if (suspension?.suspended) {
+        // The operator's own words go to the user (capped at write time);
+        // the default names the way back.
+        const notice =
+          suspension.message.trim() ||
+          "This account has been suspended. Contact support if this is a mistake — your local data stays on your machines.";
+        return {
+          ok: false,
+          response: fail("ACCOUNT_SUSPENDED", notice, 403),
+        };
+      }
+    }
+    const registry = registryFor(env);
+    const device = await registry.get(accountId, deviceId);
+    if (!device) {
+      // First contact (ADR-040 D8): email proof is the trust root, so an
+      // unknown device registers active immediately — the owner sees it in
+      // Devices, and caps + revocation bound sharing.
+      await registry.register(
+        accountId,
+        { deviceId, name: "", platform: "", client: "", appVersion: "", installId: "" },
+        now(),
+      );
+    } else if (device.status === "revoked") {
+      return {
+        ok: false,
+        response: fail(
+          "DEVICE_REVOKED",
+          "This device was revoked by the account owner. Sign in again from scratch if this was a mistake.",
+          401,
+        ),
+      };
+    } else if (device.status === "pending") {
+      // Legacy rows from the approval era (ADR-040 D8): heal on first
+      // contact — email proof already established this machine.
+      await registry.activatePurchaser(accountId, deviceId, now());
+    }
+    await registry.heartbeat(accountId, deviceId, requestCountry(req), now());
+    return { ok: true, status: "active" };
+  }
 
   async function handleSignIn(req: Request, env: Env): Promise<Response> {
     if (!rateLimit("auth:sign-in", 20, 60_000)) {
@@ -59,6 +184,20 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     if (!validDeviceId(deviceId)) {
       return fail("AUTH_INVALID_REQUEST", "deviceId is required.", 400);
     }
+    // Device descriptors for trust registration at completion (ADR-040).
+    // Plain labels only, length-capped; never secrets, never identifiers
+    // beyond the device id itself.
+    const text = (value: unknown, max: number): string =>
+      typeof value === "string" ? value.trim().slice(0, max) : "";
+    const name = text((body as { name?: unknown })?.name, 160);
+    const platform = text((body as { platform?: unknown })?.platform, 160);
+    const appVersion = text((body as { appVersion?: unknown })?.appVersion, 32);
+    const installId = text((body as { installId?: unknown })?.installId, 128);
+    const client = ["desktop", "cli"].includes(
+      text((body as { client?: unknown })?.client, 16).toLowerCase(),
+    )
+      ? text((body as { client?: unknown })?.client, 16).toLowerCase()
+      : "";
     // Email is how the user proves who they are (magic link, no passwords).
     if (!validEmail(email)) {
       return fail("AUTH_INVALID_REQUEST", "A valid email address is required.", 400);
@@ -67,10 +206,14 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     const linkId = newLinkId();
     const expiresAtMs = now() + LINK_TTL_MS;
     const origin = new URL(req.url).origin;
+    // link_id travels in the PATH (not the query): Supabase redirect
+    // allow-list matching fails on dynamic query strings and silently falls
+    // back to SITE_URL (previously localhost). Path form + `/*` allow-list
+    // entries match reliably. The callback still accepts ?link_id= too.
     const sent = await sendMagicLink(
       env,
       normalizedEmail,
-      `${origin}/v1/auth/callback?link_id=${linkId}`,
+      `${origin}/v1/auth/callback/${linkId}`,
     );
     if (!sent.ok) {
       return fail(sent.code, sent.message, sent.status);
@@ -85,6 +228,11 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       accessToken: null,
       refreshToken: null,
       accessExpiresAtMs: 0,
+      name,
+      platform,
+      client,
+      appVersion,
+      installId,
     });
     const res: SignInLinkResponse = {
       linkId,
@@ -114,8 +262,28 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     }
     // Approved: single-use link carrying the verified Supabase session.
     await links.remove(linkId);
-    const entitlement =
+    const fullEntitlement =
       (await fetchEntitlement(env, link.accountId)) ?? entitlementForPlan("free");
+    // Trust standing travels with the session (ADR-040): a pending device
+    // gets a Free-shaped lease — the buyer sees a working app with no Pro
+    // value until the owner approves. A revoked device is told plainly.
+    const registry = registryFor(env);
+    const standing =
+      (await registry.get(link.accountId, link.deviceId)) ??
+      (await registry.register(
+        link.accountId,
+        { deviceId: link.deviceId, name: "", platform: "", client: "", appVersion: "", installId: "" },
+        now(),
+      ));
+    // The poll runs on the app itself (unlike completion, which runs in a
+    // browser): this is the true sign-in moment — presence now, one more
+    // sign-in counted. The console's "last sign-in" comes from here.
+    await registry.noteSignIn(link.accountId, link.deviceId, requestCountry(req), now());
+    const active = standing.status === "active";
+    // Operator suspension (ADR-041) downgrades the lease exactly like a
+    // pending device: Free-shaped value, explicit flag, local data intact.
+    const suspension = configured(env) ? await fetchSuspension(env, link.accountId) : null;
+    const suspended = suspension?.suspended === true;
     const res: PollResponse = {
       status: "complete",
       accountId: link.accountId,
@@ -124,56 +292,143 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       accessToken: link.accessToken ?? undefined,
       accessExpiresAtMs: link.accessExpiresAtMs || undefined,
       refreshToken: link.refreshToken,
-      entitlement: {
-        plan: entitlement.plan,
-        planVersion: entitlement.planVersion,
-        profileCap: entitlement.profileCap,
-        syncEnabled: entitlement.syncEnabled,
-        cliEnabled: entitlement.cliEnabled,
-        cloudEnabled: entitlement.cloudEnabled,
-      },
+      entitlement: active && !suspended ? fullEntitlement : entitlementForPlan("free"),
+      deviceStatus: standing.status,
+      approvalRequired: !active,
+      suspended,
+      suspendedMessage: suspended ? suspension?.message?.trim() || undefined : undefined,
     };
     return json(res);
   }
 
-  /** Magic-link landing: Supabase redirects here with token(_hash) + type. */
-  async function handleCallback(req: Request, env: Env): Promise<Response> {
+  /**
+   * Magic-link landing: Supabase redirects here with the verified session in
+   * the URL FRAGMENT (#access_token=…), which browsers never send to servers.
+   * This serves the page that reads the fragment and posts it to
+   * /v1/auth/complete (see below). Server-side verification happens there.
+   */
+  function handleCallbackPage(req: Request): Response {
     const url = new URL(req.url);
-    const linkId = url.searchParams.get("link_id") ?? "";
-    const tokenHash = url.searchParams.get("token_hash") ?? "";
-    const token = url.searchParams.get("token") ?? "";
-    const type = url.searchParams.get("type") ?? "";
-    const html = (ok: boolean, message: string) =>
-      new Response(signedInPage(ok, message), {
-        status: ok ? 200 : 400,
+    // link_id arrives in the path (/v1/auth/callback/<id>); ?link_id= stays
+    // supported for older links.
+    const segments = url.pathname.split("/").filter(Boolean);
+    const pathId = segments.length > 3 ? segments[segments.length - 1] : "";
+    const linkId = url.searchParams.get("link_id") ?? (pathId || "");
+    if (!validLinkId(linkId)) {
+      return new Response(signedInPage(false, "This sign-in link is invalid or expired."), {
+        status: 400,
         headers: { "content-type": "text/html; charset=utf-8" },
       });
-    if (!validLinkId(linkId) || (!tokenHash && !token)) {
-      return html(false, "This sign-in link is invalid or expired.");
     }
-    const link = await links.load(linkId);
-    if (!link || now() > link.expiresAtMs) {
-      if (link) await links.remove(linkId);
-      return html(false, "This sign-in link is invalid or expired.");
+    return new Response(callbackPage(linkId, "/v1/auth/complete"), {
+      headers: { "content-type": "text/html; charset=utf-8" },
+    });
+  }
+
+  /**
+   * Completes a sign-in from the callback/landing page. Two proof shapes:
+   * fragment session tokens (the live Supabase flow) or query
+   * token(_hash) + type (kept for compatibility). The proof is verified with
+   * Supabase FIRST; then the link is resolved directly by link_id, or — for
+   * provider-fallback clicks that carry no link context — by the verified
+   * email address. Every live pending link for that email completes, so each
+   * requesting device picks up its own session on poll.
+   */
+  async function handleComplete(req: Request, env: Env): Promise<Response> {
+    if (!rateLimit("auth:complete", 20, 60_000)) {
+      return json({ ok: false, message: "Too many attempts. Try again shortly." }, 429);
     }
-    const verified = await verifyCallbackToken(env, { tokenHash, token }, type || "magiclink");
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return json({ ok: false, message: "Request body must be JSON." }, 400);
+    }
+    const field = (name: string): string => {
+      const value = (body as Record<string, unknown>)?.[name];
+      return typeof value === "string" ? value : "";
+    };
+    const linkId = field("link_id");
+    const verified = field("access_token")
+      ? await validateSessionTokens(env, {
+          accessToken: field("access_token"),
+          refreshToken: field("refresh_token"),
+        })
+      : field("token_hash") || field("token")
+        ? await verifyCallbackToken(
+            env,
+            { tokenHash: field("token_hash"), token: field("token") },
+            field("type") || "magiclink",
+          )
+        : null;
+    if (!verified) {
+      return json({ ok: false, message: "This sign-in link is invalid or expired." }, 400);
+    }
     if (!verified.ok) {
-      return html(false, verified.message);
+      return json({ ok: false, message: verified.message }, 400);
     }
     const { session } = verified;
+    let targets: PendingLink[] = [];
+    if (validLinkId(linkId)) {
+      const link = await links.load(linkId);
+      if (link) {
+        if (now() <= link.expiresAtMs) targets = [link];
+        else await links.remove(linkId);
+      }
+    }
+    if (targets.length === 0) {
+      const email = session.displayLabel.trim().toLowerCase();
+      const candidates = email ? await links.findByEmail(email) : [];
+      for (const candidate of candidates) {
+        if (now() <= candidate.expiresAtMs) targets.push(candidate);
+        else await links.remove(candidate.linkId);
+      }
+      if (targets.length === 0) {
+        return json(
+          { ok: false, message: "No pending sign-in found for this address. Start again from the app." },
+          404,
+        );
+      }
+    }
     const stored = await ensureAccount(env, session.accountId, session.displayLabel);
     if (!stored) {
-      return html(false, "Could not set up your account. Try again.");
+      return json({ ok: false, message: "Could not set up your account. Try again." }, 502);
     }
-    await links.save({
-      ...link,
-      accountId: session.accountId,
-      displayLabel: session.displayLabel,
-      accessToken: session.accessToken,
-      refreshToken: session.refreshToken,
-      accessExpiresAtMs: session.accessExpiresAtMs,
-    });
-    return html(true, "");
+    // Trust registration (ADR-040): every completing device enters the
+    // registry here, after email proof. First device auto-active (the
+    // owner), later devices pending until an active device approves them.
+    const registry = registryFor(env);
+    const telemetry = telemetryFor(env);
+    for (const target of targets) {
+      await registry.register(
+        session.accountId,
+        {
+          deviceId: target.deviceId,
+          name: target.name ?? "",
+          platform: target.platform ?? "",
+          client: target.client ?? "",
+          appVersion: target.appVersion ?? "",
+          installId: target.installId ?? "",
+        },
+        now(),
+      );
+      // Claim (ADR-042): this anonymous install now belongs to an account.
+      // First claim wins; the journey stays visible on both rows.
+      if (target.installId) {
+        await telemetry.claim(target.installId, session.accountId, now());
+      }
+    }
+    for (const target of targets) {
+      await links.save({
+        ...target,
+        accountId: session.accountId,
+        displayLabel: session.displayLabel,
+        accessToken: session.accessToken,
+        refreshToken: session.refreshToken,
+        accessExpiresAtMs: session.accessExpiresAtMs,
+      });
+    }
+    return json({ ok: true });
   }
 
   async function handleEntitlements(req: Request, env: Env): Promise<Response> {
@@ -181,33 +436,82 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     if (!token) {
       return fail("AUTH_REQUIRED", "Sign in to view entitlements.", 401);
     }
-    const accountId = new URL(req.url).searchParams.get("account_id") ?? "";
+    const params = new URL(req.url).searchParams;
+    const accountId = params.get("account_id") ?? "";
+    const deviceId = params.get("device_id") ?? "";
     if (!accountId) {
       return fail("AUTH_INVALID_REQUEST", "account_id is required.", 400);
     }
-    if (configured(env)) {
-      const entitlement = await fetchEntitlement(env, accountId);
-      if (entitlement) return json(entitlement);
-      return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
+    if (!configured(env)) {
+      // Unconfigured deployments fail closed with an explicit code (never
+      // fake success) so the desktop keeps its cached entitlement honestly.
+      // In particular an unconfigured box must never return an
+      // authoritative-looking Free snapshot that would wipe a cached Pro.
+      return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
     }
-    // Unconfigured deployments fail closed with an explicit code (never fake
-    // success) so the desktop keeps its cached entitlement honestly.
-    return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    // Strict: the token must belong to the account being read. Previously
+    // any valid token could read any account's entitlement.
+    const caller = await verifyCaller(env, token);
+    if (caller !== accountId) {
+      return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
+    }
+    // Legacy compatibility: builds predating device binding omit device_id.
+    // They get the lease without a standing check (and without a
+    // heartbeat); bound machines pass the full gate. Never strand an old
+    // build on a 400 here.
+    if (validDeviceId(deviceId) && deviceId) {
+      const gate = await gateDevice(env, accountId, deviceId, req);
+      if (!gate.ok) return gate.response;
+    }
+    const entitlement = await fetchEntitlement(env, accountId);
+    if (entitlement) return json(entitlement);
+    return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
   }
 
   async function handleDevices(req: Request, env: Env): Promise<Response> {
     const token = bearerToken(req);
-    if (!token) {
+    // Either a user session OR the operator key must be present; the admin
+    // path below re-checks the key itself (never falls through to user).
+    if (!token && !adminAuthorized(req, env)) {
       return fail("AUTH_REQUIRED", "Sign in to manage devices.", 401);
     }
+    if (!configured(env)) {
+      return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    }
+    if (req.method === "POST") return handleDeviceUpsert(req, env, token ?? "");
     const url = new URL(req.url);
     if (req.method === "DELETE") {
       const deviceId = url.searchParams.get("device_id") ?? "";
       if (!validDeviceId(deviceId)) {
         return fail("AUTH_INVALID_REQUEST", "device_id is required.", 400);
       }
-      // Deletion executes against Supabase in deployed environments; the
-      // contract (204 on success) is stable regardless of store.
+      // Operator path (ADR-041): the admin key replaces the user session,
+      // and the account comes from an explicit parameter (never trusted
+      // from the device being revoked).
+      if (adminAuthorized(req, env)) {
+        if (!configured(env)) {
+          return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+        }
+        const accountId = url.searchParams.get("account_id") ?? "";
+        if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) {
+          return fail("AUTH_INVALID_REQUEST", "account_id is required.", 400);
+        }
+        const revoked = await registryFor(env).revoke(accountId, deviceId, now());
+        if (!revoked) {
+          return fail("AUTH_INVALID_REQUEST", "Unknown device.", 404);
+        }
+        return new Response(null, { status: 204 });
+      }
+      // Strict: the caller acts only on their own account — the account is
+      // taken from the verified token, never from a client parameter.
+      const caller = await verifyCaller(env, token);
+      if (!caller) {
+        return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
+      }
+      const revoked = await registryFor(env).revoke(caller, deviceId, now());
+      if (!revoked) {
+        return fail("AUTH_INVALID_REQUEST", "Unknown device.", 404);
+      }
       return new Response(null, { status: 204 });
     }
     const accountId = url.searchParams.get("account_id") ?? "";
@@ -215,12 +519,532 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     if (!accountId) {
       return fail("AUTH_INVALID_REQUEST", "account_id is required.", 400);
     }
-    if (configured(env)) {
-      const devices = await listDevices(env, accountId, thisDeviceId);
-      if (devices) return json(devices);
+    const caller = await verifyCaller(env, token);
+    if (caller !== accountId) {
+      return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
+    }
+    const rows = await registryFor(env).list(accountId);
+    const devices = rows.map((row) => ({
+      deviceId: row.deviceId,
+      name: row.name,
+      platform: row.platform,
+      revoked: row.revoked,
+      lastSeenMs: row.lastSeenMs,
+      isThisDevice: row.deviceId === thisDeviceId,
+      status: row.status,
+      client: row.client,
+      lastCountry: row.lastCountry,
+      appVersion: row.appVersion,
+      signInCount: row.signInCount,
+      registeredAtMs: row.registeredAtMs,
+    }));
+    return json({ devices, alerts: deviceAlerts(rows, now()) });
+  }
+
+  /**
+   * Device write path (backfill + heartbeat). The desktop reports its own
+   * machine after sign-in and on every revalidation, so the server registry
+   * — and therefore the operator console — reflects reality even for
+   * accounts created before trust enforcement existed. New machines enter
+   * active (ADR-040 D8 email proof); re-reports refresh descriptors and
+   * heartbeat but never escalate standing, and audit exactly once.
+   */
+  async function handleDeviceUpsert(req: Request, env: Env, token: string): Promise<Response> {
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const fields = (body as Record<string, unknown>) ?? {};
+    const deviceId = typeof fields.deviceId === "string" ? fields.deviceId : "";
+    if (!validDeviceId(deviceId)) {
+      return fail("AUTH_INVALID_REQUEST", "deviceId is required.", 400);
+    }
+    const text = (value: unknown, max: number): string =>
+      typeof value === "string" ? value.trim().slice(0, max) : "";
+    const caller = await verifyCaller(env, token);
+    if (!caller) {
+      return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
+    }
+    const registry = registryFor(env);
+    const upsertInstallId = text(fields.installId, 128);
+    const row = await registry.register(
+      caller,
+      {
+        deviceId,
+        name: text(fields.name, 160),
+        platform: text(fields.platform, 160),
+        client: ["desktop", "cli"].includes(text(fields.client, 16).toLowerCase())
+          ? text(fields.client, 16).toLowerCase()
+          : "",
+        appVersion: text(fields.appVersion, 32),
+        installId: upsertInstallId,
+      },
+      now(),
+    );
+    if (upsertInstallId) {
+      await telemetryFor(env).claim(upsertInstallId, caller, now());
+    }
+    await registry.heartbeat(caller, deviceId, requestCountry(req), now());
+    return json({ deviceId: row.deviceId, deviceStatus: row.status });
+  }
+
+  /**
+   * Owner control (ADR-040 D8): deny still revokes a device; approve on an
+   * already-active device is a no-op (the approval queue is retired — email
+   * proof activates). The caller's identity is verified live, and one
+   * account can never touch another's devices.
+   */
+  async function handleApprove(req: Request, env: Env): Promise<Response> {
+    if (!rateLimit("devices:approve", 30, 60_000)) {
+      return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    const token = bearerToken(req);
+    if (!token) {
+      return fail("AUTH_REQUIRED", "Sign in to approve devices.", 401);
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const fields = (body as Record<string, unknown>) ?? {};
+    const accountId = typeof fields.accountId === "string" ? fields.accountId : "";
+    const targetDeviceId = typeof fields.targetDeviceId === "string" ? fields.targetDeviceId : "";
+    const callerDeviceId = typeof fields.callerDeviceId === "string" ? fields.callerDeviceId : "";
+    const approved = fields.approved === true;
+    if (!accountId || !validDeviceId(targetDeviceId) || !validDeviceId(callerDeviceId)) {
+      return fail("AUTH_INVALID_REQUEST", "accountId, targetDeviceId and callerDeviceId are required.", 400);
+    }
+    if (!configured(env)) {
+      return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    }
+    const caller = await verifyCaller(env, token);
+    if (caller !== accountId) {
+      return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
+    }
+    const outcome = await registryFor(env).approve(
+      accountId,
+      targetDeviceId,
+      callerDeviceId,
+      approved,
+      now(),
+    );
+    if (!outcome.ok && outcome.reason === "unknown-device") {
+      return fail("AUTH_INVALID_REQUEST", "Unknown device.", 404);
+    }
+    if (!outcome.ok) {
+      return fail(
+        "AUTH_FORBIDDEN",
+        "Only an approved device on this account can approve others.",
+        403,
+      );
+    }
+    return json({ deviceId: outcome.device.deviceId, status: outcome.device.status });
+  }
+
+  /**
+   * Anonymous install heartbeat (ADR-042). Always 200: this is a report
+   * channel, and a report must never strand an old build or leak whether
+   * an id is known. Unconfigured backends fail closed (503) rather than
+   * accepting reports into the void. Strict per-install rate limiting
+   * keeps one chatty machine from becoming a write firehose.
+   *
+   * Paid restore (ADR-041 D2f): a suspension is the operator's "go Pro"
+   * nudge, so paying must lift it — stranding a paying user behind a
+   * stale flag would make the upgrade button a trap. When a banned
+   * install beats and its claimed account is now Pro, the ban clears
+   * here, server-side and verified (the client can never clear itself).
+   * Account-origin bans are untouched: only this install row restores,
+   * and only for Pro.
+   */
+  async function handleTelemetry(req: Request, env: Env): Promise<Response> {
+    if (!rateLimit("telemetry", 120, 60_000)) {
+      return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const fields = (body as Record<string, unknown>) ?? {};
+    const installId = typeof fields.installId === "string" ? fields.installId : "";
+    if (!validInstallId(installId)) {
+      return fail("AUTH_INVALID_REQUEST", "installId is required.", 400);
+    }
+    if (!configured(env)) {
+      return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    }
+    const text = (value: unknown, max: number): string =>
+      typeof value === "string" ? value.trim().slice(0, max) : "";
+    const telemetry = telemetryFor(env);
+    let standing = await telemetry.beat(
+      {
+        installId,
+        appVersion: text(fields.appVersion, 32),
+        platform: text(fields.platform, 160),
+        client: ["desktop", "cli"].includes(text(fields.client, 16).toLowerCase())
+          ? text(fields.client, 16).toLowerCase()
+          : "",
+      },
+      requestCountry(req),
+      now(),
+    );
+    if (standing.suspended) {
+      // Paid restore: the install already reported itself banned; check
+      // whether its claimed account has since gone Pro. Best-effort and
+      // silent on lookup failure — the ban simply stands until next beat.
+      try {
+        const row = await telemetry.get(installId);
+        const accountId = row?.accountId ?? "";
+        if (accountId) {
+          const entitlement = await fetchEntitlement(env, accountId);
+          if (entitlement?.plan === "pro") {
+            const cleared = await telemetry.setSuspended(
+              installId,
+              false,
+              "upgraded",
+              "Restored — Keres Pro is active on the linked account.",
+              now(),
+            );
+            if (cleared) standing = { suspended: false, message: "" };
+          }
+        }
+      } catch {
+        // Lookup failed: keep the standing the beat reported.
+      }
+    }
+    return json({ suspended: standing.suspended, message: standing.message });
+  }
+
+  /**
+   * Operator console (ADR-041). All routes share one gate: the operator key
+   * must be configured AND presented. No key configured = admin disabled
+   * (503, never open). Wrong key = 403. Narrow by design: lookup, inspect,
+   * suspend/unsuspend — no bulk actions, no plan editing, no data export.
+   */
+  function adminGate(req: Request, env: Env): Response | null {
+    if (!rateLimit("admin", 30, 60_000)) {
+      return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    if (!env.ADMIN_API_KEY) {
+      return fail(
+        "ADMIN_NOT_CONFIGURED",
+        "The operator console is disabled on this backend.",
+        503,
+      );
+    }
+    if (!adminAuthorized(req, env)) {
+      return fail("AUTH_FORBIDDEN", "Forbidden.", 403);
+    }
+    if (!configured(env)) {
+      return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    }
+    return null;
+  }
+
+  /**
+   * Operator broadcasts (Stage 31). The public feed every app instance
+   * polls behind its bell icon: newest first, expired entries already
+   * gone. No auth — broadcasts are public announcements by design.
+   */
+  async function handleBroadcasts(req: Request, env: Env): Promise<Response> {
+    if (!rateLimit("broadcasts", 60, 60_000)) {
+      return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    // The app self-declares its slice: anonymous when signed out, its plan
+    // when signed in. Untargeted broadcasts (empty set) reach everyone.
+    // Account-targeted items NEVER appear here — they surface only in the
+    // owning account's personal feed below.
+    const slice = parseSlice(new URL(req.url).searchParams.get("audience"));
+    const items = (await broadcastsFor(env).list(now())).filter(
+      (item) => (item.accountIds ?? []).length === 0 && visibleTo(item, slice),
+    );
+    return json({ notifications: items });
+  }
+
+  /** The signed-in account's personal feed: its targeted warnings. */
+  async function handleMyBroadcasts(req: Request, env: Env): Promise<Response> {
+    const token = bearerToken(req);
+    if (!token) return fail("AUTH_REQUIRED", "Sign in to view personal announcements.", 401);
+    const caller = await verifyCaller(env, token);
+    if (!caller) {
+      return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
+    }
+    // Explicit targeting wins over slice filtering: the operator chose
+    // this account deliberately (e.g. an anomaly warning).
+    const items = (await broadcastsFor(env).list(now())).filter((item) =>
+      (item.accountIds ?? []).includes(caller),
+    );
+    return json({ notifications: items });
+  }
+
+  /** Operator view: everything, including targeted and slice-scoped items. */
+  async function handleAdminBroadcasts(req: Request, env: Env): Promise<Response> {
+    const denied = adminKeyGate(req, env);
+    if (denied) return denied;
+    return json({ notifications: await broadcastsFor(env).list(now()) });
+  }
+
+  /**
+   * Operator key gate without the Supabase requirement: broadcasts are
+   * KV-backed and must work on any environment with the key configured.
+   */
+  function adminKeyGate(req: Request, env: Env): Response | null {
+    if (!rateLimit("admin", 30, 60_000)) {
+      return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    if (!env.ADMIN_API_KEY) {
+      return fail(
+        "ADMIN_NOT_CONFIGURED",
+        "The operator console is disabled on this backend.",
+        503,
+      );
+    }
+    if (!adminAuthorized(req, env)) {
+      return fail("AUTH_FORBIDDEN", "Forbidden.", 403);
+    }
+    return null;
+  }
+
+  async function handleBroadcastCreate(req: Request, env: Env): Promise<Response> {
+    const denied = adminKeyGate(req, env);
+    if (denied) return denied;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const parsed = sanitizeBroadcast((body ?? {}) as Record<string, unknown>);
+    if (!parsed.ok) return fail("AUTH_INVALID_REQUEST", parsed.message, 400);
+    const item = await broadcastsFor(env).create({ ...parsed.value, nowMs: now() });
+    return json({ notification: item }, 201);
+  }
+
+  async function handleBroadcastDelete(req: Request, env: Env, id: string): Promise<Response> {
+    const denied = adminKeyGate(req, env);
+    if (denied) return denied;
+    const removed = await broadcastsFor(env).remove(id);
+    if (!removed) return fail("AUTH_SESSION_INVALID", "Unknown notification.", 404);
+    return json({ removed: true });
+  }
+
+  async function handleAdminAccounts(req: Request, env: Env): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    const params = new URL(req.url).searchParams;
+    const search = params.get("search") ?? "";
+    const limit = Number.parseInt(params.get("limit") ?? "50", 10);
+    const accounts = await listAdminAccounts(env, search, limit);
+    return json({ accounts });
+  }
+
+  async function handleAdminAccount(req: Request, env: Env, accountId: string): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    const [account, audit] = await Promise.all([
+      getAdminAccount(env, accountId),
+      fetchAuditTail(env, accountId, 50),
+    ]);
+    if (!account) {
       return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
     }
-    return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    const devices = await registryFor(env).list(accountId);
+    return json({
+      account,
+      devices: devices.map((row) => ({
+        deviceId: row.deviceId,
+        name: row.name,
+        platform: row.platform,
+        client: row.client,
+        status: row.status,
+        lastSeenMs: row.lastSeenMs,
+        lastCountry: row.lastCountry,
+        appVersion: row.appVersion,
+        signInCount: row.signInCount,
+        registeredAtMs: row.registeredAtMs,
+      })),
+      alerts: deviceAlerts(devices, now()),
+      anomalies: accountAnomalies(
+        devices.map((row) => ({
+          status: row.status,
+          revoked: row.revoked,
+          registeredAtMs: row.registeredAtMs,
+          lastSeenMs: row.lastSeenMs,
+          lastCountry: row.lastCountry,
+        })),
+        account.plan,
+        now(),
+      ),
+      audit,
+    });
+  }
+
+  async function handleAdminSuspend(
+    req: Request,
+    env: Env,
+    accountId: string,
+    suspended: boolean,
+  ): Promise<Response> {    const denied = adminGate(req, env);
+    if (denied) return denied;
+    let reason = "";
+    let message = "";
+    try {
+      const body = (await req.json()) as { reason?: unknown; message?: unknown };
+      if (typeof body.reason === "string") reason = body.reason;
+      if (typeof body.message === "string") message = body.message;
+    } catch {
+      // Reason is optional; an empty body still suspends.
+    }
+    if (suspended && !reason.trim()) {
+      return fail("AUTH_INVALID_REQUEST", "A reason is required to suspend an account.", 400);
+    }
+    // Unknown accounts 404 instead of silently "suspending" nothing (a
+    // typo'd id must never look like an enforcement action).
+    const known = await getAdminAccount(env, accountId);
+    if (!known) {
+      return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
+    }
+    const ok = await setSuspended(env, accountId, suspended, reason, message, now());
+    if (!ok) {
+      return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
+    }
+    return json({ accountId, suspended });
+  }
+
+  /**
+   * Operator timed-Pro grant (Stage 31): lift to Pro for `days` (0 =
+   * indefinite manual grant) or drop back to Free. Validated tightly;
+   * unknown accounts 404 like suspend does.
+   */
+  async function handleAdminPlan(req: Request, env: Env, accountId: string): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    const known = await getAdminAccount(env, accountId);
+    if (!known) {
+      return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const fields = (body ?? {}) as Record<string, unknown>;
+    const plan = fields.plan === "pro" ? "pro" : fields.plan === "free" ? "free" : null;
+    if (!plan) {
+      return fail("AUTH_INVALID_REQUEST", 'plan must be "pro" or "free".', 400);
+    }
+    const days = typeof fields.days === "number" ? Math.floor(fields.days) : 0;
+    if (!Number.isFinite(days) || days < 0 || days > 3650) {
+      return fail("AUTH_INVALID_REQUEST", "days must be 0–3650 (0 = no expiry).", 400);
+    }
+    const ok = await setAccountPlan(env, accountId, plan, days, now());
+    if (!ok) {
+      return fail("INTERNAL_ERROR", "Could not update the plan.", 500);
+    }
+    return json({ accountId, plan, days });
+  }
+
+  /** Operator account delete: devices, entitlements, subscriptions, audit go too. */
+  async function handleAdminDeleteAccount(
+    req: Request,
+    env: Env,
+    accountId: string,
+  ): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    const gone = await deleteAdminAccount(env, accountId);
+    if (!gone.account) {
+      return fail("AUTH_SESSION_INVALID", "Unknown account.", 404);
+    }
+    return json({ deleted: true, accountId });
+  }
+
+  /** Operator install delete: one anonymous row incl. suspension + history. */
+  async function handleAdminDeleteInstall(
+    req: Request,
+    env: Env,
+    installId: string,
+  ): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    if (!validInstallId(installId)) {
+      return fail("AUTH_INVALID_REQUEST", "installId is required.", 400);
+    }
+    const removed = await deleteAdminInstall(env, installId);
+    if (!removed) {
+      return fail("AUTH_SESSION_INVALID", "Unknown install.", 404);
+    }
+    return json({ deleted: true, installId });
+  }
+
+  /**
+   * Anonymous installs in the operator console (ADR-042): the free base
+   * made visible. Same narrow shape as accounts — lookup, inspect,
+   * suspend/unsuspend with reason + user message. Installs have no
+   * sessions to revoke; suspension is enforced by the desktop's saved
+   * standing on its next heartbeat.
+   */
+  async function handleAdminInstalls(req: Request, env: Env): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    const params = new URL(req.url).searchParams;
+    const installs = await telemetryFor(env).list(params.get("search") ?? "", Number.parseInt(params.get("limit") ?? "50", 10));
+    return json({ installs });
+  }
+
+  async function handleAdminInstall(req: Request, env: Env, installId: string): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    if (!validInstallId(installId)) {
+      return fail("AUTH_INVALID_REQUEST", "installId is required.", 400);
+    }
+    const install = await telemetryFor(env).get(installId);
+    if (!install) {
+      return fail("AUTH_SESSION_INVALID", "Unknown install.", 404);
+    }
+    return json({ install });
+  }
+
+  async function handleAdminInstallSuspend(
+    req: Request,
+    env: Env,
+    installId: string,
+    suspended: boolean,
+  ): Promise<Response> {
+    const denied = adminGate(req, env);
+    if (denied) return denied;
+    if (!validInstallId(installId)) {
+      return fail("AUTH_INVALID_REQUEST", "installId is required.", 400);
+    }
+    let reason = "";
+    let message = "";
+    try {
+      const body = (await req.json()) as { reason?: unknown; message?: unknown };
+      if (typeof body.reason === "string") reason = body.reason;
+      if (typeof body.message === "string") message = body.message;
+    } catch {
+      // Reason is optional; an empty body still suspends.
+    }
+    if (suspended && !reason.trim()) {
+      return fail("AUTH_INVALID_REQUEST", "A reason is required to suspend an install.", 400);
+    }
+    const ok = await telemetryFor(env).setSuspended(
+      installId,
+      suspended,
+      reason,
+      message,
+      now(),
+    );
+    if (!ok) {
+      return fail("AUTH_SESSION_INVALID", "Unknown install.", 404);
+    }
+    return json({ installId, suspended });
   }
 
   async function handleRefresh(req: Request, env: Env): Promise<Response> {
@@ -234,11 +1058,27 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
     const refreshToken = (body as { refreshToken?: unknown })?.refreshToken;
+    const deviceId = (body as { deviceId?: unknown })?.deviceId;
+    const accountId = (body as { accountId?: unknown })?.accountId;
     if (typeof refreshToken !== "string" || !refreshToken) {
       return fail("AUTH_INVALID_REQUEST", "refreshToken is required.", 400);
     }
     if (!configured(env)) {
       return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
+    }
+    // Legacy compatibility: builds predating device binding send only the
+    // token. They rotate unbound (the token itself is still Supabase-
+    // verified below); binding applies once the machine updates and starts
+    // sending its ids. Never strand an old build on a 400 here.
+    const bound =
+      typeof accountId === "string" && accountId && validDeviceId(deviceId);
+    if (bound) {
+      // Device binding (ADR-040): a refresh token is only useful on the
+      // machine it was issued to. Unknown machines are registered as pending
+      // (so the owner sees the attempt) and denied; the token never leaves
+      // the approved device graph.
+      const gate = await gateDevice(env, accountId as string, deviceId as string, req);
+      if (!gate.ok) return gate.response;
     }
     // Session rotation executes against Supabase Auth in deployed
     // environments; the response shape is the stable contract.
@@ -257,18 +1097,35 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       access_token?: string;
       expires_in?: number;
       refresh_token?: string;
+      user?: { id?: string };
     };
     if (!session.access_token) {
       return fail("AUTH_SESSION_INVALID", "Session is no longer valid; sign in again.", 401);
+    }
+    // The rotated session must belong to the account the device claims.
+    // A token lifted from one account cannot refresh against another's
+    // device, even an approved one. Legacy (unbound) rotations skip this:
+    // Supabase itself verified the token, and there is no claimed account.
+    if (bound && session.user?.id && session.user.id !== accountId) {
+      return fail("AUTH_SESSION_INVALID", "Session is no longer valid; sign in again.", 401);
+    }
+    if (bound) {
+      await registryFor(env).heartbeat(
+        accountId as string,
+        deviceId as string,
+        requestCountry(req),
+        now(),
+      );
     }
     return json({
       accessToken: session.access_token,
       accessExpiresAtMs: Date.now() + (session.expires_in ?? 3600) * 1000,
       refreshToken: session.refresh_token ?? refreshToken,
+      deviceStatus: "active" as const,
     });
   }
 
-  async function handleRevoke(req: Request): Promise<Response> {
+  async function handleRevoke(req: Request, env: Env): Promise<Response> {
     if (!rateLimit("auth:revoke", 30, 60_000)) {
       return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
     }
@@ -287,6 +1144,16 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     }
     // Session revocation executes against Supabase Auth in deployed
     // environments. Local keyring cleanup is always the desktop's job.
+    // Behavior signal: stamp presence so the console shows when the machine
+    // was last active — signing out stays visible instead of going stale.
+    // (Standing untouched: sign-out is not revocation; the machine may
+    // return, and its row stays for the owner to manage.)
+    await registryFor(env).heartbeat(
+      accountId,
+      deviceId as string,
+      requestCountry(req),
+      now(),
+    );
     return new Response(null, { status: 204 });
   }
 
@@ -304,7 +1171,8 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     } catch {
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
-    const { accountId, email } = (body as { accountId?: unknown; email?: unknown }) ?? {};
+    const { accountId, email, deviceId, installId } =
+      (body as { accountId?: unknown; email?: unknown; deviceId?: unknown; installId?: unknown }) ?? {};
     if (typeof accountId !== "string" || !accountId) {
       return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
     }
@@ -314,6 +1182,13 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       accountId,
       typeof email === "string" ? email : null,
       origin,
+      // Binds the buying device/install so the webhook can activate exactly
+      // this machine when payment clears (paid restore). Plain strings only;
+      // anything else is ignored, never trusted for identity.
+      {
+        deviceId: typeof deviceId === "string" ? deviceId : undefined,
+        installId: typeof installId === "string" ? installId : undefined,
+      },
     );
     if (!checkout.ok) {
       return fail(checkout.code, checkout.message, checkout.status);
@@ -341,7 +1216,10 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
     const event = body as {
-      meta?: { event_name?: string; custom_data?: { account_id?: unknown } };
+      meta?: {
+        event_name?: string;
+        custom_data?: { account_id?: unknown; purchasing_device_id?: unknown; purchasing_install_id?: unknown };
+      };
       data?: { attributes?: { status?: string }; id?: string };
     };
     const eventName = event.meta?.event_name ?? "";
@@ -354,7 +1232,89 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
     if (!stored) {
       return fail("INTERNAL_ERROR", "Could not record the payment. Will retry.", 500);
     }
+    // Paid restore: a Pro-granting event activates the buying device (named
+    // in checkout custom data) and claims its install to the account, so the
+    // buyer never lands on the owner-approval dead end. Best-effort after a
+    // durable entitlement write — a failure here retries with the webhook
+    // (non-200) while the plan itself is already safe.
+    if (isProGrant(eventName, { attributes: event.data?.attributes, id: event.data?.id })) {
+      const custom = event.meta?.custom_data ?? {};
+      const accountId =
+        typeof custom.account_id === "string" ? custom.account_id : "";
+      const purchasingDevice =
+        typeof custom.purchasing_device_id === "string" ? custom.purchasing_device_id : "";
+      const purchasingInstall =
+        typeof custom.purchasing_install_id === "string" ? custom.purchasing_install_id : "";
+      if (accountId && purchasingDevice) {
+        await registryFor(env).activatePurchaser(accountId, purchasingDevice, now());
+      }
+      if (accountId && purchasingInstall) {
+        await telemetryFor(env).claim(purchasingInstall, accountId, now());
+      }
+    }
     return json({ received: true });
+  }
+
+  /**
+   * Dead-end purchase claim (paid restore for checkouts that predate device
+   * binding, or where the webhook activation missed). Session-authenticated:
+   * the caller proves account ownership with a live session (same strength
+   * as the first-device email proof). Activates ONLY when the account is Pro,
+   * the device is pending on it, and NO active device exists to approve it —
+   * the exact dead end. Any other state gets an explicit code the app turns
+   * into the right next step (upgrade button vs. ask-an-approved-device).
+   */
+  async function handleClaimPurchase(req: Request, env: Env): Promise<Response> {
+    if (!rateLimit("billing:claim", 10, 60_000)) {
+      return fail("BILLING_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
+    }
+    const token = bearerToken(req);
+    if (!token) {
+      return fail("AUTH_REQUIRED", "Sign in to link your purchase.", 401);
+    }
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    const deviceId = (body as { deviceId?: unknown })?.deviceId;
+    if (typeof deviceId !== "string" || !validDeviceId(deviceId)) {
+      return fail("AUTH_INVALID_REQUEST", "deviceId is required.", 400);
+    }
+    const caller = await verifyCaller(env, token);
+    if (!caller) {
+      return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
+    }
+    const registry = registryFor(env);
+    const device = await registry.get(caller, deviceId);
+    if (!device) {
+      return fail("UNKNOWN_DEVICE", "This machine is not registered on the account. Sign in again.", 404);
+    }
+    if (device.status === "active") {
+      return json({ activated: false, reason: "already-active" });
+    }
+    if (device.status === "revoked" || device.revoked) {
+      return fail("DEVICE_REVOKED", "This device was revoked by the account owner.", 403);
+    }
+    const entitlement = await fetchEntitlement(env, caller);
+    if (!entitlement || entitlement.plan !== "pro") {
+      return fail(
+        "UPGRADE_REQUIRED",
+        "This account is not Pro yet — upgrade first, then check again.",
+        403,
+      );
+    }
+    const siblings = await registry.list(caller);
+    if (siblings.some((row) => row.status === "active")) {
+      return fail(
+        "NEEDS_APPROVAL",
+        "An approved device on this account must approve this one — open Devices to ask.",
+        403,
+      );
+    }
+    const result = await registry.activatePurchaser(caller, deviceId, now());
+    return json({ activated: result.ok });
   }
 
   return async function fetchHandler(req: Request, env: Env): Promise<Response> {
@@ -365,12 +1325,31 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
         return json({ status: "ok", version: "v1" });
       }
       if (req.method === "GET" && path === "/version") {
-        return json({ api: "v1", planVersion: 1, freeProfileCap: 5, maxDevices: MAX_DEVICES });
+        // Informational only — no client gates on this. Pro has no device
+        // cap ("unlimited"); Free covers FREE_DEVICE_CAP machines.
+        return json({
+          api: "v1",
+          planVersion: 1,
+          freeProfileCap: FREE_PROFILE_CAP,
+          freeDeviceCap: FREE_DEVICE_CAP,
+          proDeviceCap: "unlimited",
+        });
       }
       if (req.method === "POST" && path === "/v1/auth/sign-in") return handleSignIn(req, env);
       if (req.method === "GET" && path === "/v1/auth/poll") return handlePoll(req, env);
       if (req.method === "GET" && path === "/v1/auth/callback") {
-        return handleCallback(req, env);
+        return handleCallbackPage(req);
+      }
+      if (req.method === "GET" && path.startsWith("/v1/auth/callback/")) {
+        return handleCallbackPage(req);
+      }
+      if (req.method === "POST" && path === "/v1/auth/complete") {
+        return handleComplete(req, env);
+      }
+      if (req.method === "GET" && path === "/") {
+        return new Response(landingPage(), {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
       }
       if (req.method === "GET" && path === "/signin") {
         const linkId = url.searchParams.get("id") ?? "";
@@ -383,19 +1362,102 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number }) {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
+      // Operator console (ADR-041). The page itself holds no authority —
+      // every call it makes re-presents the operator key.
+      if (req.method === "GET" && path === "/admin") {
+        return new Response(adminPage(), {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      }
       if (req.method === "GET" && path === "/v1/entitlements") {
         return handleEntitlements(req, env);
       }
       if (path === "/v1/devices") return handleDevices(req, env);
-      if (req.method === "POST" && path === "/v1/auth/revoke") return handleRevoke(req);
+      if (req.method === "POST" && path === "/v1/devices/approve") {
+        return handleApprove(req, env);
+      }
+      if (req.method === "GET" && path === "/v1/admin/accounts") {
+        return handleAdminAccounts(req, env);
+      }
+      if (req.method === "GET" && path === "/v1/admin/installs") {
+        return handleAdminInstalls(req, env);
+      }
+      {
+        // /v1/admin/installs/<id>[ /suspend | /unsuspend]
+        const installMatch = /^\/v1\/admin\/installs\/([^/]+)(\/(suspend|unsuspend))?\/?$/.exec(path);
+        if (installMatch) {
+          const installId = decodeURIComponent(installMatch[1]);
+          const action = installMatch[3];
+          if (req.method === "GET" && !action) return handleAdminInstall(req, env, installId);
+          if (req.method === "DELETE" && !action) return handleAdminDeleteInstall(req, env, installId);
+          if (req.method === "POST" && action === "suspend") {
+            return handleAdminInstallSuspend(req, env, installId, true);
+          }
+          if (req.method === "POST" && action === "unsuspend") {
+            return handleAdminInstallSuspend(req, env, installId, false);
+          }
+        }
+      }
+      {
+        // /v1/admin/accounts/<id>[ /suspend | /unsuspend | /plan]
+        const match = /^\/v1\/admin\/accounts\/([^/]+)(\/(suspend|unsuspend|plan))?\/?$/.exec(path);
+        if (match) {
+          const accountId = decodeURIComponent(match[1]);
+          const action = match[3];
+          // Supabase ids are uuids; keep the charset tight (no path tricks,
+          // no PostgREST operator injection — values still travel encoded).
+          if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) {
+            return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
+          }
+          if (req.method === "GET" && !action) return handleAdminAccount(req, env, accountId);
+          if (req.method === "DELETE" && !action) {
+            return handleAdminDeleteAccount(req, env, accountId);
+          }
+          if (req.method === "POST" && action === "suspend") {
+            return handleAdminSuspend(req, env, accountId, true);
+          }
+          if (req.method === "POST" && action === "unsuspend") {
+            return handleAdminSuspend(req, env, accountId, false);
+          }
+          if (req.method === "POST" && action === "plan") {
+            return handleAdminPlan(req, env, accountId);
+          }
+        }
+      }
+      if (req.method === "POST" && path === "/v1/auth/revoke") return handleRevoke(req, env);
       if (req.method === "POST" && path === "/v1/auth/refresh") {
         return handleRefresh(req, env);
+      }
+      if (req.method === "POST" && path === "/v1/telemetry/heartbeat") {
+        return handleTelemetry(req, env);
       }
       if (req.method === "POST" && path === "/v1/billing/checkout") {
         return handleCheckout(req, env);
       }
+      if (req.method === "POST" && path === "/v1/billing/claim-purchase") {
+        return handleClaimPurchase(req, env);
+      }
       if (req.method === "POST" && path === "/v1/webhooks/lemonsqueezy") {
         return handleLemonWebhook(req, env);
+      }
+      if (req.method === "GET" && path === "/v1/notifications") {
+        return handleBroadcasts(req, env);
+      }
+      if (req.method === "GET" && path === "/v1/notifications/mine") {
+        return handleMyBroadcasts(req, env);
+      }
+      if (req.method === "GET" && path === "/v1/admin/notifications") {
+        return handleAdminBroadcasts(req, env);
+      }
+      if (req.method === "POST" && path === "/v1/admin/notifications") {
+        return handleBroadcastCreate(req, env);
+      }
+      {
+        // /v1/admin/notifications/<id> — broadcast ids are `bc_<base36>_<12>`.
+        const notifMatch = /^\/v1\/admin\/notifications\/([^/]+)\/?$/.exec(path);
+        if (notifMatch && req.method === "DELETE") {
+          return handleBroadcastDelete(req, env, decodeURIComponent(notifMatch[1]));
+        }
       }
       return fail("NOT_FOUND", "Unknown endpoint.", 404);
     } catch {

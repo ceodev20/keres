@@ -56,6 +56,7 @@ pub enum Permission {
     TaskUpdate,
     #[allow(dead_code)]
     TaskCancel,
+    TaskDelete,
     ConnectorRead,
     #[allow(dead_code)]
     ConnectorCreate,
@@ -98,6 +99,7 @@ impl Permission {
             Permission::TaskCreate => "task.create",
             Permission::TaskUpdate => "task.update",
             Permission::TaskCancel => "task.cancel",
+            Permission::TaskDelete => "task.delete",
             Permission::ConnectorRead => "connector.read",
             Permission::ConnectorCreate => "connector.create",
             Permission::ConnectorUpdate => "connector.update",
@@ -550,6 +552,7 @@ mod tests {
         assert!(role_allows(Role::Member, Permission::TaskCreate));
         assert!(role_allows(Role::Member, Permission::OrganizationRead));
         assert!(!role_allows(Role::Member, Permission::ProfileDelete));
+        assert!(!role_allows(Role::Member, Permission::TaskDelete));
         assert!(!role_allows(Role::Member, Permission::ProfileUpdate));
         assert!(!role_allows(Role::Member, Permission::SecurityManage));
         assert!(!role_allows(Role::Member, Permission::PolicyManage));

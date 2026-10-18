@@ -22,12 +22,16 @@ function lsHeaders(env: Env): Record<string, string> {
   };
 }
 
-/** Creates a checkout for the Pro subscription. Returns the hosted URL. */
+/** Creates a checkout for the Pro subscription. Returns the hosted URL.
+ * `purchaser` binds the buying device/install so the webhook can activate
+ * exactly that machine when payment clears (paid restore) — a buyer never
+ * lands on the owner-approval dead end. */
 export async function createProCheckout(
   env: Env,
   accountId: string,
   email: string | null,
   origin: string,
+  purchaser?: { deviceId?: string; installId?: string },
 ): Promise<{ ok: true; url: string } | { ok: false; code: string; message: string; status: number }> {
   if (!billingConfigured(env)) {
     return { ok: false, code: "BILLING_NOT_CONFIGURED", message: "Upgrades are not available in this build yet.", status: 503 };
@@ -50,7 +54,11 @@ export async function createProCheckout(
             },
             checkout_data: {
               ...(email ? { email } : {}),
-              custom: { account_id: accountId },
+              custom: {
+                account_id: accountId,
+                ...(purchaser?.deviceId ? { purchasing_device_id: purchaser.deviceId } : {}),
+                ...(purchaser?.installId ? { purchasing_install_id: purchaser.installId } : {}),
+              },
             },
           },
           relationships: {
@@ -133,6 +141,14 @@ function eventToWrite(eventName: string, data: {
   }
 }
 
+/** True when the event grants Pro (drives purchaser activation). */
+export function isProGrant(
+  eventName: string,
+  data: { attributes?: { status?: string; order_id?: number; identifier?: string }; id?: string },
+): boolean {
+  return eventToWrite(eventName, data)?.plan === "pro";
+}
+
 async function writeEntitlement(env: Env, accountId: string, write: BillingWrite): Promise<boolean> {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
   const headers = {
@@ -156,6 +172,11 @@ async function writeEntitlement(env: Env, accountId: string, write: BillingWrite
         sync_enabled: base.syncEnabled,
         cli_enabled: base.cliEnabled,
         cloud_enabled: base.cloudEnabled,
+        // A real purchase is the source of truth: any operator grant
+        // window ends here so expiry can never downgrade a paying account.
+        pro_expires_at_ms: 0,
+        granted_by: "",
+        granted_at_ms: 0,
         updated_at_ms: now,
       }),
     },
@@ -182,7 +203,9 @@ async function writeEntitlement(env: Env, accountId: string, write: BillingWrite
 export async function applyBillingEvent(
   env: Env,
   eventName: string,
-  meta: { custom_data?: { account_id?: unknown } },
+  meta: {
+    custom_data?: { account_id?: unknown; purchasing_device_id?: unknown; purchasing_install_id?: unknown };
+  },
   data: { attributes?: { status?: string }; id?: string },
 ): Promise<boolean> {
   const accountId = meta.custom_data?.account_id;

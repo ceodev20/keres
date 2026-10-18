@@ -7,11 +7,15 @@ export type Plan = "free" | "pro";
 export interface BackendEntitlement {
   plan: Plan;
   planVersion: number;
-  profileCap: number | null; // Free = 5, Pro = null (unlimited)
+  profileCap: number | null; // Free = 3, Pro = null (unlimited)
   syncEnabled: boolean;
   cliEnabled: boolean;
   cloudEnabled: boolean;
+  /** Operator grant window end (0 = none/purchase). Desktop ignores unknown fields safely. */
+  proExpiresAtMs?: number;
 }
+
+export type BackendDeviceStatus = "active" | "pending" | "revoked";
 
 export interface BackendDevice {
   deviceId: string;
@@ -20,6 +24,12 @@ export interface BackendDevice {
   revoked: boolean;
   lastSeenMs: number;
   isThisDevice: boolean;
+  status: BackendDeviceStatus;
+  client: string;
+  lastCountry: string;
+  appVersion: string;
+  signInCount: number;
+  registeredAtMs: number;
 }
 
 export interface SignInLinkResponse {
@@ -39,6 +49,17 @@ export interface PollResponse {
   accessExpiresAtMs?: number;
   refreshToken?: string;
   entitlement?: BackendEntitlement;
+  // Trust standing of the polling device. "pending" means the owner has not
+  // approved this machine yet: the entitlement above is Free-shaped and
+  // approvalRequired is true. "revoked" means the owner cut this machine
+  // off: sign in again from scratch.
+  deviceStatus?: BackendDeviceStatus;
+  approvalRequired?: boolean;
+  // Operator suspension (ADR-041): the whole account is cut off from Pro
+  // value. Local data on the machine is untouched.
+  suspended?: boolean;
+  /** Operator-authored notice shown in-app on suspended machines. */
+  suspendedMessage?: string;
 }
 
 export interface ErrorBody {
@@ -50,6 +71,8 @@ export interface Env {
   SUPABASE_URL?: string;
   SUPABASE_ANON_KEY?: string;
   SUPABASE_SERVICE_ROLE_KEY?: string;
+  /** Single operator key for /v1/admin/*. Absent = admin disabled. */
+  ADMIN_API_KEY?: string;
   /** Workers KV binding for pending sign-in links (global across isolates). */
   LINKS?: KVNamespace;
   KERES_API_VERSION?: string;

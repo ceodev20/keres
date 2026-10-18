@@ -396,6 +396,38 @@ impl EnterpriseManager {
         Ok(())
     }
 
+    /// Adopts pre-existing tasks into the personal workspace at startup
+    /// (same compatibility role as [`Self::adopt_profiles`]). Missing
+    /// entries are created; existing entries are untouched. This heals
+    /// tasks that reached disk without registration — notably desktop
+    /// duplicates created before `task_duplicate` registered its copy —
+    /// which otherwise fail every guarded operation with a "does not
+    /// exist" denial despite being listed. Fail-closed is preserved:
+    /// adoption only grants the local owner what create-time registration
+    /// would have granted; genuinely foreign ids still deny.
+    pub fn adopt_tasks(&self, task_ids: &[String]) -> Result<(), KeresError> {
+        let mut registry = self.resources.write().expect("resource registry lock");
+        let mut changed = false;
+        for task_id in task_ids {
+            if registry.find(ResourceKind::Task, task_id).is_none() {
+                registry.upsert(OwnershipEntry {
+                    resource_type: ResourceKind::Task,
+                    resource_id: task_id.clone(),
+                    organization_id: PERSONAL_ORG_ID.to_string(),
+                    workspace_id: PERSONAL_WORKSPACE_ID.to_string(),
+                    owner_id: LOCAL_USER_ID.to_string(),
+                    visibility: Default::default(),
+                    created_at_ms: crate::runtime::model::now_millis(),
+                });
+                changed = true;
+            }
+        }
+        if changed {
+            self.store.save_registry(&registry)?;
+        }
+        Ok(())
+    }
+
     /// Adopts pre-existing profiles into the personal workspace at startup
     /// (compatibility adapter, stage18.md §45–46). Missing entries are
     /// created; existing entries are untouched.

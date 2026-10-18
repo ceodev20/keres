@@ -1,7 +1,8 @@
 // Plan → entitlement mapping. Single source of truth for the gate matrix
-// (ADR-031 D4): Free = 5 profiles, no premium flags; Pro = unlimited +
-// sync/cli/cloud flags. Availability (does the build implement it yet?) is a
-// separate desktop concern — the backend only reports entitlement.
+// (ADR-031 D4, amended by ADR-038 D1): Free = 3 profiles, CLI included, no
+// other premium flags; Pro = unlimited + sync/cli/cloud flags. Availability
+// (does the build implement it yet?) is a separate desktop concern — the
+// backend only reports entitlement.
 
 import { FREE_PROFILE_CAP } from "./security.js";
 import type { BackendEntitlement, Plan } from "./types.js";
@@ -24,7 +25,8 @@ export function entitlementForPlan(plan: Plan): BackendEntitlement {
     planVersion: PLAN_VERSION,
     profileCap: FREE_PROFILE_CAP,
     syncEnabled: false,
-    cliEnabled: false,
+    // ADR-038 D1: the CLI is free. The gate stays structurally in place.
+    cliEnabled: true,
     cloudEnabled: false,
   };
 }

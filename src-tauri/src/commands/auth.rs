@@ -7,12 +7,17 @@
 //! in user-facing text). Reads always succeed locally — auth status must
 //! work with no account and no network (local-first).
 
+use std::sync::Arc;
+
 use serde::Serialize;
 use tauri::State;
 
+use crate::agent::model::ProviderKind;
 use crate::auth::{AuthStatusDto, BackendInfo, DeviceDto, Entitlement, Feature, SignInLink};
 use crate::enterprise::AuditResult;
 use crate::errors::{KeresError, KeresErrorDto};
+use crate::koofr::KoofrManager;
+use crate::network::credential_store::KeyringCredentialStore;
 use crate::state::AppState;
 
 fn audit(state: &AppState, action: &'static str, result: AuditResult, detail: Option<String>) {
@@ -45,7 +50,10 @@ pub fn auth_status(state: State<'_, AppState>) -> Result<AuthStatusDto, KeresErr
 }
 
 #[tauri::command]
-pub fn auth_sign_in(state: State<'_, AppState>, email: Option<String>) -> Result<SignInLink, KeresErrorDto> {
+pub fn auth_sign_in(
+    state: State<'_, AppState>,
+    email: Option<String>,
+) -> Result<SignInLink, KeresErrorDto> {
     if email.as_deref().is_some_and(|e| e.len() > 256) {
         return Err(KeresErrorDto::from(KeresError::invalid_argument(
             "that email address is too long",
@@ -101,6 +109,15 @@ pub fn auth_devices(state: State<'_, AppState>) -> Result<Vec<DeviceDto>, KeresE
     state.auth.devices().map_err(KeresErrorDto::from)
 }
 
+/// Pulls the authoritative device registry and merges standing locally
+/// (ADR-040). Settings calls this when the account card opens so the owner
+/// sees pending machines awaiting approval. Offline failure keeps the local
+/// view honestly instead of failing the read.
+#[tauri::command]
+pub fn auth_devices_refresh(state: State<'_, AppState>) -> Result<Vec<DeviceDto>, KeresErrorDto> {
+    state.auth.refresh_devices().map_err(KeresErrorDto::from)
+}
+
 #[tauri::command]
 pub fn auth_device_revoke(
     state: State<'_, AppState>,
@@ -118,6 +135,55 @@ pub fn auth_device_revoke(
         ),
     }
     outcome.map_err(KeresErrorDto::from)
+}
+
+/// Owner approval from this machine (ADR-040): `approved=true` activates a
+/// pending device, `false` denies it. The caller must itself be active —
+/// enforced server-side, so a pending machine can never approve itself.
+#[tauri::command]
+pub fn auth_device_approve(
+    state: State<'_, AppState>,
+    device_id: String,
+    approved: bool,
+) -> Result<(), KeresErrorDto> {
+    validate_device_id(&device_id)?;
+    let outcome = state.auth.approve_device(&device_id, approved);
+    match &outcome {
+        Ok(()) => audit(&state, "auth.device_approve", AuditResult::Allowed, None),
+        Err(error) => audit(
+            &state,
+            "auth.device_approve",
+            AuditResult::Denied,
+            Some(error.code.to_string()),
+        ),
+    }
+    outcome.map_err(KeresErrorDto::from)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallTelemetry {
+    pub install_id: String,
+    pub last_beat_ms: u64,
+}
+
+/// This machine's anonymous install identity (ADR-042): the random id plus
+/// the last successful heartbeat, so the owner can match the machine to
+/// its operator-console row when suspending it. Always succeeds locally.
+#[tauri::command]
+pub fn auth_telemetry(state: State<'_, AppState>) -> Result<InstallTelemetry, KeresErrorDto> {
+    let (install_id, last_beat_ms) = state.auth.install_telemetry();
+    Ok(InstallTelemetry { install_id, last_beat_ms })
+}
+
+/// Forces an install heartbeat now (ADR-041 D2f "I've upgraded" check:
+/// refresh entitlements, force the beat that can clear a paid ban, reload
+/// status). Best-effort like the loop — outcome lands in the log and the
+/// next status read, never in an error surface.
+#[tauri::command]
+pub fn auth_beat_now(state: State<'_, AppState>) -> Result<(), KeresErrorDto> {
+    state.auth.report_install_heartbeat_forced();
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -159,10 +225,11 @@ pub fn auth_entitlements(state: State<'_, AppState>) -> Result<EntitlementDto, K
 pub fn auth_require_feature(
     state: State<'_, AppState>,
     feature: String,
-) -> Result<bool, KeresErrorDto> {    let key = feature.trim().to_lowercase();
+) -> Result<bool, KeresErrorDto> {
+    let key = feature.trim().to_lowercase();
     let parsed = Feature::from_key(&key).ok_or_else(|| {
         KeresErrorDto::from(KeresError::invalid_argument(
-            "unknown feature; expected profiles.unlimited, sync, cli, or cloud",
+            "unknown feature; expected profiles.unlimited, sync, cli, cloud, integrations, or camoufox",
         ))
     })?;
     // Entitled-but-not-yet-implemented features (sync/cli/cloud until
@@ -207,6 +274,37 @@ pub fn auth_checkout(state: State<'_, AppState>) -> Result<CheckoutLink, KeresEr
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutLink {
     pub url: String,
+}
+
+/// Links a dead-end purchase (paid restore): asks the server to activate
+/// this pending device when the account is Pro and no active device exists
+/// to approve it. Refresh flows call this before re-reading entitlements so
+/// a completed payment heals the approval notice by itself. Transport
+/// failures stay errors; explicit verdicts (`NOT_PRO`, `NEEDS_APPROVAL`)
+/// ride inside the outcome for the UI to act on.
+#[tauri::command]
+pub fn auth_claim_purchase(
+    state: State<'_, AppState>,
+) -> Result<crate::auth::model::ClaimOutcome, KeresErrorDto> {
+    let outcome = state.auth.claim_purchase();
+    match &outcome {
+        Ok(claimed) if claimed.activated => {
+            audit(&state, "auth.purchase_claimed", AuditResult::Allowed, None)
+        }
+        Ok(claimed) => audit(
+            &state,
+            "auth.purchase_claimed",
+            AuditResult::Allowed,
+            Some(claimed.code.clone()),
+        ),
+        Err(error) => audit(
+            &state,
+            "auth.purchase_claimed",
+            AuditResult::Failed,
+            Some(error.code.to_string()),
+        ),
+    }
+    outcome.map_err(KeresErrorDto::from)
 }
 
 /// Changes the account server at runtime (Settings → Keres account →
@@ -255,4 +353,111 @@ pub fn auth_set_backend(
 
 fn lock_poisoned() -> KeresError {
     KeresError::internal("account state is unavailable")
+}
+
+/// Wipe report for [`auth_disconnect_all`]: plain-language item names, never
+/// key material or identifiers.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisconnectAllReport {
+    pub cleared: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+/// Disconnects EVERYTHING at once (Settings → Keres account → Disconnect
+/// everything): the account session plus every integration credential on this
+/// machine (Composio key, Koofr link, all AI provider keys).
+///
+/// Best-effort sweep, local-only (no network): every step is attempted even
+/// when an earlier one fails, so one wedged credential can't block the rest.
+/// All four sub-operations are individually idempotent and already covered by
+/// their own commands — this only orchestrates them in one user-confirmed
+/// action. Like the other auth commands it bypasses `enterprise.guarded`
+/// (identity teardown, not resource access) and records one audit event.
+///
+/// Deliberately NOT touched: profiles, tasks, recordings, and local backups
+/// have their own delete flows — silently nuking user data from an account
+/// card would be worse than leaving it. The UI says exactly this.
+///
+/// Server-side grants are NOT revoked here (that needs the network and the
+/// very credentials being deleted): Composio service connections and the
+/// Koofr app password stay valid at their providers until revoked there.
+/// The UI must say so.
+#[tauri::command]
+pub fn auth_disconnect_all(state: State<'_, AppState>) -> Result<DisconnectAllReport, KeresErrorDto> {
+    let mut report = DisconnectAllReport {
+        cleared: Vec::new(),
+        failed: Vec::new(),
+    };
+
+    // 1. Keres account session (refresh token, account, Free entitlement).
+    match state.auth.sign_out() {
+        Ok(()) => report.cleared.push("Keres account session".to_string()),
+        Err(error) => report
+            .failed
+            .push(format!("Keres account session: {error}")),
+    }
+
+    // 2. Composio project key. Server-side service connections go stale
+    // without it (see doc comment) but are not revoked.
+    match state.composio.clear_api_key() {
+        Ok(()) => report.cleared.push("Composio key".to_string()),
+        Err(error) => report.failed.push(format!("Composio key: {error}")),
+    }
+
+    // 3. Koofr link (local token; the app password stays valid at Koofr
+    // until revoked there).
+    let koofr = KoofrManager::new(
+        state.storage.clone(),
+        Arc::new(KeyringCredentialStore)
+            as Arc<dyn crate::network::credential_store::CredentialStore>,
+    );
+    match koofr.disconnect() {
+        Ok(()) => report.cleared.push("Koofr link".to_string()),
+        Err(error) => report.failed.push(format!("Koofr link: {error}")),
+    }
+
+    // 4. AI provider keys — only kinds that actually have one saved, so the
+    // report doesn't claim to clear fifteen keys when two were stored.
+    let providers = state.agents.providers();
+    let mut keys = 0u32;
+    for kind in ProviderKind::USER_SELECTABLE {
+        if !providers.has_credentials(kind) {
+            continue;
+        }
+        match providers.clear_credentials(kind) {
+            Ok(()) => keys += 1,
+            Err(error) => report.failed.push(format!(
+                "{} key: {error}",
+                kind.display_name()
+            )),
+        }
+    }
+    if keys > 0 {
+        report.cleared.push(format!(
+            "{keys} AI provider key{}",
+            if keys == 1 { "" } else { "s" }
+        ));
+    }
+
+    let detail = format!(
+        "cleared {} ({})",
+        report.cleared.len(),
+        report.cleared.join(", ")
+    );
+    audit(
+        &state,
+        "auth.disconnect_all",
+        if report.failed.is_empty() {
+            AuditResult::Allowed
+        } else {
+            AuditResult::Failed
+        },
+        Some(if report.failed.is_empty() {
+            detail
+        } else {
+            format!("{detail}; failed: {}", report.failed.join(", "))
+        }),
+    );
+    Ok(report)
 }

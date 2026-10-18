@@ -1,6 +1,6 @@
 // Staging smoke test (no secrets; public staging URL only).
 // Usage: node scripts/smoke.mjs [base-url]
-const B = process.argv[2] || "https://keres-backend-staging.keres.workers.dev";
+const B = process.argv[2] || "https://staging-api.keresruntime.com";
 
 async function show(label, res) {
   const text = await res.text();
@@ -16,7 +16,7 @@ await show("version", await fetch(B + "/version"));
 const signInRes = await fetch(B + "/v1/auth/sign-in", {
   method: "POST",
   headers: { "content-type": "application/json" },
-  body: JSON.stringify({ deviceId: "smoke_1" }),
+  body: JSON.stringify({ deviceId: "smoke_1", email: "smoke@example.test" }),
 });
 const link = await signInRes.json();
 console.log("sign-in ->", signInRes.status, "id_len=" + String(link.linkId).length);
