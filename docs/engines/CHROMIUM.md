@@ -10,8 +10,8 @@
 > (`src-tauri/src/engines/protocol/cdp_session.rs`): page lifecycle
 > (list/create/close) plus `Target.*` event bookkeeping at the browser level.
 > `SessionCapabilities`: `pageOps`/`navigationEvents` supported,
-> `webdriverDisclosure` supported (flag-controlled), `webdriverValue` `true`.
-> Per-target sessions (needed for page-level DOM/navigation/input automation)
+> `webdriverDisclosure` unsupported (retired — clean launches only),
+> `webdriverValue` `false`. Per-target sessions (needed for page-level DOM/navigation/input automation)
 > arrive with the Automation API (Stage 10). See
 > `docs/architecture/SESSION_ARCHITECTURE.md`.
 
@@ -24,15 +24,31 @@
 > direct profile launches without any proxy argument. Translation table and
 > capability levels are documented in `docs/architecture/NETWORK_ARCHITECTURE.md`.
 
-> **Stage 7A status (2026-08):** `behavior.navigator_webdriver` is controlled natively on
-> stock Chromium via launch flags — `--enable-automation` when the manifest discloses
+> **Stage 30 status (2026-10, ADR-007 amendment A30):** automation disclosure is
+> retired — Keres never passes `--enable-automation`, so no launch ever shows
+> the "Chrome is being controlled by automated test software" infobar and
+> stock Chromium always presents `navigator.webdriver = false` (the Camoufox
+> posture). A stored `true` declaration is ignored at launch and reported
+> `Unsupported` by the matrix and audit. `fingerprint.behavior` is
+> `unsupported`; the launch command carries a regression test proving no
+> testing-UI flag is ever passed, for any preset.
+>
+> The managed Chrome-for-Testing runtime shows its own non-removable
+> branding banner ("Chrome for Testing … only for automation testing").
+> CfT ≥ v121 implements `--disable-infobars` (a flag regular Chrome does
+> not have) to suppress it; Keres passes it for managed-CfT launches only,
+> never for user-supplied system Chrome.
+>
+> **Stage 7A status (2026-08):** `behavior.navigator_webdriver` was controlled natively on
+> stock Chromium via launch flags — `--enable-automation` when the manifest disclosed
 > automation, and **no flag at all** when masked (stock Chromium already reports
 > `navigator.webdriver=false` on a plain launch). The former
-> `--disable-blink-features=AutomationControlled` switch was removed: it is redundant AND
+> `--disable-blink-features=AutomationControlled` switch was never adopted: it
 > triggers Chrome's "unsupported command line flag" infobar (verified empirically with
 > real chrome.exe).
 > Capability matrix gains `fingerprint.media` (`unsupported` on stock; RFP/Chrome has no
-> mediaDevices control) and `fingerprint.behavior` (`supported`). Stock Chromium remains
+> mediaDevices control) and `fingerprint.behavior` (`unsupported` since Stage 30 —
+> disclosure retired, see above). Stock Chromium remains
 > `unsupported` for canvas/graphics/fonts/audio — those surfaces move to a patched
 > Chromium runtime through the patch pipeline (Stage 13+), never faked. See
 > `stages/stage7a.md` and `decisions/ADR-007-engine-variant-and-hardening-policy.md`.

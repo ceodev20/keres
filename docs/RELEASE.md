@@ -39,37 +39,46 @@ Client SDKs version independently of the app: bump minor on additive
 ```text
 1. Sync versions (§1) on master.
 2. Tag: git tag vX.Y.Z && git push origin vX.Y.Z
-3. CI (.github/workflows/release.yml) builds:
-   - MSI + NSIS installers (unsigned; see §5)
-   - updater artifacts (*.msi.zip / *.exe.zip + .sig minisign signatures)
-   - SHA256SUMS.txt
-   - latest.json (update feed, windows-x86_64)
-   ...and attaches everything to the GitHub Release.
+3. CI (.github/workflows/release.yml) builds a 3-OS matrix in parallel:
+   - Windows x64: MSI + NSIS installers (unsigned; see §5)
+   - macOS universal (Apple Silicon + Intel): DMG + .app.tar.gz
+   - Linux x64: AppImage + .deb
+   - standalone `keres-cli-<os>` binaries for direct download
+   each with minisign-signed updater artifacts (*.sig), then merges the
+   per-OS feed fragments into one multi-platform latest.json,
+   SHA256SUMS.txt, attaches everything to the GitHub Release, and mirrors
+   it all to the PUBLIC tunagy/keres-releases repo.
 4. Verify the Actions run is green before sharing links.
 ```
 
-The `KERES_UPDATER_PRIVATE_KEY` / `KERES_UPDATER_PRIVATE_KEY_PASSWORD`
-secrets are configured on `tunagy/keres`; the workflow will sign without
-further setup. The repo is private, so release assets are collaborator-only.
+Secrets: `KERES_UPDATER_PRIVATE_KEY` /
+`KERES_UPDATER_PRIVATE_KEY_PASSWORD` (signing) plus `RELEASE_PAT` (a
+classic PAT with `repo` scope — the built-in token cannot publish
+cross-repo to the public mirror). The source repo is private, so its own
+release assets stay collaborator-only; the public gets installers + feed
+only, never source.
 
-**Public distribution is currently DISABLED (payment gate planned).** The
-`tunagy/keres-releases` mirror exists but holds no artifacts; the mirror step
-in `release.yml` is commented out, and installed apps' update checks fail
-honestly (feed unreachable) until distribution resumes. To re-enable:
-1. Uncomment the "Mirror to public releases repo" step in `release.yml`.
-2. Tag a release — CI repopulates the mirror; the built-in feed starts working again.
-3. Gate as needed before re-publishing (license activation etc.).
+**Public distribution is ENABLED.** Installed apps check the built-in
+feed on the public mirror and each OS installs its own artifact
+(Windows MSI/NSIS handoff, macOS bundle swap, AppImage swap;
+`.deb` installs update through apt). While the mirror holds no release
+yet, checks against the built-in feed return `UPDATE_FEED_UNPUBLISHED`
+("no update feed is published yet") instead of a raw HTTP error; custom
+feeds keep their full errors, and offline machines still get a network
+error rather than the unpublished message.
 
 ## 4. Update feed
 
 - Feed format = Tauri-updater static JSON (ADR-017 D3):
-  `{version, notes, platforms: {"windows-x86_64": {signature, url}}}`.
+  `{version, notes, platforms: {"windows-x86_64": {signature, url}, "darwin-aarch64": …, "darwin-x86_64": …, "linux-x86_64": …}}`.
 - Keres ships with automatic updates **on** and a **built-in default feed**
   pointing at the PUBLIC releases mirror:
   `https://github.com/tunagy/keres-releases/releases/latest/download/latest.json`.
   `release.yml` mirrors installers + the signed feed to that repo on every
   tag (via the `RELEASE_PAT` secret), so unauthenticated update checks and
-  downloads work while the source stays private.
+  downloads work while the source stays private. The merge job refuses to
+  publish a feed missing any of the four platform keys, and refuses feed
+  URLs that don't resolve to mirrored files.
 - Users can override the feed (Settings → Updates → Advanced) or switch
   updates off entirely; both are honored by startup checks and manual checks.
 - Publishing a new version = sync versions → tag `vX.Y.Z` → CI attaches

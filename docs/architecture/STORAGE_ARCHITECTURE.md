@@ -314,14 +314,25 @@ Migrations must be:
 
 ## 13. Backup and Recovery
 
-Future versions may support profile backup/export.
+Implemented (Stage 30, ADR-036, `api/BACKUP_API.md`).
+
+Two user-owned formats, one engine (`src-tauri/src/backup/`, shared by IPC
+`backup_create/inspect/verify/restore/history` and `keres backup`):
+
+```text
+.kprofile   one profiles/<id>/ tree + manifest.json + integrity.json
+            (per-file SHA-256 ledger, verified on restore when present)
+.kbackup    workspace snapshot: manifest.json + workspace/{profiles, agents,
+            tasks, config, enterprise, opt-in recordings}
+            optional per-file password encryption (Argon2id → AES-256-GCM)
+```
 
 Backup operations must clearly distinguish:
 
 ```text
 Profile Configuration
 Browser Data
-Sensitive Credentials
+Sensitive Credentials   (keyring-only references; never archive contents)
 ```
 
 Restoration must not overwrite unrelated profiles.

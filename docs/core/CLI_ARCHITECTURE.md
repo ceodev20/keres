@@ -2,7 +2,16 @@
 # CLI_ARCHITECTURE.md
 
 **Project:** Keres  
-**Status:** Planning
+**Status:** Implemented (Stage 28, v1 — see `api/CLI_API.md` for the command reference)
+
+> Stage 28 note: the CLI ships as the `keres-cli` binary (presenting as
+> `keres`), built from the same crate with zero new dependencies. It boots
+> the identical manager stack headless through the shared `build_*`
+> constructors (`src-tauri/src/cli/core.rs`) and the same storage dirs
+> (`StoragePaths::resolve_headless`). STAGES.md examples were illustrative;
+> v1 covers profiles, sessions, runtimes, engines, environments, networks,
+> agents, tasks, schedules, providers, MCP, gateway, connectors, backups,
+> server health, updates, logs, status, and doctor.
 
 ---
 

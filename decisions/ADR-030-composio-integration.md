@@ -365,6 +365,40 @@ variants), leniently falling through to provisioning for unknown names,
 and the UI replaced the guess-the-slug text field with a searchable
 picker over the real catalog — only real services can be submitted.
 
+Sixth: key-based services connect in-app (Sept 2026). Managed OAuth covers
+only part of the catalog — API-key/bearer/Basic services (Apify and
+friends) died at provisioning with "service X does not exist" because the
+connect path spoke only managed OAuth. The boundary now reads each
+toolkit's own sign-in options (`GET /toolkits/{slug}` →
+`composio_managed_auth_schemes` + `auth_config_details`) and the UI asks
+before choosing a flow: managed services keep the one-click link;
+credential services render an inline form from the provider's own field
+names (secrets masked, hint links to where the key lives). Connect reuses
+or creates a custom auth config (`use_custom_auth`, empty credentials)
+and creates the connected account in one call; provision failure consults
+the toolkit detail before giving up (key guidance for credential schemes,
+honest not-found for true unknowns). Provider credentials are memory-only
+— validated by length, never logged, echoed, or stored; a provider refusal
+is fixed guidance text, never Composio's detail (which can echo the
+value). This extends D1/D2, not a new decision: same passthrough
+boundary, same secret rules, one more auth path.
+
+Seventh: live smoke proved the shapes and added the third path (Sept
+2026). The user's Apify token drove the real chain and exposed two facts
+no documentation stated: (1) the `auth_config` object speaks the SDK's
+camelCase (`authScheme`) — snake_case `auth_scheme` 400s, so the first
+custom-config attempt failed and only the probe matrix found the working
+shape; account creation nests `user_id` inside `connection`, not at top
+level. (2) Custom toolkits like `apify_mcp` authenticate with `DCR_OAUTH`
+— neither managed nor key-based. The fallback now provisions an empty-
+credentials custom config for OAuth methods with no creation requirements
+and links immediately (one click, verified live: custom DCR config →
+hosted link → delete, net zero); methods demanding app credentials keep
+dashboard guidance. Apify itself verified end-to-end (discover → connect
+with a real key → ACTIVE account → delete, net zero). Field names are
+never assumed: the live detail named the Apify field `generic_api_key`,
+not the guessed `api_key` — the dynamic form was the right call.
+
 ## Live verification (KERES_TEST_COMPOSIO_LIVE)
 
 `integrations/composio/live.rs` smokes the real boundary with the

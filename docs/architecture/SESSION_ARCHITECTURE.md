@@ -154,9 +154,9 @@ Capabilities describe the runtime, not the caller. Every engine row is asserted 
 | ---------- | -------- | ----- | -------- |
 | pageOps (create/list/close) | ✓ | ✓ | ✓ |
 | navigationEvents | ✓ (targetInfoChanged) | ✓ (BiDi lifecycle) | ✓ (BiDi lifecycle) |
-| webdriverDisclosure | ✓ (flag-controlled) | ✗ (BiDi forces true) | ✗ (always false) |
-| webdriverValue | true | true | false |
+| webdriverDisclosure | ✗ (retired: clean launches only) | ✗ (BiDi forces true) | ✗ (always false) |
 
+| webdriverValue | false | true | false |
 Camoufox reports `navigator.webdriver = false` because the engine patches it to always be
 false — the disclosure setting is not representable (ADR-007/§5 of the Camoufox contract).
 

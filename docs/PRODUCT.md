@@ -407,6 +407,21 @@ Keres should achieve:
 
 > **Keres Browser is a local-first browser platform that makes isolated browser environments, automation, and AI-agent control simple for everyone while providing the underlying infrastructure developers need for advanced browser workflows.**
 
+---
+
+## 18. Pricing (ADR-038, trial in ADR-039)
+
+Free: 3 browser profiles; Desktop app, CLI, Automation API, MCP server,
+Playwright adapter, agents, tasks, scheduler, agent memory, permission
+engine + review, local backup, Chromium and Gecko engines; app integrations
+(Composio): connect free, 10 runs/month. Pro ($29/mo): everything unlimited
+plus Camoufox hardening, unlimited integrations, cross-device sync (Koofr),
+priority support, and future paid features.
+
+Standing rule: paywalled surfaces stay visible — only the action is gated.
+Pre-existing setups keep working (grandfathered); trial exhaustion opens the
+upgrade moment.
+
 ```
 
 ```

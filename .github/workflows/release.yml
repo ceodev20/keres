@@ -1,15 +1,26 @@
 name: Release
 
-# Produces Windows installers + minisign-signed updater artifacts for a
-# version tag (vX.Y.Z) and attaches everything to the matching GitHub
-# Release. Unsigned by Authenticode (ADR-017 D2): update integrity comes
-# from minisign, not code signing.
+# Builds Keres for Windows, macOS, and Linux on a version tag (vX.Y.Z),
+# merges the per-OS minisign-signed updater fragments into one latest.json
+# (one entry per platform key, so each OS updates to its own artifact),
+# attaches everything to this repo's GitHub Release, and mirrors
+# installers + the signed feed to the PUBLIC releases repo
+# (tunagy/keres-releases) that installed apps check by default.
+#
+# Unsigned by Authenticode / Apple notarization (ADR-017 D2): update
+# integrity comes from minisign signatures verified before anything
+# executes — SmartScreen/Gatekeeper warnings on first install are
+# documented in docs/RELEASE.md, never hidden.
 #
 # Requires repository secrets:
 #   KERES_UPDATER_PRIVATE_KEY         (tauri signer secret key)
 #   KERES_UPDATER_PRIVATE_KEY_PASSWORD
+#   RELEASE_PAT                       (classic PAT with `repo` scope, for
+#                                       the public mirror — the built-in
+#                                       GITHUB_TOKEN cannot write cross-repo)
 # Optionally a repository variable RELEASE_BASE_URL overriding the artifact
-# base URL embedded in latest.json (defaults to the GitHub download URL).
+# base URL embedded in latest.json (defaults to the public mirror's
+# download URL for the tag).
 
 on:
   push:
@@ -19,9 +30,26 @@ permissions:
   contents: write
 
 jobs:
-  windows:
-    name: Build + release (Windows)
-    runs-on: windows-latest
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+            bundles: msi nsis
+            fragment: fragment-windows.json
+          - name: macos-universal
+            os: macos-latest
+            bundles: dmg app
+            target: universal-apple-darwin
+            fragment: fragment-macos.json
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            bundles: appimage deb
+            fragment: fragment-linux.json
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -30,7 +58,17 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Add macOS Intel target (universal build)
+        if: matrix.name == 'macos-universal'
+        run: rustup target add x86_64-apple-darwin
+
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux system dependencies
+        if: matrix.name == 'linux-x86_64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -43,93 +81,110 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.KERES_UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.KERES_UPDATER_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri build -- --bundles msi nsis --features custom-protocol
+        run: npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --features custom-protocol
 
-      - name: Collect bundle artifacts
-        shell: pwsh
+      # The headless CLI (`src-tauri/src/bin/keres-cli.rs`) builds as a
+      # side effect of the app build but Tauri bundles only ship the main
+      # binary — so stage it for direct download (developers live here).
+      - name: Stage standalone CLI binary
+        shell: bash
         run: |
-          $root = "src-tauri/target/release/bundle"
-          $files = @(Get-ChildItem -Path $root -Recurse -File -Include *.msi,*.exe,*.zip,*.sig | Select-Object -ExpandProperty FullName)
-          $files | Set-Content "src-tauri/target/release/artifact-list.txt"
-          Write-Host "Artifacts:"
-          $files | ForEach-Object { Write-Host "  $_" }
+          bin="src-tauri/target/${{ matrix.target || 'release' }}/keres-cli"
+          if [ "${{ matrix.name }}" = "windows-x86_64" ]; then bin="$bin.exe"; fi
+          mkdir -p cli-dist
+          cp "$bin" "cli-dist/keres-cli-${{ matrix.name }}${{ matrix.name == 'windows-x86_64' && '.exe' || '' }}"
+          ls -la cli-dist
 
-      - name: Write SHA256SUMS
-        shell: pwsh
-        run: |
-          $list = Get-Content "src-tauri/target/release/artifact-list.txt"
-          $out = foreach ($path in $list) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLower()
-            $name = Split-Path $path -Leaf
-            "$hash  $name"
-          }
-          $out | Set-Content "src-tauri/target/release/SHA256SUMS.txt"
-
-      - name: Generate latest.json update feed
-        shell: pwsh
+      # One feed fragment per OS job (node: identical on every runner).
+      # Artifacts and the feed live on the PUBLIC releases mirror so
+      # unauthenticated update checks work; override with the
+      # RELEASE_BASE_URL repo variable if hosting moves.
+      - name: Write feed fragment
         env:
           RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
         run: |
-          $ref = "${{ github.ref_name }}"
-          # Artifacts and the feed live on the PUBLIC releases mirror
-          # (tunagy/keres-releases) so unauthenticated update checks work;
-          # override with the RELEASE_BASE_URL repo variable if hosting moves.
-          $base = $env:RELEASE_BASE_URL
-          if (-not $base) {
-            $base = "https://github.com/tunagy/keres-releases/releases/download/$ref"
-          }
-          $base = $base.TrimEnd('/')
+          node .github/scripts/feed-fragment.mjs \
+            --bundle "src-tauri/target/${{ matrix.target || 'release' }}/bundle" \
+            --base "${RELEASE_BASE_URL:-https://github.com/tunagy/keres-releases/releases/download/${{ github.ref_name }}}" \
+            --out "${{ matrix.fragment }}"
 
-          # Tauri v2 signs the RAW installer (no zip wrapper): Keres_*.msi + .msi.sig
-          $sig = Get-ChildItem "src-tauri/target/release/bundle/msi" -Filter *.msi.sig | Select-Object -First 1
-          if (-not $sig) { throw "no *.msi.sig updater signature found" }
-          $installer = $sig.FullName.Substring(0, $sig.FullName.Length - 4)
-          if (-not (Test-Path $installer)) { throw "missing installer for $($sig.Name)" }
+      - name: Upload job artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            src-tauri/target/**/bundle/**/*
+            cli-dist/**/*
+            ${{ matrix.fragment }}
+          if-no-files-found: error
 
-          $signature = (Get-Content $sig -Raw).Trim()
-          $url = "$base/$(Split-Path $installer -Leaf)"
+  release:
+    name: Merge feed + publish + mirror
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
 
-          $feed = [ordered]@{
-            version = $ref.TrimStart('v')
-            notes   = "Keres $ref"
-            platforms = [ordered]@{
-              "windows-x86_64" = [ordered]@{
-                signature = $signature
-                url       = $url
-              }
-            }
-          }
-          $feed | ConvertTo-Json -Depth 5 | Set-Content "src-tauri/target/release/latest.json"
-          Write-Host "latest.json written (url=$url)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
 
-      - name: Upload release assets
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: Merge feed + checksums
+        run: |
+          node .github/scripts/merge-feed.mjs \
+            --version "${{ github.ref_name }}" \
+            --notes "Keres ${{ github.ref_name }}" \
+            --artifacts dist \
+            --out latest.json \
+            --sums SHA256SUMS.txt \
+            dist/windows-x86_64/fragment-windows.json \
+            dist/macos-universal/fragment-macos.json \
+            dist/linux-x86_64/fragment-linux.json
+        env:
+          REF_NAME: ${{ github.ref_name }}
+
+      # Tag is "vX.Y.Z"; the feed version is bare semver.
+      - name: Normalize feed version
+        run: node -e "const fs=require('fs');const f=JSON.parse(fs.readFileSync('latest.json','utf8'));f.version=process.env.REF_NAME.replace(/^v/,'');fs.writeFileSync('latest.json',JSON.stringify(f,null,2)+'\n')"
+        env:
+          REF_NAME: ${{ github.ref_name }}
+
+      # Fragments are build bookkeeping, not release content.
+      - name: Drop feed fragments from artifacts
+        run: rm -f dist/*/fragment-*.json
+
+      - name: Publish to this repo's release (collaborator-visible)
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            src-tauri/target/release/bundle/**/*.msi
-            src-tauri/target/release/bundle/**/*.exe
-            src-tauri/target/release/bundle/**/*.zip
-            src-tauri/target/release/bundle/**/*.sig
-            src-tauri/target/release/SHA256SUMS.txt
-            src-tauri/target/release/latest.json
+            dist/**/*
+            latest.json
+            SHA256SUMS.txt
           generate_release_notes: true
 
-      # PUBLIC DISTRIBUTION DISABLED (payment gate planned): nothing is
-      # mirrored while the app is gated. The assets exist only on this
-      # repo's collaborator-only release above.
-      #
-      # To re-enable public distribution, uncomment this step. It mirrors
-      # installers + the signed feed to tunagy/keres-releases (public), which
-      # DEFAULT_FEED_URL in src-tauri/src/updates/model.rs points at.
-      # RELEASE_PAT is a classic token with repo scope.
-      #
-      # - name: Mirror to public releases repo
-      #   uses: softprops/action-gh-release@v2
-      #   with:
-      #     repository: tunagy/keres-releases
-      #     token: ${{ secrets.RELEASE_PAT }}
-      #     files: |
-      #       src-tauri/target/release/bundle/**/*.msi
-      #       src-tauri/target/release/bundle/**/*.sig
-      #       src-tauri/target/release/SHA256SUMS.txt
-      #       src-tauri/target/release/latest.json
+      # PUBLIC distribution (ADR-017 D1, enabled): installers + the signed
+      # feed go to tunagy/keres-releases (public), which DEFAULT_FEED_URL in
+      # src-tauri/src/updates/model.rs points at. Requires the RELEASE_PAT
+      # secret (classic token, `repo` scope).
+      - name: Mirror to public releases repo
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: tunagy/keres-releases
+          token: ${{ secrets.RELEASE_PAT }}
+          files: |
+            dist/**/*.msi
+            dist/**/*.exe
+            dist/**/*.dmg
+            dist/**/*.AppImage
+            dist/**/*.deb
+            dist/**/*.tar.gz
+            dist/**/*.sig
+            dist/**/keres-cli*
+            latest.json
+            SHA256SUMS.txt
+          generate_release_notes: true

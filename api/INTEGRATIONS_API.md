@@ -50,7 +50,9 @@ All requests/responses use camelCase; errors serialize as `KeresErrorDto`
 | `integrations_accounts`            | —                                                     | `ConnectedAccount[]`            | Ids, toolkit, status — no credential material                   |
 | `integrations_auth_configs`        | `toolkit?`                                            | `AuthConfig[]`                  | Sign-in methods per service (OAuth-first discovery)             |
 | `integrations_connect`             | `authConfigId`                                        | `LinkSession`                   | Hosted Connect Link URL; frontend opens it, then polls accounts |
-| `integrations_connect_service`     | `toolkit`                                             | `ServiceLink`                   | One-click OAuth: resolves display names/slugs to the canonical toolkit via the live catalog, then the default sign-in; starts the flow |
+| `integrations_connect_service`     | `toolkit`                                             | `ServiceLink`                   | One-click OAuth: resolves display names/slugs to the canonical toolkit via the live catalog, then the default sign-in; starts the flow. When managed provisioning fails for a credential-scheme service, routes to key guidance (`CONNECTOR_AUTH_REQUIRED`); unknown names stay `CONNECTOR_NOT_FOUND` |
+| `integrations_toolkit_auth`        | `toolkit`                                             | `ToolkitAuth`                   | How a service signs in (managed OAuth and/or credential methods with the provider's own field names); read-only, no values cross it |
+| `integrations_connect_with_key`    | `toolkit`, `mode`, `fields: [{name, value}]`          | `ConnectedAccount`              | Key connect for API-key/bearer/Basic services; values travel once into Composio (stored on the account there), never persisted/logged/returned; `ConnectorCreate` |
 | `integrations_disconnect`          | `accountId`                                           | `void`                          | Revokes at provider, then deletes; `ConnectorDelete`            |
 | `integrations_set_account_enabled` | `accountId`, `enabled`                                | `void`                          | Disable keeps config for re-enable; `ConnectorUpdate`           |
 | `integrations_execute_tool`        | `request: {toolSlug, arguments, connectedAccountId?}` | `{successful, preview, error?}` | Manual test action; bounded preview; `ConnectorUpdate`          |
@@ -106,10 +108,46 @@ the dashboard for setup. When a setup for the same toolkit is already
 settling, it refuses with finish-or-remove guidance instead of stacking
 another pending row. The returned `accountId` is the poll key (it
 transitions to ACTIVE once the user authorizes on the hosted page). When
-provisioning fails (non-OAuth-scheme services, scoped keys without config
-permission), it returns guidance naming the dashboard action instead of a
-dead link. The sign-in URL opens via the system browser (opener plugin);
-copy-link is the always-available fallback.
+managed provisioning fails, the toolkit's own sign-in options are read
+before giving up: credential-scheme services (Apify and friends) route to
+key guidance (`CONNECTOR_AUTH_REQUIRED`, "connect it with an API key");
+unmanaged OAuth with no config-creation requirements (e.g. DCR toolkits)
+gets a custom config provisioned and links immediately — still one click;
+methods needing the user's own app credentials, and truly unknown names,
+keep the honest guidance / `CONNECTOR_NOT_FOUND`. A known service whose
+detail fetch fails reports the hiccup (`CONNECTOR_PROVIDER_ERROR`,
+"couldn't read how X signs in"), never the stale dashboard text. The
+sign-in URL opens via the system browser (opener plugin); copy-link is the
+always-available fallback.
+
+### ToolkitAuth / key connect
+
+```jsonc
+// ToolkitAuth: { "slug": "apify", "name": "Apify", "managedOauth": false,
+//   "methods": [{ "mode": "API_KEY", "name": "API Key",
+//     "hintUrl": "https://…", "fields": [
+//     { "name": "api_key", "label": "API token", "secret": true, "required": true }] }],
+//   "guideUrl": null }
+```
+
+Managed OAuth covers only part of the catalog: API-key, bearer-token, and
+Basic-auth services have no Composio-managed sign-in, so the OAuth-only
+path used to dead-end on them ("service X does not exist"). The UI asks
+`integrations_toolkit_auth` first: managed services keep the one-click
+link; credential services render an inline form from the provider's own
+field names (secrets as password inputs, hint links to where the key
+lives). `integrations_connect_with_key` then reuses or creates a custom
+auth config (`use_custom_auth` with camelCase `authScheme` — live-probed:
+snake_case is rejected by Composio; empty credentials) and creates the
+connected account in one call (`POST /connected_accounts` with the pasted
+values and `user_id` nested inside `connection`, per the v3.1 schema).
+Field names are revalidated against the live toolkit detail —
+unknown names fail loudly, required ones must be present. A provider-side
+refusal becomes "rejected those credentials — check the key and try
+again" (fixed text; Composio's detail is never appended because provider
+messages can echo the submitted value). Values are memory-only: validated
+by length, never logged, never echoed, never stored — Composio holds them
+on the account server-side.
 
 Key model: Keres requires the Platform **project** API key (`x-api-key`,
 dashboard: Platform → project → Settings → API Keys) — not the personal
@@ -135,6 +173,11 @@ Desktop Keres hosts no callback server. The flow is link + poll:
 2. Frontend opens `redirectUrl` in a browser (the user authorizes at the provider; Composio creates the account server-side).
 3. Frontend polls `integrations_accounts` until the new `active` account appears.
 4. `integrations_disconnect(accountId)` revokes + deletes at any time.
+
+Key-based services (no managed OAuth) skip the browser: `integrations_toolkit_auth`
+renders the form, `integrations_connect_with_key` returns the created
+`ConnectedAccount` directly, and the UI reloads status + accounts (values
+are cleared from form state on settle, success or failure).
 
 ---
 

@@ -37,6 +37,17 @@
 > silent stock downgrade). See `stages/stage7a.md` and
 > `decisions/ADR-007-engine-variant-and-hardening-policy.md`.
 
+> **Stage 30 status (2026-10, ADR-007 amendment A30):** automation disclosure
+> is retired — Keres never passes `--enable-automation`, so no Chromium
+> launch ever shows the "controlled by automated test software" infobar and
+> stock Chromium presents `navigator.webdriver = false` (the Camoufox
+> posture). `fingerprint.behavior` is `Unsupported` on Chromium; a stored
+> `true` is reported, never translated. Device classes are user-chosen
+> (`desktop`/`laptop`/`tablet`/`mobile`, each with real-device display rows)
+> and `target_os` gains `android`/`ios` with handheld UA branches; incoherent
+> device↔OS pairs are refused at generation, never coerced. Camoufox refuses
+> mobile pins and defaults to a light theme (`browser.theme.*-theme = 1`).
+
 ---
 
 ## 1. Purpose

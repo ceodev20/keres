@@ -19,7 +19,8 @@ example when the URL changes), without reinstalling or rebuilding.
 ### D1 — The account server is a Settings value, defaulting to production
 
 `AppConfig.account.backend_url` (blank = local-only) defaults to
-`https://keres-backend-production.keres.workers.dev`. Old configs gain the
+`https://api.keresruntime.com` (custom domain on the production worker;
+moved off workers.dev Oct 2026). Old configs gain the
 default through `#[serde(default)]` + migration. Nothing phones home until
 the user signs in, so a connected default does not weaken local-first.
 

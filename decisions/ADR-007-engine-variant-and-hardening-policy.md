@@ -1,6 +1,6 @@
 # ADR-007 — Engine Variant & Hardening Policy
 
-- **Status:** Accepted
+- **Status:** Accepted (amended October 2026 — see Amendment A30 below)
 - **Date:** August 2026
 - **Stage:** Stage 7A — Engine-Level Fingerprint Hardening & Fork Integration
 - **Related:** `decisions/ADR-006-engine-fork-strategy.md` (extended, not replaced)
@@ -105,3 +105,96 @@ faked.
 - `decisions/ADR-006-engine-fork-strategy.md` (extended by this record).
 - `engines/FINGERPRINT_ARCHITECTURE.md`, `engines/ENGINE_COMPATIBILITY.md`,
   `engines/gecko/camoufox/README.md`, `docs/ERROR_HANDLING.md`.
+
+---
+
+## Amendment A30 (October 2026) — Clean browser, device classes, mobile OS pins
+
+### Context
+
+Three frictions surfaced after Stage 29:
+
+1. Every Automation-preset Chromium launch shows Chrome's permanent
+   *"Chrome is being controlled by automated test software"* infobar
+   (summoned by `--enable-automation`). Users read it as "this is a test
+   browser", get confused, and lose trust in the profile — pure friction
+   with zero automation value (CDP attaches through
+   `--remote-debugging-port`, which is unrelated to the switch).
+2. Camoufox follows the host OS theme, so on a dark machine the whole
+   browser renders dark — surprising for fresh profiles and incoherent
+   with the light-first Keres UI.
+3. Users want Playwright-style device replication (phone/tablet/desktop)
+   plus the OS choice, so a profile can stand in for a real device. The
+   model already pins desktop OSes and draws desktop screens; it has no
+   user-chosen device and no mobile OS.
+
+### Decisions
+
+**A30.1 — Automation disclosure is retired; Keres ships a clean browser.**
+Stock Chromium couples `navigator.webdriver = true` to
+`--enable-automation`, and that switch *is* the testing infobar — the two
+cannot be separated on a stock build (the only separator is a custom
+Chromium patch, still future work per §5). Keres therefore never passes
+`--enable-automation`: every stock Chromium launch presents
+`navigator.webdriver = false`, the posture Camoufox always had. This
+changes §2's Chromium bullet (which also wrongly claimed
+`--disable-blink-features=AutomationControlled` was passed — it never
+was; it summons the "unsupported command-line flag" warning bar and stays
+banned) and the §4 matrix: `fingerprint.behavior` is `Unsupported` on
+Chromium, like Camoufox, with the retired-disclosure reason. A stored
+`true` (legacy Automation environments, explicit Custom overrides) is
+reported, never translated. The generator stores `false` for every
+preset; the manifest slot stays reserved for patched runtimes. The
+Automation preset still means CDP/BiDi-driven with a native canvas — it
+just no longer announces itself to websites.
+
+**A30.2 — Camoufox defaults to light.** The variant's `user.js` gains the
+native `browser.theme.content-theme = 1` / `browser.theme.toolbar-theme =
+1` prefs (light chrome, light web content). This is not masking — chrome
+theme is never web-exposed, and light content matches what stock RFP
+standardizes to. Stock Gecko is untouched (private already standardizes
+via RFP; other presets deliberately follow the user's OS theme).
+
+**A30.3 — Device classes.** `device_class` becomes a user choice —
+`desktop` (default), `laptop`, `tablet`, `mobile` — at creation
+(`--device`, `Device` picker), changeable later on a stopped profile
+(`keres env device`, `environment_set_device`). Each class draws from its
+own real-device display rows (e.g. 390×844 @3 for mobile, 820×1180 @2 for
+tablet). `tablet` pairs with any OS (Surface-style tablets are real);
+`mobile` requires a mobile OS pin and vice versa — the generator, the
+`set_appearance`/`set_device` mutations, and the validator all refuse
+incoherent pairs with messages that name the required order, never silent
+coercion. Regeneration preserves the device class (a fresh seed must not
+re-roll a phone screen into a desktop draw).
+
+**A30.4 — Mobile OS pins.** `target_os` gains `android` and `ios`, with
+real handheld UA branches (Pixel 8 Chrome-Mobile, iPhone CriOS/FxiOS),
+ARM/iPhone platform strings, Android/iOS client hints, and neutral fonts.
+Tablets present real tablet strings (no `Mobile` token; iPads in desktop
+mode). Stock-engine gaps are reported, not hidden: touch/`isMobile` have
+no launch-time control, and a pinned mobile UA on stock Chromium keeps the
+host's `navigator.platform` — the same accepted divergence desktop OS
+pins already have (Stage 29). Camoufox refuses mobile pins at generation:
+it is a desktop fork whose C++ masking cannot coherently present a
+handheld (creation, `set_appearance`, and `set_device` all enforce this
+with the profile's real engine).
+
+### Consequences
+
+- **Positive:** no testing UI text on any engine (the Gecko robot was
+  already CSS-suppressed; the Chromium infobar is gone by construction,
+  guarded by a launch-command regression test); Camoufox opens light;
+  users replicate real devices with two visible choices instead of a flag
+  soup — *choose, don't configure* held.
+- **Trade-off:** Keres no longer declares automation to websites on stock
+  engines. This is a deliberate product stance (clean user-facing browser),
+  recorded here — not a detection claim (AGENTS.md §4 still holds: no
+  guarantees are made about third-party systems).
+- **Compatibility:** no schema migration — `target_os`/`device_class` are
+  value-vocabulary extensions on existing fields; legacy environments load
+  unchanged (a stored `navigator_webdriver = true` simply reports
+  `Unsupported` now).
+- **Future work:** named-device catalog (iPhone 17, Pixel 9, …) on top of
+  the class system; protocol-level touch/mobile emulation when an engine
+  honestly supports it; Chromium patch-set adoption for true disclosure
+  without the infobar.

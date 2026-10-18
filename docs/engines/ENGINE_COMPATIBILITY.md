@@ -20,10 +20,9 @@
 
 > **Stage 7A status (2026-08):** every modeled environment surface is now translated at
 > launch or honestly reported (media, behavior/webdriver). Stock hardening: Chromium
-> controls `navigator.webdriver` natively via flags — `--enable-automation` when the
-> manifest discloses automation, no flag when masked (plain stock Chromium already
-> reports `navigator.webdriver=false`; the redundant `--disable-blink-features=AutomationControlled`
-> switch was removed because it triggers Chrome's "unsupported command line flag" infobar);
+> launches clean (no automation switch — a plain stock launch reports
+> `navigator.webdriver=false`; `--disable-blink-features=AutomationControlled`
+> was never adopted because it triggers Chrome's "unsupported command line flag" infobar);
 > Gecko's `private` preset applies the
 > coherent RFP + `privacy.fingerprintingProtection` set (empty overrides). Camoufox is a
 > registered `Engine::Camoufox` variant with its own provider, manager, acquisition,
@@ -201,7 +200,7 @@ systems are not claimed — those stay iterative through Stage 13.
 
 | Routine signal                | Chromium (stock)                                                 | Gecko (stock)                                                             | Camoufox                                                 |
 | ----------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------------------------- |
-| navigator.webdriver           | Controlled (native flags)                                        | HonestNoFalseSignal (true under BiDi; disclosure requested → unsupported) | Controlled (always false; disclosure unsupported)        |
+| navigator.webdriver           | HonestNoFalseSignal (clean launch presents false; disclosure retired, Stage 30) | HonestNoFalseSignal (true under BiDi; disclosure requested → unsupported) | Controlled (always false; disclosure unsupported)        |
 | headless indicators           | HonestNoFalseSignal (headless reports honestly)                  | HonestNoFalseSignal                                                       | HonestNoFalseSignal                                      |
 | navigator.userAgent family    | Controlled (when declared) / HonestNoFalseSignal (stock real UA) | Controlled (when declared) / HonestNoFalseSignal                          | HonestNoFalseSignal (Camoufox synthesizes coherently)    |
 | navigator.language            | Controlled (`--lang`)                                            | Controlled (`intl.locale.requested`)                                      | Controlled (`navigator.language` / `locale:*`)           |
@@ -314,8 +313,8 @@ Session-level capabilities are reported per engine by `SessionCapabilities`
 | ---------- | -------- | ----- | -------- |
 | `pageOps` (create/list/close page) | Supported | Supported | Supported |
 | `navigationEvents` | Supported (targetInfoChanged) | Supported (BiDi lifecycle) | Supported (BiDi lifecycle) |
-| `webdriverDisclosure` | Supported (flag-controlled) | Unsupported (BiDi forces true) | Unsupported (always false) |
-| `webdriverValue` | `true` | `true` | `false` |
+| `webdriverDisclosure` | Unsupported (retired Stage 30: disclosure needs the testing infobar) | Unsupported (BiDi forces true) | Unsupported (always false) |
+| `webdriverValue` | `false` | `true` | `false` |
 
 Camoufox reports `navigator.webdriver = false` because the engine patches it to
 always be false; the disclosure setting is not representable there (ADR-007). One

@@ -1,4 +1,4 @@
-````markdown id="3h7v2k"
+﻿````markdown id="3h7v2k"
 # Keres Browser — Update Architecture
 
 **Version:** 1.1  
@@ -317,9 +317,13 @@ implemented.
   tests/dev only.
 - Pipeline: check → download (size-capped) → **minisign verify before
   anything is trusted** → SHA-256 evidence → stage to
-  `<cache>/updates/` → launch installer (MSI `/passive` / NSIS `/S`) → app
-  exits so the installer can replace files. Any verification failure discards
-  the artifact (§6).
+  `<cache>/updates/` → launch the platform installer → app exits so the
+  install can land. Any verification failure discards the artifact (§6).
+  Per-OS installers: Windows MSI (`/passive`) / NSIS (`/S`) handoff;
+  macOS `.app.tar.gz` extract + bundle swap + reopen; Linux AppImage
+  swap + relaunch (package installs refuse with apt guidance). A feed
+  entry without a working installer is treated as a broken promise, so
+  unsupported build targets fail compilation (`platform_installer`).
 - IPC: `update_status` / `update_check_now` / `update_install`; Settings
   "Updates" card. Startup auto-check is opt-in, log-only, and transmits only
   the version number.
@@ -342,11 +346,20 @@ implemented.
 
 ### 18.3 Distribution & publishing
 
-- `release.yml` (tag `v*`): Windows MSI + NSIS, minisign-signed updater
-  artifacts, `SHA256SUMS.txt`, and `latest.json`; uploaded to the GitHub
-  Release. Repo is private ⇒ release assets are collaborator-only and the
-  embedded artifact URL defaults to the GitHub download origin (overridable
-  via the `RELEASE_BASE_URL` repository variable) — see RELEASE.md §4.
+- `release.yml` (tag `v*`): a 3-OS matrix (Windows x64 MSI+NSIS, macOS
+  universal DMG+`.app.tar.gz`, Linux x64 AppImage+`.deb`) plus standalone
+  `keres-cli-<os>` binaries. Each job emits a feed fragment
+  (`.github/scripts/feed-fragment.mjs`); the merge job
+  (`merge-feed.mjs`) combines them into one multi-platform `latest.json`
+  (refuses to publish unless all four platform keys are present and every
+  URL resolves to a mirrored file), writes `SHA256SUMS.txt`, publishes to
+  this repo's Release, and mirrors everything to the PUBLIC
+  `tunagy/keres-releases` repo that the built-in feed points at (via the
+  `RELEASE_PAT` secret) - see RELEASE.md sections 3-4. Universal macOS
+  serves both `darwin-aarch64` and `darwin-x86_64` keys from one artifact.
+
+Source stays private: this repo's own release assets are collaborator-only; the public gets installers + feed only, never source (hosting overridable via the `RELEASE_BASE_URL` repository variable).
+
 - Client SDKs: `@keres/playwright` (npm, now ships compiled `dist/` with
   types) and `keres-playwright` (PyPI) publish on `client-*-v*` tags via
   `publish-npm.yml` / `publish-python.yml`; version policy is pinned to the

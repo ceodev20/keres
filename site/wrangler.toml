@@ -1,0 +1,18 @@
+# Keres marketing site: static assets + a tiny routing worker (clean
+# `/developer` URL — `_redirects` is Pages-only and is ignored here).
+# Deploy from this directory: `npx wrangler deploy`.
+name = "keres-site"
+main = "./worker.js"
+compatibility_date = "2024-06-14"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[routes]]
+pattern = "keresruntime.com"
+custom_domain = true
+
+[[routes]]
+pattern = "www.keresruntime.com"
+custom_domain = true

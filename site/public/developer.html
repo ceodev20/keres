@@ -1,0 +1,137 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Keres for Developers — automation API, MCP, Playwright, CLI</title>
+  <meta name="description" content="Drive isolated Chromium and Gecko profiles from code: a stable automation API, native MCP gateway, Playwright compatibility, and a scriptable CLI." />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="/"><img class="brand-img" src="/icon.svg" alt="Keres logo" width="30" height="30">Keres</a>
+      <div class="nav-links" id="navLinks">
+        <a href="/#how">How it works</a>
+        <a href="/#automation">Automation</a>
+        <a href="/#ai">AI</a>
+        <a href="/developer">Developers</a>
+        <a href="/#pricing">Pricing</a>
+      </div>
+      <div class="nav-cta">
+        <a class="btn btn-ghost btn-sm" href="/">For everyone</a>
+        <a class="btn btn-primary btn-sm" href="https://github.com/tunagy/keres-releases/releases/latest">Download free</a>
+      </div>
+      <button class="mobile-menu-btn" id="menuBtn" aria-label="Menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+      </button>
+    </div>
+  </nav>
+
+  <header class="dev-hero">
+    <div class="orb orb-a"></div><div class="orb orb-b"></div>
+    <div class="wrap">
+      <span class="eyebrow"><span class="dot"></span>Developers</span>
+      <h1 style="margin-top:24px">Script the browser. <span style="background:linear-gradient(100deg,#f6c9d2,#9b666f 60%,#d99aa5);-webkit-background-clip:text;background-clip:text;color:transparent">Keep the profiles.</span></h1>
+      <p class="sub">Keres is a local-first runtime for isolated Chromium, Gecko, and hardened Camoufox profiles with one stable automation API across all engines, a native MCP gateway for agents, Playwright compatibility, and a scriptable CLI. No cloud required.</p>
+      <div class="hero-ctas" style="justify-content:flex-start">
+        <a class="btn btn-primary" href="https://github.com/tunagy/keres-releases/releases/latest">Get Keres</a>
+        <a class="btn btn-outline-light" href="#mcp">MCP reference</a>
+      </div>
+    </div>
+  </header>
+
+  <section id="mcp">
+    <div class="wrap split">
+      <div class="reveal">
+        <p class="kicker">MCP gateway</p>
+        <h2 class="title">Agents drive profiles through safe tools.</h2>
+        <p class="lede">MCP is an interface layer over the Keres automation API — never a backdoor into the runtime. Every tool is permission-checked, and sensitive data (cookies, tokens, passwords) never leaves unless explicitly authorized.</p>
+        <ul class="checklist">
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Profile tools:</strong> list, create, launch, stop — agents work inside the profiles you allow.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Browser tools:</strong> navigate, click, type, fill, scroll, snapshot, screenshot, evaluate.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Session tools:</strong> list, attach, close — with per-agent permission boundaries.</span></li>
+        </ul>
+      </div>
+      <div class="panel reveal">
+        <h3>One session, three calls</h3>
+        <p>Stable tool names and versioned schemas.</p>
+        <div class="code" style="position:relative"><button class="copy-btn" data-copy="mcp-sample">Copy</button><span id="mcp-sample"><span class="f">launch_profile</span>({ <span class="k">profile</span>: <span class="s">"research"</span> })<br /><span class="f">navigate</span>({ <span class="k">url</span>: <span class="s">"https://example.com/pricing"</span> })<br /><span class="f">snapshot</span>()  <span class="c">→ structured content, ready to reason over</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="api" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
+    <div class="wrap">
+      <div class="center reveal">
+        <p class="kicker">Automation API</p>
+        <h2 class="title">One API. Two engines. No CDP in your code.</h2>
+        <p class="lede">Your code talks to the Keres automation abstraction; engine adapters translate to CDP on Chromium and WebDriver BiDi on Gecko. Swap engines per profile without touching your scripts.</p>
+      </div>
+      <div class="tool-grid">
+        <div class="tool reveal"><code>navigate · snapshot</code><p>Load pages and read structured content — no screenshot-parsing required.</p></div>
+        <div class="tool reveal"><code>click · fill · type · select</code><p>Human-grade interaction primitives with waits built in.</p></div>
+        <div class="tool reveal"><code>scroll · screenshot</code><p>Move through long pages; capture proof with every run.</p></div>
+        <div class="tool reveal"><code>wait · evaluate</code><p>Synchronize on conditions; run JavaScript where only JS will do.</p></div>
+        <div class="tool reveal"><code>recordings → replays</code><p>Capture once in the UI, replay exactly from code — LLM-free and deterministic.</p></div>
+        <div class="tool reveal"><code>schedules</code><p>Daily, weekly, interval, once — with retries, catch-up, and full history.</p></div>
+        <div class="tool reveal"><code>camoufox profile</code><p>Hardened Firefox-based runtime per profile: coherent screen, fonts, canvas, media, and timezone with zero configuration.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="protocols">
+    <div class="wrap split">
+      <div class="reveal">
+        <p class="kicker">Interoperability</p>
+        <h2 class="title">Plays well with the tools you already use.</h2>
+        <p class="lede">Keres complements the ecosystem instead of trapping you in a proprietary model.</p>
+        <ul class="checklist">
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Playwright-compatible.</strong> Point existing scripts at Keres runtimes instead of stock browsers.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>CDP + WebDriver BiDi</strong> under the hood, exposed as developer access when you need the raw protocols.</span></li>
+          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Versioned, documented decisions</strong> — engine updates are tested against automation, profiles, and runtime before they ship.</span></li>
+        </ul>
+      </div>
+      <div class="panel reveal" id="cli">
+        <h3>Script everything from the CLI</h3>
+        <p>Resources, actions, JSON output, dry runs, honest exit codes.</p>
+        <div class="code" style="position:relative"><button class="copy-btn" data-copy="cli-sample">Copy</button><span id="cli-sample"><span class="c">$ profile, task, schedule, recording — one grammar</span><br />keres profile launch research<br />keres task run price-watch <span class="k">--output</span> json<br />keres schedule list <span class="k">--output</span> table<br />keres help automation</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="final reveal">
+        <h2>Build on the browser runtime that respects isolation.</h2>
+        <p>Free to start. Local-first means your dev loop works on a plane.</p>
+        <div class="row">
+          <a class="btn btn-light" href="https://github.com/tunagy/keres-releases/releases/latest">Download Keres free</a>
+          <a class="btn btn-outline-light" href="/">Back to the overview</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap">
+      <div class="foot-grid">
+        <div>
+          <a class="brand" href="/"><img class="brand-img" src="/icon.svg" alt="Keres logo" width="30" height="30">Keres</a>
+          <p>Web browser, profile management, and automation software. Simple on the surface, powerful underneath.</p>
+        </div>
+        <div><h4>Product</h4><ul><li><a href="/#how">How it works</a></li><li><a href="/#automation">Automation</a></li><li><a href="/#pricing">Pricing</a></li></ul></div>
+        <div><h4>Developers</h4><ul><li><a href="#mcp">MCP reference</a></li><li><a href="#api">Automation API</a></li><li><a href="#cli">CLI</a></li><li><a href="#protocols">Protocols</a></li></ul></div>
+        <div><h4>Get Keres</h4><ul><li><a href="https://github.com/tunagy/keres-releases/releases/latest">Download</a></li><li><a href="mailto:hello@keresruntime.com">Contact</a></li></ul></div>
+      </div>
+      <div class="foot-base"><span>© 2026 Keres. All rights reserved.</span><span>keresruntime.com/developer</span></div>
+    </div>
+  </footer>
+  <script src="/app.js" defer></script>
+</body>
+</html>

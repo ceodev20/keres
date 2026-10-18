@@ -7,6 +7,15 @@
 
 ---
 
+> **Stage 30 status (2026-10, ADR-007 amendment A30):** automation disclosure
+> retired (stock Chromium always presents `navigator.webdriver = false`;
+> `fingerprint.behavior` is `Unsupported` on Chromium). Device classes are
+> user-chosen (`desktop`/`laptop`/`tablet`/`mobile`) via creation
+> (`CreateProfileRequest.device`) or `environment_set_device`; `target_os`
+> gains `android`/`ios` with handheld UA branches. Incoherent device↔OS
+> pairs are refused, never coerced. Camoufox refuses mobile pins and
+> defaults to a light theme.
+>
 > **Stage 7 status (2026-08):** implemented end-to-end (Rust + React). Profile
 > create already generates a profile's environment internally (no separate
 > command). Commands live in `src-tauri/src/commands/environment.rs` and are
@@ -88,6 +97,22 @@ claimed.
 
 Errors: `ENVIRONMENT_NOT_FOUND`.
 
+### 4.6 `environment_set_appearance(profile_id, target_os) → EnvironmentDescriptor`
+
+Pins a stopped profile's browser OS signals (`host` = this machine,
+`windows`/`linux`/`macos`/`android`/`ios` = pinned choice that travels
+with the profile). Regenerates OS-derived values (platform, fonts, user
+agent) from the stored seed; the device class is preserved. Refused while
+running (`ENVIRONMENT_LOCKED`); refused when the pin contradicts the
+device class (`ENVIRONMENT_GENERATION_FAILED` — change the device first).
+
+### 4.7 `environment_set_device(profile_id, device) → EnvironmentDescriptor`
+
+Changes a stopped profile's device class (`desktop`/`laptop`/`tablet`/
+`mobile`). Re-derives the display rows and user agent from the stored
+seed; everything else is preserved. Same guards as 4.6, mirrored:
+refused when the device contradicts the pinned OS (pin the OS first).
+
 ## 5. Data Model (frontend view)
 
 ```ts
@@ -97,7 +122,7 @@ EnvironmentDescriptor {
   preset: "standard" | "private" | "automation" | "developer" | "custom";
   generatorVersion: number;
   browser: { family: string; version: string; userAgent: string | null };
-  os: { platform: string; architecture: string; deviceClass: string };
+  os: { targetOs: string; platform: string; architecture: string; deviceClass: string };
   display: {
     width: number; height: number;
     availableWidth: number; availableHeight: number;

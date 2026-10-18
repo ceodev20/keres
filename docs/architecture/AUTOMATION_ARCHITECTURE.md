@@ -291,6 +291,22 @@ Local automation endpoints should:
   cancellation checks at each safe point.
 - **Camoufox:** same BiDi adapter as stock Gecko; capability matrix honest per
   engine; `KERES_TEST_CAMOUFOX=1` runs the shared automation contract.
+- **Compiled workflows (ADR-037, `COMPILED_SCHEMA_VERSION` v6):** the
+  `CompiledTask` IR is now the single compile target for agent runs and
+  human recordings (`HumanRecording::to_compiled`). Every replayed argument
+  carries provenance (`user_provided` from goal text, `page_produced` via
+  `FlowEdge`, `model_invented` otherwise); steps with invented non-link
+  values are `Intelligence` mode — regenerable roles (password/code) get
+  fresh values, anything else fails closed with
+  `REPLAY_INTELLIGENCE_REQUIRED` for AI continuation. `composio_list_tools`
+  steps are skipped on replay (recorded `tool_slug` is the contract).
+- **Autonomy preset (ADR-037 D6):** global `automatic` (default) /
+  `supervised` / `ask_always`, live-applied to the agent runtime. The single
+  `apply_execution_mode` funnel converts ASK→Deny in automatic mode and
+  escalates non-trivial Allows→Ask in ask-always mode; permissions unchanged.
+- **Run reports (ADR-037 D7):** execution summaries fan out to configured
+  Composio channels via schema-driven send args; Keres built-in channel is
+  the activity feed + run history.
 ```
 
 ```

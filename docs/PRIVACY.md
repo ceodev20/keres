@@ -50,6 +50,31 @@ If telemetry is introduced, it must be:
 - Configurable where appropriate
 - Free of sensitive profile data
 
+### 3a. Anonymous install telemetry (ADR-042, product-approved Oct 2026)
+
+Keres reports lightweight heartbeats per install to the account
+server — one on startup, then roughly every 10 minutes while the app runs —
+so the operator can measure the free base that never signs in
+(install counts, upgrade adoption, active hours). This is the ONLY
+automatic transmission outside explicit user actions, and it carries:
+
+- A random install id (`install_<32 hex>`, generated once on first run)
+- App version, OS/architecture, interface (desktop/CLI)
+- Coarse presence (10-minute buckets — never precise times, never per-action)
+- 2-letter country derived server-side (the IP itself is never stored)
+
+It NEVER carries: identity, email, accounts, profiles, cookies, history,
+keystrokes, URLs, file contents, or anything done inside the app. Signing
+in later links the anonymous row to the account; nothing else changes
+about what is sent.
+
+Control: reporting is always on (owner decision — suspension of abusive
+free installs only works if their machines check in, and an off switch
+would blind the console to exactly those machines). Settings → Keres
+account states this plainly next to the disclosure. Local-only mode (no
+account server set) sends nothing at all — there is nowhere to send it
+to.
+
 ---
 
 ## 4. Profile Privacy
