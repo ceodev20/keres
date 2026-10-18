@@ -8,8 +8,10 @@ import {
   moveStepInList,
   parseEvaluateData,
   processDrainedEvents,
+  repeatWrapCheck,
   resilienceBadge,
   semanticLocator,
+  splitCsvLine,
   splitVarToken,
   type DrainedPageItem,
 } from "../lib/humanFlow";
@@ -159,14 +161,36 @@ describe("processDrainedEvents — tab following", () => {
     expect(result.followedPageId).toBeNull();
   });
 
-  it("keeps a navigate that is not the direct result of a click", () => {
+  it("drops every captured navigate — clicks drive navigation, even slow ones", () => {
+    // A navigate landing seconds after its click (slow SPA transition, or a
+    // drain boundary between click and pushState) must not become a second
+    // step: replaying the click reproduces the navigation, while a frozen
+    // navigate URL goes stale on dynamic links.
     const ts = Date.now();
-    const { kinds, result } = stepsOf(
+    const slow = stepsOf(
+      [
+        item({
+          pageId: "tab1",
+          visible: true,
+          ev: ev("click", { selector: "a.link", href: "https://x/nav", ts }),
+        }),
+        item({
+          pageId: "tab1",
+          visible: true,
+          ev: ev("navigate", { url: "https://x/nav", ts: ts + 9000 }),
+        }),
+      ],
+      "tab1",
+    );
+    expect(slow.kinds).toEqual(["click"]);
+    // And a lone navigate with no click at all is dropped too — capture
+    // never emits them anymore; manual Navigate steps bypass this path.
+    const lone = stepsOf(
       [item({ pageId: "tab1", visible: true, ev: ev("navigate", { url: "https://x/other", ts }) })],
       "tab1",
     );
-    expect(kinds).toEqual(["navigate"]);
-    expect(result.followedPageId).toBeNull();
+    expect(lone.kinds).toEqual([]);
+    expect(lone.result.followedPageId).toBeNull();
   });
 });
 
@@ -367,6 +391,34 @@ describe("moveStepInList — drag reorder", () => {
   it("clamps and ignores unknown seqs", () => {
     expect(moveStepInList(steps, 2, 99).map((s) => s.seq)).toEqual([1, 3, 2]);
     expect(moveStepInList(steps, 9, 0)).toEqual(steps);
+  });
+});
+
+describe("repeatWrapCheck — select-to-repeat", () => {
+  it("accepts plain and balanced spans", () => {
+    expect(repeatWrapCheck(["click", "fill"])).toEqual({ ok: true });
+    expect(repeatWrapCheck(["click", "loop", "fill", "loopEnd", "click"])).toEqual({ ok: true });
+    expect(repeatWrapCheck(["click"])).toEqual({ ok: true });
+  });
+
+  it("refuses spans that cut a block in half", () => {
+    expect(repeatWrapCheck(["click", "loopEnd"]).ok).toBe(false);
+    expect(repeatWrapCheck(["loop", "click"]).ok).toBe(false);
+    expect(repeatWrapCheck(["loopEnd"]).ok).toBe(false);
+  });
+});
+
+describe("splitCsvLine — quote-aware headers", () => {
+  it("splits plain lines", () => {
+    expect(splitCsvLine("name,email,price")).toEqual(["name", "email", "price"]);
+  });
+
+  it("keeps quoted commas inside one field", () => {
+    expect(splitCsvLine('a,"b,c",d')).toEqual(["a", "b,c", "d"]);
+  });
+
+  it("unescapes doubled quotes and trims", () => {
+    expect(splitCsvLine(' "x""y" , z ')).toEqual(['x"y', "z"]);
   });
 });
 

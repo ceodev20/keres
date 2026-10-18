@@ -4,7 +4,10 @@ pub mod live_smoke;
 pub mod mcp_capture;
 pub mod mcp_replay;
 pub mod playback;
+pub mod promote;
 pub mod recording;
+pub mod script;
+pub mod transform;
 
 #[allow(unused_imports)]
 pub use recording::{

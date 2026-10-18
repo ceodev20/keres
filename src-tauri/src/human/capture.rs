@@ -129,6 +129,9 @@ pub fn capture_script() -> String {
     try {
       // Suppressed while the recorder mirrors an Add-tool step live OR while the
       // If-builder is open (user only wants manually-picked then-do actions).
+      // Paused too: the recorder stops draining while paused, so without this
+      // the pause-era clicks would queue up and land as steps on resume.
+      if (window.__keresHumanPaused) return;
       if (window.__keresSuppressCapture || window.__keresIfBuilding) return;
       const entry = {
         kind,
@@ -200,20 +203,65 @@ pub fn capture_script() -> String {
     }, 400);
   }, true);
 
-  const origPush = history.pushState;
-  const origReplace = history.replaceState;
-  function wrapNav(fn, kind) {
-    return function(...args) {
-      const ret = fn.apply(this, args);
-      push(kind, null, { url: location.href });
-      return ret;
-    };
-  }
-  history.pushState = wrapNav(origPush, "navigate");
-  history.replaceState = wrapNav(origReplace, "navigate");
-  window.addEventListener("popstate", () => push("navigate", null, { url: location.href }));
+  // Click-only navigation (no "navigate" events): the click that causes a
+  // navigation — full page load or SPA pushState — already replays into the
+  // same navigation, so a separate navigate step only adds friction. Worse,
+  // for dynamic links (signed URLs, session tokens, expiring hrefs) a frozen
+  // navigate URL replays STALE while the click's locator still resolves —
+  // recording both made link flows fail for no reason. History wrappers and
+  // popstate listeners used to emit "navigate" here; they are gone on
+  // purpose. Users who want an explicit goto still add Navigate manually
+  // (Add-step picker, "navigate" tool) — capture just never invents one.
 
   return "installed";
+})();
+"##
+    .to_string()
+}
+
+/// Sets the in-page pause flag (`window.__keresHumanPaused`) so `push()`
+/// drops interactions while the recorder is paused, and clears whatever the
+/// page queued before the flag landed. Pausing only stops the drain poll —
+/// without this, pause-era clicks queue up and land as steps on resume.
+pub fn pause_script() -> String {
+    r##"
+(() => {
+  window.__keresHumanPaused = true;
+  window.__keresHumanEvents = [];
+  try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  return "paused";
+})();
+"##
+    .to_string()
+}
+
+/// Clears the pause flag AND any gap-era queue so resume never replays stale
+/// interactions (belt-and-braces alongside the recorder's timestamp filter).
+pub fn resume_script() -> String {
+    r##"
+(() => {
+  window.__keresHumanPaused = false;
+  window.__keresHumanEvents = [];
+  try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  return "resumed";
+})();
+"##
+    .to_string()
+}
+
+/// Full capture reset for record-start and record-stop: empty queue, drop the
+/// persisted queue mirror, and release every suppression flag. Stopping
+/// without this leaks the last queue into `sessionStorage`, where the next
+/// recording's re-install restores it as ghost steps.
+pub fn clear_capture_script() -> String {
+    r##"
+(() => {
+  window.__keresHumanEvents = [];
+  window.__keresHumanPaused = false;
+  window.__keresSuppressCapture = false;
+  window.__keresIfBuilding = false;
+  try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  return "cleared";
 })();
 "##
     .to_string()
@@ -280,6 +328,46 @@ pub fn highlight_script(selector: &str) -> String {
 "##,
         selector
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_drops_events_while_paused() {
+        // Pausing only stops the drain poll — without the in-page guard,
+        // pause-era clicks queue up and land as steps on resume.
+        assert!(capture_script().contains("window.__keresHumanPaused"));
+    }
+
+    #[test]
+    fn capture_never_emits_navigate_clicks_drive_navigation() {
+        // Click-only navigation: a recorded click replays into the same
+        // navigation, while a frozen navigate URL goes stale on dynamic
+        // links. The script must not wrap history or listen for popstate.
+        let script = capture_script();
+        assert!(!script.contains("wrapNav"));
+        assert!(!script.contains("addEventListener(\"popstate\""));
+        assert!(!script.contains("addEventListener('popstate'"));
+        assert!(!script.contains("push(\"navigate\""));        // Clicks (the only navigation driver) still capture.
+        assert!(script.contains("\"click\""));
+    }
+
+    #[test]
+    fn pause_resume_clear_scripts_manage_the_flag_and_queue() {
+        let pause = pause_script();
+        assert!(pause.contains("__keresHumanPaused = true"));
+        assert!(pause.contains("__keresHumanEvents = []"));
+        let resume = resume_script();
+        assert!(resume.contains("__keresHumanPaused = false"));
+        assert!(resume.contains("__keresHumanEvents = []"));
+        let clear = clear_capture_script();
+        assert!(clear.contains("__keresHumanEvents = []"));
+        assert!(clear.contains("__keresHumanPaused = false"));
+        assert!(clear.contains("__keresSuppressCapture = false"));
+        assert!(clear.contains("__keres_hrec_queue__"));
+    }
 }
 
 pub fn selection_text_script() -> String {

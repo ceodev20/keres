@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { GripVertical, Maximize2, Minimize2, Move, Video, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { GripVertical, Maximize2, Minimize2, Move, Play, Video, X } from "lucide-react";
 
 import { HumanRecorder } from "./HumanRecorder";
 import { Button } from "./ui";
@@ -9,7 +10,8 @@ import { useProfileStore } from "../stores/profileStore";
 import { useRuntimeStore } from "../stores/runtimeStore";
 
 export function FloatingHumanRecorder() {
-  const { open, profileId, minimized, position, close, toggleMinimize, setPosition } = useHumanRecorderOverlay();
+  const { open, profileId, minimized, position, close, toggleMinimize, setPosition } =
+    useHumanRecorderOverlay();
   const [dragging, setDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
   const ref = useRef<HTMLDivElement | null>(null);
@@ -17,7 +19,8 @@ export function FloatingHumanRecorder() {
   const runtimes = useRuntimeStore((s) => s.runtimes);
 
   // Resolve current profile & runtimes for the recorder
-  const activeProfileId = profileId ?? profiles.find((p) => p.status === "RUNNING")?.id ?? profiles[0]?.id ?? null;
+  const activeProfileId =
+    profileId ?? profiles.find((p) => p.status === "RUNNING")?.id ?? profiles[0]?.id ?? null;
   const activeRuntimes = activeProfileId
     ? runtimes.filter((r) => {
         const prof = profiles.find((p) => p.id === activeProfileId);
@@ -74,9 +77,11 @@ export function FloatingHumanRecorder() {
             <Video size={14} />
           </span>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-semibold text-text">Human Recorder</p>
+            <p className="text-xs font-semibold text-text">Workflow Recorder</p>
             <p className="truncate text-[11px] text-faint">
-              {minimized ? "Minimized — drag to move" : "Drag to move anywhere • Works while browsing"}
+              {minimized
+                ? "Minimized — drag to move"
+                : "Drag to move anywhere • Works while browsing"}
             </p>
           </div>
           <span className="hidden sm:flex items-center gap-1 rounded-full border border-line bg-surface px-2 py-1 text-[11px] text-faint">
@@ -109,13 +114,21 @@ export function FloatingHumanRecorder() {
         </div>
 
         {/* keep recorder mounted so steps/draft survive minimize — give extra bottom room so last steps are visible */}
-        <div className={minimized ? "hidden" : "flex max-h-[68vh] flex-col overflow-y-auto p-4 pb-6"}>
-          <FloatingRecorderBody profileId={activeProfileId} runtimes={activeRuntimes} onClose={close} />
+        <div
+          className={minimized ? "hidden" : "flex max-h-[68vh] flex-col overflow-y-auto p-4 pb-6"}
+        >
+          <FloatingRecorderBody
+            profileId={activeProfileId}
+            runtimes={activeRuntimes}
+            onClose={close}
+          />
         </div>
         {minimized ? (
           <div className="flex items-center gap-2 px-3 py-2">
             <span className="h-2 w-2 animate-pulse rounded-full bg-danger" />
-            <span className="text-xs text-muted">Recorder minimized — click expand to continue</span>
+            <span className="text-xs text-muted">
+              Recorder minimized — click expand to continue
+            </span>
             <Button size="sm" variant="ghost" onClick={toggleMinimize} className="ml-auto">
               <GripVertical size={12} /> Expand
             </Button>
@@ -124,7 +137,8 @@ export function FloatingHumanRecorder() {
       </div>
       {minimized ? null : (
         <p className="mt-2 text-center text-[11px] text-faint">
-          Tip: Keep Keres beside your browser (split window) — the recorder captures clicks in the live browser page.
+          Tip: Keep Keres beside your browser (split window) — the recorder captures clicks in the
+          live browser page.
         </p>
       )}
     </div>,
@@ -142,12 +156,29 @@ function FloatingRecorderBody({
   onClose: () => void;
 }) {
   const profiles = useProfileStore((s) => s.profiles);
+  const launchProfile = useProfileStore((s) => s.launch);
+  const launchBusyId = useProfileStore((s) => s.busyId);
+  const navigate = useNavigate();
   const [chosenProfileId, setChosenProfileId] = useState<string | null>(profileId);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [pageId, setPageId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const chosenProfile = profiles.find((p) => p.id === chosenProfileId) ?? null;
+  // The overlay usually opens without a profile (Workflows / header entry):
+  // settle on the sensible default — running first, else first profile —
+  // without ever overriding an explicit user pick afterwards. A new
+  // profileId prop (reopened for another profile) always wins.
+  const userPickedRef = useRef(false);
+  useEffect(() => {
+    if (!userPickedRef.current && !chosenProfileId && profileId) {
+      setChosenProfileId(profileId);
+    }
+  }, [chosenProfileId, profileId]);
+  const pick = (id: string | null) => {
+    userPickedRef.current = true;
+    setChosenProfileId(id);
+  };
 
   const prevChosenRef = useRef<string | null>(null);
   // Clear session when the chosen profile actually changes (not on every runtime heartbeat)
@@ -174,7 +205,8 @@ function FloatingRecorderBody({
       if (cancelled || (sessionId && pageId)) return;
       setLoading(true);
       try {
-        const { listSessions, createSession, listPages, createPage } = await import("../services/session");
+        const { listSessions, createSession, listPages, createPage } =
+          await import("../services/session");
         if (cancelled) return;
         const prof = profiles.find((p) => p.id === chosenProfileId);
         const runtimeId = prof?.runtimeId ?? runtimes[0]?.runtimeId ?? null;
@@ -218,22 +250,41 @@ function FloatingRecorderBody({
     };
   }, [chosenProfileId, runtimes, profiles, sessionId, pageId]);
 
-  // Keep chosen in sync when global profileId changes
-  useEffect(() => {
-    if (profileId) setChosenProfileId(profileId);
-  }, [profileId]);
-
   const runningProfiles = profiles.filter((p) => p.status === "RUNNING");
 
   return (
     <div className="space-y-3">
+      {profiles.length === 0 ? (
+        <div
+          className="rounded-xl border border-line bg-surface2 px-3 py-2"
+          data-testid="recorder-no-profiles"
+        >
+          <p className="text-xs font-medium text-text">No profiles yet</p>
+          <p className="mt-1 text-xs text-muted">
+            Recording needs a browser profile to capture clicks in.
+          </p>
+          <Button
+            size="sm"
+            className="mt-2"
+            onClick={() => {
+              onClose();
+              navigate("/profiles?new=1");
+            }}
+            data-testid="recorder-create-profile"
+          >
+            Create a profile
+          </Button>
+        </div>
+      ) : null}
+
       {profiles.length > 0 && !chosenProfileId ? (
         <div className="rounded-xl border border-line bg-surface2 px-3 py-2">
           <p className="text-xs font-medium text-text">Choose a profile to record</p>
           <select
             value={""}
-            onChange={(e) => setChosenProfileId(e.target.value || null)}
+            onChange={(e) => pick(e.target.value || null)}
             className="mt-2 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm"
+            aria-label="Choose a profile to record"
           >
             <option value="">Select a profile…</option>
             {profiles.map((p) => (
@@ -243,7 +294,9 @@ function FloatingRecorderBody({
             ))}
           </select>
           {runningProfiles.length === 0 ? (
-            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Launch a profile first — recording captures real clicks in the live browser page.</p>
+            <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+              Launch a profile first — recording captures real clicks in the live browser page.
+            </p>
           ) : null}
         </div>
       ) : null}
@@ -253,8 +306,9 @@ function FloatingRecorderBody({
           <span className="text-faint">Recording for</span>
           <select
             value={chosenProfileId}
-            onChange={(e) => setChosenProfileId(e.target.value || null)}
+            onChange={(e) => pick(e.target.value || null)}
             className="rounded-lg border border-line bg-surface px-2 py-1 text-xs font-medium"
+            aria-label="Recording profile"
           >
             {profiles.map((p) => (
               <option key={p.id} value={p.id}>
@@ -262,16 +316,32 @@ function FloatingRecorderBody({
               </option>
             ))}
           </select>
-          <button type="button" onClick={() => setChosenProfileId(null)} className="ml-auto text-faint hover:text-text">
+          <button
+            type="button"
+            onClick={() => pick(null)}
+            className="ml-auto text-faint hover:text-text"
+          >
             Change
           </button>
         </div>
       ) : null}
 
       {chosenProfileId && !chosenProfile?.runtimeId ? (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-          This profile is not running. Launch it first — then hit Record and use the browser normally.
-        </p>
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="min-w-0 flex-1">
+            This profile is not running. Launch it, then use the browser normally.
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={launchBusyId === chosenProfileId}
+            onClick={() => void launchProfile(chosenProfileId)}
+            data-testid="recorder-launch-profile"
+          >
+            <Play size={12} aria-hidden="true" />
+            {launchBusyId === chosenProfileId ? "Launching…" : "Launch"}
+          </Button>
+        </div>
       ) : null}
 
       {loading ? (

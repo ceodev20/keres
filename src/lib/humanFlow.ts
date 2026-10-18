@@ -2,6 +2,50 @@ import type { HumanStep, HumanStepKind, Locator } from "../types";
 
 export type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
 
+/**
+ * True while any element picker is driving the page. The drain poll skips
+ * its cycles while set — picker and drain round-trips fighting over the same
+ * target are the prime in-page jank during manual picks, and a picker on a
+ * wedged page must never stall capture behind it.
+ */
+export const pickerBus = { active: false };
+
+/**
+ * Closest saved-variable name for a misspelled `{{placeholder}}` (`{{link}}`
+ * vs saved `verification_link` — observed live stopping an AI step).
+ * Case-insensitive exact match first, then substring either way with the
+ * shortest name winning; `null` when nothing resembles it. Mirrors the
+ * backend's `suggest_placeholder` (replay suggests, never substitutes).
+ * Pure — unit-testable.
+ */
+export function suggestVarName(name: string, variables: string[]): string | null {
+  const needle = name.trim().toLowerCase();
+  if (needle.length < 2) return null;
+  const exact = variables.find((v) => v.toLowerCase() === needle && v !== name);
+  if (exact) return exact;
+  const hits = variables.filter((v) => {
+    const low = v.toLowerCase();
+    return low.includes(needle) || needle.includes(low);
+  });
+  if (!hits.length) return null;
+  return hits.slice().sort((a, b) => a.length - b.length)[0];
+}
+
+/**
+ * Rejects after `ms` — bounds any invoke the backend may hold for its full
+ * command ceiling (see runAutomationSoon). Shared by the recorder's poll
+ * loops so one stuck page costs a skipped cycle, never the UI.
+ */
+export function soon<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: number | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer != null) window.clearTimeout(timer);
+  });
+}
+
 export const KIND_LABEL: Record<HumanStepKind, string> = {
   navigate: "Navigate",
   click: "Click",
@@ -14,7 +58,7 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   hover: "Hover",
   extract: "Extract",
   wait: "Wait",
-  if: "If",
+  if: "Conditions",
   tabOpen: "New tab",
   tabSwitch: "Switch tab",
   tabClose: "Close tab",
@@ -25,11 +69,157 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   ai: "AI decides",
   read: "Read file",
   write: "Write file",
+  delete: "Delete file",
   setVariable: "Set variable",
   restart: "Restart",
   loop: "Repeat",
   loopEnd: "End repeat",
+  transform: "Transform",
+  script: "Script",
+  runRecording: "Run another recording",
 };
+
+/**
+ * The single tools list for the Add-step pickers: one flat list, ordered
+ * by frequency (everyday page actions first), so adding a step is one
+ * choice instead of a taxonomy quiz. The two smart tools sit adjacent —
+ * AI decides thinks fresh every replay, Script replays a verified script
+ * free — then conditions/repeats, then value tools, then Restart last.
+ * Legacy file kinds (read/write/delete) are intentionally absent: scripts
+ * cover file work, and old recordings containing them still replay and
+ * edit. Coverage is enforced by test (every kind listed exactly once,
+ * except the legacy-hidden set).
+ */
+export const TOOL_KINDS: HumanStepKind[] = [
+  "tabOpen",
+  "navigate",
+  "click",
+  "fill",
+  "type",
+  "extract",
+  "clipboardCopy",
+  "clipboardPaste",
+  "doubleClick",
+  "press",
+  "select",
+  "scroll",
+  "hover",
+  "screenshot",
+  "upload",
+  "wait",
+  "tabSwitch",
+  "tabClose",
+  "ai",
+  "script",
+  "runRecording",
+  "if",
+  "loop",
+  "loopEnd",
+  "setVariable",
+  "transform",
+  "restart",
+];
+
+/**
+ * Standard tools: the everyday list every user sees. Advanced tools hide
+ * behind one "Advanced tools" toggle in each picker so the default surface
+ * stays calm while power stays one tap away. The split is enforced by test
+ * (standard + advanced == TOOL_KINDS, no overlap).
+ */
+export const STANDARD_TOOL_KINDS: HumanStepKind[] = [
+  "tabOpen",
+  "navigate",
+  "click",
+  "fill",
+  "type",
+  "extract",
+  "clipboardCopy",
+  "clipboardPaste",
+  "doubleClick",
+  "press",
+  "select",
+  "scroll",
+  "hover",
+  "screenshot",
+  "upload",
+  "wait",
+  "tabSwitch",
+  "tabClose",
+  "ai",
+  "script",
+  "runRecording",
+];
+
+/** Power tools: conditions, repeats, value plumbing, restart. Behind the
+ * Advanced toggle — never in a new user's face, always reachable. */
+export const ADVANCED_TOOL_KINDS: HumanStepKind[] = [
+  "if",
+  "loop",
+  "loopEnd",
+  "setVariable",
+  "transform",
+  "restart",
+];
+
+/**
+ * What each picker can actually build (a subset of TOOL_KINDS — the toggle
+ * only reveals buildable advanced tools, never dead ends):
+ * - Add sheet: everything except `if` (the Conditions button is its editor)
+ *   and `transform` (created only by the promote pass, never by hand).
+ * - Conditions sheet (branch actions): everything except `if`/`loop`/`loopEnd`
+ *   (branch-unsafe: repeats steer the top-level loop, nested checks no-op)
+ *   and `transform` (promote-only).
+ */
+export const ADD_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
+  (k) => k !== "transform",
+);
+export const LOGIC_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
+  (k) => k !== "if" && k !== "loop" && k !== "loopEnd" && k !== "transform",
+);
+
+/** Step kinds kept out of the pickers: covered by Script for new flows,
+ * but old recordings containing them still replay and edit. */
+export const LEGACY_HIDDEN_KINDS: HumanStepKind[] = ["read", "write", "delete"];
+
+/**
+ * Every variable name a recording makes available: step variables plus
+ * everything mapped inside read/write/loop file maps (columnMap, jsonMap),
+ * plain meta variables, and loop row vars — so every dropdown lists ALL of
+ * them, not just the first mapped one. Pure.
+ */
+export function collectStepVariables(
+  steps: Array<{ variable?: string | null; meta?: Record<string, string> | null }>,
+): string[] {
+  const set = new Set<string>();
+  const add = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    for (const v of raw
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean))
+      set.add(v);
+  };
+  const addMapValues = (raw: unknown) => {
+    if (typeof raw !== "string" || !raw.trim()) return;
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        for (const v of Object.values(parsed as Record<string, unknown>)) add(v);
+      }
+    } catch {
+      /* not a map — ignore */
+    }
+  };
+  for (const s of steps) {
+    add(s.variable);
+    const meta = s.meta ?? {};
+    add(meta["variable"]);
+    addMapValues(meta["columnMap"]);
+    addMapValues(meta["jsonMap"]);
+    add(meta["rowVar"]);
+  }
+  return Array.from(set);
+}
 
 export interface SemanticSource {
   tag?: string | null;
@@ -130,6 +320,73 @@ export function isPrivilegedPage(url: string | null | undefined): boolean {
     lower.startsWith("moz-") ||
     lower.startsWith("view-source:")
   );
+}
+
+/**
+ * Checks a span of step kinds for wrapping in a Repeat block: a span that
+ * cuts a Repeat block in half (an end without its start, or a start without
+ * its end) would tangle the nesting, so it is refused with the reason.
+ * Balanced spans (including whole nested blocks) wrap cleanly. Pure.
+ */
+export function repeatWrapCheck(
+  kinds: HumanStepKind[],
+): { ok: true } | { ok: false; reason: string } {
+  let depth = 0;
+  for (const kind of kinds) {
+    if (kind === "loop") depth += 1;
+    if (kind === "loopEnd") depth -= 1;
+    if (depth < 0) {
+      return {
+        ok: false,
+        reason:
+          "That range cuts a Repeat block in half — include its Repeat step too, or split outside the block.",
+      };
+    }
+  }
+  if (depth !== 0) {
+    return {
+      ok: false,
+      reason: "That range leaves a Repeat step without its End repeat — include the whole block.",
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Splits one CSV line into fields, honoring double-quoted sections (so
+ * `a,"b,c",d` is three fields, not four). Quotes are stripped, `""`
+ * unescapes to `"`, surrounding whitespace is trimmed. Pure — shared by
+ * header detection and mapped previews so the UI agrees with the backend
+ * parser, which handles quotes the same way.
+ */
+export function splitCsvLine(line: string): string[] {
+  const fields: string[] = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      fields.push(current.trim());
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  fields.push(current.trim());
+  return fields;
 }
 
 /**
@@ -245,16 +502,14 @@ export function processDrainedEvents(
     currentPageId = visiblePageId;
     followedChanged = true;
   }
-  let lastClickHref: string | null = null;
-  let lastClickTs: number | null = null;
-  let lastAnyClickTs: number | null = null;
   // 2) Turn each event into a step, following the visible tab. Clicks are always
-  // recorded immediately — no conflict prompt. A navigate that follows any click
-  // within the window is dropped because the click already drives the navigation;
-  // for anchor clicks we also require URL match, but for SPA/pushState navigates
-  // (buttons that call history.pushState) there is no href so any navigate within
-  // 2.5 s after a click is treated as its side-effect. Manual navigates outside
-  // the window are preserved.
+  // recorded immediately — no conflict prompt. "navigate" events are never
+  // recorded: the click already drives the navigation at replay (including
+  // SPA pushState moves), and a frozen navigate URL goes stale on dynamic
+  // links while the click's locator still resolves. Capture no longer emits
+  // navigates; this skips strays from pages running an older script or a
+  // restored sessionStorage queue. Manual Navigate steps (Add-step picker)
+  // are untouched — they never flow through here.
   for (const item of sorted) {
     const { pageId, ev } = item;
     if (pageId !== currentPageId) {
@@ -272,17 +527,10 @@ export function processDrainedEvents(
     const textVal = (ev["text"] as string | null) ?? null;
     const pageUrl = (ev["pageUrl"] as string | null) ?? null;
     const value = (ev["value"] as string | null) ?? null;
-    const url = (ev["url"] as string | null) ?? null;
     const key = (ev["key"] as string | null) ?? null;
     const href = (ev["href"] as string | null) ?? null;
-    const ts = typeof ev["ts"] === "number" ? (ev["ts"] as number) : Date.now();
     let step: DraftStep | null = null;
     if (kind === "click") {
-      if (href) {
-        lastClickHref = href;
-        lastClickTs = ts;
-      }
-      lastAnyClickTs = ts;
       step = newStep("click", {
         selector,
         tag,
@@ -292,24 +540,13 @@ export function processDrainedEvents(
         meta: href ? { href } : {},
       });
     } else if (kind === "doubleClick") {
-      lastAnyClickTs = ts;
       step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
     } else if (kind === "fill")
       step = newStep("fill", { selector, tag, role, text: textVal, value, pageUrl });
     else if (kind === "select") step = newStep("select", { selector, tag, value, pageUrl });
     else if (kind === "press") step = newStep("press", { selector, tag, key, pageUrl, value: key });
     else if (kind === "scroll") step = newStep("scroll", { value, pageUrl });
-    else if (kind === "navigate" && url) {
-      const norm = (u: string) => u.split("#")[0].split("?")[0];
-      const hrefFollows =
-        lastClickHref &&
-        lastClickTs != null &&
-        Math.abs(ts - lastClickTs) < 1500 &&
-        (norm(url) === norm(lastClickHref) || url === lastClickHref);
-      const anyClickFollows = lastAnyClickTs != null && Math.abs(ts - lastAnyClickTs) < 2500;
-      const followsClick = hrefFollows || anyClickFollows;
-      if (!followsClick) step = newStep("navigate", { url, pageUrl: url });
-    }
+    // "navigate" captured events are dropped (see above) — never a step.
     if (!step) continue;
     // Semantic-first: prefer a role/name or text locator over the strict
     // recorded CSS path. Only high-confidence signals qualify (explicit

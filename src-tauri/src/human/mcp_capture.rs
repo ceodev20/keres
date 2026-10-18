@@ -1,4 +1,4 @@
-//! MCP workflow capture — external-agent runs become replayable recordings.
+﻿//! MCP workflow capture — external-agent runs become replayable recordings.
 //!
 //! Agent-owned sessions already record through the agent runtime and
 //! user-owned sessions record through the injected capture script, but
@@ -262,7 +262,11 @@ fn base_step(kind: HumanStepKind) -> HumanStep {
         condition: None,
         resilience: None,
         page_url: None,
+        frame_selector: None,
         meta,
+        transform: None,
+        script: None,
+        run_recording: None,
     }
 }
 
@@ -291,15 +295,17 @@ fn op_page_id(op: &AutomationOperation) -> &str {
     }
 }
 
-/// Splits an element target into (structured locator, plain CSS selector).
-/// The locator is the adaptive form replay prefers; the selector is kept
-/// whenever the effective locator is plain CSS (including refs the caller
-/// resolved). `Ref` targets resolve through the caller-supplied locator
-/// (refs die with the live session).
+/// Splits an element target into (structured locator, plain CSS selector,
+/// iframe selector). The locator is the adaptive form replay prefers; the
+/// selector is kept whenever the effective locator is plain CSS (including
+/// refs the caller resolved). `Frame` targets keep their iframe as the
+/// step's frame selector (CSS form only — anything else falls back to the
+/// engine's child-frame search at replay). `Ref` targets resolve through
+/// the caller-supplied locator (refs die with the live session).
 fn split_target(
     target: &ElementTarget,
     ref_locator: Option<&Locator>,
-) -> (Option<Locator>, Option<String>) {
+) -> (Option<Locator>, Option<String>, Option<String>) {
     let locator = match target {
         ElementTarget::Locator { locator } | ElementTarget::Frame { locator, .. } => {
             Some(locator.clone())
@@ -310,7 +316,14 @@ fn split_target(
         Some(Locator::Css { selector }) => Some(selector.clone()),
         _ => None,
     };
-    (locator, selector)
+    let frame = match target {
+        ElementTarget::Frame {
+            frame: Locator::Css { selector },
+            ..
+        } => Some(selector.clone()),
+        _ => None,
+    };
+    (locator, selector, frame)
 }
 
 /// Translates one successful automation op into a replayable human step.
@@ -363,54 +376,61 @@ fn translate_op(
             } else {
                 base_step(HumanStepKind::Click)
             };
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s
         }
         AutomationOperation::DoubleClick { target, .. } => {
             let mut s = base_step(HumanStepKind::DoubleClick);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s
         }
         AutomationOperation::Hover { target, .. } => {
             let mut s = base_step(HumanStepKind::Hover);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s
         }
         AutomationOperation::Fill { target, value, .. } => {
             let mut s = base_step(HumanStepKind::Fill);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s.value = Some(value.clone());
             s
         }
         AutomationOperation::TypeText { target, text, .. } => {
             let mut s = base_step(HumanStepKind::Type);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s.value = Some(text.clone());
             s
         }
         AutomationOperation::Press { target, key, .. } => {
             let mut s = base_step(HumanStepKind::Press);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s.key = Some(key.clone());
             s
         }
         AutomationOperation::SelectOption { target, values, .. } => {
             let mut s = base_step(HumanStepKind::Select);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s.value = values.first().cloned();
             if values.len() > 1 {
                 s.meta.insert("values".to_string(), values.join(","));
@@ -420,9 +440,10 @@ fn translate_op(
         // A checkbox/radio click replays as a plain click on the same target.
         AutomationOperation::Check { target, .. } | AutomationOperation::Uncheck { target, .. } => {
             let mut s = base_step(HumanStepKind::Click);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s
         }
         AutomationOperation::Scroll { x, y, .. } => {
@@ -433,9 +454,10 @@ fn translate_op(
         }
         AutomationOperation::SetInputFiles { target, files, .. } => {
             let mut s = base_step(HumanStepKind::Upload);
-            let (locator, selector) = split_target(target, ref_locator);
+            let (locator, selector, frame) = split_target(target, ref_locator);
             s.locator = locator;
             s.selector = selector;
+            s.frame_selector = frame;
             s.value = files.first().cloned();
             s
         }

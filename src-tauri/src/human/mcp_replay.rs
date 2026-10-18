@@ -1,4 +1,4 @@
-//! MCP workflow replay — saved recordings as callable agent skills.
+﻿//! MCP workflow replay — saved recordings as callable agent skills.
 //!
 //! An MCP agent driving every step itself burns tokens re-discovering what a
 //! recording already knows. These tools invert that: `workflow_list` /
@@ -27,7 +27,7 @@ use serde::Serialize;
 
 use crate::automation::manager::AutomationManager;
 use crate::errors::KeresError;
-use crate::human::playback::playback_recording_with_ai;
+use crate::human::playback::{playback_recording_with_ai, PlaybackRunOptions};
 use crate::human::recording::{HumanRecording, HumanRecordingStore, HumanStepKind};
 use crate::session::manager::SessionManager;
 use crate::session::model::{PageState, SessionDescriptor, SessionOwner};
@@ -205,6 +205,7 @@ pub fn run_workflow(
         &request.variables,
         None,
         None,
+        &PlaybackRunOptions::default(),
     );
     let repaired = result
         .ai_fixes
@@ -256,7 +257,11 @@ mod tests {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: BTreeMap::new(),
+            transform: None,
+            script: None,
+            run_recording: None,
         }
     }
 

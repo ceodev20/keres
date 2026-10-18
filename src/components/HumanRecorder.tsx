@@ -6,6 +6,7 @@ import {
   Eye,
   FolderOpen,
   GripVertical,
+  Layers,
   Loader2,
   MousePointer2,
   Pause,
@@ -15,6 +16,7 @@ import {
   Repeat,
   RotateCcw,
   Save,
+  ScrollText,
   Sparkles,
   Square,
   Trash2,
@@ -22,36 +24,61 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { Button, Card, Input, Modal, toast } from "./ui";
+import { Button, Card, ConfirmDialog, Input, Modal, toast } from "./ui";
 import { ModelPicker } from "./ModelPicker";
 import { logInfo, logError } from "../services/logger";
-import { runAutomation } from "../services/automation";
+import { runAutomation, runAutomationSoon } from "../services/automation";
 import { activatePage, closePage, createPage, listPages } from "../services/session";
 import {
+  adoptReplayFinalPage,
   aiClean,
-  aiRun,
   filePreview,
   getCaptureScript,
+  getClearCaptureScript,
   getDrainScript,
+  getPauseScript,
+  getResumeScript,
+  liveTabs as fetchLiveTabs,
+  mappedFilePreview,
+  readClipboardText,
+  REPLAY_STOPPED_MESSAGE,
+  resolveUploadPath,
   saveExtractFile,
+  stageUploadFile,
+  writeClipboardText,
 } from "../services/humanRecording";
-import type { MaterializedStep } from "../services/humanRecording";
+import type { LiveTab } from "../services/humanRecording";
+import type { MappedPreview } from "../services/humanRecording";
+import { FileKindIcon } from "./FileKindIcon";
+import { ScriptStepEditor, type ScriptFragment } from "./ScriptStepEditor";
+import { ReplayProgressLog } from "./ReplayProgressLog";
+import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
 import {
+  ADD_PICKER_KINDS,
+  ADVANCED_TOOL_KINDS,
   KIND_LABEL,
+  LOGIC_PICKER_KINDS,
+  STANDARD_TOOL_KINDS,
   assistSummary,
+  collectStepVariables,
   evaluateFailure,
   formatLocator,
   isPrivilegedPage,
   newStep,
   parseEvaluateData,
+  pickerBus,
   processDrainedEvents,
+  repeatWrapCheck,
   resilienceBadge,
   resolveVars,
   semanticLocator,
+  soon,
+  splitCsvLine,
   splitVarToken,
+  suggestVarName,
   type AttachIssue,
   type DrainedPageItem,
   type DraftStep,
@@ -92,17 +119,31 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   ai: Sparkles,
   read: Eye,
   write: Save,
+  delete: Trash2,
   setVariable: Save,
   restart: RotateCcw,
   loop: Repeat,
   loopEnd: Square,
+  transform: Wrench,
+  script: ScrollText,
+  runRecording: Layers,
 };
+
+/** One-line preview for the step list — newlines become ⏎, long text cuts. */
+function oneLine(raw: string, max = 60): string {
+  const flat = raw.replace(/\s*\n\s*/g, " ⏎ ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
 
 function toDisplayValue(step: DraftStep): string {
   if ((step.kind === "extract" || step.kind === "read") && step.variable) {
     const scope = step.meta["scope"] || step.meta["source"] || "";
     if (step.kind === "read" && step.meta["source"] === "file") {
       return `File ${step.meta["fileName"] ?? step.meta["filePath"] ?? "file"} → saves "${step.variable}" [${step.meta["mode"] ?? "whole"}]`;
+    }
+    // Whole-page HTML is the page-source bridge scripts parse.
+    if (step.kind === "extract" && scope === "page" && step.attribute === "html") {
+      return `Saves page HTML → "${step.variable}"`;
     }
     const from = step.locator ? formatLocator(step) : scope === "whole" ? "whole page" : "page";
     return `Saves "${step.variable}" from ${from}`;
@@ -111,27 +152,82 @@ function toDisplayValue(step: DraftStep): string {
     return `AI decides ${step.variable}: ${(step.value ?? "").slice(0, 60)}`;
   if (step.kind === "write")
     return `${step.meta["path"] ?? step.value ?? "file"} (${step.meta["format"] ?? "txt"}) [${step.meta["writeMode"] ?? "write"}]`;
+  if (step.kind === "delete") {
+    const base = step.meta["fileName"] ?? step.meta["filePath"] ?? "file";
+    const mode = step.meta["mode"] ?? "whole";
+    if (mode === "first") return `Delete first line of ${base}`;
+    if (mode === "last") return `Delete last line of ${base}`;
+    if (mode === "nth") return `Delete line ${step.meta["line"] ?? "?"} of ${base}`;
+    return `Delete ${base}`;
+  }
+  if (step.kind === "clipboardCopy") {
+    const saved =
+      step.meta["copySource"] === "selection" && (step.meta["copyText"] ?? "").trim() !== "";
+    const what =
+      step.meta["copySource"] === "selection"
+        ? saved
+          ? "saved highlight"
+          : "highlighted text"
+        : step.meta["copySource"] === "page"
+          ? "page"
+          : "picked text";
+    const extra = step.variable ? ` → "${step.variable}"` : "";
+    return `Copy ${what}${extra}`;
+  }
+  if (step.kind === "clipboardPaste") {
+    const dest = step.meta["pasteDest"] ?? "focused";
+    if (dest === "variable") return `Paste clipboard → "${step.variable ?? "var"}"`;
+    if (dest === "element") return "Paste clipboard into picked field";
+    return "Paste clipboard into focused field";
+  }
   if (step.kind === "read" && !step.selector)
     return `Read whole page → saves "${step.variable ?? ""}"`;
   if (step.kind === "fill" || step.kind === "type")
-    return `${formatLocator(step)} = ${step.value ?? ""}`;
+    return `${formatLocator(step)} = ${oneLine(step.value ?? "")}`;
   if (step.kind === "click") return formatLocator(step);
   if (step.kind === "navigate") return step.url ?? "";
+  if (step.kind === "script")
+    return step.variable
+      ? `Script → "${step.variable}"${step.script?.verifiedOutputHash ? " (verified)" : " (unverified)"}`
+      : "Script (no result variable)";
+  if (step.kind === "runRecording")
+    return `Run “${step.runRecording?.recordingName ?? step.meta["recordingName"] ?? "saved flow"}”`;
   if (step.kind === "wait") {
     const ms = Number(step.value ?? step.meta["ms"] ?? "1500");
     const sec = (ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 2);
     return `${sec}s (${ms}ms)`;
   }
-  if (step.kind === "if" && step.condition)
+  if (step.kind === "if" && step.condition) {
+    try {
+      const branches = JSON.parse(step.meta["branches"] ?? "") as unknown;
+      if (Array.isArray(branches) && branches.length > 1) {
+        const otherwise = ((): boolean => {
+          try {
+            const els = JSON.parse(step.meta["elseActions"] ?? "[]") as unknown;
+            return Array.isArray(els) && els.length > 0;
+          } catch {
+            return false;
+          }
+        })();
+        return `Conditions: ${branches.length} checks${otherwise ? " + otherwise" : ""}`;
+      }
+    } catch {
+      /* legacy single check below */
+    }
     return `If ${step.condition.expected} (${step.condition.operator})`;
+  }
   if (step.kind === "press") return step.key ?? step.value ?? "";
   if (step.kind === "tabOpen") return `${step.url ?? ""} [${step.meta["tag"] ?? step.value ?? ""}]`;
   if (step.kind === "tabSwitch" || step.kind === "tabClose")
     return step.value ?? step.meta["target"] ?? "";
   if (step.kind === "setVariable" && step.variable)
-    return `Set "${step.variable}" = ${step.value ?? ""}`;
+    return `Set "${step.variable}" = ${oneLine(step.value ?? "")}`;
   if (step.kind === "restart") return "Restart from step 1 (closes tabs opened by this run)";
   if (step.kind === "loop") {
+    if (step.meta?.["loopMode"] === "rows") {
+      const base = (step.meta?.["filePath"] ?? "").split(/[/\\]/).pop() || "file";
+      return `Repeat each row in ${base}`;
+    }
     if (step.condition)
       return `Repeat while ${step.condition.expected || "condition"} (${step.condition.operator})`;
     return `Repeat ${step.meta?.["times"] ?? "?"}×`;
@@ -144,13 +240,50 @@ function toDisplayValue(step: DraftStep): string {
 
 /** Step-row / sheet target line: semantic locator first ("button "Go"",
  * "field "Search""), recorded CSS path kept as the hover tooltip. */
-function TargetLine({ step }: { step: { selector?: string | null; locator?: Locator | null } }) {
+function TargetLine({
+  step,
+}: {
+  step: { selector?: string | null; locator?: Locator | null; frameSelector?: string | null };
+}) {
   return (
-    <p className="truncate font-mono text-[11px] text-muted" title={step.selector ?? undefined}>
-      {formatLocator(step)}
-    </p>
+    <>
+      <p className="truncate font-mono text-[11px] text-muted" title={step.selector ?? undefined}>
+        {formatLocator(step)}
+      </p>
+      {step.frameSelector ? (
+        <p
+          className="truncate font-mono text-[11px] text-brand-600 dark:text-brand-300"
+          title={`Inside iframe: ${step.frameSelector}`}
+        >
+          in iframe: {step.frameSelector}
+        </p>
+      ) : null}
+    </>
   );
 }
+
+/** One named column/key → variable row in the write sheet (stable id keeps focus while renaming). */
+type MapRow = { id: string; name: string; variable: string };
+
+/**
+ * One check inside a Conditions step: what to look at, how to compare, and
+ * the actions that run when this check is the first match. "Otherwise"
+ * actions live separately on the sheet (not in a branch).
+ */
+type CondBranch = {
+  id: string;
+  source: HumanCondition["source"];
+  selector: string;
+  pick: PickResult | null;
+  /** Recorded iframe of the picked check element (replay reads inside it). */
+  frame: string;
+  /** WHICH variable to check (source === "variable"). */
+  checkVar: string;
+  operator: HumanCondition["operator"];
+  expected: string;
+  expectedVar: string;
+  actions: DraftStep[];
+};
 
 /** Manual-pick result: semantic reading first, CSS path underneath. */
 function PickTarget({ pick }: { pick: PickResult }) {
@@ -165,13 +298,179 @@ function PickTarget({ pick }: { pick: PickResult }) {
       <p className="truncate font-mono text-[11px] text-muted" title={pick.selector}>
         {pick.selector}
       </p>
+      {pick.frameSelector ? (
+        <p
+          className="truncate font-mono text-[11px] text-brand-600 dark:text-brand-300"
+          title={`Inside iframe: ${pick.frameSelector}`}
+        >
+          in iframe: {pick.frameSelector}
+        </p>
+      ) : null}
     </>
   );
 }
 
-const PICKER_ENTER = `(() => { if (window.__keresPickActive) return "already picking"; window.__keresPickActive = true; window.__keresPickResult = null; const style = document.createElement('style'); style.id = '__keres_pick_style'; style.textContent = '*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}'; document.head.appendChild(style); let last = null; function cssPath(el) { if (!el || el === document.documentElement) return "html"; const parts = []; let cur = el; let depth = 0; while (cur && cur !== document.documentElement && depth < 6) { let sel = cur.tagName.toLowerCase(); if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; } if (cur.classList && cur.classList.length > 0) { const cls = Array.from(cur.classList).slice(0,2).map(c => "."+CSS.escape(c)).join(""); sel += cls; } const parent = cur.parentElement; if (parent) { const siblings = Array.from(parent.children).filter(c => c.tagName === cur.tagName); if (siblings.length > 1) { const idx = siblings.indexOf(cur) + 1; sel += ":nth-of-type(" + idx + ")"; } } parts.unshift(sel); cur = cur.parentElement; depth++; } return parts.join(" > "); } function iRole(el){var t=el.tagName.toLowerCase();if(t==="button")return "button";if(t==="a")return "link";if(t==="textarea")return "textbox";if(t==="select")return "combobox";if(t==="img")return "img";if(t==="label")return "label";if(t.charAt(0)==="h"&&t.length===2&&+t.charAt(1)>=1&&+t.charAt(1)<=6)return "heading";if(t==="input"){var ty=(el.getAttribute("type")||"").toLowerCase();if(ty==="checkbox")return "checkbox";if(ty==="radio")return "radio";if(ty==="submit"||ty==="button"||ty==="image"||ty==="reset")return "button";return "textbox";}return null;} function aName(el){var v=el.getAttribute("aria-label");if(v&&v.trim())return v.trim().slice(0,80);try{if(el.id){var lab=document.querySelector('label[for="'+String(el.id).replace(/"/g,"")+'"]');if(lab){var lt=((lab.innerText||lab.textContent)||"").trim();if(lt)return lt.slice(0,80);}}}catch(_){}v=el.getAttribute("name");if(v&&v.trim())return v.trim().slice(0,80);v=el.getAttribute("placeholder");if(v&&v.trim())return v.trim().slice(0,80);v=el.getAttribute("alt");if(v&&v.trim())return v.trim().slice(0,80);var tag=el.tagName.toLowerCase(),ty2=(el.getAttribute("type")||"").toLowerCase();if((tag==="input"&&(ty2==="submit"||ty2==="button"||ty2==="reset"))||(tag==="button"&&!(((el.innerText||el.textContent)||"").trim()))){var vv=(el.value||"").trim();if(vv)return vv.slice(0,80);}v=el.getAttribute("title");if(v&&v.trim())return v.trim().slice(0,80);return null;} function onMove(e) { const el = document.elementFromPoint(e.clientX, e.clientY); if (!el) return; if (last && last !== el) last.removeAttribute('data-keres-pick-hover'); last = el; el.setAttribute('data-keres-pick-hover','1'); } function cleanup() { document.removeEventListener('mousemove', onMove, true); document.removeEventListener('click', onClick, true); document.removeEventListener('keydown', onKey, true); if (last) last.removeAttribute('data-keres-pick-hover'); const s = document.getElementById('__keres_pick_style'); if (s) s.remove(); window.__keresPickActive = false; } function onClick(e) { e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation(); const el = document.elementFromPoint(e.clientX, e.clientY) || e.target; const selector = cssPath(el); const text = (el.innerText || el.textContent || "").trim().slice(0,300); const tag = el.tagName.toLowerCase(); const href = el.tagName === "A" ? (el.href || el.getAttribute("href") || null) : null; const anchor = el.closest ? el.closest('a[href]') : null; const finalHref = href || (anchor ? (anchor.href || anchor.getAttribute("href") || null) : null); window.__keresPickResult = { selector, tag, text, role: el.getAttribute("role") || iRole(el), name: aName(el), testId: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || null, href: finalHref, pageUrl: location.href, pickedAt: Date.now() }; cleanup(); } function onKey(e) { if (e.key === "Escape") { window.__keresPickResult = { cancelled: true }; cleanup(); } } document.addEventListener('mousemove', onMove, true); document.addEventListener('click', onClick, true); document.addEventListener('keydown', onKey, true); return "picking"; })();`;
+const PICKER_ENTER = `(() => {
+  if (window.__keresPickActive) return "already picking";
+  window.__keresPickActive = true;
+  window.__keresPickResult = null;
+  window.__keresPickDocs = [];
+  function cssPathIn(el, root) {
+    if (!el || el === root) return "html";
+    var parts = []; var cur = el; var depth = 0;
+    while (cur && cur !== root && depth < 6) {
+      var sel = cur.tagName.toLowerCase();
+      if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; }
+      if (cur.classList && cur.classList.length > 0) {
+        var cls = Array.from(cur.classList).slice(0, 2).map(function(c) { return "." + CSS.escape(c); }).join("");
+        sel += cls;
+      }
+      var parent = cur.parentElement;
+      if (parent) {
+        var siblings = Array.from(parent.children).filter(function(c) { return c.tagName === cur.tagName; });
+        if (siblings.length > 1) { sel += ":nth-of-type(" + (siblings.indexOf(cur) + 1) + ")"; }
+      }
+      parts.unshift(sel); cur = cur.parentElement; depth++;
+    }
+    return parts.join(" > ");
+  }
+  function iRole(el) {
+    var t = el.tagName.toLowerCase();
+    if (t === "button") return "button"; if (t === "a") return "link";
+    if (t === "textarea") return "textbox"; if (t === "select") return "combobox";
+    if (t === "img") return "img"; if (t === "label") return "label";
+    if (t.charAt(0) === "h" && t.length === 2 && +t.charAt(1) >= 1 && +t.charAt(1) <= 6) return "heading";
+    if (t === "input") {
+      var ty = (el.getAttribute("type") || "").toLowerCase();
+      if (ty === "checkbox") return "checkbox"; if (ty === "radio") return "radio";
+      if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset") return "button";
+      return "textbox";
+    }
+    return null;
+  }
+  function aName(el, doc) {
+    var v = el.getAttribute("aria-label"); if (v && v.trim()) return v.trim().slice(0, 80);
+    try {
+      if (el.id) {
+        var lab = doc.querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
+        if (lab) { var lt = ((lab.innerText || lab.textContent) || "").trim(); if (lt) return lt.slice(0, 80); }
+      }
+    } catch (_) {}
+    v = el.getAttribute("name"); if (v && v.trim()) return v.trim().slice(0, 80);
+    v = el.getAttribute("placeholder"); if (v && v.trim()) return v.trim().slice(0, 80);
+    v = el.getAttribute("alt"); if (v && v.trim()) return v.trim().slice(0, 80);
+    var tag = el.tagName.toLowerCase(), ty2 = (el.getAttribute("type") || "").toLowerCase();
+    if ((tag === "input" && (ty2 === "submit" || ty2 === "button" || ty2 === "reset")) || (tag === "button" && !(((el.innerText || el.textContent) || "").trim()))) {
+      var vv = (el.value || "").trim(); if (vv) return vv.slice(0, 80);
+    }
+    v = el.getAttribute("title"); if (v && v.trim()) return v.trim().slice(0, 80);
+    return null;
+  }
+  function sweep() {
+    try {
+      var docs = window.__keresPickDocs || [];
+      for (var i = 0; i < docs.length; i++) { try { docs[i](); } catch (_) {} }
+      window.__keresPickDocs = [];
+    } catch (_) {}
+    try { if (window.__keresPickFrameTimer) clearInterval(window.__keresPickFrameTimer); } catch (_) {}
+    window.__keresPickFrameTimer = null;
+    window.__keresPickActive = false;
+  }
+  window.__keresPickCleanupAll = sweep;
+  function install(doc, frameSel, frameUrl) {
+    var win;
+    try { win = doc.defaultView; } catch (_) { return false; }
+    if (!win || win.__keresPickInstalled) return false;
+    win.__keresPickInstalled = true;
+    try {
+      var style = doc.createElement("style");
+      style.id = "__keres_pick_style";
+      style.textContent = "*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}";
+      (doc.head || doc.documentElement).appendChild(style);
+    } catch (_) {}
+    var last = null;
+    function onMove(e) {
+      var el = e.target;
+      if (!el || el.nodeType !== 1) el = el && el.parentElement;
+      if (!el || el === doc.documentElement || el === doc.body) return;
+      if (last && last !== el) { try { last.removeAttribute("data-keres-pick-hover"); } catch (_) {} }
+      last = el;
+      try { el.setAttribute("data-keres-pick-hover", "1"); } catch (_) {}
+    }
+    function cleanup() {
+      try { doc.removeEventListener("mousemove", onMove, true); } catch (_) {}
+      try { doc.removeEventListener("click", onClick, true); } catch (_) {}
+      try { doc.removeEventListener("keydown", onKey, true); } catch (_) {}
+      if (last) { try { last.removeAttribute("data-keres-pick-hover"); } catch (_) {} }
+      try { var s = doc.getElementById("__keres_pick_style"); if (s) s.remove(); } catch (_) {}
+      try { win.__keresPickInstalled = false; } catch (_) {}
+    }
+    function onClick(e) {
+      try { e.preventDefault(); } catch (_) {}
+      try { e.stopPropagation(); } catch (_) {}
+      try { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (_) {}
+      var el = e.target;
+      if (!el || el.nodeType !== 1) el = el && el.parentElement;
+      if (!el || el === doc.documentElement) return;
+      var selector = cssPathIn(el, doc.documentElement);
+      var text = ((el.innerText || el.textContent) || "").trim().slice(0, 300);
+      var tag = el.tagName.toLowerCase();
+      var href = el.tagName === "A" ? (el.href || el.getAttribute("href") || null) : null;
+      var anchor = null;
+      try { anchor = el.closest ? el.closest("a[href]") : null; } catch (_) {}
+      var finalHref = href || (anchor ? (anchor.href || anchor.getAttribute("href") || null) : null);
+      try {
+        window.top.__keresPickResult = {
+          selector: selector, tag: tag, text: text,
+          role: el.getAttribute("role") || iRole(el), name: aName(el, doc),
+          testId: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || null,
+          href: finalHref, pageUrl: frameUrl || location.href, frameSelector: frameSel || null, pickedAt: Date.now()
+        };
+      } catch (_) { return; }
+      try { cleanup(); } catch (_) {}
+      try { if (window.top.__keresPickCleanupAll) window.top.__keresPickCleanupAll(); } catch (_) {}
+    }
+    function onKey(e) {
+      if (e.key === "Escape" || e.key === "Esc") {
+        try { window.top.__keresPickResult = { cancelled: true }; } catch (_) {}
+        try { cleanup(); } catch (_) {}
+        try { if (window.top.__keresPickCleanupAll) window.top.__keresPickCleanupAll(); } catch (_) {}
+      }
+    }
+    try { doc.addEventListener("mousemove", onMove, true); } catch (_) {}
+    try { doc.addEventListener("click", onClick, true); } catch (_) {}
+    try { doc.addEventListener("keydown", onKey, true); } catch (_) {}
+    try { window.__keresPickDocs.push(cleanup); } catch (_) {}
+    return true;
+  }
+  install(document, null, null);
+  function tryFrames() {
+    try {
+      var frames = Array.from(document.querySelectorAll("iframe,frame"));
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          var fdoc = frames[i].contentDocument;
+          if (!fdoc || !fdoc.documentElement) continue;
+          var fsel = cssPathIn(frames[i], document.documentElement);
+          var furl = null;
+          try { furl = fdoc.location ? fdoc.location.href : null; } catch (_) {}
+          install(fdoc, fsel, furl);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  tryFrames();
+  try {
+    if (window.__keresPickFrameTimer) clearInterval(window.__keresPickFrameTimer);
+    window.__keresPickFrameTimer = setInterval(function() {
+      try { if (!window.__keresPickActive) { clearInterval(window.__keresPickFrameTimer); window.__keresPickFrameTimer = null; return; } } catch (_) {}
+      tryFrames();
+    }, 600);
+  } catch (_) {}
+  return "picking";
+})();`;
 const PICKER_POLL = `JSON.stringify(window.__keresPickResult || null)`;
-const PICKER_CANCEL = `(() => { window.__keresPickResult = { cancelled: true }; window.__keresPickActive = false; const s = document.getElementById('__keres_pick_style'); if (s) s.remove(); const h = document.querySelector('[data-keres-pick-hover]'); if (h) h.removeAttribute('data-keres-pick-hover'); return "cancelled"; })()`;
+const PICKER_CANCEL = `(() => { try { if (window.__keresPickCleanupAll) window.__keresPickCleanupAll(); } catch (_) {} window.__keresPickResult = { cancelled: true }; window.__keresPickActive = false; return "cancelled"; })()`;
 
 type PickResult = {
   selector: string;
@@ -182,46 +481,57 @@ type PickResult = {
   testId?: string | null;
   href?: string | null;
   pageUrl?: string;
+  /** Top-document CSS of the iframe whose document holds the element. */
+  frameSelector?: string | null;
   cancelled?: boolean;
 };
 
 async function pickOnPage(sessionId: string, pageId: string): Promise<PickResult | null> {
+  pickerBus.active = true;
   try {
-    await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_ENTER });
-  } catch {
-    return null;
-  }
-  const deadline = Date.now() + 15000;
-  while (Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 350));
     try {
-      const res = await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_POLL });
-      const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "null");
-      let parsed: PickResult | null = null;
-      try {
-        const outer = JSON.parse(raw);
-        const inner = typeof outer === "string" ? JSON.parse(outer) : outer;
-        parsed = inner as PickResult | null;
-      } catch {
-        /* ignore */
-      }
-      if (parsed && (parsed.selector || parsed.cancelled)) {
-        if (parsed.cancelled) return null;
-        return parsed;
-      }
+      await runAutomationSoon(sessionId, { type: "evaluate", pageId, script: PICKER_ENTER }, 15000);
     } catch {
-      /* poll failed */
+      return null;
     }
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 350));
+      try {
+        const res = await runAutomationSoon(
+          sessionId,
+          { type: "evaluate", pageId, script: PICKER_POLL },
+          8000,
+        );
+        const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data ?? "null");
+        let parsed: PickResult | null = null;
+        try {
+          const outer = JSON.parse(raw);
+          const inner = typeof outer === "string" ? JSON.parse(outer) : outer;
+          parsed = inner as PickResult | null;
+        } catch {
+          /* ignore */
+        }
+        if (parsed && (parsed.selector || parsed.cancelled)) {
+          if (parsed.cancelled) return null;
+          return parsed;
+        }
+      } catch {
+        /* poll failed */
+      }
+    }
+    try {
+      await runAutomationSoon(sessionId, { type: "evaluate", pageId, script: PICKER_CANCEL }, 5000);
+    } catch {
+      /* ignore */
+    }
+    return null;
+  } finally {
+    pickerBus.active = false;
   }
-  try {
-    await runAutomation(sessionId, { type: "evaluate", pageId, script: PICKER_CANCEL });
-  } catch {
-    /* ignore */
-  }
-  return null;
 }
 
-function VariableSelect({
+export function VariableSelect({
   value,
   onChange,
   variables,
@@ -264,6 +574,10 @@ function VariableSelect({
       </div>
     );
   }
+  // A freshly created name is not in `variables` yet (it only lists
+  // saved steps) — still show it as the selected option so the field
+  // visibly updates instead of falling back to the placeholder.
+  const showCurrent = value.trim() !== "" && !variables.includes(value.trim());
   return (
     <div className="flex gap-2">
       <select
@@ -275,6 +589,7 @@ function VariableSelect({
         className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm"
       >
         <option value="">{placeholder ?? "Choose a saved value…"}</option>
+        {showCurrent ? <option value={value}>{value.trim()}</option> : null}
         {variables.map((v) => (
           <option key={v} value={v}>
             {v}
@@ -283,6 +598,42 @@ function VariableSelect({
         {allowCreate ? <option value="__new__">+ Create new…</option> : null}
       </select>
     </div>
+  );
+}
+
+/**
+ * Shared "fill this value" helper for every recorder field that takes a
+ * value: insert a saved value as a {{token}} — including the live
+ * {{clipboard}} token, so pasting from the keyboard stays one step away.
+ * Always rendered (clipboard works with zero saved values), so nobody has
+ * to create a variable just to discover it.
+ */
+export function ValueAssist({
+  variables,
+  onInsertVar,
+}: {
+  variables: string[];
+  onInsertVar: (token: string) => void;
+}) {
+  const [pick, setPick] = useState("");
+  return (
+    <select
+      value={pick}
+      onChange={(e) => {
+        if (e.target.value) {
+          onInsertVar(e.target.value);
+          setPick("");
+        }
+      }}
+      className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+      aria-label="Insert a saved value"
+    >
+      <option value="">Insert a saved value…</option>
+      {variables.map((v) => (
+        <option key={v} value={v}>{`{{${v}}}`}</option>
+      ))}
+      <option value="clipboard">{"{{clipboard}} (live at replay)"}</option>
+    </select>
   );
 }
 
@@ -307,13 +658,12 @@ export function HumanRecorder({
   const removeStep = draft.removeStep;
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [showExtract, setShowExtract] = useState(false);
+  void 0;
   const [showLogic, setShowLogic] = useState(false);
-  const [showAdd, setShowAdd] = useState(false);
   const [showExport, setShowExport] = useState(false);
-  const [showRead, setShowRead] = useState(false);
-  const [showWrite, setShowWrite] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
   const [showAi, setShowAi] = useState(false);
+  const [showExtract, setShowExtract] = useState(false);
   const pollRef = useRef<number | null>(null);
   const [activePageIdState, setActivePageIdState] = useState<string | null>(
     draft.activePageId ?? pageId,
@@ -334,6 +684,66 @@ export function HumanRecorder({
     }
   }, [pageId, draft.activePageId]); // eslint-disable-line react-hooks/exhaustive-deps
   const activePageId = activePageIdState;
+  // Working-tab picker: every drivable open tab, most-recently-active
+  // first. Switching here moves the recorder's working page (and shows it
+  // in the browser) WITHOUT adding a step — recorded tab-switch steps stay
+  // reserved for flows that must change tabs at replay.
+  const [workingTabs, setWorkingTabs] = useState<LiveTab[]>([]);
+  useEffect(() => {
+    if (!sessionId) {
+      setWorkingTabs([]);
+      return;
+    }
+    let cancelled = false;
+    let polling = false;
+    const poll = async () => {
+      // No stacking: a wedged tab list must delay the next poll, not pile
+      // dead invokes behind it.
+      if (polling) return;
+      polling = true;
+      try {
+        const tabs = await soon(fetchLiveTabs(sessionId), 15000, "tab list");
+        liveTabsFailRef.current = 0;
+        if (!cancelled) setWorkingTabs(tabs);
+      } catch {
+        // Transient browser hiccup: keep the last-known tabs so the dropdown
+        // doesn't flicker empty. Only clear after sustained failure — a truly
+        // dead session stays empty, a blip never shows.
+        liveTabsFailRef.current += 1;
+        if (!cancelled && liveTabsFailRef.current >= 3) setWorkingTabs([]);
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [sessionId]);
+  const switchWorkingTab = useCallback(
+    async (nextPageId: string) => {
+      if (!sessionId || !nextPageId || nextPageId === activePageId) return;
+      // Dropdown-initiated: stamp it so the visible-follow can't yank the tab
+      // back while the browser's visible flag catches up, and pre-seed the
+      // streak on the chosen tab.
+      manualSwitchAtRef.current = Date.now();
+      visibleStreakRef.current = { pageId: nextPageId, count: 2 };
+      setActivePageId(nextPageId);
+      const known = draft.tabNames[nextPageId];
+      const live = workingTabs.find((tab) => tab.pageId === nextPageId) ?? null;
+      const title = live?.title?.trim() ? live.title.trim().slice(0, 24) : null;
+      if (!known) draft.registerTab(nextPageId, title);
+      try {
+        await soon(activatePage(sessionId, nextPageId), 15000, "show tab");
+      } catch {
+        /* working page still moves; the browser just didn't come forward */
+      }
+      toast("success", `Working on “${known ?? title ?? "tab"}” — no step added.`);
+    },
+    [sessionId, activePageId, setActivePageId, draft, workingTabs],
+  );
   const [showConfirmClear, setShowConfirmClear] = useState(false);
   const [showConfirmClose, setShowConfirmClose] = useState(false);
   // AI availability for repairs + AI steps. Surfaced as a chip so users know
@@ -357,6 +767,59 @@ export function HumanRecorder({
   // Drag-reorder state for the step list (HTML5 DnD; the store owns order).
   const [dragSeq, setDragSeq] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
+  // Multi-select for wrapping steps in a Repeat block from the main list —
+  // no markers to place, no dragging between them.
+  const [selectedSeqs, setSelectedSeqs] = useState<number[]>([]);
+  const toggleSelectStep = useCallback((seq: number) => {
+    setSelectedSeqs((prev) =>
+      prev.includes(seq) ? prev.filter((s) => s !== seq) : [...prev, seq],
+    );
+  }, []);
+  // Nesting depth per row for visual grouping: body rows sit one level
+  // inside their Repeat marker; stray ends never drive depth negative.
+  const blockDepths = useMemo(() => {
+    const out: number[] = [];
+    let depth = 0;
+    for (const s of steps) {
+      if (s.kind === "loopEnd") depth = Math.max(0, depth - 1);
+      out.push(depth);
+      if (s.kind === "loop") depth += 1;
+    }
+    return out;
+  }, [steps]);
+  const handleRepeatSelected = useCallback(() => {
+    const idxs = steps
+      .map((s, i) => (selectedSeqs.includes(s.seq) ? i : -1))
+      .filter((i) => i >= 0)
+      .sort((a, b) => a - b);
+    if (!idxs.length) return;
+    const first = idxs[0];
+    const last = idxs[idxs.length - 1];
+    if (last - first + 1 !== idxs.length) {
+      toast("error", "Select steps next to each other to repeat them together.");
+      return;
+    }
+    const check = repeatWrapCheck(steps.slice(first, last + 1).map((s) => s.kind));
+    if (!check.ok) {
+      toast("error", check.reason);
+      return;
+    }
+    const maxSeq = steps.reduce((m, s) => Math.max(m, s.seq), 0);
+    const repeat = newStep("loop", {
+      seq: maxSeq + 1,
+      label: "Repeat 3×",
+      meta: { times: "3" },
+    });
+    const end = newStep("loopEnd", { seq: maxSeq + 2, label: "End repeat" });
+    draft.addStep(repeat);
+    draft.addStep(end);
+    draft.moveStep(repeat.seq, first);
+    draft.moveStep(end.seq, last + 2);
+    setSelectedSeqs([]);
+    // Open the Repeat editor straight away so the mode (rows / N times /
+    // while) is chosen where the steps are, not in a separate trip.
+    setEditingStep({ ...repeat });
+  }, [steps, selectedSeqs, draft]);
   // Tabs the recorder couldn't attach to (with reasons). Updated on every
   // drain poll but only re-rendered when the set actually changes. Privileged
   // pages (about:*) can never run page scripts — those are filtered so the
@@ -374,6 +837,116 @@ export function HumanRecorder({
     }
   }, []);
 
+  // --- Recorder/loop coordination refs -----------------------------------
+  // Pause/Resume/Stop must reach the PAGES, not just the drain poll: pausing
+  // only stops draining, so pages keep queueing interactions that would land
+  // as steps on resume (and stopping leaks the queue into the next recording
+  // via the sessionStorage mirror). The broadcasts below close that gap.
+  const drainingRef = useRef(false);
+  const installedRef = useRef(new Map<string, string>());
+  const failStreakRef = useRef(new Map<string, number>());
+  const scriptCacheRef = useRef<{ cap: string; drain: string } | null>(null);
+  const acceptFromTsRef = useRef(0);
+  const visibleStreakRef = useRef<{ pageId: string | null; count: number }>({
+    pageId: null,
+    count: 0,
+  });
+  const manualSwitchAtRef = useRef(0);
+  const wasRecordingRef = useRef(false);
+  const liveTabsFailRef = useRef(0);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+
+  // Best-effort one-shot script to every live page (pause/resume/clear).
+  // Fire-and-forget per page so one wedged tab can't stall the others.
+  // Bounded throughout: pause/stop buttons must never hook behind a stuck page.
+  const broadcastPageScript = useCallback(
+    async (script: string) => {
+      if (!sessionId) return;
+      try {
+        const pages = await soon(listPages(sessionId), 15000, "tab list");
+        await Promise.all(
+          pages.map(async (p) => {
+            if (isPrivilegedPage(p.url)) return;
+            try {
+              await runAutomationSoon(
+                sessionId,
+                { type: "evaluate", pageId: p.pageId, script },
+                10000,
+              );
+            } catch {
+              /* ignore per page */
+            }
+          }),
+        );
+      } catch {
+        /* ignore */
+      }
+    },
+    [sessionId],
+  );
+
+  // Pause really pauses: the poll stops AND pages drop interactions, so
+  // clicks made while paused never become steps — neither live nor on resume.
+  const togglePause = useCallback(async () => {
+    if (!sessionId) {
+      setIsPaused((v) => !v);
+      return;
+    }
+    if (isPaused) {
+      acceptFromTsRef.current = Date.now();
+      setIsPaused(false);
+      try {
+        await broadcastPageScript(await getResumeScript());
+      } catch {
+        /* timestamp filter covers pages the broadcast missed */
+      }
+    } else {
+      setIsPaused(true);
+      try {
+        await broadcastPageScript(await getPauseScript());
+      } catch {
+        /* drain already stopped; resume clears whatever queued */
+      }
+    }
+  }, [sessionId, isPaused, broadcastPageScript]);
+
+  // Record starts from a clean slate: no pause left over, no queues from a
+  // previous run, events accepted only from now on.
+  const startRecording = useCallback(async () => {
+    reportAttachIssues([]);
+    installedRef.current.clear();
+    failStreakRef.current.clear();
+    scriptCacheRef.current = null;
+    acceptFromTsRef.current = Date.now();
+    visibleStreakRef.current = { pageId: null, count: 0 };
+    setIsPaused(false);
+    setIsRecording(true);
+    try {
+      await broadcastPageScript(await getClearCaptureScript());
+    } catch {
+      /* accept-timestamp already guards the queue */
+    }
+  }, [broadcastPageScript, reportAttachIssues]);
+
+  // Stop scrubs every page so the next recording never inherits ghost steps.
+  useEffect(() => {
+    if (wasRecordingRef.current && !isRecording) {
+      reportAttachIssues([]);
+      installedRef.current.clear();
+      failStreakRef.current.clear();
+      scriptCacheRef.current = null;
+      void (async () => {
+        try {
+          await broadcastPageScript(await getClearCaptureScript());
+        } catch {
+          /* ignore */
+        }
+      })();
+    }
+    wasRecordingRef.current = isRecording;
+  }, [isRecording, broadcastPageScript, reportAttachIssues]);
+
   // tabNames derived from draft + steps history (kept for future UI — currently rendered inline)
 
   const saveStore = useHumanRecordingStore((s) => s.save);
@@ -390,19 +963,6 @@ export function HumanRecorder({
     },
     [addStepRaw, draft],
   );
-  const wrapAddSteps = useCallback(
-    (list: DraftStep[]) => {
-      for (const step of list) {
-        if (step.kind === "extract" && step.variable && step.text)
-          draft.setVarValue(step.variable!, step.text);
-        if (step.kind === "setVariable" && step.variable && step.value)
-          draft.setVarValue(step.variable!, step.value);
-      }
-      draft.addSteps(list);
-    },
-    [draft],
-  );
-
   // When the If builder is open we suppress auto-capture so only manually
   // picked then-do actions are added. We broadcast window.__keresIfBuilding
   // to every page and also skip draining locally.
@@ -412,11 +972,15 @@ export function HumanRecorder({
       const flag = suppress ? "true" : "false";
       const script = `(() => { window.__keresIfBuilding = ${flag}; window.__keresSuppressCapture = ${flag} === "true" ? true : false; return window.__keresIfBuilding; })()`;
       try {
-        const pages = await listPages(sessionId);
+        const pages = await soon(listPages(sessionId), 15000, "tab list");
         await Promise.all(
           pages.map(async (p) => {
             try {
-              await runAutomation(sessionId, { type: "evaluate", pageId: p.pageId, script });
+              await runAutomationSoon(
+                sessionId,
+                { type: "evaluate", pageId: p.pageId, script },
+                10000,
+              );
             } catch {
               /* ignore per page */
             }
@@ -439,27 +1003,43 @@ export function HumanRecorder({
     // Engine-neutral: works via CDP (Chromium) and BiDi (Gecko/Camoufox) evaluate.
     if (!sessionId) return;
     try {
-      const script = await getCaptureScript();
+      if (!scriptCacheRef.current) {
+        const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
+        scriptCacheRef.current = { cap, drain };
+      }
+      const script = scriptCacheRef.current.cap;
       const pages = await listPages(sessionId);
+      const liveIds = new Set(pages.map((p) => p.pageId));
       const issues: AttachIssue[] = [];
+      const installed = installedRef.current;
+      for (const id of [...installed.keys()]) {
+        if (!liveIds.has(id)) installed.delete(id);
+      }
       await Promise.all(
         pages.map(async (p) => {
           if (isPrivilegedPage(p.url)) return;
           try {
-            const res = await runAutomation(sessionId, {
-              type: "evaluate",
-              pageId: p.pageId,
-              script,
-            });
+            const res = await runAutomationSoon(
+              sessionId,
+              {
+                type: "evaluate",
+                pageId: p.pageId,
+                script,
+              },
+              15000,
+            );
             const failure = evaluateFailure(res, null);
             if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
+            else installed.set(p.pageId, p.url);
           } catch (e) {
             const failure = evaluateFailure(null, e);
             if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
           }
         }),
       );
-      reportAttachIssues(issues);
+      // A tab that vanished mid-cycle is gone, not broken — it cleans itself
+      // on the next listing instead of sticking a permanent banner.
+      reportAttachIssues(issues.filter((i) => liveIds.has(i.pageId)));
     } catch {
       /* ignore */
     }
@@ -467,60 +1047,104 @@ export function HumanRecorder({
 
   const drainEvents = useCallback(async () => {
     if (!sessionId || isPaused || showLogic) return;
+    // A picker is driving the page — stay out of its way this cycle.
+    if (pickerBus.active) return;
+    // Never stack cycles: a slow page (challenge, heavy JS) must delay the
+    // next poll, not pile invokes behind it — piled-up round-trips are what
+    // made the browser feel "not responding".
+    if (drainingRef.current) return;
+    drainingRef.current = true;
     try {
-      const drainScript = await getDrainScript();
-      const capScript = await getCaptureScript();
+      if (!scriptCacheRef.current) {
+        const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
+        scriptCacheRef.current = { cap, drain };
+      }
+      const capScript = scriptCacheRef.current.cap;
+      const drainScript = scriptCacheRef.current.drain;
       let pages: Array<{ pageId: string; url: string; title: string }> = [];
       try {
-        pages = (await listPages(sessionId)) as unknown as typeof pages;
+        pages = (await soon(listPages(sessionId), 15000, "tab list")) as unknown as typeof pages;
       } catch {
         return;
       }
-      // Ensure capture is installed on every page (idempotent — re-installs after reloads).
+      const liveIds = new Set(pages.map((p) => p.pageId));
+      const titleById = new Map(pages.map((p) => [p.pageId, p.title] as const));
+      const installed = installedRef.current;
+      const failStreak = failStreakRef.current;
+      for (const id of [...installed.keys()]) {
+        if (!liveIds.has(id)) {
+          installed.delete(id);
+          failStreak.delete(id);
+        }
+      }
       const attachIssues: AttachIssue[] = [];
+      const noteFailure = (pageId: string, reason: string) => {
+        // One bad cycle is a blip (nav races, busy page) — the banner only
+        // names a tab after consecutive failures, and a tab that vanished
+        // mid-cycle never surfaces at all (it's gone, not broken).
+        const n = (failStreak.get(pageId) ?? 0) + 1;
+        failStreak.set(pageId, n);
+        installed.delete(pageId);
+        if (n >= 2) attachIssues.push({ pageId, reason });
+      };
+      // Re-install capture only where it's missing (new tabs, navigations):
+      // the old code re-injected every tab every 700 ms, doubling traffic.
       await Promise.all(
         pages.map(async (p) => {
           if (isPrivilegedPage(p.url)) return;
+          if (installed.get(p.pageId) === p.url) {
+            failStreak.delete(p.pageId);
+            return;
+          }
           try {
-            const res = await runAutomation(sessionId, {
-              type: "evaluate",
-              pageId: p.pageId,
-              script: capScript,
-            });
+            // Bounded: a wedged page costs a strike, never the loop.
+            const res = await runAutomationSoon(
+              sessionId,
+              {
+                type: "evaluate",
+                pageId: p.pageId,
+                script: capScript,
+              },
+              15000,
+            );
             const failure = evaluateFailure(res, null);
-            if (failure)
-              attachIssues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
+            if (failure) noteFailure(p.pageId, `couldn't attach: ${failure}`);
+            else {
+              installed.set(p.pageId, p.url);
+              failStreak.delete(p.pageId);
+            }
           } catch (e) {
-            const failure = evaluateFailure(null, e);
-            if (failure)
-              attachIssues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
+            noteFailure(p.pageId, `couldn't attach: ${evaluateFailure(null, e)}`);
           }
         }),
       );
       // Drain every page; the envelope reports events + which tab is visible.
       const items: DrainedPageItem[] = [];
+      const visibleByPage = new Map<string, boolean>();
       await Promise.all(
         pages.map(async (p) => {
           if (isPrivilegedPage(p.url)) return;
           let res: ActionResult | null = null;
           try {
-            res = await runAutomation(sessionId, {
-              type: "evaluate",
-              pageId: p.pageId,
-              script: drainScript,
-            });
+            res = await runAutomationSoon(
+              sessionId,
+              {
+                type: "evaluate",
+                pageId: p.pageId,
+                script: drainScript,
+              },
+              15000,
+            );
           } catch (e) {
-            const failure = evaluateFailure(null, e);
-            if (failure && !attachIssues.some((i) => i.pageId === p.pageId))
-              attachIssues.push({ pageId: p.pageId, reason: `couldn't read: ${failure}` });
+            noteFailure(p.pageId, `couldn't read: ${evaluateFailure(null, e)}`);
             return;
           }
           const failure = evaluateFailure(res, null);
           if (failure) {
-            if (!attachIssues.some((i) => i.pageId === p.pageId))
-              attachIssues.push({ pageId: p.pageId, reason: `couldn't read: ${failure}` });
+            noteFailure(p.pageId, `couldn't read: ${failure}`);
             return;
           }
+          failStreak.delete(p.pageId);
           const raw = (res?.data as string) ?? "";
           const text = typeof raw === "string" ? raw : JSON.stringify(raw);
           let parsed:
@@ -552,37 +1176,101 @@ export function HumanRecorder({
             if (typeof env.url === "string" && env.url) url = env.url;
             if (typeof env.title === "string" && env.title) title = env.title;
           }
+          visibleByPage.set(p.pageId, visible);
           for (const ev of events) items.push({ pageId: p.pageId, url, title, visible, ev });
         }),
       );
-      reportAttachIssues(attachIssues);
-      if (!items.length) return;
+      reportAttachIssues(attachIssues.filter((i) => liveIds.has(i.pageId)));
+      let effectiveActive = activePageId;
+      const registerIfNew = (pageId: string) => {
+        if (!draftRef.current.tabNames[pageId]) {
+          const t = (titleById.get(pageId) ?? "").trim().slice(0, 24) || null;
+          draftRef.current.registerTab(pageId, t);
+        }
+      };
+      // Stale working tab (closed in the browser): the backend prunes it from
+      // the listing, so adopt whatever is visible — silently, no step added.
+      if (effectiveActive && !liveIds.has(effectiveActive)) {
+        const next =
+          pages.find((p) => visibleByPage.get(p.pageId))?.pageId ??
+          pages.find((p) => !isPrivilegedPage(p.url))?.pageId ??
+          null;
+        if (next) {
+          console.log("[HumanRecorder] stale tab auto-cleaned", {
+            from: effectiveActive,
+            to: next,
+          });
+          effectiveActive = next;
+          registerIfNew(next);
+          setActivePageId(next);
+          visibleStreakRef.current = { pageId: next, count: 2 };
+        }
+      }
+      // Drop pause-gap-era events: interactions queued while the recorder was
+      // paused (pages the pause broadcast missed) must never become steps.
+      const acceptFrom = acceptFromTsRef.current;
+      const fresh =
+        acceptFrom > 0
+          ? items.filter((i) => {
+              const ts = i.ev["ts"];
+              return typeof ts !== "number" || ts >= acceptFrom;
+            })
+          : items;
+      // Silent visible-follow: the working tab tracks the browser even when
+      // the user just looks at another tab (no events needed). Tabs with
+      // events keep the existing follow-with-step path below; a recent
+      // dropdown switch suppresses this so a slow visible-flag flip can't
+      // yank the tab back.
+      const visibleNow = pages.find((p) => visibleByPage.get(p.pageId))?.pageId ?? null;
+      const streak = visibleStreakRef.current;
+      visibleStreakRef.current =
+        visibleNow === streak.pageId
+          ? { pageId: visibleNow, count: streak.count + 1 }
+          : { pageId: visibleNow, count: 1 };
+      if (
+        visibleNow &&
+        visibleNow !== effectiveActive &&
+        liveIds.has(visibleNow) &&
+        !fresh.some((i) => i.pageId === visibleNow) &&
+        Date.now() - manualSwitchAtRef.current >= 2000
+      ) {
+        registerIfNew(visibleNow);
+        setActivePageId(visibleNow);
+        effectiveActive = visibleNow;
+      }
+      if (!fresh.length) return;
       // Debug: trace tab-following decisions (helps diagnose second new-tab / switch-tab issues)
       console.log("[HumanRecorder drain]", {
-        activePageId,
-        items: items.map((i) => ({
+        activePageId: effectiveActive,
+        items: fresh.map((i) => ({
           pageId: i.pageId,
           visible: i.visible,
           kind: String(i.ev["kind"] ?? "?"),
         })),
-        tabNames: draft.tabNames,
+        tabNames: draftRef.current.tabNames,
       });
-      const { built, followedPageId } = processDrainedEvents(items, activePageId, draft.tabNames);
+      const { built, followedPageId } = processDrainedEvents(
+        fresh,
+        effectiveActive,
+        draftRef.current.tabNames,
+      );
       if (built.length || followedPageId)
         console.log("[HumanRecorder drain result]", {
           built: built.map((s) => `${s.kind}:${s.value ?? s.selector ?? ""}`),
           followedPageId,
         });
       for (const s of built) addStepRaw(s);
-      if (followedPageId && followedPageId !== activePageId) {
+      if (followedPageId && followedPageId !== effectiveActive) {
         console.log("[HumanRecorder] following visible tab", {
-          from: activePageId,
+          from: effectiveActive,
           to: followedPageId,
         });
         setActivePageId(followedPageId);
       }
     } catch {
       /* ignore */
+    } finally {
+      drainingRef.current = false;
     }
   }, [
     sessionId,
@@ -591,7 +1279,6 @@ export function HumanRecorder({
     activePageId,
     addStepRaw,
     setActivePageId,
-    draft.tabNames,
     reportAttachIssues,
   ]);
 
@@ -636,6 +1323,9 @@ export function HumanRecorder({
   // replays exactly what is in the step list — edits are included — via an
   // ephemeral draft replay that does not pollute the saved recordings list.
   const [replaying, setReplaying] = useState(false);
+  // Run id stashed when the draft replay starts so the live log below
+  // follows this run (the store sets it synchronously inside replayDraft()).
+  const [playRunId, setPlayRunId] = useState<string | null>(null);
   const handlePlay = async () => {
     if (!canPlay) {
       toast("error", "Add steps first");
@@ -681,14 +1371,37 @@ export function HumanRecorder({
         `[human-play] draft replay for profile ${profileId} (${draftSteps.length} steps) name=${displayName}`,
       );
       toast("info", `Replaying ${draftSteps.length} step(s) from editor…`);
-      const result = await useHumanRecordingStore
+      setPlayRunId(null);
+      const pending = useHumanRecordingStore
         .getState()
         .replayDraft(profileId, draftSteps, displayName, draft.aiFixBudget ?? null);
+      setPlayRunId(useHumanRecordingStore.getState().activeRun?.runId ?? null);
+      const result = await pending;
+      // Continue where the run left off: adopt its final tab and refresh
+      // live values — no tab-switch step needed just to keep recording.
+      // Runs even on failure (continue from where it stopped).
+      if (result) {
+        const adopted = await adoptReplayFinalPage({
+          sessionId,
+          finalPageId: result.finalPageId ?? null,
+          variables: result.variables ?? null,
+          varValues: draft.varValues,
+          tabNames: draft.tabNames,
+          registerTab: (pageId, tag) => draft.registerTab(pageId, tag),
+          setActivePageId,
+          setVarValues: (map) => draft.setVarValues(map),
+        });
+        if (adopted) {
+          toast("info", `Continuing on “${adopted}” — no extra steps added.`);
+        }
+      }
       logInfo(
         `[human-play] draft replay returned ${result ? `failedStep=${result.failedStep} completed=${result.completed}/${result.total} error=${result.error}` : "null"}`,
       );
       if (!result) {
         toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
+      } else if (result.error === REPLAY_STOPPED_MESSAGE && !result.failedStep) {
+        toast("info", "Replay stopped.");
       } else if (result.failedStep) {
         toast(
           "error",
@@ -710,19 +1423,10 @@ export function HumanRecorder({
 
   // AI steps can produce several vars as one comma-separated token ({{username, password}}).
   // Split so every dropdown offers each variable individually — each holds its own value at replay.
-  const variables = useMemo(() => {
-    const set = new Set<string>();
-    for (const s of steps) {
-      if (s.variable) {
-        for (const v of s.variable
-          .split(",")
-          .map((x) => x.trim())
-          .filter(Boolean))
-          set.add(v);
-      }
-    }
-    return Array.from(set);
-  }, [steps]);
+  // Every variable the recording makes available — step variables plus
+  // everything mapped inside read/write/loop file maps — so dropdowns list
+  // all of them, never just the first mapped one.
+  const variables = useMemo(() => collectStepVariables(steps), [steps]);
 
   return (
     <div className="space-y-4">
@@ -758,10 +1462,7 @@ export function HumanRecorder({
             <Button
               size="sm"
               variant="primary"
-              onClick={() => {
-                reportAttachIssues([]);
-                setIsRecording(true);
-              }}
+              onClick={() => void startRecording()}
               disabled={!sessionId || !pageId}
               data-testid="human-record-start"
             >
@@ -772,7 +1473,7 @@ export function HumanRecorder({
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => setIsPaused((v) => !v)}
+                onClick={() => void togglePause()}
                 data-testid="human-record-pause"
               >
                 {isPaused ? <Play size={12} /> : <Pause size={12} />}{" "}
@@ -800,6 +1501,42 @@ export function HumanRecorder({
           </Button>
         </div>
       </div>
+
+      {sessionId && workingTabs.length > 0 ? (
+        <label
+          className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5"
+          title="Move the recorder to another open tab. This never adds a step — recorded tab switches stay reserved for the flow itself."
+        >
+          <span className="shrink-0 text-xs text-faint">Working tab</span>
+          <select
+            value={activePageId ?? ""}
+            onChange={(e) => void switchWorkingTab(e.target.value)}
+            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-text focus:outline-none"
+            data-testid="human-working-tab"
+          >
+            {activePageId && !workingTabs.some((tab) => tab.pageId === activePageId) ? (
+              <option value={activePageId}>{draft.tabNames[activePageId] ?? "Current tab"}</option>
+            ) : null}
+            {workingTabs.map((tab) => {
+              const tabName =
+                draft.tabNames[tab.pageId] ?? tab.title?.trim()?.slice(0, 24) ?? tab.pageId;
+              let host = "";
+              try {
+                host = new URL(tab.url).hostname;
+              } catch {
+                host = tab.url.slice(0, 24);
+              }
+              return (
+                <option key={tab.pageId} value={tab.pageId}>
+                  {tabName}
+                  {host ? ` — ${host}` : ""}
+                  {tab.active ? " ●" : ""}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      ) : null}
 
       <div className="flex items-center gap-2">
         <Input
@@ -844,6 +1581,8 @@ export function HumanRecorder({
         ) : null}
       </div>
 
+      <ReplayProgressLog runId={playRunId} />
+
       {!sessionId || !pageId ? (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
           Start the browser for this profile first — recording captures real clicks and typing in
@@ -887,68 +1626,56 @@ export function HumanRecorder({
             </label>
             <Button
               size="sm"
-              variant="secondary"
-              onClick={() => setShowExtract(true)}
-              data-testid="human-add-extract"
-            >
-              <Copy size={12} /> Extract
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setShowRead(true)}
-              data-testid="human-add-read"
-            >
-              <Eye size={12} /> Read
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setShowWrite(true)}
-              data-testid="human-add-write"
-            >
-              <Save size={12} /> Write
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setShowAi(true)}
-              data-testid="human-add-ai"
-            >
-              <Sparkles size={12} /> AI decides
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setShowLogic(true)}
-              data-testid="human-add-logic"
-            >
-              <Eye size={12} /> If
-            </Button>
-            <Button
-              size="sm"
               variant="ghost"
               onClick={() => setShowAdd(true)}
               data-testid="human-add-step"
+              title="Add a step — everyday and advanced tools, AI decides, conditions and extracts"
             >
               <Plus size={12} /> Add
             </Button>
           </div>
         </div>
 
+        {selectedSeqs.length > 0 ? (
+          <div
+            className="flex flex-wrap items-center gap-2 border-b border-line bg-brand-500/5 px-4 py-2"
+            data-testid="human-bulk-bar"
+          >
+            <span className="text-xs font-medium text-text">{selectedSeqs.length} selected</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void handleRepeatSelected()}
+              data-testid="human-bulk-repeat"
+              title="Wrap the selected steps in a Repeat block (choose rows, N times, or while)"
+            >
+              <Repeat size={12} /> Repeat
+            </Button>
+            <button
+              type="button"
+              onClick={() => setSelectedSeqs([])}
+              className="text-[11px] text-faint hover:text-text"
+            >
+              Clear
+            </button>
+          </div>
+        ) : null}
         {steps.length === 0 ? (
           <div className="px-4 py-10 text-center">
             <MousePointer2 size={20} className="mx-auto text-faint" />
             <p className="mt-2 text-sm text-muted">No steps yet</p>
             <p className="mx-auto mt-1 max-w-sm text-xs text-faint">
               Hit Record and use the browser normally — clicks and typing are captured. Or use Add
-              (New tab is first) and Extract to save text as variables.
+              (New tab is first), and Copy to save page text as variables. Tick steps to repeat them
+              together.
             </p>
           </div>
         ) : (
           <ul className="flex-1 overflow-y-auto divide-y divide-line pb-8">
             {steps.map((step, idx) => {
               const Icon = KIND_ICON[step.kind] ?? Eye;
+              const depth = blockDepths[idx] ?? 0;
+              const selected = selectedSeqs.includes(step.seq);
               return (
                 <li
                   key={step.seq}
@@ -974,12 +1701,23 @@ export function HumanRecorder({
                     setDragSeq(null);
                     setDropIdx(null);
                   }}
-                  className={`flex items-start gap-3 px-4 py-2.5 transition-colors ${
+                  className={`flex items-start gap-2 px-4 py-2.5 transition-colors ${
                     dropIdx === idx && dragSeq !== null && dragSeq !== step.seq
                       ? "bg-brand-500/10"
                       : ""
-                  } ${dragSeq === step.seq ? "opacity-40" : ""}`}
+                  } ${dragSeq === step.seq ? "opacity-40" : ""} ${
+                    selected ? "bg-brand-500/5" : ""
+                  } ${depth > 0 ? "border-l-2 border-brand-500/40" : ""}`}
+                  style={depth > 0 ? { marginLeft: `${Math.min(depth, 3) * 12}px` } : undefined}
                 >
+                  <input
+                    type="checkbox"
+                    checked={selected}
+                    onChange={() => toggleSelectStep(step.seq)}
+                    aria-label={`Select step ${idx + 1}`}
+                    data-testid={`human-select-${step.seq}`}
+                    className="mt-1 shrink-0 accent-brand-500"
+                  />
                   <span
                     className="mt-0.5 flex shrink-0 cursor-grab items-center gap-0.5 text-faint active:cursor-grabbing"
                     title="Drag to reorder"
@@ -1004,6 +1742,14 @@ export function HumanRecorder({
                         <span className="inline-flex items-center gap-1 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
                           <Wrench size={10} aria-hidden="true" />
                           {resilienceBadge(step)}
+                        </span>
+                      ) : null}
+                      {step.frameSelector ? (
+                        <span
+                          className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300"
+                          title={`Inside iframe: ${step.frameSelector}`}
+                        >
+                          in iframe
                         </span>
                       ) : null}
                     </p>
@@ -1059,6 +1805,14 @@ export function HumanRecorder({
           onPageIdChange={setActivePageId}
           variables={variables}
           draft={draft}
+          onRouteEditor={(routed) => {
+            // Single entry point: the Add picker routes AI decides,
+            // Conditions and Extract to their dedicated editors.
+            setShowAdd(false);
+            if (routed === "ai") setShowAi(true);
+            else if (routed === "if") setShowLogic(true);
+            else setShowExtract(true);
+          }}
         />
       ) : null}
       {showExtract ? (
@@ -1071,32 +1825,12 @@ export function HumanRecorder({
           draft={draft}
         />
       ) : null}
-      {showRead ? (
-        <ReadFileSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowRead(false)}
-          variables={variables}
-          draft={draft}
-        />
-      ) : null}
-      {showWrite ? (
-        <WriteFileSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowWrite(false)}
-          variables={variables}
-        />
-      ) : null}
       {showAi ? (
         <AiSheet
           onAdd={wrapAddStep}
-          onAddSteps={wrapAddSteps}
           onClose={() => setShowAi(false)}
           variables={variables}
           varValues={draft.varValues}
-          setVarValues={draft.setVarValues}
-          profileId={profileId}
-          sessionId={sessionId ?? null}
-          pageId={activePageId ?? null}
         />
       ) : null}
       {showLogic ? (
@@ -1195,9 +1929,7 @@ export function HumanRecorder({
           onPageIdChange={setActivePageId}
           variables={variables}
           varValues={draft.varValues}
-          setVarValues={draft.setVarValues}
           draft={draft}
-          profileId={profileId}
           onSubmit={(s) => {
             draft.updateStep(editingStep.seq, { ...s, seq: editingStep.seq });
             toast("success", "Step updated");
@@ -1221,11 +1953,9 @@ function EditStepSheet({
   onPageIdChange,
   variables,
   varValues,
-  setVarValues,
   draft,
   onSubmit,
   onClose,
-  profileId,
 }: {
   step: DraftStep;
   sessionId: string | null;
@@ -1233,11 +1963,9 @@ function EditStepSheet({
   onPageIdChange: (id: string | null) => void;
   variables: string[];
   varValues: Record<string, string>;
-  setVarValues: (m: Record<string, string>) => void;
   draft: ReturnType<typeof useHumanRecorderDraft.getState>;
   onSubmit: (s: DraftStep) => void;
   onClose: () => void;
-  profileId: string;
 }) {
   const shared = { onAdd: onSubmit, onClose, variables, draft, initial: step };
   switch (step.kind) {
@@ -1247,17 +1975,25 @@ function EditStepSheet({
       return <ReadFileSheet {...shared} />;
     case "write":
       return <WriteFileSheet {...shared} />;
-    case "ai":
+    case "delete":
       return (
-        <AiSheet
-          {...shared}
-          varValues={varValues}
-          setVarValues={setVarValues}
-          profileId={profileId}
-          sessionId={sessionId}
-          pageId={pageId}
+        <DeleteFileSheet
+          onAdd={shared.onAdd}
+          onClose={shared.onClose}
+          variables={variables}
+          initial={step}
         />
       );
+    case "runRecording":
+      return (
+        <RunRecordingSheet
+          onAdd={shared.onAdd}
+          onClose={shared.onClose}
+          initial={step}
+        />
+      );
+    case "ai":
+      return <AiSheet {...shared} varValues={varValues} />;
     case "if":
       return <LogicSheet {...shared} sessionId={sessionId} pageId={pageId} />;
     default:
@@ -1338,6 +2074,118 @@ function LoadSheet({
   );
 }
 
+export type SubFlowSelection = { recordingId: string; recordingName: string };
+
+function RunRecordingFields({
+  initial,
+  onSelect,
+}: {
+  initial?: DraftStep | null;
+  onSelect: (sel: SubFlowSelection | null) => void;
+}) {
+  const { recordings, loading, load } = useHumanRecordingStore();
+  useEffect(() => {
+    void load();
+  }, [load]);
+  const initialId =
+    initial?.runRecording?.recordingId ?? initial?.meta?.["recordingId"] ?? "";
+  const [selectedId, setSelectedId] = useState(initialId);
+  // Report the initial selection once the list arrives (edit mode).
+  useEffect(() => {
+    if (!initialId) return;
+    const found = recordings.find((r) => r.recordingId === initialId) ?? null;
+    if (found) onSelect({ recordingId: found.recordingId, recordingName: found.name });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recordings.length, initialId]);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted">
+        Runs a saved flow right here, on the current page — its steps run in order and
+        anything it saves stays saved for the steps after. Loops, conditions and AI steps
+        inside it are refused at replay: keep those in the main flow.
+      </p>
+      {loading && recordings.length === 0 ? (
+        <p className="text-sm text-muted">Loading recordings…</p>
+      ) : null}
+      {!loading && recordings.length === 0 ? (
+        <p className="text-sm text-muted">No saved recordings yet.</p>
+      ) : (
+        <label className="block text-xs font-medium text-text">
+          Saved flow
+          <select
+            value={selectedId}
+            onChange={(e) => {
+              const id = e.target.value;
+              setSelectedId(id);
+              const found = recordings.find((r) => r.recordingId === id) ?? null;
+              onSelect(
+                found ? { recordingId: found.recordingId, recordingName: found.name } : null,
+              );
+            }}
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+          >
+            <option value="">Choose a saved flow…</option>
+            {recordings.map((r) => (
+              <option key={r.recordingId} value={r.recordingId}>
+                {r.name} ({r.steps.length} steps)
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
+  );
+}
+
+function RunRecordingSheet({
+  onAdd,
+  onClose,
+  initial,
+}: {
+  onAdd: (s: DraftStep) => void;
+  onClose: () => void;
+  /** Edit mode: prefill from this step; submitting updates instead of adding. */
+  initial?: DraftStep | null;
+}) {
+  const isEdit = !!initial;
+  const [sel, setSel] = useState<SubFlowSelection | null>(null);
+  return (
+    <Modal open onClose={onClose} title={isEdit ? "Edit run step" : "Run another recording"}>
+      <div className="space-y-3">
+        <RunRecordingFields initial={initial} onSelect={setSel} />
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!sel}
+            onClick={() => {
+              if (!sel) return;
+              onAdd(
+                newStep("runRecording", {
+                  label: `Run “${sel.recordingName}”`,
+                  runRecording: {
+                    recordingId: sel.recordingId,
+                    recordingName: sel.recordingName,
+                  },
+                  meta: {
+                    recordingId: sel.recordingId,
+                    recordingName: sel.recordingName,
+                  },
+                }),
+              );
+              onClose();
+            }}
+          >
+            {isEdit ? "Save changes" : "Add run step"}
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function AddStepSheet({
   onAdd,
   onClose,
@@ -1347,6 +2195,7 @@ function AddStepSheet({
   variables,
   draft,
   initial,
+  onRouteEditor,
 }: {
   onAdd: (s: DraftStep) => void;
   onClose: () => void;
@@ -1357,33 +2206,20 @@ function AddStepSheet({
   draft: ReturnType<typeof useHumanRecorderDraft.getState>;
   /** Edit mode: prefill from this step; submitting updates instead of adding. */
   initial?: DraftStep | null;
+  /** AI decides, Conditions and Extract open their dedicated editors instead
+   * of the generic form — the picker routes, never duplicates, them. */
+  onRouteEditor?: (kind: "ai" | "if" | "extract") => void;
 }) {
   const isEdit = !!initial;
   // Reordered: most-used first: New tab
-  const pickerKinds: HumanStepKind[] = [
-    "tabOpen",
-    "tabSwitch",
-    "tabClose",
-    "setVariable",
-    "navigate",
-    "click",
-    "doubleClick",
-    "fill",
-    "type",
-    "press",
-    "select",
-    "scroll",
-    "hover",
-    "wait",
-    "clipboardCopy",
-    "clipboardPaste",
-    "upload",
-    "screenshot",
-    "restart",
-    "loop",
-    "loopEnd",
-  ];
   const [kind, setKind] = useState<HumanStepKind>(initial?.kind ?? "tabOpen");
+  const routeEditor = (next: HumanStepKind): boolean => {
+    if ((next === "ai" || next === "if" || next === "extract") && onRouteEditor) {
+      onRouteEditor(next);
+      return true;
+    }
+    return false;
+  };
   const [url, setUrl] = useState(initial?.url ?? "");
   // A value that is exactly one saved-value token restores as the dropdown
   // choice (no syntax shown); mixed content stays free text.
@@ -1408,12 +2244,226 @@ function AddStepSheet({
         : "",
   );
   const [key, setKey] = useState(initial?.key ?? "");
-  // Repeat-block editing: count mode (times) or while mode (compact
+  const [scriptFrag, setScriptFrag] = useState<ScriptFragment | null>(
+    initial?.kind === "script" && initial?.script
+      ? {
+          source: initial.script.source,
+          variable: initial?.variable ?? "",
+          hash: initial.script.verifiedOutputHash ?? null,
+          verifiedFor: initial.script.verifiedOutputHash ? initial.script.source : null,
+        }
+      : null,
+  );
+  const [subFlow, setSubFlow] = useState<SubFlowSelection | null>(
+    initial?.kind === "runRecording"
+      ? initial?.runRecording
+        ? {
+            recordingId: initial.runRecording.recordingId,
+            recordingName: initial.runRecording.recordingName,
+          }
+        : initial?.meta?.["recordingId"]
+          ? {
+              recordingId: initial.meta["recordingId"],
+              recordingName: initial.meta["recordingName"] ?? "saved flow",
+            }
+          : null
+      : null,
+  );
+  // Copy: what to grab (picked element, highlighted text, whole page) and an
+  // optional variable to keep it in. Paste: where it goes (picked element,
+  // focused field, variable) plus an optional {{variable}} fallback value
+  // used when the clipboard is empty.
+  const [copySource, setCopySource] = useState<"element" | "selection" | "page">(
+    (initial?.meta?.["copySource"] as "element" | "selection" | "page" | undefined) ?? "selection",
+  );
+  const [copyVar, setCopyVar] = useState(initial?.variable ?? "");
+  // Persistent highlight: the exact text + element captured live at build
+  // time, so replay re-highlights and copies the same range instead of
+  // depending on whatever happens to be selected then. Frame-aware: a
+  // highlight inside a same-origin iframe records its frame too.
+  const [copyText, setCopyText] = useState(initial?.meta?.["copyText"] ?? "");
+  const [copySelector, setCopySelector] = useState(initial?.meta?.["copySelector"] ?? "");
+  const [copyFrame, setCopyFrame] = useState(initial?.meta?.["copyFrame"] ?? "");
+  const [capturing, setCapturing] = useState(false);
+  const captureHighlight = async () => {
+    if (!sessionId || !pageId) {
+      toast("error", "Start the browser and highlight the text first");
+      return;
+    }
+    setCapturing(true);
+    try {
+      const script = `(() => { function cssPathIn(e, root) { if (!e || e === root) return "html"; const parts = []; let cur = e; let depth = 0; while (cur && cur !== root && depth < 6) { let s = cur.tagName.toLowerCase(); const parent = cur.parentElement; if (parent) { const sibs = Array.from(parent.children).filter((c) => c.tagName === cur.tagName); if (sibs.length > 1) s += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")"; } parts.unshift(s); cur = parent; depth++; } return parts.join(" > "); } function read(doc, frameSel) { let sel = null; try { sel = doc.getSelection ? doc.getSelection() : (doc.defaultView && doc.defaultView.getSelection ? doc.defaultView.getSelection() : null); } catch (_) { return null; } const text = sel ? sel.toString() : ""; if (!text.trim()) return null; let node = sel.anchorNode; const el = node ? (node.nodeType === 1 ? node : node.parentElement) : null; return { text: text.slice(0, 15000), selector: el ? cssPathIn(el, doc.documentElement) : "", frameSelector: frameSel || "" }; } const top = read(document, ""); if (top) return JSON.stringify(top); try { const frames = Array.from(document.querySelectorAll("iframe,frame")); for (const f of frames) { try { const d = f.contentDocument; if (!d) continue; const hit = read(d, cssPathIn(f, document.documentElement)); if (hit) return JSON.stringify(hit); } catch (_) {} } } catch (_) {} return JSON.stringify({ text: "" }); })()`;
+      const res = await runAutomation(sessionId, { type: "evaluate", pageId, script });
+      const parsed = parseEvaluateData(res.data) as {
+        text?: unknown;
+        selector?: unknown;
+        frameSelector?: unknown;
+      } | null;
+      const text = typeof parsed?.text === "string" ? parsed.text : "";
+      const selector = typeof parsed?.selector === "string" ? parsed.selector : "";
+      const frameSelector = typeof parsed?.frameSelector === "string" ? parsed.frameSelector : "";
+      if (!text.trim()) {
+        toast("error", "Nothing highlighted — select the text on the page first.");
+        return;
+      }
+      setCopyText(text);
+      setCopySelector(selector);
+      setCopyFrame(frameSelector);
+      toast(
+        "success",
+        frameSelector
+          ? "Highlight saved inside its frame — replay re-selects this exact text."
+          : "Highlight saved — replay re-selects this exact text.",
+      );
+    } catch (e) {
+      toast(
+        "error",
+        `Could not read the highlight: ${String((e as Error)?.message ?? e).slice(0, 120)}`,
+      );
+    } finally {
+      setCapturing(false);
+    }
+  };
+  const [pasteDest, setPasteDest] = useState<"focused" | "element" | "variable">(
+    (initial?.meta?.["pasteDest"] as "focused" | "element" | "variable" | undefined) ?? "focused",
+  );
+  const [pasteVar, setPasteVar] = useState(
+    initial?.meta?.["pasteDest"] === "variable" ? (initial?.variable ?? "") : "",
+  );
+  const copyNeedsPick = kind === "clipboardCopy" && copySource === "element";
+  const pasteNeedsPick = kind === "clipboardPaste" && pasteDest === "element";
+  // Repeat-block editing: count mode (times), rows mode (for each row in
+  // a file — columns/keys map to variables), or while mode (compact
   // condition over a variable / page URL / title / constant).
-  const [loopMode, setLoopMode] = useState<"count" | "while">(
-    initial?.kind === "loop" && initial?.condition ? "while" : "count",
+  const [loopMode, setLoopMode] = useState<"count" | "rows" | "while">(
+    initial?.kind === "loop" && initial?.meta?.["loopMode"] === "rows"
+      ? "rows"
+      : initial?.kind === "loop" && initial?.condition
+        ? "while"
+        : "count",
   );
   const [loopTimes, setLoopTimes] = useState(initial?.meta?.["times"] ?? "3");
+  // Rows mode: the loop step owns its file (picked once here, like the
+  // Read-file sheet) so users never wire a reader step first. Unmapped
+  // columns default to their own header names at replay.
+  const initialLoopMap = (key: string): Record<string, string> => {
+    try {
+      const parsed = JSON.parse(initial?.meta?.[key] ?? "{}") as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>))
+          if (typeof v === "string") out[k] = v;
+        return out;
+      }
+    } catch {
+      /* fall through */
+    }
+    return {};
+  };
+  const [loopFilePath, setLoopFilePath] = useState(initial?.meta?.["filePath"] ?? "");
+  const [loopFileName, setLoopFileName] = useState(
+    (initial?.meta?.["filePath"] ?? "").split(/[/\\]/).pop() ?? "",
+  );
+  const [loopFormat, setLoopFormat] = useState<"txt" | "csv" | "xlsx" | "json">(
+    (initial?.meta?.["format"] as "txt" | "csv" | "xlsx" | "json" | undefined) ?? "txt",
+  );
+  const [loopFields, setLoopFields] = useState<string[]>(() => {
+    // Stored header/key list keeps edit mode working without re-reading.
+    try {
+      const parsed = JSON.parse(initial?.meta?.["headers"] ?? "[]") as unknown;
+      if (Array.isArray(parsed)) return parsed.filter((h): h is string => typeof h === "string");
+    } catch {
+      /* fall through */
+    }
+    return Object.keys(initialLoopMap("columnMap"));
+  });
+  const [loopColMap, setLoopColMap] = useState<Record<string, string>>(() =>
+    initialLoopMap("columnMap"),
+  );
+  const [loopRowVar, setLoopRowVar] = useState(initial?.meta?.["rowVar"] ?? "row");
+  const [loopPicking, setLoopPicking] = useState(false);
+  // Live row count + bound variables for the chosen file/mapping.
+  const [loopMapped, setLoopMapped] = useState<MappedPreview | null>(null);
+  useEffect(() => {
+    if (loopMode !== "rows" || !loopFilePath.trim()) {
+      setLoopMapped(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      mappedFilePreview({
+        path: loopFilePath.trim(),
+        format: loopFormat,
+        mode: "whole",
+        mapping: loopColMap,
+        rowVar: loopRowVar || undefined,
+      })
+        .then((res) => setLoopMapped(res))
+        .catch(() => setLoopMapped(null));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [loopMode, loopFilePath, loopFormat, loopColMap, loopRowVar]);
+  // Pick the rows file for for-each-row mode: format + columns/keys come
+  // from a real preview so the mapping below matches the file.
+  const pickLoopFile = async () => {
+    setLoopPicking(true);
+    try {
+      const path = await tryOpenFilePicker("Data", ["txt", "csv", "json", "xlsx", "xls"]);
+      if (!path) return;
+      await inspectLoopFile(path);
+    } finally {
+      setLoopPicking(false);
+    }
+  };
+  const [showLoopWorkspace, setShowLoopWorkspace] = useState(false);
+  const inspectLoopFile = async (path: string) => {
+    setLoopFilePath(path);
+    const base = path.split(/[/\\]/).pop() ?? path;
+    setLoopFileName(base);
+    const ext = base.split(".").pop()?.toLowerCase() ?? "txt";
+    try {
+      const pv = await filePreview(path);
+      const format = (
+        pv.format === "xlsx" || pv.format === "csv" || pv.format === "json"
+          ? pv.format
+          : ext === "csv"
+            ? "csv"
+            : ext === "json"
+              ? "json"
+              : ext === "xlsx" || ext === "xls"
+                ? "xlsx"
+                : "txt"
+      ) as typeof loopFormat;
+      setLoopFormat(format);
+      if (format === "csv" || format === "xlsx") {
+        const headers = splitCsvLine(pv.content.split(/\r?\n/)[0] ?? "").filter(Boolean);
+        setLoopFields(headers);
+        const init: Record<string, string> = {};
+        headers.forEach((h) => (init[h] = ""));
+        setLoopColMap(init);
+      } else if (format === "json") {
+        try {
+          const parsed = JSON.parse(pv.content) as unknown;
+          const first =
+            Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object"
+              ? (parsed[0] as Record<string, unknown>)
+              : null;
+          const keys = first ? Object.keys(first) : [];
+          setLoopFields(keys);
+          const init: Record<string, string> = {};
+          keys.forEach((k) => (init[k] = ""));
+          setLoopColMap(init);
+        } catch {
+          setLoopFields([]);
+          setLoopColMap({});
+        }
+      } else {
+        setLoopFields([]);
+        setLoopColMap({});
+      }
+    } catch {
+      setLoopFilePath(path);
+    }
+  };
   const [loopSource, setLoopSource] = useState<HumanCondition["source"]>(
     initial?.condition?.source ?? "variable",
   );
@@ -1429,7 +2479,33 @@ function AddStepSheet({
   );
   const [pick, setPick] = useState<PickResult | null>(null);
   const [picking, setPicking] = useState(false);
+  const [staging, setStaging] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Stage an OS-picked file into the AI workspace; the step stores the
+  // workspace name so replay (and AI upload calls) resolve it by name.
+  const stagePickedFile = async () => {
+    let picked: string | null = null;
+    try {
+      const mod: unknown = await import("@tauri-apps/plugin-dialog");
+      const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
+      const res = await dlg.open({ multiple: false });
+      picked = Array.isArray(res) ? (res[0] ?? null) : res;
+    } catch {
+      picked = null;
+    }
+    if (!picked) return;
+    setStaging(true);
+    try {
+      const staged = await stageUploadFile(picked);
+      setValue(staged.name);
+      if (staged.name) setSelectedVar("");
+      toast("success", `Staged ${staged.name} for upload`);
+    } catch (e) {
+      toast("error", `Could not stage file: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    } finally {
+      setStaging(false);
+    }
+  };
   // Per-step resilience ("if this step gets stuck") — same controls in add
   // and edit; defaults stay silent in saved data.
   const [onStuck, setOnStuck] = useState<OnStuck>(initial?.resilience?.onStuck ?? "auto");
@@ -1474,7 +2550,17 @@ function AddStepSheet({
     [],
   );
   const isTabKind = kind === "tabOpen" || kind === "tabSwitch" || kind === "tabClose";
-  const needsPick = ["click", "doubleClick", "hover", "fill", "type", "select"].includes(kind);
+  const needsPick = [
+    "click",
+    "doubleClick",
+    "hover",
+    "fill",
+    "type",
+    "select",
+    "upload",
+    ...(copyNeedsPick ? ["clipboardCopy"] : []),
+    ...(pasteNeedsPick ? ["clipboardPaste"] : []),
+  ].includes(kind);
   const needsValueVar = ["fill", "type", "select"].includes(kind);
   const canLive = Boolean(sessionId);
   useEffect(() => {
@@ -1593,13 +2679,14 @@ function AddStepSheet({
     const sel = pick?.selector;
     let op: AutomationOperation | null = null;
     // Mirror with the same semantic preference replay uses: a structured
-    // locator when the pick qualifies, plain CSS otherwise.
+    // locator when the pick qualifies, plain CSS otherwise. Frame picks
+    // mirror inside their iframe — the same wrapper replay applies.
     const semLoc = pick ? (semanticLocator(pick) ?? null) : null;
     if (sel && ["click", "doubleClick", "hover", "fill", "type", "select"].includes(kind)) {
-      const target: ElementTarget = {
-        type: "locator",
-        locator: semLoc ?? { type: "css", selector: sel },
-      };
+      const inner: Locator = semLoc ?? { type: "css", selector: sel };
+      const target: ElementTarget = pick?.frameSelector
+        ? { type: "frame", frame: { type: "css", selector: pick.frameSelector }, locator: inner }
+        : { type: "locator", locator: inner };
       if (kind === "click") op = { type: "click", pageId, target };
       else if (kind === "doubleClick") op = { type: "doubleClick", pageId, target };
       else if (kind === "hover") op = { type: "hover", pageId, target };
@@ -1653,6 +2740,119 @@ function AddStepSheet({
       }
     }
   }, [canLive, sessionId, pageId, kind, pick, resolvedValue, key, value, draft.varValues]);
+  // Frame picks mirror inside their iframe — the same wrapper replay
+  // applies, so record-time and replay-time resolve identically.
+  const frameTarget = useCallback(
+    (locator: Locator): ElementTarget =>
+      pick?.frameSelector
+        ? { type: "frame", frame: { type: "css", selector: pick.frameSelector }, locator }
+        : { type: "locator", locator },
+    [pick],
+  );
+  // Live copy: read the text exactly like replay does (picked element,
+  // saved highlight, live selection, whole page) and put it on the OS
+  // clipboard NOW — plus into the step's variable when one is named — so
+  // what the user just copied is really copied, not only at replay.
+  const mirrorClipboardCopy = useCallback(async (): Promise<void> => {
+    if (!sessionId || !pageId) return;
+    const semLoc = pick ? (semanticLocator(pick) ?? null) : null;
+    const target: ElementTarget = frameTarget(
+      semLoc ?? { type: "css", selector: pick?.selector ?? "body" },
+    );
+    try {
+      let text = "";
+      if (copySource === "element" && pick?.selector) {
+        const res = await runAutomation(sessionId, { type: "getText", pageId, target });
+        const parsed = parseEvaluateData(res.data);
+        text = typeof parsed === "string" ? parsed : JSON.stringify(parsed ?? "");
+      } else if (copySource === "selection" && copyText.trim()) {
+        // Already captured live by "Capture highlight" — that IS the text.
+        text = copyText;
+      } else {
+        const script =
+          copySource === "page"
+            ? "(() => { const t = document.body ? document.body.innerText : ''; return (t || '').slice(0, 15000); })()"
+            : "(() => { try { const s = window.getSelection ? window.getSelection().toString() : ''; if (s && s.trim()) return s.slice(0, 15000); } catch (e) {} const t = document.body ? document.body.innerText : ''; return (t || '').slice(0, 15000); })()";
+        const res = await runAutomation(sessionId, { type: "evaluate", pageId, script });
+        const parsed = parseEvaluateData(res.data);
+        text = typeof parsed === "string" ? parsed : "";
+      }
+      if (!text.trim()) {
+        toast("error", "Nothing to copy — highlight text on the page first.");
+        return;
+      }
+      await writeClipboardText(text);
+      if (copyVar.trim()) draft.setVarValues({ ...draft.varValues, [copyVar.trim()]: text });
+      const chars = text.trim().length;
+      toast(
+        "success",
+        `Copied ${chars} character${chars === 1 ? "" : "s"} — on the clipboard now.`,
+      );
+    } catch (e) {
+      toast("error", `Copy live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    }
+  }, [sessionId, pageId, pick, copySource, copyText, copyVar, draft, frameTarget]);
+  // Live paste: take the OS clipboard (falling back to the step's baked-in
+  // value, exactly like replay) and put it into the destination NOW.
+  const mirrorClipboardPaste = useCallback(async (): Promise<void> => {
+    if (!sessionId || !pageId) return;
+    try {
+      const clip = await readClipboardText().catch(() => null);
+      const fallback = resolveVars(resolvedValue || value || "", draft.varValues);
+      const text = clip?.trim() ? clip : fallback;
+      if (!text) {
+        toast("error", "Clipboard is empty — copy something first or set a value.");
+        return;
+      }
+      if (pasteDest === "variable") {
+        if (pasteVar.trim()) {
+          draft.setVarValues({ ...draft.varValues, [pasteVar.trim()]: text });
+          toast(
+            "success",
+            `Saved ${text.length} character${text.length === 1 ? "" : "s"} into “${pasteVar.trim()}”.`,
+          );
+        }
+        return;
+      }
+      const semLoc = pick ? (semanticLocator(pick) ?? null) : null;
+      if (pasteDest === "element" && pick?.selector) {
+        const target: ElementTarget = frameTarget(
+          semLoc ?? { type: "css", selector: pick.selector },
+        );
+        await runAutomation(sessionId, { type: "fill", pageId, target, value: text });
+      } else {
+        try {
+          await runAutomation(sessionId, { type: "insertText", pageId, text });
+        } catch {
+          const target: ElementTarget = {
+            type: "locator",
+            locator: { type: "css", selector: "body" },
+          };
+          await runAutomation(sessionId, { type: "fill", pageId, target, value: text });
+        }
+      }
+      toast(
+        "success",
+        `Pasted ${text.length} character${text.length === 1 ? "" : "s"} into the page.`,
+      );
+    } catch (e) {
+      toast("error", `Paste live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    }
+  }, [sessionId, pageId, pick, pasteDest, pasteVar, resolvedValue, value, draft, frameTarget]);
+  // Live upload: attach the staged workspace file to the picked file input
+  // NOW (same resolver replay uses, so record and replay never disagree).
+  const mirrorUpload = useCallback(async (): Promise<void> => {
+    if (!sessionId || !pageId || !pick?.selector || !value.trim()) return;
+    try {
+      const abs = await resolveUploadPath(value.trim());
+      const semLoc = semanticLocator(pick) ?? null;
+      const target: ElementTarget = frameTarget(semLoc ?? { type: "css", selector: pick.selector });
+      await runAutomation(sessionId, { type: "setInputFiles", pageId, target, files: [abs] });
+      toast("success", `Attached “${value.trim()}” to the picked file input.`);
+    } catch (e) {
+      toast("error", `Upload live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
+    }
+  }, [sessionId, pageId, pick, value, frameTarget]);
   return (
     <Modal
       open
@@ -1665,18 +2865,29 @@ function AddStepSheet({
           <select
             value={kind}
             onChange={(e) => {
-              setKind(e.target.value as HumanStepKind);
+              const next = e.target.value as HumanStepKind;
+              if (routeEditor(next)) return;
+              setKind(next);
               setPick(null);
               setValue("");
               setSelectedVar("");
             }}
             className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           >
-            {pickerKinds.map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
-              </option>
-            ))}
+            <optgroup label="Standard tools">
+              {ADD_PICKER_KINDS.filter((k) => STANDARD_TOOL_KINDS.includes(k)).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Advanced tools">
+              {ADD_PICKER_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k)).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
         {needsPick ? (
@@ -1708,6 +2919,13 @@ function AddStepSheet({
             ) : (
               <div className="rounded-lg border border-line bg-surface px-3 py-2">
                 <PickTarget pick={pick} />
+                {(pick.selector === "body" || pick.selector === "html") &&
+                (kind === "clipboardCopy" || kind === "extract") ? (
+                  <p className="mt-1 text-[11px] text-brand-500">
+                    Picked the whole page body — replay copies everything inside it. For the full
+                    page text, “Whole page” is the sturdier choice.
+                  </p>
+                ) : null}
                 <div className="mt-2 flex gap-2">
                   <Button
                     variant="secondary"
@@ -1729,41 +2947,39 @@ function AddStepSheet({
         {kind === "navigate" ? (
           <>
             <Input
-              placeholder="https://example.com"
+              placeholder="https://example.com?id={{id}}"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
-            {variables.length > 0 ? (
-              <VariableSelect
-                value=""
-                onChange={(v) => {
-                  if (v) setUrl((prev) => (prev ? `${prev}${`{{${v}}}`}` : `{{${v}}}`));
-                }}
-                variables={variables}
-                placeholder="Insert a saved value into the URL…"
-                allowCreate={false}
-              />
-            ) : null}
+            <p className="text-[11px] text-faint">
+              Parts that change go in {"{{braces}}"} — e.g.{" "}
+              <code className="rounded bg-surface2 px-1">?id={"{{id}}"}</code> — and the run fills
+              them in. Pick a saved value below.
+            </p>
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setUrl((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
+            />
           </>
         ) : null}
         {kind === "tabOpen" ? (
           <>
             <Input
-              placeholder="https://example.com  (new tab URL)"
+              placeholder="https://example.com?id={{id}}  (new tab URL)"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
             />
-            {variables.length > 0 ? (
-              <VariableSelect
-                value=""
-                onChange={(v) => {
-                  if (v) setUrl((prev) => (prev ? `${prev}${`{{${v}}}`}` : `{{${v}}}`));
-                }}
-                variables={variables}
-                placeholder="Insert a saved value into the URL…"
-                allowCreate={false}
-              />
-            ) : null}
+            <p className="text-[11px] text-faint">
+              Parts that change go in {"{{braces}}"}. Pick a saved value below.
+            </p>
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setUrl((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
+            />
             <Input
               placeholder="Tab name — e.g. inbox (auto: tab1, tab2 if empty)"
               value={tag}
@@ -1828,10 +3044,10 @@ function AddStepSheet({
               placeholder="Variable to set (choose or create)"
             />
             <div className="flex items-center gap-2 text-[11px] text-faint">
-              <span className="flex-1 border-t border-line" /> value{" "}
+              <span className="flex-1 border-t border-line" /> value (any text — even whole pages){" "}
               <span className="flex-1 border-t border-line" />
             </div>
-            <Input
+            <textarea
               placeholder={
                 selectedVar
                   ? `Value for “${selectedVar}” — can use another saved value`
@@ -1839,6 +3055,14 @@ function AddStepSheet({
               }
               value={value}
               onChange={(e) => setValue(e.target.value)}
+              rows={3}
+              className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            />
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setValue((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
             />
             {selectedVar ? (
               <p className="text-[11px] text-faint">
@@ -1870,41 +3094,258 @@ function AddStepSheet({
                 </select>
               </label>
             ) : null}
-            {variables.length > 0 ? (
-              <VariableSelect
-                value={selectedVar}
-                onChange={setSelectedVar}
-                variables={variables}
-                placeholder="Choose a variable for the value"
-              />
-            ) : null}
-            <div className="flex items-center gap-2 text-[11px] text-faint">
-              <span className="flex-1 border-t border-line" /> or type{" "}
-              <span className="flex-1 border-t border-line" />
-            </div>
-            <Input
-              placeholder={
-                selectedVar ? `Using “${selectedVar}” — or override by typing` : "Type a value"
-              }
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                if (e.target.value) setSelectedVar("");
-              }}
-            />
             {selectedVar ? (
+              <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
+                Using the saved value <strong>“{selectedVar}”</strong> at replay
+                <button
+                  type="button"
+                  onClick={() => setSelectedVar("")}
+                  className="ml-auto text-faint hover:text-text"
+                  aria-label="Type a value instead"
+                >
+                  ×
+                </button>
+              </p>
+            ) : (
+              <>
+                {variables.length > 0 ? (
+                  <VariableSelect
+                    value={selectedVar}
+                    onChange={setSelectedVar}
+                    variables={variables}
+                    placeholder="Choose a variable for the value"
+                  />
+                ) : null}
+                <div className="flex items-center gap-2 text-[11px] text-faint">
+                  <span className="flex-1 border-t border-line" /> or type{" "}
+                  <span className="flex-1 border-t border-line" />
+                </div>
+                <Input
+                  placeholder="Type a value"
+                  value={value}
+                  onChange={(e) => {
+                    setValue(e.target.value);
+                    if (e.target.value) setSelectedVar("");
+                  }}
+                />
+                <ValueAssist
+                  variables={variables}
+                  onInsertVar={(token) => {
+                    setValue((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`));
+                    setSelectedVar("");
+                  }}
+                />
+                <UnknownVarsHint
+                  text={value}
+                  variables={variables}
+                  onFix={(token, suggestion) => {
+                    const re = new RegExp(`\\{\\{\\s*${token}\\s*\\}\\}`, "g");
+                    setValue((prev) => prev.replace(re, `{{${suggestion}}}`));
+                    setSelectedVar("");
+                  }}
+                />
+              </>
+            )}
+          </div>
+        ) : null}
+        {kind === "upload" ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">File to upload</p>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void stagePickedFile()}
+                disabled={staging}
+              >
+                {staging ? "Staging…" : "Choose file…"}
+              </Button>
+              <Input
+                placeholder="Workspace file name — e.g. resume.pdf"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                className="flex-1"
+              />
+            </div>
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setValue((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
+            />
+            {value ? (
               <p className="text-[11px] text-faint">
-                Will use the saved value “{selectedVar}” at replay.
+                Will upload “{value}” from the AI workspace at replay. Pick a new file to re-stage
+                it.
+              </p>
+            ) : (
+              <p className="text-[11px] text-faint">
+                Pick a file from your computer — it is copied into the AI workspace so the browser
+                can attach it.
+              </p>
+            )}
+          </div>
+        ) : null}
+        {kind === "clipboardCopy" ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">What to copy</p>
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={copySource === "selection"}
+                  onChange={() => setCopySource("selection")}
+                  className="accent-brand-500"
+                />
+                Highlighted text
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={copySource === "element"}
+                  onChange={() => setCopySource("element")}
+                  className="accent-brand-500"
+                />
+                Picked element
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={copySource === "page"}
+                  onChange={() => setCopySource("page")}
+                  className="accent-brand-500"
+                />
+                Whole page
+              </label>
+            </div>
+            <p className="text-[11px] text-faint">
+              {copySource === "selection"
+                ? "Save the highlight below and replay re-selects the exact text. Without a saved highlight it copies whatever is selected when the step runs."
+                : copySource === "element"
+                  ? "Pick the element whose text to copy."
+                  : "Copies the whole visible page text (up to 15k chars)."}
+            </p>
+            {copySource === "selection" ? (
+              copyText ? (
+                <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
+                  <span className="min-w-0 flex-1 truncate" title={copyText}>
+                    Saved highlight: “{copyText.slice(0, 80)}
+                    {copyText.length > 80 ? "…" : ""}”
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopyText("");
+                      setCopySelector("");
+                    }}
+                    className="ml-auto shrink-0 text-faint hover:text-text"
+                    aria-label="Clear the saved highlight"
+                  >
+                    ×
+                  </button>
+                </p>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void captureHighlight()}
+                  disabled={capturing || !sessionId}
+                  className="w-full"
+                >
+                  <MousePointer2 size={12} />{" "}
+                  {capturing ? "Reading…" : "Save the text highlighted on the page now"}
+                </Button>
+              )
+            ) : null}
+            <VariableSelect
+              value={copyVar}
+              onChange={setCopyVar}
+              variables={variables}
+              placeholder="Also save into a variable (optional)"
+            />
+            {copyVar ? (
+              <p className="text-[11px] text-faint">
+                Copied text is also saved as “{copyVar}” for later steps.
               </p>
             ) : null}
           </div>
         ) : null}
+        {kind === "clipboardPaste" ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">Where to paste</p>
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={pasteDest === "focused"}
+                  onChange={() => setPasteDest("focused")}
+                  className="accent-brand-500"
+                />
+                Focused field
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={pasteDest === "element"}
+                  onChange={() => setPasteDest("element")}
+                  className="accent-brand-500"
+                />
+                Picked element
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={pasteDest === "variable"}
+                  onChange={() => setPasteDest("variable")}
+                  className="accent-brand-500"
+                />
+                Into a variable
+              </label>
+            </div>
+            {pasteDest === "variable" ? (
+              <>
+                <VariableSelect
+                  value={pasteVar}
+                  onChange={setPasteVar}
+                  variables={variables}
+                  placeholder="Variable to save the clipboard into"
+                />
+                <p className="text-[11px] text-faint">
+                  No page interaction — the clipboard text is saved as “{pasteVar || "…"}”.
+                  Variables hold whole pages, so large pastes are fine.
+                </p>
+              </>
+            ) : (
+              <>
+                <Input
+                  placeholder="Fallback value if clipboard is empty — e.g. {{Name}}"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                />
+                <ValueAssist
+                  variables={variables}
+                  onInsertVar={(token) =>
+                    setValue((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+                  }
+                />
+              </>
+            )}
+          </div>
+        ) : null}
         {kind === "press" ? (
-          <Input
-            placeholder="Key — e.g. Enter, Tab, Ctrl+V"
-            value={key}
-            onChange={(e) => setKey(e.target.value)}
-          />
+          <>
+            <Input
+              placeholder="Key — e.g. Enter, Tab, Ctrl+V"
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setKey((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
+            />
+          </>
         ) : null}
         {kind === "wait" ? (
           <div className="flex items-center gap-2">
@@ -1917,9 +3358,34 @@ function AddStepSheet({
             <span className="text-xs text-muted">seconds (sleep)</span>
           </div>
         ) : null}
+        {kind === "script" ? (
+          <ScriptStepEditor
+            initialSource={scriptFrag?.source}
+            initialVariable={scriptFrag?.variable}
+            initialHash={scriptFrag?.hash}
+            variables={variables}
+            varValues={draft.varValues}
+            onChange={(frag) => setScriptFrag(frag)}
+          />
+        ) : null}
+        {kind === "runRecording" ? (
+          <RunRecordingFields
+            initial={initial?.kind === "runRecording" ? initial : null}
+            onSelect={setSubFlow}
+          />
+        ) : null}
         {kind === "loop" ? (
           <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
-            <div className="flex gap-4 text-xs">
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex cursor-pointer items-center gap-1.5">
+                <input
+                  type="radio"
+                  checked={loopMode === "rows"}
+                  onChange={() => setLoopMode("rows")}
+                  className="accent-brand-500"
+                />
+                For each row in a file
+              </label>
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="radio"
@@ -1939,6 +3405,89 @@ function AddStepSheet({
                 Repeat while
               </label>
             </div>
+            {loopMode === "rows" ? (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void pickLoopFile()}
+                    disabled={loopPicking}
+                  >
+                    {loopPicking ? "Picking…" : "Choose file…"}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setShowLoopWorkspace(true)}>
+                    Browse saved
+                  </Button>
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted" title={loopFilePath}>
+                    {loopFileName || "No file chosen — txt, csv, json, or Excel"}
+                  </span>
+                </div>
+                {showLoopWorkspace ? (
+                  <WorkspaceFilePicker
+                    onPick={(abs) => {
+                      setShowLoopWorkspace(false);
+                      void inspectLoopFile(abs);
+                    }}
+                    onClose={() => setShowLoopWorkspace(false)}
+                    title="Choose the rows file"
+                  />
+                ) : null}
+                {loopMapped ? (
+                  <p className="rounded-lg border border-line bg-surface px-3 py-2 text-[11px] text-faint">
+                    {loopMapped.totalRows} row{loopMapped.totalRows === 1 ? "" : "s"} will run the
+                    steps below
+                    {loopMapped.boundVars.length
+                      ? ` — each pass fills ${loopMapped.boundVars.join(", ")}`
+                      : ""}
+                    .
+                  </p>
+                ) : null}
+                {loopFormat === "txt" ? (
+                  <label className="flex items-center gap-2 text-xs text-muted">
+                    Each line goes into
+                    <Input
+                      value={loopRowVar}
+                      onChange={(e) =>
+                        setLoopRowVar(e.target.value.replace(/[^A-Za-z0-9_]/g, "") || "row")
+                      }
+                      placeholder="row"
+                      className="w-28"
+                    />
+                  </label>
+                ) : loopFields.length ? (
+                  <div className="space-y-1">
+                    <p className="text-[11px] text-faint">
+                      Each row fills these saved values — rename freely, blank means “use the column
+                      name”.
+                    </p>
+                    {loopFields.map((field) => (
+                      <div key={field} className="flex items-center gap-2">
+                        <code className="w-28 shrink-0 truncate rounded bg-surface px-2 py-1 text-[11px] text-text">
+                          {field}
+                        </code>
+                        <span className="text-[11px] text-faint">→</span>
+                        <Input
+                          value={loopColMap[field] ?? ""}
+                          onChange={(e) =>
+                            setLoopColMap((prev) => ({
+                              ...prev,
+                              [field]: e.target.value.replace(/[^A-Za-z0-9_]/g, ""),
+                            }))
+                          }
+                          placeholder={field.replace(/[^A-Za-z0-9_]/g, "_") || "value"}
+                          className="flex-1"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-faint">
+                    Pick a file to see its columns and name each row’s saved values.
+                  </p>
+                )}
+              </div>
+            ) : null}
             {loopMode === "count" ? (
               <div className="flex items-center gap-2">
                 <Input
@@ -1994,11 +3543,17 @@ function AddStepSheet({
                   onChange={(e) => setLoopExpected(e.target.value)}
                   className="w-32"
                 />
+                <ValueAssist
+                  variables={variables}
+                  onInsertVar={(token) =>
+                    setLoopExpected((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+                  }
+                />
               </div>
             )}
             <p className="text-[11px] text-faint">
-              Steps between this Repeat and its End repeat run in order, then repeat. Add both steps
-              and drag the repeated steps between them.
+              Steps between this Repeat and its End repeat run in order, then repeat. Easiest: tick
+              steps in the list and press Repeat — this block is built around them.
             </p>
           </div>
         ) : null}
@@ -2096,7 +3651,15 @@ function AddStepSheet({
               (kind === "navigate" && !url.trim()) ||
               (kind === "tabOpen" && !url.trim()) ||
               (kind === "tabSwitch" && !value.trim()) ||
+              (kind === "upload" && !value.trim()) ||
               (kind === "setVariable" && !selectedVar) ||
+              (kind === "script" &&
+                (!scriptFrag ||
+                  !scriptFrag.source.trim() ||
+                  !scriptFrag.variable.trim() ||
+                  scriptFrag.verifiedFor !== scriptFrag.source)) ||
+              (kind === "runRecording" && !subFlow) ||
+              (kind === "clipboardPaste" && pasteDest === "variable" && !pasteVar.trim()) ||
               (needsPick && !pick && !(isEdit && initial?.selector))
             }
             onClick={async () => {
@@ -2159,7 +3722,7 @@ function AddStepSheet({
                                 script: s,
                               });
                             } catch {
-                              void 0;
+                              /* capture injection is best-effort */
                             }
                           })(),
                         400,
@@ -2262,6 +3825,12 @@ function AddStepSheet({
                         `Navigate live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`,
                       );
                     }
+                  } else if (kind === "clipboardCopy" && pageId) {
+                    await mirrorClipboardCopy();
+                  } else if (kind === "clipboardPaste" && pageId) {
+                    await mirrorClipboardPaste();
+                  } else if (kind === "upload" && pageId) {
+                    await mirrorUpload();
                   } else {
                     // Element-based / input actions — mirror them in the browser so the
                     // recorded step is immediately visible, resolving {{variables}} live.
@@ -2273,6 +3842,21 @@ function AddStepSheet({
                 const loopTimesClean =
                   kind === "loop" && loopMode === "count"
                     ? String(Math.min(1000, Math.max(1, Number(loopTimes) || 3)))
+                    : null;
+                if (kind === "loop" && loopMode === "rows" && !loopFilePath.trim()) {
+                  toast("error", "Choose the file whose rows drive this repeat first.");
+                  return;
+                }
+                const loopRowsMeta: Record<string, string> | null =
+                  kind === "loop" && loopMode === "rows"
+                    ? {
+                        loopMode: "rows",
+                        filePath: loopFilePath.trim(),
+                        format: loopFormat,
+                        headers: JSON.stringify(loopFields),
+                        columnMap: JSON.stringify(loopColMap),
+                        rowVar: loopRowVar.trim() || "row",
+                      }
                     : null;
                 const loopCondition: HumanCondition | null =
                   kind === "loop" && loopMode === "while"
@@ -2291,11 +3875,15 @@ function AddStepSheet({
                 const nonDefaultResilience = onStuck !== "auto" || skipIfMissing || settle;
                 const step = newStep(kind, {
                   label:
-                    kind === "loop" && loopMode === "count"
-                      ? `Repeat ${loopTimesClean}×`
-                      : kind === "loop"
-                        ? `Repeat while ${loopExpected || "condition"}`
-                        : undefined,
+                    kind === "runRecording" && subFlow
+                      ? `Run “${subFlow.recordingName}”`
+                      : kind === "loop" && loopMode === "rows"
+                      ? `Repeat each row in ${loopFileName || loopFilePath.split(/[/\\]/).pop() || "file"}`
+                      : kind === "loop" && loopMode === "count"
+                        ? `Repeat ${loopTimesClean}×`
+                        : kind === "loop"
+                          ? `Repeat while ${loopExpected || "condition"}`
+                          : undefined,
                   condition: kind === "loop" ? loopCondition : null,
                   selector: pick?.selector || initial?.selector || null,
                   // Semantic-first: replay tries this before the CSS record.
@@ -2313,38 +3901,116 @@ function AddStepSheet({
                           ? value || null
                           : kind === "wait"
                             ? waitMs
-                            : resolvedValue || null,
+                            : kind === "clipboardCopy"
+                              ? null
+                              : resolvedValue || null,
                   key: key || null,
-                  variable: kind === "setVariable" ? selectedVar || null : null,
+                  script:
+                    kind === "script" && scriptFrag
+                      ? {
+                          source: scriptFrag.source,
+                          version: 1,
+                          verifiedOutputHash: scriptFrag.hash,
+                        }
+                      : null,
+                  runRecording:
+                    kind === "runRecording" && subFlow
+                      ? {
+                          recordingId: subFlow.recordingId,
+                          recordingName: subFlow.recordingName,
+                        }
+                      : null,
+                  variable:
+                    kind === "setVariable"
+                      ? selectedVar || null
+                      : kind === "clipboardCopy"
+                        ? copyVar || null
+                        : kind === "clipboardPaste" && pasteDest === "variable"
+                          ? pasteVar || null
+                          : kind === "script"
+                            ? scriptFrag?.variable.trim() || null
+                            : kind === "loop" && loopMode === "rows"
+                            ? (() => {
+                                const bound = Object.values(loopColMap).filter(Boolean);
+                                if (loopFormat === "txt") bound.push(loopRowVar.trim() || "row");
+                                return bound.length ? bound.join(",") : null;
+                              })()
+                            : null,
                   tag: pick?.tag || initial?.tag || null,
                   text: pick?.text || initial?.text || null,
                   name: pick?.name || initial?.name || null,
+                  // Frame-aware pick: the replay resolves the target inside
+                  // this iframe instead of the top document. Selection
+                  // copies carry their highlight's frame the same way.
+                  frameSelector:
+                    pick?.frameSelector ||
+                    initial?.frameSelector ||
+                    (kind === "clipboardCopy" && copySource === "selection" && copyFrame.trim()
+                      ? copyFrame.trim()
+                      : null),
                   resilience: nonDefaultResilience
                     ? { onStuck, skipIfMissing, settleBeforeMs: settle ? 2000 : 0 }
                     : (initial?.resilience ?? null),
                   meta:
                     kind === "tabOpen"
                       ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` }
-                      : kind === "setVariable"
-                        ? { variable: selectedVar || "" }
-                        : kind === "wait"
-                          ? { ms: waitMs ?? "1000", seconds: value || "1" }
-                          : kind === "loop" && loopTimesClean
-                            ? { times: loopTimesClean }
-                            : pick?.href
-                              ? { href: pick.href }
-                              : kind === "tabSwitch" || kind === "tabClose"
-                                ? {
-                                    target: value,
-                                    ...(tabOptions.find((o) => o.value === value)?.url
+                      : kind === "clipboardCopy"
+                        ? {
+                            copySource,
+                            ...(copySource === "selection" && copyText.trim()
+                              ? {
+                                  copyText,
+                                  copySelector,
+                                  ...(copyFrame.trim() ? { copyFrame: copyFrame.trim() } : {}),
+                                }
+                              : {}),
+                            ...(pick?.href ? { href: pick.href } : {}),
+                          }
+                        : kind === "clipboardPaste"
+                          ? {
+                              pasteDest,
+                              ...(pasteDest === "variable" && pasteVar
+                                ? { variable: pasteVar }
+                                : {}),
+                              ...(pick?.href ? { href: pick.href } : {}),
+                            }
+                          : kind === "setVariable"
+                            ? { variable: selectedVar || "" }
+                            : kind === "runRecording" && subFlow
+                              ? {
+                                  recordingId: subFlow.recordingId,
+                                  recordingName: subFlow.recordingName,
+                                }
+                              : kind === "wait"
+                              ? { ms: waitMs ?? "1000", seconds: value || "1" }
+                              : kind === "loop" && loopRowsMeta
+                                ? loopRowsMeta
+                                : kind === "loop" && loopTimesClean
+                                  ? { times: loopTimesClean }
+                                  : pick?.href
+                                    ? { href: pick.href }
+                                    : kind === "tabSwitch" || kind === "tabClose"
                                       ? {
-                                          targetUrl: tabOptions.find((o) => o.value === value)!.url,
+                                          target: value,
+                                          ...(tabOptions.find((o) => o.value === value)?.url
+                                            ? {
+                                                targetUrl: tabOptions.find(
+                                                  (o) => o.value === value,
+                                                )!.url,
+                                              }
+                                            : {}),
                                         }
-                                      : {}),
-                                  }
-                                : {},
+                                      : {},
                 });
                 onAdd(step);
+                // Set-variable steps seed the draft's live values so later
+                // steps resolve {{it}} while building — same as replay order.
+                if (!isEdit && kind === "setVariable" && selectedVar.trim()) {
+                  draft.setVarValues({
+                    ...draft.varValues,
+                    [selectedVar.trim()]: resolveVars(value || "", draft.varValues),
+                  });
+                }
                 const mirrored =
                   !isEdit &&
                   canLive &&
@@ -2359,6 +4025,9 @@ function AddStepSheet({
                       "select",
                       "press",
                       "scroll",
+                      "clipboardCopy",
+                      "clipboardPaste",
+                      "upload",
                     ].includes(kind));
                 toast(
                   "success",
@@ -2451,8 +4120,8 @@ function ExtractSheet({
         </div>
         <p className="text-xs text-muted">
           {mode === "element"
-            ? "Click Pick, hover the element and click — no code. Page content saves the whole visible page."
-            : "Saves the whole visible page text (up to 15k chars) as a variable for AI or later steps."}
+            ? "Click Pick, hover the element and click — no code. Page content saves the whole page; choose text or its HTML source below."
+            : "Saves the whole page as a variable for AI, scripts, or later steps — text for reading, HTML source for Script parsing (up to 500k chars)."}
         </p>
         {mode === "element" ? (
           !pick ? (
@@ -2498,7 +4167,8 @@ function ExtractSheet({
           )
         ) : (
           <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
-            Will capture the entire page text when this step runs.
+            Will capture the entire page when this step runs — text, or its HTML source
+            if HTML is chosen below.
           </p>
         )}
         <div className="flex gap-2">
@@ -2529,11 +4199,25 @@ function ExtractSheet({
             ) : null}
           </div>
         </div>
-        <Input
-          placeholder="Variable name — e.g. Email"
-          value={variable}
-          onChange={(e) => setVariable(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))}
-        />
+        {useExisting ? (
+          <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
+            Saving into <strong>“{useExisting}”</strong>
+            <button
+              type="button"
+              onClick={() => setUseExisting("")}
+              className="ml-auto text-faint hover:text-text"
+              aria-label="Choose a different variable"
+            >
+              ×
+            </button>
+          </p>
+        ) : (
+          <Input
+            placeholder="Variable name — e.g. Email"
+            value={variable}
+            onChange={(e) => setVariable(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))}
+          />
+        )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancel
@@ -2566,6 +4250,28 @@ function ExtractSheet({
                 }),
               );
               if (mode === "element" && pick?.text) draft.setVarValue(v, pick.text);
+              // Page mode: seed the live value NOW so later steps (Script
+              // verify, AI previews) work with real data at authoring time.
+              // Authoring seed is capped smaller than replay; replay reads fresh.
+              if (!isEdit && mode === "page" && sessionId && pageId) {
+                const seedScript =
+                  attribute === "html"
+                    ? '(() => { try { return (document.documentElement.outerHTML || "").slice(0,100000); } catch (_) { return ""; } })()'
+                    : "(() => { let text = (document.body.innerText || document.documentElement.innerText || ''); return (text || '').slice(0, 15000); })()";
+                void (async () => {
+                  try {
+                    const res = await runAutomation(sessionId, {
+                      type: "evaluate",
+                      pageId,
+                      script: seedScript,
+                    });
+                    const parsed = parseEvaluateData(res.data);
+                    if (typeof parsed === "string" && parsed) draft.setVarValue(v, parsed);
+                  } catch {
+                    /* authoring seed is best-effort; replay reads fresh */
+                  }
+                })();
+              }
               toast(
                 "success",
                 isEdit ? `Extract updated — saves “${v}”.` : `Extract saves “${v}”.`,
@@ -2602,30 +4308,9 @@ function LogicSheet({
 }) {
   const isEdit = !!initial;
   const initialCondition = initial?.condition ?? null;
-  const [source, setSource] = useState<HumanCondition["source"]>(
-    initialCondition?.source ?? "element",
-  );
-  const [selector, setSelector] = useState(initialCondition?.selector ?? "");
-  const [pick, setPick] = useState<PickResult | null>(null);
-  const [picking, setPicking] = useState(false);
-  const [checkVar, setCheckVar] = useState(
-    initialCondition?.source === "variable" ? (initialCondition?.selector ?? "") : "",
-  ); // WHICH variable to check (source === "variable")
-  const initialExpectedSplit = useMemo(
-    () => splitVarToken(initialCondition?.expected ?? ""),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-  const [expected, setExpected] = useState(initialExpectedSplit.value);
-  const [expectedVar, setExpectedVar] = useState(initialExpectedSplit.selectedVar);
-  const [timeoutSec, setTimeoutSec] = useState(
-    initialCondition ? String((initialCondition.timeoutMs || 15000) / 1000) : "20",
-  );
-  const [operator, setOperator] = useState<HumanCondition["operator"]>(
-    initialCondition?.operator ?? "contains",
-  );
-  const [thenDoSteps, setThenDoSteps] = useState<DraftStep[]>(() => {
-    const raw = initialCondition?.thenDo;
+  const branchSeq = useRef(0);
+  const freshBranchId = () => `branch-${++branchSeq.current}`;
+  const parseStepsJson = (raw: string | null | undefined): DraftStep[] => {
     if (!raw) return [];
     try {
       const parsed = JSON.parse(raw) as DraftStep[];
@@ -2633,29 +4318,68 @@ function LogicSheet({
     } catch {
       return [];
     }
+  };
+  const branchFromCondition = (cond: HumanCondition | null, actions: DraftStep[]): CondBranch => {
+    const split = splitVarToken(cond?.expected ?? "");
+    return {
+      id: freshBranchId(),
+      source: cond?.source ?? "variable",
+      selector: cond?.selector ?? "",
+      pick: null,
+      frame: cond?.frameSelector ?? "",
+      // WHICH variable to check (source === "variable")
+      checkVar: cond?.source === "variable" ? (cond?.selector ?? "") : "",
+      operator: cond?.operator ?? "equals",
+      expected: split.value,
+      expectedVar: split.selectedVar,
+      actions,
+    };
+  };
+  // Branches: restored from meta.branches for Conditions steps, or from the
+  // legacy single condition (+ then-do) for old If steps. The first branch
+  // always mirrors into step.condition so old readers keep working.
+  const [branches, setBranches] = useState<CondBranch[]>(() => {
+    try {
+      const raw = initial?.meta?.["branches"] ?? "";
+      if (raw) {
+        const parsed = JSON.parse(raw) as Array<{
+          condition: HumanCondition;
+          actions: DraftStep[];
+        }>;
+        if (Array.isArray(parsed) && parsed.length) {
+          return parsed.map((b) =>
+            branchFromCondition(b.condition ?? null, Array.isArray(b.actions) ? b.actions : []),
+          );
+        }
+      }
+    } catch {
+      /* fall through to legacy */
+    }
+    return [branchFromCondition(initialCondition, parseStepsJson(initialCondition?.thenDo))];
   });
-  // mini action builder — includes tab actions
-  const actionKinds: HumanStepKind[] = [
-    "tabOpen",
-    "tabSwitch",
-    "tabClose",
-    "click",
-    "doubleClick",
-    "fill",
-    "type",
-    "press",
-    "select",
-    "scroll",
-    "hover",
-    "navigate",
-    "wait",
-    "setVariable",
-    "clipboardCopy",
-    "clipboardPaste",
-    "screenshot",
-    "extract",
-    "restart",
-  ];
+  const [elseActions, setElseActions] = useState<DraftStep[]>(() =>
+    parseStepsJson(initial?.meta?.["elseActions"]),
+  );
+  const [stopIfNone, setStopIfNone] = useState(
+    (initial?.meta?.["stopIfNone"] ?? "").toLowerCase() === "true" ||
+      initialCondition?.elseAction === "fail",
+  );
+  const [picking, setPicking] = useState(false);
+  // Which list the shared action builder below appends to. Defaults to
+  // the first check — actions a user builds first almost always belong to
+  // the If, not the Otherwise (defaulting to Otherwise silently ran empty
+  // branches and made replays "pass without performing").
+  const [addTarget, setAddTarget] = useState<string>(() =>
+    branches.length ? `branch:${branches[0].id}` : "else",
+  );
+  // A branch deleted while targeted falls back to the first survivor.
+  const retargetAfterRemove = (removedId: string) => {
+    if (addTarget !== `branch:${removedId}`) return;
+    const kept = branches.filter((x) => x.id !== removedId);
+    setAddTarget(kept.length ? `branch:${kept[0].id}` : "else");
+  };
+  // mini action builder — every branch-safe tool, standard first; the same
+  // Advanced toggle as the Add sheet so conditions stay as calm to build.
   const [actKind, setActKind] = useState<HumanStepKind>("tabOpen");
   const [actUrl, setActUrl] = useState("");
   const [actTag, setActTag] = useState("");
@@ -2666,19 +4390,66 @@ function LogicSheet({
   const [actSec, setActSec] = useState("2");
   const [actPick, setActPick] = useState<PickResult | null>(null);
   const [actPicking, setActPicking] = useState(false);
-  const actNeedsPick = [
-    "click",
-    "doubleClick",
-    "hover",
-    "fill",
-    "type",
-    "select",
-    "extract",
-  ].includes(actKind);
+  const [actScriptFrag, setActScriptFrag] = useState<ScriptFragment | null>(null);
+  const [actSubFlow, setActSubFlow] = useState<SubFlowSelection | null>(null);
+  const actNeedsPick = ["click", "doubleClick", "hover", "fill", "type", "select"].includes(
+    actKind,
+  );
   const actNeedsValueVar = ["fill", "type", "select"].includes(actKind);
+  // Live browser tabs — the same synced source the recorder's working-tab
+  // picker uses — so a switch/close action targets the tab actually open,
+  // not a stale recorded name. Refreshed while the sheet is open.
+  const [liveTabs, setLiveTabs] = useState<LiveTab[]>([]);
+  useEffect(() => {
+    if (!sessionId) {
+      setLiveTabs([]);
+      return;
+    }
+    let cancelled = false;
+    let fails = 0;
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const tabs = await soon(fetchLiveTabs(sessionId), 15000, "tab list");
+        fails = 0;
+        if (!cancelled) setLiveTabs(tabs);
+      } catch {
+        fails += 1;
+        if (!cancelled && fails >= 3) setLiveTabs([]);
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 2500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [sessionId]);
   const tabOptions = useMemo(() => {
     const seen = new Set<string>();
-    const opts: Array<{ value: string; label: string }> = [];
+    const opts: Array<{ value: string; label: string; url?: string }> = [];
+    const hostSuffix = (url: string) => {
+      try {
+        return new URL(url).hostname;
+      } catch {
+        return url.slice(0, 24);
+      }
+    };
+    // Live tabs first: title + host, carrying the URL so replay resolves by
+    // URL even when titles shift.
+    liveTabs.forEach((t, idx) => {
+      const draftName = draft.tabNames[t.pageId];
+      const nm = draftName ?? (t.title?.trim() ? t.title.trim().slice(0, 24) : `Tab ${idx + 1}`);
+      const key = nm.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        opts.push({ value: nm, label: `${nm} — ${hostSuffix(t.url)}`, url: t.url });
+      }
+    });
     for (const nm of Object.values(draft.tabNames)) {
       const key = nm.toLowerCase();
       if (!seen.has(key)) {
@@ -2699,8 +4470,10 @@ function LogicSheet({
       }
     }
     return opts;
-  }, [draft.tabNames, draft.steps]);
-  const handlePick = async () => {
+  }, [draft.tabNames, draft.steps, liveTabs]);
+  const patchBranch = (id: string, patch: Partial<CondBranch>) =>
+    setBranches((prev) => prev.map((b) => (b.id === id ? { ...b, ...patch } : b)));
+  const handlePick = async (branchId: string) => {
     if (!sessionId || !pageId) {
       toast("error", "Start browser to pick");
       return;
@@ -2709,9 +4482,8 @@ function LogicSheet({
     const r = await pickOnPage(sessionId, pageId);
     setPicking(false);
     if (r) {
-      setPick(r);
-      setSelector(r.selector);
-      toast("success", `Picked ${r.tag}`);
+      patchBranch(branchId, { pick: r, selector: r.selector, frame: r.frameSelector ?? "" });
+      toast("success", r.frameSelector ? `Picked ${r.tag} (in iframe)` : `Picked ${r.tag}`);
     }
   };
   const handleActPick = async () => {
@@ -2727,16 +4499,32 @@ function LogicSheet({
   const addThenAction = () => {
     const actValueResolved = actNeedsValueVar && actVar ? `{{${actVar}}}` : actValue;
     const meta: Record<string, string> = {};
+    if (actKind === "runRecording" && actSubFlow) {
+      meta["recordingId"] = actSubFlow.recordingId;
+      meta["recordingName"] = actSubFlow.recordingName;
+    }
+    // Branch extracts read the whole page (no target to miss mid-condition).
+    if (actKind === "extract") meta["scope"] = "page";
     if (actPick?.href) meta["href"] = actPick.href;
     if (actKind === "setVariable") meta["variable"] = actVar;
     if (actKind === "tabOpen") {
       if (actTag.trim()) meta["tag"] = actTag.trim();
     }
-    if (actKind === "tabSwitch" || actKind === "tabClose") meta["target"] = actTabTarget;
-    if (actKind === "extract") meta["scope"] = "element";
+    if (actKind === "tabSwitch" || actKind === "tabClose") {
+      meta["target"] = actTabTarget;
+      // Live-tab picks carry their URL so replay resolves by URL even when
+      // titles shift (same contract as the main Add sheet).
+      const liveUrl = tabOptions.find((o) => o.value === actTabTarget)?.url;
+      if (liveUrl) meta["targetUrl"] = liveUrl;
+    }
     const s: DraftStep = newStep(actKind, {
+      label:
+        actKind === "runRecording" && actSubFlow
+          ? `Run “${actSubFlow.recordingName}”`
+          : undefined,
       selector: actNeedsPick ? (actPick?.selector ?? null) : null,
       locator: actPick ? (semanticLocator(actPick) ?? null) : null,
+      frameSelector: actPick?.frameSelector ?? null,
       url: actKind === "navigate" || actKind === "tabOpen" ? actUrl || null : null,
       value:
         actKind === "press"
@@ -2752,13 +4540,48 @@ function LogicSheet({
                   : actValueResolved || null,
       key: actKind === "press" ? actKey || null : null,
       variable:
-        actKind === "setVariable" ? actVar || null : actKind === "extract" ? actVar || null : null,
+        actKind === "setVariable"
+          ? actVar || null
+          : actKind === "script"
+            ? actScriptFrag?.variable.trim() || null
+            : actKind === "extract"
+              ? actVar || null
+              : null,
+      script:
+        actKind === "script" && actScriptFrag
+          ? {
+              source: actScriptFrag.source,
+              version: 1,
+              verifiedOutputHash: actScriptFrag.hash,
+            }
+          : null,
+      runRecording:
+        actKind === "runRecording" && actSubFlow
+          ? {
+              recordingId: actSubFlow.recordingId,
+              recordingName: actSubFlow.recordingName,
+            }
+          : null,
       tag: actPick?.tag ?? (actKind === "tabOpen" ? actTag || null : null),
       text: actPick?.text ?? null,
       name: actPick?.name ?? null,
       meta,
     });
-    setThenDoSteps((prev) => [...prev, s]);
+    if (addTarget === "else") {
+      setElseActions((prev) => [...prev, s]);
+    } else {
+      const id = addTarget.startsWith("branch:") ? addTarget.slice(7) : "";
+      // A dangling target (deleted branch) falls back to the first check —
+      // actions must never vanish into a list that no longer exists.
+      const targetId = branches.some((b) => b.id === id) ? id : (branches[0]?.id ?? "");
+      if (!targetId) {
+        setElseActions((prev) => [...prev, s]);
+      } else {
+        setBranches((prev) =>
+          prev.map((b) => (b.id === targetId ? { ...b, actions: [...b.actions, s] } : b)),
+        );
+      }
+    }
     setActPick(null);
     setActUrl("");
     setActTag("");
@@ -2767,77 +4590,115 @@ function LogicSheet({
     setActVar("");
     setActKey("");
     setActSec("2");
+    setActScriptFrag(null);
+    setActSubFlow(null);
   };
-  const apply = () => {
-    let condition: HumanCondition;
-    const finalExpected = expectedVar ? `{{${expectedVar}}}` : expected;
-    const timeoutMs = Math.round((Number(timeoutSec) || 15) * 1000);
-    // Semantic-first condition targeting, same as action steps.
-    const pickedLocator = pick ? (semanticLocator(pick) ?? null) : null;
-    const thenDoJson = thenDoSteps.length
-      ? JSON.stringify(thenDoSteps.map((x, i) => ({ ...x, seq: i + 1 })))
-      : undefined;
-    if (source === "element" && operator === "exists") {
-      condition = {
-        source,
-        selector: selector || null,
+  const renumber = (list: DraftStep[]): DraftStep[] => list.map((x, i) => ({ ...x, seq: i + 1 }));
+  const buildCondition = (b: CondBranch): HumanCondition => {
+    const finalExpected = b.expectedVar ? `{{${b.expectedVar}}}` : b.expected;
+    // Branches check once each (no waiting): fast, predictable, top to
+    // bottom. Legacy single-if steps keep their wait via timeoutMs below.
+    const timeoutMs = 1000;
+    const pickedLocator = b.pick ? (semanticLocator(b.pick) ?? null) : null;
+    const actionsJson = b.actions.length ? JSON.stringify(renumber(b.actions)) : undefined;
+    if (b.source === "element" && b.operator === "exists") {
+      return {
+        source: b.source,
+        selector: b.selector || null,
         locator: pickedLocator,
+        frameSelector: b.pick?.frameSelector || b.frame || null,
         attribute: "text",
         operator: "exists",
         expected: "",
         timeoutMs,
         elseAction: "continue",
-        thenDo: thenDoJson,
-      };
-    } else if (source === "element") {
-      condition = {
-        source,
-        selector: selector || null,
-        locator: pickedLocator,
-        attribute: "text",
-        operator,
-        expected: finalExpected,
-        timeoutMs,
-        elseAction: "continue",
-        thenDo: thenDoJson,
-      };
-    } else if (source === "variable") {
-      condition = {
-        source,
-        selector: checkVar || null,
-        locator: null,
-        attribute: null,
-        operator,
-        expected: finalExpected,
-        timeoutMs,
-        elseAction: "continue",
-        thenDo: thenDoJson,
-      };
-    } else {
-      condition = {
-        source,
-        selector: selector || null,
-        locator: null,
-        attribute: null,
-        operator,
-        expected: finalExpected,
-        timeoutMs,
-        elseAction: "continue",
-        thenDo: thenDoJson,
+        thenDo: actionsJson,
       };
     }
+    if (b.source === "element") {
+      return {
+        source: b.source,
+        selector: b.selector || null,
+        locator: pickedLocator,
+        frameSelector: b.pick?.frameSelector || b.frame || null,
+        attribute: "text",
+        operator: b.operator,
+        expected: finalExpected,
+        timeoutMs,
+        elseAction: "continue",
+        thenDo: actionsJson,
+      };
+    }
+    if (b.source === "variable") {
+      return {
+        source: b.source,
+        selector: b.checkVar || null,
+        locator: null,
+        attribute: null,
+        operator: b.operator,
+        expected: finalExpected,
+        timeoutMs,
+        elseAction: "continue",
+        thenDo: actionsJson,
+      };
+    }
+    return {
+      source: b.source,
+      selector: b.selector || null,
+      locator: null,
+      attribute: null,
+      operator: b.operator,
+      expected: finalExpected,
+      timeoutMs,
+      elseAction: "continue",
+      thenDo: actionsJson,
+    };
+  };
+  const branchNeedsExpected = (b: CondBranch): boolean => {
+    const isElementOp =
+      b.operator === "exists" || b.operator === "visible" || b.operator === "hidden";
+    return !(b.source === "element" && isElementOp) && b.source !== "constant";
+  };
+  const branchValid = (b: CondBranch): boolean => {
+    if (b.source === "element" && b.operator !== "exists" && !b.selector.trim() && !b.pick)
+      return false;
+    if (branchNeedsExpected(b) && !b.expected.trim() && !b.expectedVar) return false;
+    if (b.source === "variable" && !b.checkVar) return false;
+    return true;
+  };
+  const apply = () => {
+    const built = branches.map((b) => ({
+      condition: buildCondition(b),
+      actions: renumber(b.actions),
+    }));
+    const first = built[0];
+    const totalActions = built.reduce((n, b) => n + b.actions.length, 0) + elseActions.length;
+    const meta: Record<string, string> = {
+      branches: JSON.stringify(built),
+      elseActions: JSON.stringify(renumber(elseActions)),
+    };
+    if (stopIfNone) meta["stopIfNone"] = "true";
+    const summary =
+      branches.length === 1 && !elseActions.length && !stopIfNone
+        ? `If ${branches[0].source === "variable" ? branches[0].checkVar : first.condition.expected || "element"} ${first.condition.operator}`
+        : `Conditions: ${branches.length} check${branches.length === 1 ? "" : "s"}${elseActions.length ? " + otherwise" : ""}`;
     onAdd(
       newStep("if", {
-        condition,
+        // First branch mirrors into condition/thenDo so old readers keep
+        // working; the full tree lives in meta.
+        condition: {
+          ...first.condition,
+          thenDo: first.actions.length ? JSON.stringify(first.actions) : undefined,
+          elseAction: stopIfNone ? "fail" : "continue",
+        },
         resilience: initial?.resilience ?? null,
-        label: `If ${source === "variable" ? checkVar : finalExpected || "element"} ${operator}${thenDoSteps.length ? ` → ${thenDoSteps.length} action(s)` : ""}`,
+        label: `${summary}${totalActions ? ` → ${totalActions} action(s)` : ""}`,
+        meta,
       }),
     );
-    toast("success", isEdit ? "If step updated." : "If step added.");
+    toast("success", isEdit ? "Conditions updated." : "Conditions added.");
     onClose();
   };
-  const isElementOp = operator === "exists" || operator === "visible" || operator === "hidden";
-  const needsExpected = !(source === "element" && isElementOp) && source !== "constant";
   const canAddThen = !(
     (actNeedsPick && !actPick) ||
     (actKind === "navigate" && !actUrl.trim()) ||
@@ -2845,175 +4706,296 @@ function LogicSheet({
     ((actKind === "tabSwitch" || actKind === "tabClose") && !actTabTarget.trim()) ||
     (actKind === "setVariable" && !actVar) ||
     (actKind === "extract" && !actVar) ||
+    (actKind === "upload" && !actValue.trim()) ||
+    (actKind === "script" &&
+      (!actScriptFrag ||
+        !actScriptFrag.source.trim() ||
+        !actScriptFrag.variable.trim() ||
+        actScriptFrag.verifiedFor !== actScriptFrag.source)) ||
+    (actKind === "runRecording" && !actSubFlow) ||
     (actNeedsValueVar && !actVar && !actValue.trim())
   );
-  const canApply = !(
-    (source === "element" && operator !== "exists" && !selector.trim()) ||
-    (needsExpected && !expected.trim() && !expectedVar) ||
-    (source === "variable" && !checkVar)
-  );
+  const canApply = branches.length > 0 && branches.every(branchValid);
+  const removeAction = (list: "else" | string, index: number) => {
+    if (list === "else") setElseActions((prev) => prev.filter((_, x) => x !== index));
+    else
+      setBranches((prev) =>
+        prev.map((b) =>
+          b.id === list ? { ...b, actions: b.actions.filter((_, x) => x !== index) } : b,
+        ),
+      );
+  };
+  const actionRows = (list: "else" | string, actions: DraftStep[]) =>
+    actions.length ? (
+      <ul className="space-y-1">
+        {actions.map((s, i) => (
+          <li
+            key={`${s.seq}-${i}`}
+            className="flex items-center gap-2 rounded-lg bg-surface px-2 py-1 text-xs"
+          >
+            <span className="font-medium text-text">
+              {i + 1}. {s.label ?? KIND_LABEL[s.kind]}
+            </span>
+            <span className="min-w-0 flex-1 truncate font-mono text-faint">
+              {toDisplayValue(s)}
+            </span>
+            <button
+              type="button"
+              onClick={() => removeAction(list, i)}
+              className="text-faint hover:text-danger"
+              aria-label="Remove action"
+            >
+              ×
+            </button>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className="text-[11px] text-faint">No actions yet — build one below.</p>
+    );
   return (
-    <Modal open onClose={onClose} title={isEdit ? "Edit If step" : "If — smart condition"}>
+    <Modal
+      open
+      onClose={onClose}
+      title={isEdit ? "Edit conditions" : "Conditions — if / otherwise"}
+    >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
-          If the check is true, the recorder runs your chosen actions. Pick elements — no typing.
+          Checks run top to bottom — the first match wins and runs its actions. Nothing matches? The
+          Otherwise actions run (or the run simply carries on).
         </p>
-        <label className="block text-xs font-medium text-text">
-          Check
-          <select
-            value={source}
-            onChange={(e) => {
-              setSource(e.target.value as HumanCondition["source"]);
-              setCheckVar("");
-            }}
-            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
-          >
-            <option value="element">Element on page</option>
-            <option value="variable">Variable value</option>
-            <option value="pageUrl">Page URL</option>
-            <option value="pageTitle">Page title</option>
-            <option value="clipboard">Clipboard</option>
-            <option value="constant">Always true</option>
-          </select>
-        </label>
-        {source === "variable" ? (
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-text">Which variable to check</p>
-            <VariableSelect
-              value={checkVar}
-              onChange={setCheckVar}
-              variables={variables}
-              placeholder="Choose variable to read"
-            />
-            {checkVar ? (
-              <p className="text-[11px] text-faint">
-                Reads the saved value “{checkVar}” at replay.
-              </p>
+        {branches.map((b, bi) => (
+          <div key={b.id} className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-medium text-text">{bi === 0 ? "If" : "Else if"}</p>
+              {branches.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    retargetAfterRemove(b.id);
+                    setBranches((prev) => prev.filter((x) => x.id !== b.id));
+                  }}
+                  className="ml-auto text-faint hover:text-danger"
+                  aria-label="Remove this check"
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+            <label className="block text-xs font-medium text-text">
+              Check
+              <select
+                value={b.source}
+                onChange={(e) => {
+                  patchBranch(b.id, {
+                    source: e.target.value as HumanCondition["source"],
+                    checkVar: "",
+                  });
+                }}
+                className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+              >
+                <option value="variable">Variable value</option>
+                <option value="element">Element on page</option>
+                <option value="pageUrl">Page URL</option>
+                <option value="pageTitle">Page title</option>
+                <option value="clipboard">Clipboard</option>
+                <option value="constant">Always true</option>
+              </select>
+            </label>
+            {b.source === "variable" ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-text">Which variable to check</p>
+                <VariableSelect
+                  value={b.checkVar}
+                  onChange={(v) => patchBranch(b.id, { checkVar: v })}
+                  variables={variables}
+                  placeholder="Choose variable to read"
+                />
+                {b.checkVar ? (
+                  <p className="text-[11px] text-faint">
+                    Reads the saved value “{b.checkVar}” at replay.
+                  </p>
+                ) : null}
+              </div>
             ) : null}
-          </div>
-        ) : null}
-        {source === "element" ? (
-          !pick ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void handlePick()}
-              disabled={picking || !sessionId}
-              className="w-full"
-            >
-              <MousePointer2 size={12} />{" "}
-              {picking ? "On page — hover then click…" : "Pick element to watch"}
-            </Button>
-          ) : (
-            <div className="rounded-xl border border-line bg-surface2/50 p-3">
-              <PickTarget pick={pick} />
-              <div className="mt-2 flex gap-2">
+            {b.source === "element" ? (
+              !b.pick && !b.selector ? (
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => void handlePick()}
-                  disabled={picking}
+                  onClick={() => void handlePick(b.id)}
+                  disabled={picking || !sessionId}
+                  className="w-full"
                 >
-                  Pick again
+                  <MousePointer2 size={12} />{" "}
+                  {picking ? "On page — hover then click…" : "Pick element to watch"}
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setPick(null);
-                    setSelector("");
-                  }}
-                >
-                  Clear
-                </Button>
+              ) : (
+                <div className="rounded-xl border border-line bg-surface px-3 py-2">
+                  {b.pick ? (
+                    <PickTarget pick={b.pick} />
+                  ) : (
+                    <TargetLine step={{ selector: b.selector, locator: null }} />
+                  )}
+                  {(b.pick?.frameSelector || b.frame) && b.source === "element" ? (
+                    <p className="mt-1 text-[11px] text-brand-500">
+                      in iframe — replay checks inside it
+                    </p>
+                  ) : null}
+                  <div className="mt-2 flex gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handlePick(b.id)}
+                      disabled={picking}
+                    >
+                      Pick again
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => patchBranch(b.id, { pick: null, selector: "", frame: "" })}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                </div>
+              )
+            ) : null}
+            <div className="flex gap-2">
+              <select
+                value={b.operator}
+                onChange={(e) =>
+                  patchBranch(b.id, { operator: e.target.value as HumanCondition["operator"] })
+                }
+                className="rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+              >
+                <option value="contains">contains</option>
+                <option value="equals">equals</option>
+                <option value="notContains">does not contain</option>
+                <option value="notEquals">not equal</option>
+                {b.source === "element" ? <option value="exists">exists</option> : null}
+                {b.source === "element" ? <option value="visible">visible</option> : null}
+                {b.source === "element" ? <option value="hidden">hidden</option> : null}
+              </select>
+              <div className="flex-1">
+                {branchNeedsExpected(b) ? (
+                  b.expectedVar ? (
+                    <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
+                      Compares against the live saved value <strong>“{b.expectedVar}”</strong>
+                      <button
+                        type="button"
+                        onClick={() => patchBranch(b.id, { expectedVar: "" })}
+                        className="ml-auto text-faint hover:text-text"
+                        aria-label="Type a value instead"
+                      >
+                        ×
+                      </button>
+                    </p>
+                  ) : (
+                    <>
+                      <Input
+                        placeholder="Expected value"
+                        value={b.expected}
+                        onChange={(e) => {
+                          patchBranch(b.id, {
+                            expected: e.target.value,
+                            ...(e.target.value ? { expectedVar: "" } : {}),
+                          });
+                        }}
+                      />
+                      <ValueAssist
+                        variables={variables}
+                        onInsertVar={(token) => {
+                          patchBranch(b.id, {
+                            expected: b.expected ? `${b.expected}{{${token}}}` : `{{${token}}}`,
+                            expectedVar: "",
+                          });
+                        }}
+                      />
+                    </>
+                  )
+                ) : null}
               </div>
             </div>
-          )
-        ) : null}
-        <div className="flex gap-2">
-          <select
-            value={operator}
-            onChange={(e) => setOperator(e.target.value as HumanCondition["operator"])}
-            className="rounded-xl border border-line bg-surface px-3 py-2 text-sm"
-          >
-            <option value="contains">contains</option>
-            <option value="equals">equals</option>
-            <option value="notContains">does not contain</option>
-            <option value="notEquals">not equal</option>
-            {source === "element" ? <option value="exists">exists</option> : null}
-            {source === "element" ? <option value="visible">visible</option> : null}
-            {source === "element" ? <option value="hidden">hidden</option> : null}
-          </select>
-          <div className="flex-1">
-            {needsExpected ? (
-              <div className="flex gap-2">
-                {variables.length ? (
-                  <select
-                    value={expectedVar}
-                    onChange={(e) => setExpectedVar(e.target.value)}
-                    className="rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-medium text-text">Then run these actions</p>
+                {addTarget === `branch:${b.id}` ? (
+                  <span className="text-[11px] font-medium text-brand-600">
+                    ← new actions land here
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddTarget(`branch:${b.id}`)}
+                    className="text-[11px] text-faint underline hover:text-text"
                   >
-                    <option value="">Use variable…</option>
-                    {variables.map((v) => (
-                      <option key={v} value={v}>{`{{${v}}}`}</option>
-                    ))}
-                  </select>
-                ) : null}
-                <Input
-                  placeholder="Expected value"
-                  value={expected}
-                  onChange={(e) => {
-                    setExpected(e.target.value);
-                    if (e.target.value) setExpectedVar("");
-                  }}
-                />
+                    Add actions here
+                  </button>
+                )}
               </div>
-            ) : null}
+              {actionRows(b.id, b.actions)}
+            </div>
           </div>
-        </div>
-        {expectedVar ? (
-          <p className="text-[11px] text-faint">
-            Compares against the live saved value “{expectedVar}”.
-          </p>
-        ) : null}
-        <div className="flex items-center gap-2">
-          <Input
-            placeholder="Wait timeout"
-            value={timeoutSec}
-            onChange={(e) => setTimeoutSec(e.target.value.replace(/[^\d.]/g, ""))}
-            className="w-28"
-          />
-          <span className="text-xs text-muted">seconds</span>
+        ))}
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => {
+            const nb = branchFromCondition(null, []);
+            setBranches((prev) => [...prev, nb]);
+            setAddTarget(`branch:${nb.id}`);
+          }}
+        >
+          + Else-if check
+        </Button>
+        <div className="space-y-1 rounded-xl border border-line bg-surface2/50 p-3">
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-medium text-text">Otherwise — nothing above matched</p>
+            {addTarget === "else" ? (
+              <span className="text-[11px] font-medium text-brand-600">
+                ← new actions land here
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddTarget("else")}
+                className="text-[11px] text-faint underline hover:text-text"
+              >
+                Add actions here
+              </button>
+            )}
+          </div>
+          {actionRows("else", elseActions)}
+          <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs text-muted">
+            <input
+              type="checkbox"
+              checked={stopIfNone}
+              onChange={(e) => setStopIfNone(e.target.checked)}
+              className="accent-brand-500"
+            />
+            Stop the run if nothing matches
+          </label>
         </div>
 
         <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
-          <p className="text-xs font-medium text-text">Then do — when true, run these actions</p>
-          {thenDoSteps.length ? (
-            <ul className="space-y-1">
-              {thenDoSteps.map((s, i) => (
-                <li
-                  key={i}
-                  className="flex items-center gap-2 rounded-lg bg-surface px-2 py-1 text-xs"
-                >
-                  <span className="font-medium text-text">
-                    {i + 1}. {s.label ?? KIND_LABEL[s.kind]}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-faint">
-                    {toDisplayValue(s)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setThenDoSteps((prev) => prev.filter((_, x) => x !== i))}
-                    className="text-faint hover:text-danger"
-                  >
-                    ×
-                  </button>
-                </li>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-medium text-text">Build one action, then it lands in:</p>
+            <select
+              value={addTarget}
+              onChange={(e) => setAddTarget(e.target.value)}
+              className="rounded-xl border border-line bg-surface px-2 py-1.5 text-xs"
+              aria-label="Add the action to"
+            >
+              {branches.map((b, bi) => (
+                <option key={b.id} value={`branch:${b.id}`}>
+                  {bi === 0 ? "If" : `Else-if #${bi + 1}`}
+                </option>
               ))}
-            </ul>
-          ) : (
-            <p className="text-[11px] text-faint">None yet — add one below.</p>
-          )}
+              <option value="else">Otherwise</option>
+            </select>
+          </div>
           <div className="flex gap-2">
             <select
               value={actKind}
@@ -3023,11 +5005,24 @@ function LogicSheet({
               }}
               className="rounded-xl border border-line bg-surface px-2 py-1.5 text-sm"
             >
-              {actionKinds.map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABEL[k]}
-                </option>
-              ))}
+              {LOGIC_PICKER_KINDS.filter((k) => STANDARD_TOOL_KINDS.includes(k)).length ? (
+                <optgroup label="Standard tools">
+                  {LOGIC_PICKER_KINDS.filter((k) => STANDARD_TOOL_KINDS.includes(k)).map((k) => (
+                    <option key={k} value={k}>
+                      {KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
+              {LOGIC_PICKER_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k)).length ? (
+                <optgroup label="Advanced tools">
+                  {LOGIC_PICKER_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k)).map((k) => (
+                    <option key={k} value={k}>
+                      {KIND_LABEL[k]}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : null}
             </select>
             {actNeedsPick ? (
               <Button
@@ -3042,18 +5037,38 @@ function LogicSheet({
             ) : null}
           </div>
           {actNeedsPick && actPick ? (
-            <p className="truncate font-mono text-[11px] text-faint">
-              {actPick.tag} — "{actPick.text.slice(0, 40)}"
-            </p>
+            <>
+              <p className="truncate font-mono text-[11px] text-faint">
+                {actPick.tag} — "{actPick.text.slice(0, 40)}"
+              </p>
+              {actPick.frameSelector ? (
+                <p
+                  className="truncate font-mono text-[11px] text-brand-600 dark:text-brand-300"
+                  title={`Inside iframe: ${actPick.frameSelector}`}
+                >
+                  in iframe: {actPick.frameSelector}
+                </p>
+              ) : null}
+            </>
           ) : null}
           {actKind === "navigate" || actKind === "tabOpen" ? (
-            <Input
-              placeholder={
-                actKind === "tabOpen" ? "https://example.com  (new tab URL)" : "https://example.com"
-              }
-              value={actUrl}
-              onChange={(e) => setActUrl(e.target.value)}
-            />
+            <>
+              <Input
+                placeholder={
+                  actKind === "tabOpen"
+                    ? "https://example.com  (new tab URL)"
+                    : "https://example.com"
+                }
+                value={actUrl}
+                onChange={(e) => setActUrl(e.target.value)}
+              />
+              <ValueAssist
+                variables={variables}
+                onInsertVar={(token) =>
+                  setActUrl((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+                }
+              />
+            </>
           ) : null}
           {actKind === "tabOpen" ? (
             <Input
@@ -3088,38 +5103,73 @@ function LogicSheet({
             </div>
           ) : null}
           {actKind === "press" ? (
-            <Input
-              placeholder="Key — e.g. Enter"
-              value={actKey}
-              onChange={(e) => setActKey(e.target.value)}
-            />
+            <>
+              <Input
+                placeholder="Key — e.g. Enter"
+                value={actKey}
+                onChange={(e) => setActKey(e.target.value)}
+              />
+              <ValueAssist
+                variables={variables}
+                onInsertVar={(token) =>
+                  setActKey((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+                }
+              />
+            </>
           ) : null}
-          {actKind === "setVariable" || actKind === "extract" ? (
+          {actKind === "setVariable" ? (
             <VariableSelect
               value={actVar}
               onChange={setActVar}
               variables={variables}
-              placeholder={actKind === "extract" ? "Variable to save into" : "Variable to set"}
+              placeholder="Variable to set"
             />
           ) : null}
           {actKind === "extract" ? (
-            <p className="text-[11px] text-faint">
-              Saves the picked element's text as “{actVar || "…"}” when the If is true.
-            </p>
-          ) : null}
-          {actNeedsValueVar || actKind === "setVariable" ? (
-            <Input
-              placeholder={
-                actKind === "setVariable"
-                  ? "Value (may use a saved value)"
-                  : "Value (or pick variable)"
-              }
-              value={actValue}
-              onChange={(e) => {
-                setActValue(e.target.value);
-                if (e.target.value) setActVar("");
-              }}
+            <VariableSelect
+              value={actVar}
+              onChange={setActVar}
+              variables={variables}
+              placeholder="Variable to save the whole page into"
             />
+          ) : null}
+          {actKind === "script" ? (
+            <ScriptStepEditor
+              initialSource={actScriptFrag?.source}
+              initialVariable={actScriptFrag?.variable}
+              initialHash={actScriptFrag?.hash}
+              variables={variables}
+              varValues={draft.varValues}
+              onChange={(frag) => setActScriptFrag(frag)}
+            />
+          ) : null}
+          {actKind === "runRecording" ? (
+            <RunRecordingFields initial={null} onSelect={setActSubFlow} />
+          ) : null}
+          {actNeedsValueVar || actKind === "setVariable" || actKind === "upload" ? (
+            <>
+              <Input
+                placeholder={
+                  actKind === "setVariable"
+                    ? "Value (may use a saved value)"
+                    : actKind === "upload"
+                      ? "File path to upload"
+                      : "Value (or pick variable)"
+                }
+                value={actValue}
+                onChange={(e) => {
+                  setActValue(e.target.value);
+                  if (e.target.value) setActVar("");
+                }}
+              />
+              <ValueAssist
+                variables={variables}
+                onInsertVar={(token) => {
+                  setActValue((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`));
+                  setActVar("");
+                }}
+              />
+            </>
           ) : null}
           {actNeedsValueVar && actVar ? (
             <p className="text-[11px] text-faint">Using the saved value “{actVar}”.</p>
@@ -3140,10 +5190,11 @@ function LogicSheet({
             Cancel
           </Button>
           <Button variant="primary" onClick={apply} disabled={!canApply}>
-            {isEdit ? "Save changes" : "Add If"}
-            {thenDoSteps.length
-              ? ` (${thenDoSteps.length} action${thenDoSteps.length > 1 ? "s" : ""})`
-              : ""}
+            {isEdit ? "Save changes" : "Add conditions"}
+            {(() => {
+              const n = branches.reduce((c, b) => c + b.actions.length, 0) + elseActions.length;
+              return n ? ` (${n} action${n > 1 ? "s" : ""})` : "";
+            })()}
           </Button>
         </div>
       </div>
@@ -3223,6 +5274,42 @@ function ReadFileSheet({
   const [preview, setPreview] = useState<string>(initialMeta["preview"] ?? "");
   const [variable, setVariable] = useState(initial?.variable ?? initialMeta["variable"] ?? "");
   const [picking, setPicking] = useState(false);
+  const [showWorkspace, setShowWorkspace] = useState(false);
+  // Live mapped preview: exactly what the mapped variables will hold at
+  // replay (same parsers), recomputed as the mapping changes.
+  const [mapped, setMapped] = useState<MappedPreview | null>(null);
+  const [mappedBusy, setMappedBusy] = useState(false);
+  const [mappedError, setMappedError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!filePath.trim()) {
+      setMapped(null);
+      setMappedError(null);
+      return;
+    }
+    const mapping: Record<string, string> =
+      format === "csv" || format === "xlsx" ? csvMap : format === "json" ? jsonMap : {};
+    const timer = setTimeout(() => {
+      setMappedBusy(true);
+      mappedFilePreview({
+        path: filePath.trim(),
+        format,
+        mode,
+        line: Number(lineNumber) || 1,
+        mapping,
+        rowVar: variable || undefined,
+      })
+        .then((res) => {
+          setMapped(res);
+          setMappedError(null);
+        })
+        .catch((e: unknown) => {
+          setMapped(null);
+          setMappedError(String((e as Error)?.message ?? e).slice(0, 160));
+        })
+        .finally(() => setMappedBusy(false));
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [filePath, format, mode, lineNumber, variable, csvMap, jsonMap]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   // For csv/xlsx/json masking, variable per column/key
   const handlePickFile = async () => {
@@ -3239,53 +5326,54 @@ function ReadFileSheet({
       fileInputRef.current?.click();
       return;
     }
-    if (picked) {
-      setFilePath(picked);
-      const base = picked.split(/[/\\]/).pop() ?? picked;
-      setFileName(base);
-      // Read the file content via Rust so headers/keys/preview are real
-      try {
-        const pv = await filePreview(picked);
-        setFormat(pv.format as "txt" | "csv" | "json" | "xlsx");
-        setPreview(pv.content.slice(0, 2000));
-        if (pv.format === "csv" || pv.format === "xlsx") {
-          const firstLine = pv.content.split(/\r?\n/)[0] ?? "";
-          const headers = firstLine
-            .split(",")
-            .map((h) => h.trim().replace(/^"|"$/g, ""))
-            .filter(Boolean);
-          setCsvHeaders(headers);
-          const init: Record<string, string> = {};
-          headers.forEach((h) => (init[h] = ""));
-          setCsvMap(init);
-        } else if (pv.format === "json") {
-          try {
-            const parsed = JSON.parse(pv.content);
-            let keys: string[] = [];
-            if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object")
-              keys = Object.keys(parsed[0] as Record<string, unknown>);
-            else if (parsed && typeof parsed === "object") {
-              for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-                keys.push(k);
-                if (v && typeof v === "object" && !Array.isArray(v)) {
-                  for (const sub of Object.keys(v as Record<string, unknown>))
-                    keys.push(`${k}.${sub}`);
-                }
+    if (picked) await inspectPickedFile(picked);
+    setPicking(false);
+  };
+  // Inspect one picked path (OS dialog or workspace browser): real preview
+  // plus headers/keys so mapping matches the file. Shared by both pickers.
+  const inspectPickedFile = async (picked: string) => {
+    setFilePath(picked);
+    const base = picked.split(/[/\\]/).pop() ?? picked;
+    setFileName(base);
+    // Read the file content via Rust so headers/keys/preview are real
+    try {
+      const pv = await filePreview(picked);
+      setFormat(pv.format as "txt" | "csv" | "json" | "xlsx");
+      setPreview(pv.content.slice(0, 2000));
+      if (pv.format === "csv" || pv.format === "xlsx") {
+        const firstLine = pv.content.split(/\r?\n/)[0] ?? "";
+        // Quote-aware so `a,"b,c",d` detects three headers like replay does.
+        const headers = splitCsvLine(firstLine).filter(Boolean);
+        setCsvHeaders(headers);
+        const init: Record<string, string> = {};
+        headers.forEach((h) => (init[h] = ""));
+        setCsvMap(init);
+      } else if (pv.format === "json") {
+        try {
+          const parsed = JSON.parse(pv.content);
+          let keys: string[] = [];
+          if (Array.isArray(parsed) && parsed[0] && typeof parsed[0] === "object")
+            keys = Object.keys(parsed[0] as Record<string, unknown>);
+          else if (parsed && typeof parsed === "object") {
+            for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+              keys.push(k);
+              if (v && typeof v === "object" && !Array.isArray(v)) {
+                for (const sub of Object.keys(v as Record<string, unknown>))
+                  keys.push(`${k}.${sub}`);
               }
             }
-            setJsonKeys(keys);
-            const init: Record<string, string> = {};
-            keys.forEach((k) => (init[k] = ""));
-            setJsonMap(init);
-          } catch {
-            /* ignore */
           }
+          setJsonKeys(keys);
+          const init: Record<string, string> = {};
+          keys.forEach((k) => (init[k] = ""));
+          setJsonMap(init);
+        } catch {
+          /* ignore */
         }
-      } catch {
-        setPreview(`Picked: ${picked}\n(Preview unavailable for this file type.)`);
       }
+    } catch {
+      setPreview(`Picked: ${picked}\n(Preview unavailable for this file type.)`);
     }
-    setPicking(false);
   };
   // HTML file input fallback to actually parse headers/keys
   const onFileInput = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -3303,10 +5391,7 @@ function ReadFileSheet({
     setPreview(text.slice(0, 2000));
     if (ext === "csv" && text) {
       const firstLine = text.split(/\r?\n/)[0] ?? "";
-      const headers = firstLine
-        .split(",")
-        .map((h) => h.trim().replace(/^"|"$/g, ""))
-        .filter(Boolean);
+      const headers = splitCsvLine(firstLine).filter(Boolean);
       setCsvHeaders(headers);
       if (headers.length) {
         const init: Record<string, string> = {};
@@ -3358,6 +5443,9 @@ function ReadFileSheet({
           >
             {picking ? "Picking…" : "Choose file…"}
           </Button>
+          <Button variant="secondary" size="sm" onClick={() => setShowWorkspace(true)}>
+            Browse saved
+          </Button>
           <input
             ref={fileInputRef}
             type="file"
@@ -3366,10 +5454,26 @@ function ReadFileSheet({
             className="flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-xs"
           />
         </div>
+        {showWorkspace ? (
+          <WorkspaceFilePicker
+            onPick={(abs) => {
+              setShowWorkspace(false);
+              void inspectPickedFile(abs);
+            }}
+            onClose={() => setShowWorkspace(false)}
+            title="Choose a saved file to read"
+          />
+        ) : null}
         <Input
           placeholder="File path (from picker) — you can also paste a path"
           value={filePath}
           onChange={(e) => setFilePath(e.target.value)}
+        />
+        <ValueAssist
+          variables={variables}
+          onInsertVar={(token) =>
+            setFilePath((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+          }
         />
         <div className="flex gap-2">
           <select
@@ -3471,8 +5575,11 @@ function ReadFileSheet({
             ) : null}
             {csvHeaders.length ? (
               <p className="text-[11px] text-faint">
-                Mode <strong>{mode}</strong> — whole reads all rows, other modes pick row. Variables
-                are set as {"{{colVar}}"}.
+                Mode <strong>{mode}</strong> —{" "}
+                {mode === "whole"
+                  ? "every mapped column saves its whole column (all rows, one per line)"
+                  : "one row is picked and each mapped column saves that row's cell"}
+                .
               </p>
             ) : null}
           </div>
@@ -3523,14 +5630,39 @@ function ReadFileSheet({
             </p>
           </div>
         ) : null}
-        {preview ? (
-          <div className="rounded-xl border border-line bg-surface2 p-3">
-            <p className="mb-1 text-xs font-medium text-text">Preview (first 2k)</p>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted">
-              {preview}
-            </pre>
+        <div className="rounded-xl border border-line bg-surface2 p-3">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-medium text-text">
+              Preview — only what you mapped will be saved
+            </p>
+            {mapped ? (
+              <span className="text-[11px] text-faint">
+                {mapped.totalRows} row{mapped.totalRows === 1 ? "" : "s"} in file
+                {mapped.truncated ? " · showing first 2k" : ""}
+              </span>
+            ) : null}
           </div>
-        ) : null}
+          {mappedBusy && !mapped ? (
+            <p className="text-[11px] text-faint">Reading mapped data…</p>
+          ) : mappedError ? (
+            <p className="text-[11px] text-danger">{mappedError}</p>
+          ) : mapped ? (
+            <>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-[11px] text-muted">
+                {mapped.excerpt}
+              </pre>
+              {mapped.boundVars.length ? (
+                <p className="mt-1 text-[11px] text-faint">
+                  Saved as: {mapped.boundVars.join(", ")}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-[11px] text-faint">
+              Choose a file and map a column or key to see exactly what will be saved.
+            </p>
+          )}
+        </div>
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancel
@@ -3551,33 +5683,31 @@ function ReadFileSheet({
               if (format === "csv" || format === "xlsx") meta["columnMap"] = JSON.stringify(csvMap);
               if (format === "json") meta["jsonMap"] = JSON.stringify(jsonMap);
               if (format === "txt" && variable) meta["variable"] = variable;
-              // For csv/json the variable is derived from map values; we store first mapped var as primary if single
-              const primaryVar =
-                format === "txt"
-                  ? variable
-                  : format === "csv"
-                    ? (Object.values(csvMap).find(Boolean) ?? "")
-                    : format === "json"
-                      ? (Object.values(jsonMap).find(Boolean) ?? "")
-                      : "";
+              // Every mapped variable is stored on the step (comma-joined) so
+              // later steps list ALL of them — never just the first.
+              const mappedVars =
+                format === "csv" || format === "xlsx"
+                  ? Object.values(csvMap).filter(Boolean)
+                  : format === "json"
+                    ? Object.values(jsonMap).filter(Boolean)
+                    : variable
+                      ? [variable]
+                      : [];
+              const allVars = mappedVars.length ? mappedVars.join(",") : "content";
               onAdd(
                 newStep("read", {
-                  variable: primaryVar || variable || "content",
+                  variable: allVars,
                   resilience: initial?.resilience ?? null,
-                  label: `Read ${fileName || "file"} → ${primaryVar || variable || "var"}`,
+                  label: `Read ${fileName || "file"} → ${mappedVars.join(", ") || "var"}`,
                   meta,
                 }),
               );
-              // seed test values for AI preview from the loaded preview text
-              if (format === "txt" && variable && preview)
+              // Seed preview values from the mapped preview's first values —
+              // real column data, never raw file snippets.
+              if (mapped && Object.keys(mapped.sample).length) {
+                draft.setVarValues({ ...mapped.sample });
+              } else if (format === "txt" && variable && preview) {
                 draft.setVarValue(variable, preview.slice(0, 1000));
-              else if (format === "csv" || format === "xlsx") {
-                const vals: Record<string, string> = {};
-                for (const h of csvHeaders) {
-                  const mapVar = csvMap[h];
-                  if (mapVar) vals[mapVar] = preview.slice(0, 200);
-                }
-                if (Object.keys(vals).length) draft.setVarValues(vals);
               }
               toast(
                 "success",
@@ -3634,16 +5764,41 @@ function WriteFileSheet({
     (initialMeta["writeMode"] as "write" | "append" | undefined) ?? "write",
   );
   const [sourceVar, setSourceVar] = useState(initialMeta["variable"] ?? initial?.variable ?? "");
-  const [csvMap, setCsvMap] = useState<Record<string, string>>(() =>
-    initialMap("columnMap", { column1: "" }),
+  // Column/key rows carry a stable id so renaming never remounts the input
+  // (keying rows by name stole focus on every keystroke). Saved format is
+  // unchanged — plain {name: variable} maps in meta.
+  const rowSeq = useRef(0);
+  const mapToRows = (map: Record<string, string>): MapRow[] =>
+    Object.entries(map).map(([name, variable]) => ({
+      id: `row-${++rowSeq.current}`,
+      name,
+      variable,
+    }));
+  const [csvRows, setCsvRows] = useState<MapRow[]>(() =>
+    mapToRows(initialMap("columnMap", { column1: "" })),
   );
   const [jsonTemplate, setJsonTemplate] = useState(
     initialMeta["template"] ?? '{\n  "name": "{{Name}}",\n  "email": "{{Email}}"\n}',
   );
-  const [jsonMap, setJsonMap] = useState<Record<string, string>>(() =>
-    initialMap("jsonMap", { key1: "" }),
+  const [jsonRows, setJsonRows] = useState<MapRow[]>(() =>
+    mapToRows(initialMap("jsonMap", { key1: "" })),
   );
   const [preview, setPreview] = useState(initialMeta["preview"] ?? "");
+  const [showWorkspace, setShowWorkspace] = useState(false);
+  const rowsToMap = (rows: MapRow[]): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const r of rows) {
+      const name = r.name.trim();
+      if (name) out[name] = r.variable;
+    }
+    return out;
+  };
+  const freshRowName = (base: string, rows: MapRow[]): string => {
+    const taken = new Set(rows.map((r) => r.name));
+    let i = rows.length + 1;
+    while (taken.has(`${base}${i}`)) i++;
+    return `${base}${i}`;
+  };
   const dirPath = useMemo(() => {
     const i = Math.max(savePath.lastIndexOf("/"), savePath.lastIndexOf("\\"));
     return i >= 0 ? savePath.slice(0, i) : "";
@@ -3660,8 +5815,8 @@ function WriteFileSheet({
         out = out.split(`{{${v}}}`).join(`__${v}__`);
       });
       // also catch map vars
-      Object.values(jsonMap).forEach((v) => {
-        if (v) out = out.split(`{{${v}}}`).join(`__${v}__`);
+      jsonRows.forEach((r) => {
+        if (r.variable) out = out.split(`{{${r.variable}}}`).join(`__${r.variable}__`);
       });
       return out;
     }
@@ -3671,12 +5826,12 @@ function WriteFileSheet({
         : "Pick a variable to write";
     }
     if (format === "csv" || format === "xlsx") {
-      const cols = Object.keys(csvMap);
-      const vars = Object.values(csvMap);
+      const cols = csvRows.map((r) => r.name || "…");
+      const vars = csvRows.map((r) => r.variable);
       return `CSV columns: ${cols.join(", ")} → variables: ${vars.map((v) => (v ? `{{${v}}}` : "_")).join(", ")}`;
     }
     return "";
-  }, [format, jsonTemplate, variables, jsonMap, csvMap, fileName, sourceVar]);
+  }, [format, jsonTemplate, variables, jsonRows, csvRows, fileName, sourceVar]);
   const handleDirPick = async () => {
     // Normal Save As dialog — the user picks the full folder + file name in one step.
     let picked: string | null = null;
@@ -3708,20 +5863,52 @@ function WriteFileSheet({
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
-          Choose where to save the file (same as Save As), then map variables to columns/keys.
-          Preview shows the expanded content.
+          Pick the folder, name the file, then map variables to columns/keys. Preview shows the
+          expanded content.
         </p>
         <div className="flex gap-2">
           <Input
-            placeholder="Save to — e.g. C:\Users\you\Documents\report.xlsx"
-            value={savePath}
-            onChange={(e) => setSavePath(e.target.value)}
+            placeholder="File name — e.g. report.xlsx"
+            value={savePath.split(/[/\\]/).pop() ?? savePath}
+            onChange={(e) => {
+              const name = e.target.value;
+              const i = Math.max(savePath.lastIndexOf("/"), savePath.lastIndexOf("\\"));
+              setSavePath(i >= 0 ? savePath.slice(0, i + 1) + name : name);
+            }}
             className="flex-1"
           />
+          <Button variant="secondary" size="sm" onClick={() => setShowWorkspace(true)}>
+            Browse folders…
+          </Button>
           <Button variant="secondary" size="sm" onClick={() => void handleDirPick()}>
             Choose location…
           </Button>
         </div>
+        {savePath.includes("/") || savePath.includes("\\") ? (
+          <p className="truncate text-[11px] text-faint" title={savePath}>
+            Saves to: {savePath}
+          </p>
+        ) : null}
+        {showWorkspace ? (
+          <WorkspaceFilePicker
+            foldersOnly
+            onPick={(absDir) => {
+              setShowWorkspace(false);
+              const current = savePath.split(/[/\\]/).pop() || `output.${format}`;
+              const next = `${absDir.replace(/[/\\]$/, "")}/${current}`;
+              setSavePath(next);
+              toast("success", `Save to: ${next}`);
+            }}
+            onClose={() => setShowWorkspace(false)}
+            title="Choose the folder to save in"
+          />
+        ) : null}
+        <ValueAssist
+          variables={variables}
+          onInsertVar={(token) =>
+            setSavePath((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+          }
+        />
         <div className="flex gap-2">
           <select
             value={writeMode}
@@ -3765,40 +5952,33 @@ function WriteFileSheet({
         {format === "csv" || format === "xlsx" ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-text">Columns → variables</p>
-            {Object.entries(csvMap).map(([col, v]) => (
-              <div key={col} className="flex gap-2">
+            {csvRows.map((row) => (
+              <div key={row.id} className="flex gap-2">
                 <Input
                   placeholder="Column name"
-                  value={col}
+                  value={row.name}
                   onChange={(e) => {
-                    const nv = e.target.value;
-                    setCsvMap((m) => {
-                      const n = { ...m };
-                      delete n[col];
-                      n[nv] = v;
-                      return n;
-                    });
+                    const name = e.target.value;
+                    setCsvRows((rows) => rows.map((r) => (r.id === row.id ? { ...r, name } : r)));
                   }}
                   className="w-32"
                 />
                 <div className="flex-1">
                   <VariableSelect
-                    value={v}
-                    onChange={(val) => setCsvMap((m) => ({ ...m, [col]: val }))}
+                    value={row.variable}
+                    onChange={(variable) =>
+                      setCsvRows((rows) =>
+                        rows.map((r) => (r.id === row.id ? { ...r, variable } : r)),
+                      )
+                    }
                     variables={variables}
-                    placeholder={`Variable for ${col}`}
+                    placeholder={`Variable for ${row.name || "column"}`}
                   />
                 </div>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() =>
-                    setCsvMap((m) => {
-                      const n = { ...m };
-                      delete n[col];
-                      return n;
-                    })
-                  }
+                  onClick={() => setCsvRows((rows) => rows.filter((r) => r.id !== row.id))}
                 >
                   ×
                 </Button>
@@ -3808,7 +5988,14 @@ function WriteFileSheet({
               variant="secondary"
               size="sm"
               onClick={() =>
-                setCsvMap((m) => ({ ...m, [`column${Object.keys(m).length + 1}`]: "" }))
+                setCsvRows((rows) => [
+                  ...rows,
+                  {
+                    id: `row-${++rowSeq.current}`,
+                    name: freshRowName("column", rows),
+                    variable: "",
+                  },
+                ])
               }
             >
               + Column
@@ -3825,40 +6012,33 @@ function WriteFileSheet({
               <p className="flex-1 text-xs font-medium text-text">Keys → variables (quick mask)</p>
               <p className="text-[11px] text-faint">or use custom template below</p>
             </div>
-            {Object.entries(jsonMap).map(([k, v]) => (
-              <div key={k} className="flex gap-2">
+            {jsonRows.map((row) => (
+              <div key={row.id} className="flex gap-2">
                 <Input
                   placeholder="Key name"
-                  value={k}
+                  value={row.name}
                   onChange={(e) => {
-                    const nk = e.target.value;
-                    setJsonMap((m) => {
-                      const n = { ...m };
-                      delete n[k];
-                      n[nk] = v;
-                      return n;
-                    });
+                    const name = e.target.value;
+                    setJsonRows((rows) => rows.map((r) => (r.id === row.id ? { ...r, name } : r)));
                   }}
                   className="w-36"
                 />
                 <div className="flex-1">
                   <VariableSelect
-                    value={v}
-                    onChange={(val) => setJsonMap((m) => ({ ...m, [k]: val }))}
+                    value={row.variable}
+                    onChange={(variable) =>
+                      setJsonRows((rows) =>
+                        rows.map((r) => (r.id === row.id ? { ...r, variable } : r)),
+                      )
+                    }
                     variables={variables}
-                    placeholder={`Variable for ${k}`}
+                    placeholder={`Variable for ${row.name || "key"}`}
                   />
                 </div>
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={() =>
-                    setJsonMap((m) => {
-                      const n = { ...m };
-                      delete n[k];
-                      return n;
-                    })
-                  }
+                  onClick={() => setJsonRows((rows) => rows.filter((r) => r.id !== row.id))}
                 >
                   ×
                 </Button>
@@ -3867,13 +6047,24 @@ function WriteFileSheet({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => setJsonMap((m) => ({ ...m, [`key${Object.keys(m).length + 1}`]: "" }))}
+              onClick={() =>
+                setJsonRows((rows) => [
+                  ...rows,
+                  { id: `row-${++rowSeq.current}`, name: freshRowName("key", rows), variable: "" },
+                ])
+              }
             >
               + Key
             </Button>
             <p className="text-xs font-medium text-text">
               Custom JSON template (with {"{{var}}"} — preview on the right)
             </p>
+            <ValueAssist
+              variables={variables}
+              onInsertVar={(token) =>
+                setJsonTemplate((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+              }
+            />
             <textarea
               value={jsonTemplate}
               onChange={(e) => setJsonTemplate(e.target.value)}
@@ -3911,10 +6102,19 @@ function WriteFileSheet({
                 format,
                 writeMode,
               };
+              // Every mapped variable is stored on the step (comma-joined) so
+              // later steps list ALL of them — never just the first.
+              const mappedVars =
+                format === "csv" || format === "xlsx"
+                  ? csvRows.map((r) => r.variable).filter(Boolean)
+                  : format === "json"
+                    ? jsonRows.map((r) => r.variable).filter(Boolean)
+                    : [];
               if (format === "txt") meta["variable"] = sourceVar;
-              if (format === "csv" || format === "xlsx") meta["columnMap"] = JSON.stringify(csvMap);
+              if (format === "csv" || format === "xlsx")
+                meta["columnMap"] = JSON.stringify(rowsToMap(csvRows));
               if (format === "json") {
-                meta["jsonMap"] = JSON.stringify(jsonMap);
+                meta["jsonMap"] = JSON.stringify(rowsToMap(jsonRows));
                 meta["template"] = jsonTemplate;
                 setPreview(previewText);
               }
@@ -3922,11 +6122,7 @@ function WriteFileSheet({
               onAdd(
                 newStep("write", {
                   value: value || null,
-                  variable:
-                    sourceVar ||
-                    Object.values(csvMap).find(Boolean) ||
-                    Object.values(jsonMap).find(Boolean) ||
-                    null,
+                  variable: sourceVar || (mappedVars.length ? mappedVars.join(",") : "") || null,
                   resilience: initial?.resilience ?? null,
                   label: `Write ${fileName || "file"}.${format}`,
                   meta,
@@ -3949,42 +6145,238 @@ function WriteFileSheet({
   );
 }
 
+function DeleteFileSheet({
+  onAdd,
+  onClose,
+  variables,
+  initial,
+}: {
+  onAdd: (s: DraftStep) => void;
+  onClose: () => void;
+  variables: string[];
+  /** Edit mode: prefill from this step; submitting updates instead of adding. */
+  initial?: DraftStep | null;
+}) {
+  const isEdit = !!initial;
+  const initialMeta = initial?.meta ?? {};
+  const [filePath, setFilePath] = useState(initialMeta["filePath"] ?? initial?.value ?? "");
+  const [mode, setMode] = useState<"whole" | "first" | "last" | "nth">(
+    (initialMeta["mode"] as "whole" | "first" | "last" | "nth" | undefined) ?? "whole",
+  );
+  const [lineNumber, setLineNumber] = useState(initialMeta["line"] ?? "1");
+  const [showWorkspace, setShowWorkspace] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const fileName = (filePath.split(/[/\\]/).pop() ?? filePath).trim();
+  return (
+    <Modal open onClose={onClose} title={isEdit ? "Edit delete" : "Delete — file to remove"}>
+      <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
+        <p className="text-xs text-muted">
+          Deletes only inside the AI workspace — pick a saved file below. Anything outside is
+          refused at replay, so there is no OS file picker here on purpose.
+        </p>
+        <div className="flex gap-2">
+          <Button variant="primary" size="sm" onClick={() => setShowWorkspace(true)}>
+            Browse saved
+          </Button>
+        </div>
+        {showWorkspace ? (
+          <WorkspaceFilePicker
+            onPick={(abs) => {
+              setShowWorkspace(false);
+              setFilePath(abs);
+            }}
+            onClose={() => setShowWorkspace(false)}
+            title="Choose a saved file to delete"
+          />
+        ) : null}
+        <Input
+          placeholder="File path — usually a workspace file name"
+          value={filePath}
+          onChange={(e) => setFilePath(e.target.value)}
+        />
+        <ValueAssist
+          variables={variables}
+          onInsertVar={(token) =>
+            setFilePath((prev) => (prev ? `${prev}{{${token}}}` : `{{${token}}}`))
+          }
+        />
+        <label className="block text-xs font-medium text-text">
+          What to delete
+          <select
+            value={mode}
+            onChange={(e) => setMode(e.target.value as typeof mode)}
+            className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+          >
+            <option value="whole">Whole file — remove it completely</option>
+            <option value="first">First line / first row</option>
+            <option value="last">Last line / last row</option>
+            <option value="nth">Nth line / row</option>
+          </select>
+        </label>
+        {mode === "nth" ? (
+          <Input
+            placeholder="Line number (1-based)"
+            value={lineNumber}
+            onChange={(e) => setLineNumber(e.target.value.replace(/\D/g, ""))}
+          />
+        ) : null}
+        {fileName ? (
+          <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
+            {mode === "whole" ? (
+              <>
+                Will delete <strong>{fileName}</strong> at replay.
+              </>
+            ) : (
+              <>
+                Will delete{" "}
+                <strong>
+                  {mode === "first"
+                    ? "the first line"
+                    : mode === "last"
+                      ? "the last line"
+                      : `line ${lineNumber || "?"}`}
+                </strong>{" "}
+                of <strong>{fileName}</strong> at replay (rest of the file stays).
+              </>
+            )}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button variant="primary" disabled={!filePath.trim()} onClick={() => setConfirming(true)}>
+            {isEdit ? "Save changes" : "Add delete step"}
+          </Button>
+        </div>
+      </div>
+      <ConfirmDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        onConfirm={() => {
+          const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+          const format = ["txt", "csv", "xlsx", "xls", "json"].includes(ext)
+            ? ext === "xls"
+              ? "xlsx"
+              : ext
+            : "txt";
+          const modeLabel =
+            mode === "whole"
+              ? ""
+              : mode === "first"
+                ? " first line"
+                : mode === "last"
+                  ? " last line"
+                  : ` line ${lineNumber || "?"}`;
+          onAdd(
+            newStep("delete", {
+              value: filePath.trim(),
+              resilience: initial?.resilience ?? null,
+              label: `Delete ${fileName || "file"}${modeLabel}`,
+              meta: {
+                filePath: filePath.trim(),
+                fileName,
+                mode,
+                line: lineNumber || "1",
+                format,
+              },
+            }),
+          );
+          toast(
+            "success",
+            isEdit ? "Delete step updated" : `Delete step added for ${fileName || "file"}`,
+          );
+          setConfirming(false);
+          onClose();
+        }}
+        title={`Delete ${fileName || "file"}?`}
+        confirmLabel={isEdit ? "Save changes" : "Add delete step"}
+        message={
+          <>
+            At replay this removes{" "}
+            <strong>
+              {mode === "whole"
+                ? fileName || filePath
+                : mode === "first"
+                  ? `the first line of ${fileName || filePath}`
+                  : mode === "last"
+                    ? `the last line of ${fileName || filePath}`
+                    : `line ${lineNumber || "?"} of ${fileName || filePath}`}
+            </strong>{" "}
+            from the AI workspace. This cannot be undone.
+          </>
+        }
+      />
+    </Modal>
+  );
+}
+
+/**
+ * Warns about `{{tokens}}` with no saved value (they stop the run at
+ * replay) and offers the near-miss saved value in one click. Warning only —
+ * never blocking: the value may legitimately arrive from a later-added step.
+ */
+function UnknownVarsHint({
+  text,
+  variables,
+  onFix,
+}: {
+  text: string;
+  variables: string[];
+  onFix: (token: string, suggestion: string) => void;
+}) {
+  const unknown = useMemo(() => {
+    const tokens = new Set<string>();
+    const re = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) tokens.add(m[1]);
+    return Array.from(tokens).filter(
+      (t) => t.toLowerCase() !== "clipboard" && !variables.includes(t),
+    );
+  }, [text, variables]);
+  if (!unknown.length) return null;
+  return (
+    <div className="space-y-1 rounded-xl border border-line bg-surface px-3 py-2 text-[11px]">
+      {unknown.map((t) => {
+        const s = suggestVarName(t, variables);
+        return (
+          <p key={t} className="text-text">
+            {`{{${t}}}`} has no saved value yet — the step would stop at replay.{" "}
+            {s ? (
+              <button
+                type="button"
+                className="text-brand-500 hover:underline"
+                onClick={() => onFix(t, s)}
+              >
+                Use {`{{${s}}}`} instead
+              </button>
+            ) : null}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function AiSheet({
   onAdd,
-  onAddSteps,
   onClose,
   variables,
   varValues,
-  setVarValues,
   initial,
-  profileId,
-  sessionId,
-  pageId,
 }: {
   onAdd: (s: DraftStep) => void;
-  /** Bulk insert for materialized AI steps (one update, unique seqs). */
-  onAddSteps?: (list: DraftStep[]) => void;
   onClose: () => void;
   variables: string[];
   varValues: Record<string, string>;
-  setVarValues: (m: Record<string, string>) => void;
   /** Edit mode: prefill from this step; submitting updates instead of adding. */
   initial?: DraftStep | null;
-  /** Profile in context (local-data questions answer about it). */
-  profileId: string;
-  /** Live recorder page: unlocks page tools in preview (same as replay). */
-  sessionId: string | null;
-  pageId: string | null;
 }) {
   const isEdit = !!initial;
   const [prompt, setPrompt] = useState(initial?.value ?? "");
-  const [outputVars, setOutputVars] = useState<string[]>(() =>
-    (initial?.variable ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  );
-  const [newVar, setNewVar] = useState("");
+  // No answer declarations: the AI names its own answers and every key
+  // becomes a saved value (backend splits undeclared JSON answers). Old
+  // steps that declared names keep working — their names still route.
   const [provider, setProvider] = useState<string>(initial?.meta?.["provider"] ?? "");
   const [model, setModel] = useState<string>(initial?.meta?.["model"] ?? "");
   const [allowDeletes, setAllowDeletes] = useState(
@@ -3992,17 +6384,24 @@ function AiSheet({
   );
   const [providers, setProviders] = useState<AdapterStatus[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
-  const [inputValues, setInputValues] = useState<Record<string, string>>(varValues);
-  const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<null | {
-    output: string;
-    vars: Record<string, string>;
-    connectorCalls?: string[];
-    pageAttached: boolean;
-    pageAttachNote?: string | null;
-    materializedSteps?: MaterializedStep[];
-  }>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [showSavedPicker, setShowSavedPicker] = useState(false);
+  // Files attached to this step (workspace names). Persisted in meta.files
+  // so edit mode restores them and replay hands the same files to the AI.
+  const [staged, setStaged] = useState<string[]>(() => {
+    try {
+      const parsed = JSON.parse(initial?.meta?.["files"] ?? "[]") as unknown;
+      return Array.isArray(parsed) ? parsed.filter((f): f is string => typeof f === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  // Saved files only — the Files page manages uploads, so the AI step just
+  // picks from the workspace. The picker stays open: pick several files in
+  // a row, Done when finished.
+  const attachSaved = (abs: string) => {
+    const name = abs.split(/[/\\]/).pop() ?? abs;
+    setStaged((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  };
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const insertIntoPrompt = useCallback(
     (token: string) => {
@@ -4026,17 +6425,8 @@ function AiSheet({
     },
     [prompt],
   );
-  const addOutputVarAndInsert = useCallback(
-    (v: string) => {
-      const clean = v.trim().replace(/[^A-Za-z0-9_]/g, "");
-      if (!clean) return;
-      if (!outputVars.includes(clean)) setOutputVars((prev) => [...prev, clean]);
-      const token = `{{${clean}}}`;
-      if (!prompt.includes(token)) insertIntoPrompt(token);
-    },
-    [outputVars, prompt, insertIntoPrompt],
-  );
-  // token suggestions parsed from prompt
+  // token suggestions parsed from prompt (inputs only — answers are the
+  // AI's business now and are never declared here)
   const promptTokens = useMemo(() => {
     const tokens = new Set<string>();
     const re = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
@@ -4044,10 +6434,6 @@ function AiSheet({
     while ((m = re.exec(prompt)) !== null) tokens.add(m[1]);
     return Array.from(tokens);
   }, [prompt]);
-  const suggestedOutputs = useMemo(
-    () => promptTokens.filter((t) => !variables.includes(t)),
-    [promptTokens, variables],
-  );
   const suggestedInputs = useMemo(
     () => promptTokens.filter((t) => variables.includes(t)),
     [promptTokens, variables],
@@ -4076,57 +6462,13 @@ function AiSheet({
   useEffect(() => {
     if (!provider && configured.length === 1) setProvider(String(configured[0].providerId));
   }, [configured, provider]);
-  const addOutputVar = () => {
-    const v = newVar.trim().replace(/[^A-Za-z0-9_]/g, "");
-    if (!v || outputVars.includes(v)) return;
-    setOutputVars((prev) => [...prev, v]);
-    const token = `{{${v}}}`;
-    if (!prompt.includes(token)) insertIntoPrompt(token);
-    setNewVar("");
-  };
-  const primaryOutput = outputVars.join(", ");
-  const runPreview = async () => {
-    const effectivePrompt = prompt.trim();
-    const effectiveOutputs = primaryOutput || "output";
-    // auto-ensure prompt references the outputs so preview is meaningful
-    if (!effectivePrompt) {
-      toast("error", "Write a prompt first");
-      return;
-    }
-    setRunning(true);
-    setResult(null);
-    setError(null);
-    try {
-      // For preview, synthesize input values from recorder live values if user hasn't typed them
-      const mergedInputs: Record<string, string> = { ...inputValues };
-      for (const v of variables)
-        if (!mergedInputs[v] && varValues[v]) mergedInputs[v] = varValues[v];
-      const res = await aiRun({
-        prompt: effectivePrompt,
-        variables: mergedInputs,
-        provider,
-        model,
-        outputVars: effectiveOutputs,
-        allowDestructive: allowDeletes,
-        profileId,
-        sessionId,
-        pageId,
-      });
-      setResult(res);
-      if (Object.keys(res.vars).length) setVarValues(res.vars);
-    } catch (e) {
-      setError(String((e as Error)?.message ?? e).slice(0, 300));
-    } finally {
-      setRunning(false);
-    }
-  };
   return (
     <Modal
       open
       onClose={onClose}
       title={
         isEdit
-          ? `Edit AI step — decides ${initial?.variable ?? "answer"}`
+          ? `Edit AI step — decides ${initial?.variable?.trim() ? initial.variable : "its own answers"}`
           : "AI decides — let AI fill in values"
       }
     >
@@ -4180,38 +6522,14 @@ function AiSheet({
                 }}
                 className="mt-1 w-full rounded-xl border border-line bg-surface px-2 py-1.5 text-sm"
               >
-                <option value="">
-                  {variables.length ? "Choose a saved value…" : "No saved values yet"}
-                </option>
+                <option value="">Choose a saved value…</option>
                 {variables.map((v) => (
                   <option key={v} value={v}>
-                    {v} — {varValues[v]?.slice(0, 18) || inputValues[v]?.slice(0, 18) || "—"}
+                    {v} — {varValues[v]?.slice(0, 18) || "—"}
                   </option>
                 ))}
+                <option value="clipboard">{"{{clipboard}} (live at replay)"}</option>
               </select>
-            </label>
-            <label className="block text-xs font-medium text-text">
-              Name an answer it should produce
-              <div className="mt-1 flex gap-1">
-                <select
-                  value=""
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    if (v) addOutputVarAndInsert(v);
-                    e.target.value = "";
-                  }}
-                  className="flex-1 rounded-xl border border-line bg-surface px-2 py-1.5 text-sm"
-                >
-                  <option value="">
-                    {variables.length ? "Reuse a name…" : "No saved values yet"}
-                  </option>
-                  {variables.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </label>
           </div>
           {suggestedInputs.length ? (
@@ -4219,114 +6537,73 @@ function AiSheet({
               Uses saved values: {suggestedInputs.join(", ")}
             </p>
           ) : null}
-          {suggestedOutputs.length ? (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-faint">Answers mentioned:</span>
-              {suggestedOutputs.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => addOutputVarAndInsert(t)}
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${outputVars.includes(t) ? "bg-brand-500/20 text-brand-600 dark:text-brand-300" : "bg-surface2 text-muted hover:bg-surface"}`}
-                >
-                  {t} {outputVars.includes(t) ? "✓" : "+"}
-                </button>
-              ))}
-            </div>
-          ) : null}
+          <UnknownVarsHint
+            text={prompt}
+            variables={variables}
+            onFix={(token, suggestion) => {
+              const re = new RegExp(`\\{\\{\\s*${token}\\s*\\}\\}`, "g");
+              setPrompt((prev) => prev.replace(re, `{{${suggestion}}}`));
+            }}
+          />
           <p className="text-[11px] text-faint">
             Tip: each answer becomes a saved value you can use in later steps.
           </p>
-        </div>
-
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-text">
-            Saved values — live from recorder (editable for preview)
-          </p>
-          {variables.length ? (
-            <div className="space-y-1">
-              {variables.map((v) => (
-                <div key={v} className="flex items-center gap-2">
-                  <code className="w-28 shrink-0 truncate rounded bg-surface2 px-2 py-1 text-[11px] text-text">
-                    {v}
-                  </code>
-                  <Input
-                    value={inputValues[v] ?? varValues[v] ?? ""}
-                    onChange={(e) => setInputValues((prev) => ({ ...prev, [v]: e.target.value }))}
-                    placeholder={varValues[v]?.slice(0, 40) || "value at replay"}
-                    className="flex-1"
-                  />
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => insertIntoPrompt(`{{${v}}}`)}
-                    title="Mention in the instruction"
-                  >
-                    Insert
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-[11px] text-faint">
-              No saved values yet — extract one first, or write an instruction that produces an
-              answer.
-            </p>
-          )}
-        </div>
-
-        <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
-          <p className="text-xs font-medium text-text">Answers — what the AI will produce</p>
-          {outputVars.length ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-500/10 px-2.5 py-1 text-xs font-medium text-brand-600 dark:text-brand-300">
-              {outputVars.join(", ")}
-              <button
-                type="button"
-                onClick={() => setOutputVars([])}
-                className="ml-0.5 rounded-full p-0.5 hover:bg-surface"
-                aria-label="Clear answers"
-              >
-                ×
-              </button>
-            </span>
-          ) : (
-            <span className="text-xs text-faint">
-              None — will save a single answer called “output”
-            </span>
-          )}
-          {outputVars.length > 1 ? (
-            <div className="flex flex-wrap gap-1">
-              <span className="text-[11px] text-faint">Answers:</span>
-              {outputVars.map((v) => (
-                <span
-                  key={v}
-                  className="inline-flex items-center gap-0.5 rounded-full bg-surface px-2 py-0.5 text-[11px] text-muted"
-                >
-                  <code className="text-text">{v}</code>
-                  <button
-                    type="button"
-                    onClick={() => setOutputVars((prev) => prev.filter((x) => x !== v))}
-                    className="rounded-full p-0.5 hover:bg-surface2"
-                  >
-                    ×
-                  </button>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button size="sm" variant="secondary" onClick={() => setShowSavedPicker(true)}>
+                Attach saved files…
+              </Button>
+              {staged.length ? (
+                <span className="text-[11px] text-faint">
+                  {staged.length} file{staged.length === 1 ? "" : "s"} — the AI reads{" "}
+                  {staged.length === 1 ? "it" : "them"} with your instruction.
                 </span>
-              ))}
+              ) : (
+                <span className="text-[11px] text-faint">
+                  Give the AI files to work with — add uploads on the Files page first.
+                </span>
+              )}
             </div>
-          ) : null}
-          <div className="flex gap-2">
-            <Input
-              placeholder="New answer name — e.g. summary"
-              value={newVar}
-              onChange={(e) => setNewVar(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))}
-              className="flex-1"
-            />
-            <Button size="sm" variant="secondary" onClick={addOutputVar} disabled={!newVar.trim()}>
-              Add + mention
-            </Button>
+            {staged.length ? (
+              <ul className="flex flex-wrap gap-1.5">
+                {staged.map((name) => (
+                  <li
+                    key={name}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11px] text-text"
+                  >
+                    <FileKindIcon name={name} isDir={false} size={12} />
+                    <span className="max-w-40 truncate" title={name}>
+                      {name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setStaged((prev) => prev.filter((f) => f !== name))}
+                      className="text-faint hover:text-danger"
+                      aria-label={`Remove ${name}`}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
-          <p className="text-[11px] text-faint">
-            Adding an answer also mentions it in the instruction so the AI knows what to return.
+        </div>
+        {showSavedPicker ? (
+          <WorkspaceFilePicker
+            onPick={(abs) => attachSaved(abs)}
+            onClose={() => setShowSavedPicker(false)}
+            title="Attach saved files — tap each file, then Done"
+            selectionTray={staged}
+          />
+        ) : null}
+
+        <div className="rounded-xl border border-line bg-surface2/50 p-3">
+          <p className="text-xs font-medium text-text">Answers — the AI decides</p>
+          <p className="mt-0.5 text-[11px] text-faint">
+            No need to name anything: the AI returns named answers (for example username and
+            password) and each one automatically becomes a saved value for later steps. Preview
+            below to see what it saved.
           </p>
         </div>
 
@@ -4390,128 +6667,39 @@ function AiSheet({
           </span>
         </label>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void runPreview()}
-          disabled={running || !prompt.trim()}
-          className="w-full"
-        >
-          {running ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}{" "}
-          {running ? "Running…" : "Run & preview result"}
-        </Button>
-        {error ? (
-          <p className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-        {result ? (
-          <div className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
-            <p className="text-xs font-medium text-text">Result — answers with their values</p>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-surface px-3 py-2 font-mono text-[11px] text-muted">
-              {result.output}
-            </pre>
-            {!result.pageAttached ? (
-              <p className="text-[11px] text-faint">
-                Preview ran page-blind — page actions like opening sites resolve during replay.{" "}
-                {result.pageAttachNote ?? "Open the recorder browser and preview again."}
-              </p>
-            ) : null}
-            {result.connectorCalls?.length ? (
-              <div className="space-y-1">
-                <p className="text-[11px] font-medium text-muted">Used your connected services:</p>
-                <ul className="space-y-0.5">
-                  {result.connectorCalls.map((call, i) => (
-                    <li key={i} className="font-mono text-[11px] text-muted">
-                      {call}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-            {Object.keys(result.vars).length ? (
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(result.vars).map(([k, v]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => toast("info", `${k} = ${v}`)}
-                    className="rounded-full bg-brand-500/10 px-2 py-1 text-[11px] font-medium text-brand-600 dark:text-brand-300"
-                    title={v}
-                  >
-                    {k} = {v.slice(0, 24)}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        <p className="text-[11px] text-faint">
+          Replay runs this step live and the run log shows what the AI did — answers become saved
+          values for later steps automatically.
+        </p>
 
         <div className="flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          {result?.materializedSteps?.length && !isEdit ? (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                const steps = (result.materializedSteps ?? []).map((ms) =>
-                  newStep(ms.kind as HumanStepKind, {
-                    url: ms.url ?? null,
-                    selector: ms.selector ?? null,
-                    locator: (ms.locator as Locator) ?? null,
-                    value: ms.value ?? null,
-                    key: ms.key ?? null,
-                    meta: { ...(ms.meta ?? {}), origin: "ai" },
-                    variable: ms.variable ?? null,
-                    attribute: ms.attribute ?? null,
-                  }),
-                );
-                if (onAddSteps) onAddSteps(steps);
-                else for (const s of steps) onAdd(s);
-                toast(
-                  "success",
-                  `Added ${steps.length} steps from the AI run — replay runs them directly, no model needed`,
-                );
-                onClose();
-              }}
-              title="Insert the AI's demonstrated actions as plain replay steps (deterministic — no model, no tokens on replay). Shown only when every action converted losslessly; judgment calls (conditions, services) still need the AI step."
-            >
-              {`Add ${result.materializedSteps.length} step${result.materializedSteps.length === 1 ? "" : "s"} instead`}
-            </Button>
-          ) : null}
           <Button
             variant="primary"
             disabled={!prompt.trim()}
             onClick={() => {
-              const finalOutputs = outputVars.length ? outputVars : ["output"];
-              const finalOutputStr = finalOutputs.join(", ");
-              let finalPrompt = prompt;
-              // ensure prompt references outputs — insert any missing {{output}} token
-              for (const ov of finalOutputs) {
-                const tok = `{{${ov}}}`;
-                if (!finalPrompt.includes(tok))
-                  finalPrompt = finalPrompt ? `${finalPrompt} ${tok}` : tok;
-              }
+              // The prompt goes in untouched: no {{answer}} tokens are ever
+              // appended (the model names its own answers), so instructions
+              // can never poison themselves.
               const meta: Record<string, string> = {};
               if (provider) meta["provider"] = provider;
               if (model) meta["model"] = model;
               if (allowDeletes) meta["allowDestructive"] = "true";
-              if (result?.output) meta["preview"] = result.output.slice(0, 200);
+              if (staged.length) meta["files"] = JSON.stringify(staged);
               onAdd(
                 newStep("ai", {
-                  value: finalPrompt,
-                  variable: finalOutputStr,
+                  value: prompt,
+                  variable: "",
                   resilience: initial?.resilience ?? null,
-                  label: `AI decides ${finalOutputStr}`,
+                  label: "AI decides",
                   meta,
                 }),
               );
               toast(
                 "success",
-                isEdit
-                  ? `AI step updated — it will decide ${finalOutputStr}`
-                  : `AI step added — it will decide ${finalOutputStr}`,
+                isEdit ? "AI step updated" : "AI step added — it names its own answers",
               );
               onClose();
             }}

@@ -1,4 +1,4 @@
-#![cfg(test)]
+﻿#![cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -656,6 +656,7 @@ fn live_replay_saved_recording() {
         // Live smoke has no integrations key: connector tools stay off.
         None,
         None,
+        &super::playback::PlaybackRunOptions::default(),
     );
     println!(
         "[replay] RESULT completed={} failed_step={:?} error={:?}",
@@ -1065,7 +1066,11 @@ fn live_record_replay_contract() {
         condition: None,
         resilience: None,
         page_url: None,
+        frame_selector: None,
         meta: Default::default(),
+        transform: None,
+        script: None,
+        run_recording: None,
     };
     let mut recording = HumanRecording::new("smoke-contract", &created.id);
     recording.steps = vec![
@@ -1140,7 +1145,11 @@ fn live_record_replay_contract() {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
         };
         let restart = HumanStep {
             seq: 2,
@@ -1160,7 +1169,11 @@ fn live_record_replay_contract() {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
         };
         recording.steps.push(HumanStep {
             seq: 7,
@@ -1181,6 +1194,7 @@ fn live_record_replay_contract() {
                 source: ConditionSource::Variable,
                 selector: Some("did_restart".to_string()),
                 locator: None,
+                frame_selector: None,
                 attribute: None,
                 operator: ConditionOperator::NotEquals,
                 expected: "1".to_string(),
@@ -1190,7 +1204,11 @@ fn live_record_replay_contract() {
             }),
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
         });
     }
     recording.steps[0].url = Some("about:blank".to_string());
@@ -1234,6 +1252,7 @@ fn live_record_replay_contract() {
         // Live smoke has no integrations key: connector tools stay off.
         None,
         None,
+        &super::playback::PlaybackRunOptions::default(),
     );
     assert_eq!(
         result.failed_step, None,
@@ -1419,6 +1438,7 @@ fn live_replay_emailnator_on_engine() {
         // Live smoke has no integrations key: connector tools stay off.
         None,
         None,
+        &super::playback::PlaybackRunOptions::default(),
     );
     println!(
         "[emailnator:{engine_name}] RESULT completed={} failed_step={:?} error={:?} vars={:?}",
@@ -1829,7 +1849,11 @@ fn live_extract_email_body() {
         condition: None,
         resilience: None,
         page_url: None,
+        frame_selector: None,
         meta: Default::default(),
+        transform: None,
+        script: None,
+        run_recording: None,
     };
     let mut vars = std::collections::HashMap::new();
     let step_res = super::playback::execute_step(
@@ -1839,6 +1863,9 @@ fn live_extract_email_body() {
         &page,
         &extract_step,
         &mut vars,
+        None,
+        None,
+        &mut Vec::new(),
     );
     println!("[diag-extract] playback extract: {step_res:?} vars={vars:?}");
     assert!(
@@ -1871,9 +1898,13 @@ fn live_extract_email_body() {
         condition: None,
         resilience: None,
         page_url: None,
+        frame_selector: None,
         meta: [("scope".to_string(), "page".to_string())]
             .into_iter()
             .collect(),
+        transform: None,
+        script: None,
+        run_recording: None,
     };
     let mut vars2 = std::collections::HashMap::new();
     let whole_res = super::playback::execute_step(
@@ -1883,6 +1914,9 @@ fn live_extract_email_body() {
         &page,
         &whole_step,
         &mut vars2,
+        None,
+        None,
+        &mut Vec::new(),
     );
     let whole_text = vars2.get("whole_page").cloned().unwrap_or_default();
     println!(
@@ -2171,4 +2205,2145 @@ fn live_recorder_nairaland_login_view() {
         calm_hit,
         "login form must be visible after settle — otherwise fills can never land"
     );
+}
+
+/// Live repro for the AI-decides scraping task (opencode_input.txt):
+/// "scrape nairaland homepage, top 10 topic name + url + poster".
+/// Drives the recorder AI tool chain end-to-end with NO model:
+/// navigate → snapshot (hrefs inline) → get_text/get_attribute on a real ref
+/// → evaluate bulk extraction. If any link in that chain fails live, the AI
+/// step cannot succeed either. Run with any profile browser open:
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_recorder_nairaland_homepage_scrape -- --nocapture --ignored
+/// ```
+#[test]
+#[ignore]
+fn live_recorder_nairaland_homepage_scrape() {
+    use crate::automation::model::{ActionStatus, LoadState, NavigationWaitUntil, SnapshotLimits};
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with any profile browser open");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[scrape] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(8));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime");
+    let sess = sessions
+        .create_session_with_permissions(
+            &runtime.runtime_id,
+            SessionOwner::Agent {
+                id: "scrape-view".into(),
+            },
+            crate::agent::permissions::session_permissions(
+                crate::config::McpAccessPreset::FullyAutomate,
+            ),
+        )
+        .expect("session");
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+    let run = |op: AutomationOperation| {
+        automation
+            .execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: op,
+            })
+            .expect("execute")
+    };
+
+    eprintln!("[scrape] navigating to nairaland homepage ...");
+    let nav = run(AutomationOperation::Navigate {
+        page_id: page_id.clone(),
+        url: "https://www.nairaland.com".to_string(),
+        wait_until: Some(NavigationWaitUntil::Load),
+    });
+    assert_eq!(nav.status, ActionStatus::Completed, "navigate: {nav:?}");
+    let _ = run(AutomationOperation::WaitForLoadState {
+        page_id: page_id.clone(),
+        state: LoadState::Load,
+        timeout_ms: Some(15_000),
+    });
+
+    // 1. Snapshot must show hrefs inline (the opencode_input.txt complaint).
+    let snap_out = run(AutomationOperation::Snapshot {
+        page_id: page_id.clone(),
+        limits: Some(SnapshotLimits {
+            max_elements: 200,
+            max_text_length: 120,
+            interactive_only: false,
+            visible_only: false,
+        }),
+    });
+    assert_eq!(
+        snap_out.status,
+        ActionStatus::Completed,
+        "snapshot: {snap_out:?}"
+    );
+    let snapshot: crate::automation::model::PageSnapshot =
+        serde_json::from_value(snap_out.data.clone().expect("data")).expect("PageSnapshot");
+    let rendered = crate::agent::runtime::render_snapshot(&snapshot);
+    eprintln!(
+        "[scrape] snapshot: {} chars, {} elements, head:\n{}",
+        rendered.chars().count(),
+        snapshot.elements.len(),
+        rendered.chars().take(3000).collect::<String>()
+    );
+    assert!(
+        rendered.contains("-> /") || rendered.contains("-> https://"),
+        "snapshot must render hrefs inline or AI declares scraping impossible"
+    );
+
+    // 2. Per-element reads via the recorder's build_operation path (what the
+    // model actually calls): get_text + get_attribute href on a real link ref.
+    let first_link = snapshot
+        .elements
+        .iter()
+        .flat_map(flatten_links)
+        .find(|el| el.attributes.contains_key("href"))
+        .expect("homepage has at least one link with href")
+        .ref_id
+        .clone();
+    eprintln!("[scrape] first link ref={first_link}");
+    for (tool, args) in [
+        (
+            "get_text",
+            serde_json::json!({"target": {"ref": first_link}}),
+        ),
+        (
+            "get_attribute",
+            serde_json::json!({"target": {"ref": first_link}, "name": "href"}),
+        ),
+        (
+            "get_html",
+            serde_json::json!({"target": {"ref": first_link}}),
+        ),
+    ] {
+        let op = crate::agent::tools::build_operation(tool, &page_id, &args)
+            .unwrap_or_else(|e| panic!("{tool} must build: {e}"));
+        let out = run(op);
+        assert_eq!(out.status, ActionStatus::Completed, "{tool}: {out:?}");
+        let text = crate::human::playback::render_recorder_browser_outcome(tool, &out);
+        eprintln!(
+            "[scrape] {tool} → {}",
+            text.chars().take(300).collect::<String>()
+        );
+        assert_ne!(
+            text.trim(),
+            "(none)",
+            "{tool} must return content, not (none)"
+        );
+    }
+
+    // 3. Bulk extraction via evaluate (top-10 topics shape the AI needs).
+    // Homepage rows carry title+url only; poster lives on the topic page.
+    // Probe: open the first topic and dump poster candidates.
+    let probe_script = r#"(() => {
+      const isTopic = (h) => !!h && /nairaland\.com\/\d{6,}\//.test(h) && !h.includes('/hopto/');
+      const pick = Array.from(document.querySelectorAll('a')).find(a => isTopic(a.href || ''));
+      return JSON.stringify({ pickAbs: pick ? pick.href : null, pickText: pick ? (pick.innerText||'').trim().slice(0,80) : null });
+    })()"#;
+    let probe = run(AutomationOperation::Evaluate {
+        page_id: page_id.clone(),
+        script: probe_script.to_string(),
+    });
+    eprintln!(
+        "[scrape] poster probe → {}",
+        crate::human::playback::render_recorder_browser_outcome("evaluate", &probe)
+            .chars()
+            .take(2500)
+            .collect::<String>()
+    );
+    // Homepage featured cell holds title+url only; filter strictly to topic
+    // urls (7+ digits, no /hopto/ ads) so the AI never scrapes sponsored junk.
+    let bulk_script = r#"(() => {
+      const isTopic = (h, abs) => {
+        const v = (abs || h || '');
+        return /nairaland\.com\/\d{6,}\//.test(v) && !v.includes('/hopto/');
+      };
+      const anchors = Array.from(document.querySelectorAll('a'))
+        .map(a => ({ text: (a.innerText || a.textContent || '').trim(), href: a.getAttribute('href') || '', abs: a.href || '' }))
+        .filter(x => x.text.length > 3 && isTopic(x.href, x.abs));
+      return JSON.stringify(anchors.slice(0, 10));
+    })()"#;
+    let bulk = run(AutomationOperation::Evaluate {
+        page_id: page_id.clone(),
+        script: bulk_script.to_string(),
+    });
+    assert_eq!(bulk.status, ActionStatus::Completed, "evaluate: {bulk:?}");
+    let bulk_text = crate::human::playback::render_recorder_browser_outcome("evaluate", &bulk);
+    eprintln!("[scrape] evaluate top-10 → {bulk_text}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&bulk_text).expect("evaluate must return JSON array");
+    let items = parsed.as_array().expect("array");
+    assert!(
+        items.len() >= 10,
+        "homepage must yield 10 topic links, got {}: {bulk_text}",
+        items.len()
+    );
+    for item in items.iter().take(10) {
+        let text = item.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        let href = item.get("href").and_then(|v| v.as_str()).unwrap_or("");
+        let abs = item.get("abs").and_then(|v| v.as_str()).unwrap_or("");
+        assert!(!text.is_empty(), "topic title must not be empty: {item}");
+        let is_topic = |v: &str| {
+            v.contains("nairaland.com/") && v.chars().filter(|c| c.is_ascii_digit()).count() >= 6
+                || href_contains_topic_id(v)
+        };
+        assert!(
+            is_topic(abs) || is_topic(href),
+            "topic url must be a real topic, not an ad: {item}"
+        );
+        assert!(
+            !href.contains("/hopto/") && !abs.contains("/hopto/"),
+            "must not scrape ads: {item}"
+        );
+    }
+
+    // Poster lives on the topic page: open the first topic (the "click each"
+    // half of the task) and extract the original poster via several
+    // selectors, reporting which one hit so the AI prompt can name it.
+    let first_abs = items[0]
+        .get("abs")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    assert!(!first_abs.is_empty(), "first topic needs an absolute url");
+    eprintln!("[scrape] opening first topic {first_abs} ...");
+    let nav2 = run(AutomationOperation::Navigate {
+        page_id: page_id.clone(),
+        url: first_abs.clone(),
+        wait_until: Some(NavigationWaitUntil::Load),
+    });
+    assert_eq!(
+        nav2.status,
+        ActionStatus::Completed,
+        "topic navigate: {nav2:?}"
+    );
+    let _ = run(AutomationOperation::WaitForLoadState {
+        page_id: page_id.clone(),
+        state: LoadState::Load,
+        timeout_ms: Some(15_000),
+    });
+    // Poster = `by Name(op)` in the topic body (observed live:
+    // "…Sowore by SlavaUkraini(op): 8:25am"). Extract with the same regex
+    // the AI prompt now names so the model never reports "no poster".
+    let poster_script = r#"(() => {
+      const body = document.body.innerText || '';
+      const op = body.match(/by\s+([A-Za-z0-9_]+)\(op\)/i);
+      const plain = body.match(/by\s+([A-Za-z0-9_]{3,})/i);
+      return JSON.stringify({ poster: op ? op[1] : (plain ? plain[1] : ''), head: body.slice(0, 400) });
+    })()"#;
+    let poster_out = run(AutomationOperation::Evaluate {
+        page_id: page_id.clone(),
+        script: poster_script.to_string(),
+    });
+    assert_eq!(
+        poster_out.status,
+        ActionStatus::Completed,
+        "poster evaluate: {poster_out:?}"
+    );
+    let poster_text =
+        crate::human::playback::render_recorder_browser_outcome("evaluate", &poster_out);
+    eprintln!("[scrape] topic poster probe → {poster_text}");
+    let poster_json: serde_json::Value = serde_json::from_str(&poster_text).expect("poster JSON");
+    let poster = poster_json
+        .get("poster")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    assert!(
+        poster.len() >= 3,
+        "topic page must yield a poster via by-Name(op), got: {poster_text}"
+    );
+    eprintln!("[scrape] poster 100% → {poster} for {first_abs}");
+    // Snapshot on the topic page must also render so get_text/get_attribute
+    // keep working after navigation (ref lifecycle across pages).
+    let tsnap = run(AutomationOperation::Snapshot {
+        page_id: page_id.clone(),
+        limits: Some(SnapshotLimits {
+            max_elements: 200,
+            max_text_length: 120,
+            interactive_only: false,
+            visible_only: false,
+        }),
+    });
+    assert_eq!(
+        tsnap.status,
+        ActionStatus::Completed,
+        "topic snapshot: {tsnap:?}"
+    );
+
+    // 4. Recorder tool surface must contain the full scraping set.
+    let names: Vec<String> = crate::human::playback::recorder_browser_tools()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    for required in [
+        "snapshot",
+        "get_text",
+        "get_attribute",
+        "get_html",
+        "evaluate",
+    ] {
+        assert!(names.contains(&required.to_string()), "missing {required}");
+    }
+    eprintln!("[scrape] VERDICT 100%: snapshot hrefs + get_* reads + evaluate bulk all live-OK");
+}
+
+/// Live proof that a Script step eats REAL browser HTML end to end: writes
+/// a messy forum fixture into a blank page via evaluate (no network —
+/// document.write, not navigation), reads it back through outerHTML exactly
+/// like the whole-page HTML extract does, then runs the canonical topics
+/// script through `run_script` and asserts names + hrefs come out. This is
+/// the user's topics scenario with a live engine in the loop instead of a
+/// fixture string. Gate: `KERES_LIVE_SMOKE=1` with any profile browser open:
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_script_topics_over_browser_html -- --nocapture --ignored
+/// ```
+#[test]
+#[ignore]
+fn live_script_topics_over_browser_html() {
+    use crate::automation::model::{ActionStatus, AutomationOperation};
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with any profile browser open");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        // Nothing alive: launch Testing Profile ourselves (same calls the
+        // app makes from the Launch button).
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[script-live] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(10));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime even after launching Testing Profile");
+    eprintln!("[script-live] runtime {} running", runtime.runtime_id);
+    let sess = {
+        // The freshly launched browser can still be warming up (DevTools
+        // listening but handshake not ready yet): retry the session open.
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match sessions.create_session(&runtime.runtime_id, SessionOwner::User { id: None }) {
+                Ok(s) => break s,
+                Err(e) if attempt < 4 => {
+                    eprintln!("[script-live] session attempt {attempt} failed ({e:?}); retrying...");
+                    std::thread::sleep(Duration::from_secs(8));
+                }
+                Err(e) => panic!("session: {e:?}"),
+            }
+        }
+    };
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+    let run = |op: AutomationOperation| {
+        automation
+            .execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: op,
+            })
+            .expect("execute")
+    };
+
+    // Messy forum HTML: unclosed tags, entities, mixed-case attrs, nesting.
+    // Stage on about:blank (fresh tabs enforce TrustedHTML; a blank document
+    // has no CSP so document.write works without a policy).
+    let blank = run(AutomationOperation::Navigate {
+        page_id: page_id.clone(),
+        url: "about:blank".to_string(),
+        wait_until: None,
+    });
+    assert_eq!(blank.status, ActionStatus::Completed, "about:blank: {blank:?}");
+    let fixture = r#"<html><head><title>Board</title></head><body><div class="topics"><a HREF="/t/1"><b>First &amp; Best</b><span> (12)</span></a><a href='/t/2'>Second topic<a href="/t/3"><img src="x.png">Third</a><a>No href here</a></div></body></html>"#;
+    let write = run(AutomationOperation::Evaluate {
+        page_id: page_id.clone(),
+        script: format!(
+            "(() => {{ document.open(); document.write({}); document.close(); return document.documentElement.outerHTML.length; }})()",
+            serde_json::to_string(fixture).expect("fixture escapes to JSON string"),
+        ),
+    });
+    assert_eq!(write.status, ActionStatus::Completed, "fixture write: {write:?}");
+
+    // The page-source bridge, exactly as whole-page HTML extract reads it.
+    let read = run(AutomationOperation::Evaluate {
+        page_id: page_id.clone(),
+        script: "(() => document.documentElement.outerHTML)()".to_string(),
+    });
+    assert_eq!(read.status, ActionStatus::Completed, "outerHTML read: {read:?}");
+    let page_html = read
+        .data
+        .as_ref()
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        page_html.contains("First"),
+        "browser round-trip lost the fixture ({} chars)",
+        page_html.len()
+    );
+    eprintln!("[script-live] browser HTML round-trip OK ({} chars)", page_html.len());
+
+    // The canonical topics script over REAL browser HTML.
+    let mut vars = std::collections::BTreeMap::new();
+    vars.insert("page_source".to_string(), page_html);
+    let dir = std::env::temp_dir().join(format!("keres-script-live-{}", std::process::id()));
+    let ctx = std::sync::Arc::new(crate::human::script::ScriptCtx::new(dir, 7));
+    let out = crate::human::script::run_script(
+        r#"
+        let links = parse_html(page_source, "a[href]");
+        let rows = [];
+        for link in links {
+            let name = link.text;
+            name.trim();
+            let url = extract_attribute(link, "href");
+            if name.len() > 0 && url.len() > 0 { rows.push(#{"name": name, "url": url}); }
+        }
+        rows
+        "#,
+        &vars,
+        ctx,
+    )
+    .expect("topics script runs over browser HTML");
+    for want in ["First & Best", "/t/1", "Second topic", "/t/2", "Third", "/t/3"] {
+        assert!(out.contains(want), "missing {want} in: {out}");
+    }
+    assert!(!out.contains("No href here"), "href-less anchor leaked in: {out}");
+    eprintln!("[script-live] VERDICT 100%: browser HTML in, topic names + urls out");
+}
+
+/// Live replay of the user's REAL `script_test` recording inside Testing
+/// Profile: loads the saved recording from disk, runs its extract step
+/// (page HTML into `page_source`) through the production `execute_step`,
+/// then runs the canonical topics script over the harvested HTML and
+/// asserts rows come out. Whatever fails here is the true cause of the
+/// user's Generate failures — no mocks, no fixtures. Gate:
+/// `KERES_LIVE_SMOKE=1` (launches Testing Profile when nothing runs):
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_script_test_recording_replay -- --nocapture --ignored
+/// ```
+#[test]
+#[ignore]
+fn live_script_test_recording_replay() {
+    use crate::automation::model::{ActionStatus, AutomationOperation, NavigationWaitUntil};
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 to replay script_test live");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[script-test] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(10));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime even after launching Testing Profile");
+
+    // The user's real recording, straight from disk.
+    let store = crate::human::recording::HumanRecordingStore::new(base.join("human_recordings"));
+    let recording: crate::human::recording::HumanRecording = store
+        .list()
+        .expect("list recordings")
+        .into_iter()
+        .find(|r| r.name == "script_test")
+        .expect("a saved recording named 'script_test'");
+    eprintln!(
+        "[script-test] recording '{}' ({} steps)",
+        recording.recording_id,
+        recording.steps.len()
+    );
+    let extract = recording
+        .steps
+        .iter()
+        .find(|s| matches!(s.kind, crate::human::recording::HumanStepKind::Extract))
+        .expect("script_test holds an extract step")
+        .clone();
+    assert_eq!(
+        extract.variable.as_deref(),
+        Some("page_source"),
+        "extract must save page_source"
+    );
+
+    let sess = {
+        // The freshly launched browser can still be warming up (DevTools
+        // listening but handshake not ready yet): retry the session open.
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match sessions.create_session(&runtime.runtime_id, SessionOwner::User { id: None }) {
+                Ok(s) => break s,
+                Err(e) if attempt < 4 => {
+                    eprintln!("[script-test] session attempt {attempt} failed ({e:?}); retrying...");
+                    std::thread::sleep(Duration::from_secs(8));
+                }
+                Err(e) => panic!("session: {e:?}"),
+            }
+        }
+    };
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+    let run = |op: AutomationOperation| {
+        automation
+            .execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: op,
+            })
+            .expect("execute")
+    };
+
+    // Step 1 of script_test: open the target page (recorded URL).
+    let target_url = recording
+        .steps
+        .iter()
+        .find_map(|s| s.url.clone())
+        .expect("script_test has a page url");
+    eprintln!("[script-test] navigating to {target_url} ...");
+    let nav = run(AutomationOperation::Navigate {
+        page_id: page_id.clone(),
+        url: target_url.clone(),
+        wait_until: Some(NavigationWaitUntil::DomContentLoaded),
+    });
+    assert_eq!(nav.status, ActionStatus::Completed, "navigate: {nav:?}");
+
+    // Step 2 of script_test: the REAL extract step through execute_step.
+    let mut vars = std::collections::HashMap::new();
+    let mut sub_stack = Vec::new();
+    let outcome = crate::human::playback::execute_step(
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page_id,
+        &extract,
+        &mut vars,
+        None,
+        None,
+        &mut sub_stack,
+    );
+    assert!(outcome.is_ok(), "extract step failed: {outcome:?}");
+    let page_source = vars.get("page_source").cloned().unwrap_or_default();
+    eprintln!("[script-test] page_source harvested: {} chars", page_source.len());
+    assert!(
+        page_source.len() > 1000,
+        "page_source too small to be a real page ({} chars)",
+        page_source.len()
+    );
+    assert!(
+        page_source.contains("<a"),
+        "page_source holds no links at all"
+    );
+
+// Link inventory of the REAL page: where do the links live? This is
+    // what decides whether "all topics" is even answerable from this
+    // HTML, and which container the script must scope to.
+    let mut scope = std::collections::BTreeMap::new();
+    scope.insert("page_source".to_string(), page_source.clone());
+    scope.insert("page_url".to_string(), target_url.clone());
+    let dir = std::env::temp_dir().join(format!("keres-script-test-{}", std::process::id()));
+    let ctx = std::sync::Arc::new(crate::human::script::ScriptCtx::new(dir, 7));
+    let inventory = crate::human::script::run_script(
+        r#"
+        let all = parse_html(page_source, "a[href]");
+        let nav_boxes = parse_html(page_source, "nav, header, footer, aside");
+        let nav_hrefs = [];
+        for box in nav_boxes {
+            for link in find_within(box, "a[href]") {
+                nav_hrefs.push(extract_attribute(link, "href"));
+            }
+        }
+        let rows = [];
+        for link in all {
+            rows.push(#{"t": link.text, "u": extract_attribute(link, "href"), "cls": extract_attribute(link, "class")});
+        }
+        #{"total": all.len(), "nav_boxes": nav_boxes.len(), "nav_hrefs": nav_hrefs.len(), "rows": rows}
+        "#,
+        &scope,
+        Arc::clone(&ctx),
+    );
+    eprintln!("[script-test] inventory (raw): {inventory:?}");
+    let raw = inventory.unwrap_or_default();
+
+    // Ancestor chains: what distinguishes a category link from a topic
+    // link? That difference is what `content_links` must key on. Read in
+    // Rust (Rhai has no parent walk).
+    {
+        let document = scraper::Html::parse_document(&page_source);
+        let Ok(sel) = scraper::Selector::parse("a[href]") else {
+            panic!("selector");
+        };
+        let links: Vec<scraper::ElementRef<'_>> = document.select(&sel).collect();
+        eprintln!("[script-test] total anchors with href: {}", links.len());
+        for index in [1usize, 10, 30, 58, 100, 130] {
+            let Some(mut link) = links.get(index).cloned() else {
+                continue;
+            };
+            let href = link.value().attr("href").unwrap_or("").to_string();
+            let text = link.text().collect::<Vec<_>>().join(" ");
+            let mut chain: Vec<String> = Vec::new();
+            loop {
+                let classes: Vec<String> = link.value().classes().map(str::to_string).collect();
+                let id = link.value().id().unwrap_or("").to_string();
+                chain.push(format!(
+                    "<{}{}{}>",
+                    link.value().name(),
+                    if classes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" class=\"{}\"", classes.join(" "))
+                    },
+                    if id.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" id=\"{id}\"")
+                    }
+                ));
+                // Ancestor walk: stop at the document root.
+                match link.parent().and_then(scraper::ElementRef::wrap) {
+                    Some(parent) => link = parent,
+                    None => break,
+                }
+            }
+            eprintln!(
+                "[chain {index}] href={:?} text={:?}\n            chain={}",
+                href,
+                text.chars().take(60).collect::<String>(),
+                chain.join(" < ")
+            );
+        }
+// URL shape histogram: how do SECTION links (single path segment) differ
+        // from DETAIL links (id + slug)? This is what the model needs to
+        // pick "all topics" out of a nav-heavy page, without guessing.
+        {
+            let document = scraper::Html::parse_document(&page_source);
+            let Ok(sel) = scraper::Selector::parse("a[href]") else {
+                panic!("selector");
+            };
+            let mut buckets: std::collections::BTreeMap<String, usize> =
+                std::collections::BTreeMap::new();
+            let mut detail_samples: Vec<String> = Vec::new();
+            for link in document.select(&sel) {
+                let href = link.value().attr("href").unwrap_or("").trim().to_string();
+                let text = link.text().collect::<Vec<_>>().join(" ");
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let path = href
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches("https://")
+                    .trim_start_matches("http://")
+                    .trim_start_matches("www.")
+                    .to_string();
+                let segments: Vec<&str> =
+                    path.split('/').filter(|s| !s.is_empty()).collect();
+                let key = if href.is_empty() {
+                    "empty".to_string()
+                } else if href.starts_with('#') {
+                    "anchor".to_string()
+                } else if href.starts_with("javascript:") {
+                    "javascript".to_string()
+                } else if path.contains('.') && segments.len() <= 1 {
+                    "asset/external".to_string()
+                } else {
+                    match segments.len() {
+                        0 => "root".to_string(),
+                        1 => "1-segment (section)".to_string(),
+                        2 => "2-segment (detail)".to_string(),
+                        n => format!("{n}-segment"),
+                    }
+                };
+                *buckets.entry(key.clone()).or_default() += 1;
+                if key == "2-segment (detail)" && detail_samples.len() < 12 {
+                    detail_samples.push(format!("{} -> {}", text, href));
+                }
+            }
+eprintln!("[script-test] url shape histogram: {buckets:?}");
+            for sample in &detail_samples {
+                eprintln!("[script-test] detail link: {sample}");
+            }
+        }
+    }
+    // Print the first 60 links with their classes so the real topic
+    // container is visible, not guessed.
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
+    if let Some(rows) = parsed.get("rows").and_then(|r| r.as_array()) {
+        eprintln!("[script-test] first 60 links:");
+        for (index, row) in rows.iter().take(60).enumerate() {
+            eprintln!(
+                "[{index}] cls={:?} url={:?} text={:?}",
+                row.get("cls").and_then(|v| v.as_str()).unwrap_or(""),
+                row.get("u").and_then(|v| v.as_str()).unwrap_or(""),
+                row.get("t").and_then(|v| v.as_str()).unwrap_or("").chars().take(40).collect::<String>(),
+            );
+        }
+        eprintln!(
+            "[script-test] totals: {} links",
+            rows.len()
+        );
+    }
+
+    // The canonical topics script over the LIVE-harvested HTML.
+    let out = crate::human::script::run_script(
+        r#"
+        let links = parse_html(page_source, "a[href]");
+        let rows = [];
+        for link in links {
+            let name = link.text;
+            name.trim();
+            let url = extract_attribute(link, "href");
+            if name.len() > 0 && url.len() > 0 { rows.push(#{"name": name, "url": url}); }
+        }
+        rows
+        "#,
+        &scope,
+        Arc::clone(&ctx),
+    )
+    .expect("topics script runs over live page_source");
+    let parsed: serde_json::Value = serde_json::from_str(&out).expect("rows JSON");
+    let rows = parsed.as_array().expect("array of rows");
+    eprintln!("[script-test] topics harvested: {} rows", rows.len());
+    assert!(
+        !rows.is_empty(),
+        "topics script found NOTHING in live page_source ({} chars)",
+        scope["page_source"].len()
+    );
+
+    // The AI actually receives this catalog — it must describe the real page
+    // (tag counts, real hrefs), never read as truncated (the live failure).
+    let catalog = crate::human::script::build_var_catalog(&scope);
+    assert!(
+        catalog.contains("HTML page source"),
+        "catalog must label the page: {catalog}"
+    );
+    assert!(
+        !catalog.contains("is truncated"),
+        "catalog must not read as truncated: {catalog}"
+    );
+    eprintln!("[script-test] catalog sent to the model:\n{catalog}");
+
+    // The invented-name guard fires on the exact live failure (pageHtml).
+    let invented = crate::human::script::unknown_var_references(
+        "let links = parse_html(pageHtml, \"a[href]\"); links",
+        &["page_source".to_string()],
+    );
+    assert_eq!(
+        invented,
+        vec!["pageHtml"],
+        "invented names must be caught before the proof"
+    );
+
+    // BeautifulSoup-parity operations over REAL nairaland markup. These are
+    // the primitives advanced pages need: scoped selects, text filters,
+    // entity decoding, absolute URLs, class reads, and de-duplication.
+    let bs4 = crate::human::script::run_script(
+        r#"
+        // 1. absolute URLs from hrefs (nairaland mixes relative + absolute)
+        let abs = [];
+        for link in parse_html(page_source, "a[href]") {
+            let href = extract_attribute(link, "href");
+            let anchor_only = href.len() > 0 && href[0] == '#';
+            if href.len() > 0 && !anchor_only && !href.starts_with("javascript:") {
+                abs.push(join_url(page_url, href));
+            }
+        }
+        let abs = dedupe(abs);
+
+        // 2. BeautifulSoup :contains() text filter
+        let topics = parse_html(page_source, "a:contains(\"/\")");
+        let has_contains = topics.len();
+
+        // 3. scoped select + get_text + class reads on a real wrapper
+        let body = find_within(page_source, "body");
+        let scoped = if body.len() > 0 { find_within(body[0], "a[href]").len() } else { 0 };
+
+        // 4. hygiene: clean_html drops JS/CSS, normalize + unescape text
+        let clean = clean_html(page_source);
+        let still_has_script = clean.contains("<script");
+        let first = abs[0];
+        let shown = normalize_text(first);
+
+        #{
+            "abs": abs.len(),
+            "all_absolute": shown.contains("://"),
+            "has_contains": has_contains,
+            "scoped": scoped,
+            "clean_chars": clean.len(),
+            "still_has_script": still_has_script,
+            "sample": shown,
+            "class_ok": element_has_class(parse_html(page_source, "body")[0], "x-none"),
+            "tag": element_tag(parse_html(page_source, "html")[0]),
+            "text_len": element_text(parse_html(page_source, "body")[0]).len(),
+        }
+        "#,
+        &scope,
+        Arc::clone(&ctx),
+    )
+    .expect("BeautifulSoup-parity primitives run over live markup");
+    eprintln!("[script-test] bs4-parity over live page: {bs4}");
+    let bs4: serde_json::Value = serde_json::from_str(&bs4).expect("bs4 JSON");
+    assert!(
+        bs4["abs"].as_u64().unwrap_or_default() > 10,
+        "join_url + dedupe found too few links: {bs4}"
+    );
+    assert_eq!(bs4["all_absolute"], serde_json::json!(true), "{bs4}");
+    assert!(
+        bs4["has_contains"].as_u64().unwrap_or_default() > 0,
+        ":contains() must match real nairaland links: {bs4}"
+    );
+    assert!(bs4["scoped"].as_u64().unwrap_or_default() > 0, "{bs4}");
+    assert!(
+        bs4["clean_chars"].as_u64().unwrap_or_default() > 1000,
+        "clean_html dropped too much: {bs4}"
+    );
+    assert_eq!(bs4["still_has_script"], serde_json::json!(false), "{bs4}");
+    assert_eq!(bs4["tag"], serde_json::json!("html"), "{bs4}");
+    assert!(
+        bs4["text_len"].as_u64().unwrap_or_default() > 100,
+        "element_text lost the body text: {bs4}"
+    );
+
+    eprintln!("[script-test] VERDICT 100%: script_test extract + topics script + BS4 parity live-OK");
+}
+
+fn flatten_links<'a>(
+    el: &'a crate::automation::model::SnapshotElement,
+) -> Vec<&'a crate::automation::model::SnapshotElement> {
+    let mut out = vec![el];
+    for child in &el.children {
+        out.extend(flatten_links(child));
+    }
+    out
+}
+
+/// Live replay of the user's real `test7` workflow (single AI step: scrape
+/// nairaland homepage top-10 + save to Google Sheet) through the EXACT
+/// production path (`playback_recording_with_ai`) with the real provider
+/// keys from the keyring and the real Composio account state. No model
+/// involved in the harness itself — the model does the work. Prints what
+/// the user sees on failure (provider status, sheets connectivity, step
+/// outcome) so "not working on my end" becomes a named cause. Run with any
+/// profile browser open:
+///
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && cargo test --lib live_replay_test7_ai_scrape -- --nocapture --ignored
+/// ```
+/// Diagnostic probe: dumps the FULL live schema of APIFY_STORE_GET plus the
+/// FULL validation error of candidate argument shapes. The model read the
+/// schema and still built invalid args 4 times — this shows whether our
+/// truncated preview hides the constraint or the schema itself is odd.
+/// Read-only except one deliberately-invalid execute (free, fails fast).
+/// Gate: `KERES_TEST_TASK8_LIVE=1` (same live keyring backend).
+#[test]
+#[ignore]
+fn live_store_get_probe() {
+    use crate::integrations::composio::ExecuteRequest;
+    if std::env::var_os("KERES_TEST_TASK8_LIVE").is_none() {
+        eprintln!("skipping: set KERES_TEST_TASK8_LIVE=1");
+        return;
+    }
+    let credentials: std::sync::Arc<dyn crate::network::credential_store::CredentialStore> =
+        std::sync::Arc::new(crate::network::credential_store::KeyringCredentialStore);
+    let composio = crate::integrations::composio::ComposioManager::new(
+        credentials,
+        std::sync::Arc::new(crate::integrations::composio::HttpComposioClient::new(
+            crate::integrations::composio::client::DEFAULT_BASE_URL,
+        )),
+    );
+    let info = composio
+        .get_tool("APIFY_STORE_GET")
+        .expect("live get_tool(STORE_GET)");
+    eprintln!("[probe] description: {}", info.description);
+    eprintln!(
+        "[probe] FULL input_schema: {}",
+        serde_json::to_string_pretty(&info.input_schema).unwrap_or_default()
+    );
+    for (label, arguments) in [
+        ("empty", serde_json::json!({})),
+        ("search-reddit", serde_json::json!({"search": "reddit"})),
+        ("q-reddit", serde_json::json!({"q": "reddit"})),
+    ] {
+        let request = ExecuteRequest {
+            tool_slug: "APIFY_STORE_GET".to_string(),
+            arguments: arguments.clone(),
+            connected_account_id: None,
+        };
+        match composio.execute(&request) {
+            Ok(result) => eprintln!(
+                "[probe] {label}: successful={} data={} error={:?}",
+                result.successful,
+                serde_json::to_string(&result.data)
+                    .unwrap_or_default()
+                    .chars()
+                    .take(300)
+                    .collect::<String>(),
+                result.error
+            ),
+            Err(error) => eprintln!(
+                "[probe] {label}: CLIENT error: code={} message={}",
+                error.code, error.message
+            ),
+        }
+    }
+    eprintln!("[probe] DONE");
+}
+
+/// task8 live replay: the REAL "AI decides" scrape-then-save step from the
+/// user's failing runs, executed services-only (no browser) through the
+/// production recorder path — real keyring providers, real Composio, the
+/// user's connected Apify + Google accounts.
+///
+/// This test SPENDS real Apify credit (a few small scraper runs) and
+/// CREATES a real Google Sheet in the user's Drive (the task's own goal —
+/// delete it afterwards). That is why it has its own gate SEPARATE from
+/// `KERES_LIVE_SMOKE` and is `#[ignore]`d from ordinary suites:
+///
+/// ```text
+/// set KERES_TEST_TASK8_LIVE=1 && cargo test --lib live_task8_services_replay -- --nocapture --ignored
+/// ```
+///
+/// Assertions are the task's definition of done: no step error, an answer
+/// naming the new sheet URL, and a bounded number of service executes
+/// (the money rails hold). Everything is printed — calls, durations,
+/// refusals, answer — so a failure reads as a diagnosis, not a code.
+#[test]
+#[ignore]
+fn live_task8_services_replay() {
+    use crate::agent::manager::AiProviderManager;
+    use crate::agent::store::AgentStore;
+    use crate::human::playback::PlaybackRunOptions;
+    use crate::human::playback::{run_recorder_ai_step, RecorderAiContext, RECORDER_EXECUTE_TOOL};
+    if std::env::var_os("KERES_TEST_TASK8_LIVE").is_none() {
+        eprintln!("skipping: set KERES_TEST_TASK8_LIVE=1 to replay task8 live (SPENDS Apify credit + creates a real sheet)");
+        return;
+    }
+    let started = std::time::Instant::now();
+    let credentials: std::sync::Arc<dyn crate::network::credential_store::CredentialStore> =
+        std::sync::Arc::new(crate::network::credential_store::KeyringCredentialStore);
+    let ai_manager = std::sync::Arc::new(AiProviderManager::new(
+        crate::agent::manager::production_adapters(),
+        std::sync::Arc::clone(&credentials),
+        AgentStore::new(
+            std::env::var_os("APPDATA")
+                .map(std::path::PathBuf::from)
+                .expect("APPDATA must exist")
+                .join("com.keres.browser")
+                .join("agents"),
+        ),
+    ));
+    let configured: Vec<String> = ai_manager
+        .status()
+        .iter()
+        .filter(|s| s.configured)
+        .map(|s| format!("{:?}", s.provider_id))
+        .collect();
+    eprintln!("[task8] configured providers: {configured:?}");
+    let composio = crate::integrations::composio::ComposioManager::new(
+        credentials,
+        std::sync::Arc::new(crate::integrations::composio::HttpComposioClient::new(
+            crate::integrations::composio::client::DEFAULT_BASE_URL,
+        )),
+    );
+    eprintln!("[task8] composio key saved: {}", composio.has_api_key());
+    let accounts = composio.list_accounts().expect("live list_accounts");
+    eprintln!(
+        "[task8] connected accounts ({}): {:?}",
+        accounts.len(),
+        accounts
+            .iter()
+            .map(|a| format!("{}/{:?}", a.toolkit, a.status))
+            .collect::<Vec<_>>()
+    );
+
+    let options = PlaybackRunOptions {
+        run_id: "live-task8".to_string(),
+        cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        progress: Some(std::sync::Arc::new(
+            |event: crate::human::playback::PlaybackProgress| {
+                eprintln!("[task8][{}] {}", event.event, event.message);
+            },
+        )),
+        ..Default::default()
+    };
+    let ctx = RecorderAiContext {
+        ai: &ai_manager,
+        composio: Some(&composio),
+        automation: None,
+        sessions: None,
+        session_id: None,
+        page_id: None,
+        storage: None,
+        profile_id: None,
+        jobs: None,
+    };
+    let prompt = "Use the connected Apify account to scrape 5 Reddit posts from people complaining about scheduling clients (client-scheduling pain, scheduling-nightmare type posts). Then create a NEW Google Sheet and write ALL records in ONE batch write with columns title, author, text, url. Answer with the new sheet's URL and the number of records saved.";
+    let vars = std::collections::HashMap::new();
+    let outcome = run_recorder_ai_step(
+        &ctx,
+        prompt,
+        "",
+        &vars,
+        None,
+        None,
+        1,
+        0.7,
+        false,
+        None,
+        &[],
+        &options,
+    );
+    // Diagnostic: which reddit/scraper/runner actions exist at all? (The
+    // model invents slugs when discovery fails — this print shows whether
+    // the catalog or the model is at fault.) Full slug list, untruncated.
+    let all = composio
+        .list_tools(Some("apify"), 200)
+        .expect("live diagnostic list");
+    for tool in all.iter().filter(|tool| {
+        let slug = tool.slug.to_uppercase();
+        slug.contains("REDDIT") || slug.contains("SCRAPE") || slug.contains("RUN_ACTOR")
+    }) {
+        eprintln!("[task8][catalog] {}", tool.slug);
+    }
+    eprintln!("[task8] wall time: {:.1}s", started.elapsed().as_secs_f32());
+    eprintln!("[task8] error: {:?}", outcome.error);
+    eprintln!("[task8] answer: {:?}", outcome.text);
+    let mut executes = 0usize;
+    let mut slugs: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for record in &outcome.records {
+        if record.kind == "connector" && record.detail.starts_with(RECORDER_EXECUTE_TOOL) {
+            executes += 1;
+            let slug = record
+                .detail
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("?")
+                .to_string();
+            *slugs.entry(slug).or_insert(0) += 1;
+        }
+    }
+    eprintln!(
+        "[task8] tool calls: {}, executes: {executes}, per-slug: {slugs:?}",
+        outcome.records.len()
+    );
+    for record in &outcome.records {
+        // UNTRUNCATED: the evidence (hints, receipts, refusals) lives past
+        // 220 chars and truncation has hidden it before.
+        eprintln!("[task8][{}] {}", record.kind, record.detail);
+    }
+    assert!(
+        outcome.error.is_none(),
+        "task8 live replay errored: {:?}",
+        outcome.error
+    );
+    let answer = outcome.text.expect("task8 live replay gave no answer");
+    assert!(
+        answer.contains("docs.google.com"),
+        "answer names no sheet URL: {answer}"
+    );
+    assert!(
+        executes <= 12,
+        "money rails failed: {executes} executes in one step"
+    );
+    eprintln!("[task8] LIVE REPLAY OK — sheet saved within {executes} executes");
+}
+
+#[test]
+#[ignore]
+fn live_replay_test7_ai_scrape() {
+    use crate::agent::manager::AiProviderManager;
+    use crate::agent::store::AgentStore;
+    use crate::human::recording::HumanRecordingStore;
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with any profile browser open");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let storage = crate::storage::StoragePaths::from_base(
+        base.clone(),
+        base.join("cache"),
+        base.join("logs"),
+        std::env::temp_dir(),
+    );
+
+    // 1. The workflow itself.
+    let store = HumanRecordingStore::new(storage.human_recordings_dir.clone());
+    let recording = store
+        .load("hrec_1789742960971_155")
+        .expect("test7 recording must exist");
+    eprintln!(
+        "[test7] workflow '{}' ({} steps)",
+        recording.name,
+        recording.steps.len()
+    );
+    for step in &recording.steps {
+        eprintln!(
+            "[test7]   seq={} kind={:?} var={:?} prompt={}",
+            step.seq,
+            step.kind,
+            step.variable,
+            step.value
+                .as_deref()
+                .unwrap_or("")
+                .chars()
+                .take(120)
+                .collect::<String>()
+        );
+    }
+
+    // 2. Provider + Sheets readiness (the two external causes of "not working").
+    let credentials: std::sync::Arc<dyn crate::network::credential_store::CredentialStore> =
+        std::sync::Arc::new(crate::network::credential_store::KeyringCredentialStore);
+    let ai_manager = std::sync::Arc::new(AiProviderManager::new(
+        crate::agent::manager::production_adapters(),
+        std::sync::Arc::clone(&credentials),
+        AgentStore::new(storage.agents_dir.clone()),
+    ));
+    let status = ai_manager.status();
+    let configured: Vec<String> = status
+        .iter()
+        .filter(|s| s.configured)
+        .map(|s| format!("{:?}", s.provider_id))
+        .collect();
+    eprintln!("[test7] configured providers: {configured:?}");
+    let composio = std::sync::Arc::new(crate::integrations::composio::ComposioManager::new(
+        credentials,
+        std::sync::Arc::new(crate::integrations::composio::HttpComposioClient::new(
+            crate::integrations::composio::client::DEFAULT_BASE_URL,
+        )),
+    ));
+    eprintln!("[test7] composio key saved: {}", composio.has_api_key());
+    match composio.list_accounts() {
+        Ok(accounts) => {
+            let names: Vec<String> = accounts
+                .iter()
+                .map(|a| format!("{}/{}", a.toolkit, a.id))
+                .collect();
+            eprintln!("[test7] connected accounts ({}): {names:?}", accounts.len());
+        }
+        Err(error) => eprintln!("[test7] connected accounts lookup failed: {error}"),
+    }
+
+    // 3. Live browser: running runtime or launch Testing Profile ourselves.
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(crate::profile::events::ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[test7] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(8));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime");
+    let sess = sessions
+        .create_session_with_permissions(
+            &runtime.runtime_id,
+            SessionOwner::Agent {
+                id: "test7-replay".into(),
+            },
+            crate::agent::permissions::session_permissions(
+                crate::config::McpAccessPreset::FullyAutomate,
+            ),
+        )
+        .expect("session");
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+
+    // 4. Replay exactly like the app does.
+    eprintln!("[test7] replaying (this takes a few minutes with a real model) ...");
+    let result = super::playback::playback_recording_with_ai(
+        &recording,
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page_id,
+        Some(ai_manager),
+        &std::collections::HashMap::new(),
+        Some(composio),
+        Some(storage),
+        &super::playback::PlaybackRunOptions::default(),
+    );
+    eprintln!(
+        "[test7] RESULT completed={} failed_step={:?} error={:?}",
+        result.completed, result.failed_step, result.error
+    );
+    for (key, value) in &result.variables {
+        eprintln!(
+            "[test7] var {key} = {}",
+            value.chars().take(500).collect::<String>()
+        );
+    }
+    for fix in &result.ai_fixes {
+        eprintln!(
+            "[test7] ai_fix seq={} kind={} detail={}",
+            fix.step_seq, fix.kind, fix.detail
+        );
+    }
+    assert!(
+        result.failed_step.is_none(),
+        "test7 replay failed: {:?}",
+        result.error
+    );
+}
+
+/// Framed copy + frame-aware conditions + challenge-aware If, proved
+/// against a real headless Chromium with a self-contained fixture (no
+/// network, no side effects). Covers the nairaland_new6 step-20 class
+/// (copy of body text inside an embedded message iframe) and the
+/// challenge-blocked condition path (honest stop, never auto-false).
+///
+/// Run with a built test harness (Chromium/CDP by default; the Gecko family
+/// via BiDi with `KERES_SMOKE_ENGINE=camoufox` or `=gecko`, headed anywhere
+/// with `KERES_SMOKE_HEADED=1`). Live browser tests also need
+/// `KERES_TEST_TASK_LIVE=1` — test builds use a 200 ms connect ceiling
+/// otherwise and every live smoke fails fast at session creation.
+/// ```text
+/// set KERES_LIVE_SMOKE=1 && set KERES_TEST_TASK_LIVE=1 && cargo test -p keres --lib live_copy_condition_frame_smoke -- --nocapture
+/// ```
+#[test]
+#[ignore]
+fn live_copy_condition_frame_smoke() {
+    use crate::automation::model::{AutomationOperation, ElementTarget, Locator};
+    use crate::human::playback::{
+        eval_condition, execute_step, playback_recording_with_ai, probe_challenge_page,
+        selector_syntax_probe_script, wait_for_condition_challenge, ConditionChallenge,
+    };
+    use crate::human::recording::{
+        ConditionOperator, ConditionSource, HumanCondition, HumanRecording, HumanStep,
+        HumanStepKind,
+    };
+    use crate::profile::model::{CreateProfileRequest, ProfileEngine};
+
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 for the framed copy + condition proof");
+        return;
+    }
+    // Engine under test (same convention as the record→replay contract):
+    // `chromium` (CDP) by default, `camoufox` or `gecko` (BiDi) to prove the
+    // same copy/condition/challenge paths on the Gecko family. Plain `gecko`
+    // resolves a system Firefox when no managed build exists.
+    let engine_name = std::env::var("KERES_SMOKE_ENGINE").unwrap_or_else(|_| "chromium".into());
+    let profile_engine = match engine_name.as_str() {
+        "gecko" => ProfileEngine::Gecko,
+        "camoufox" => ProfileEngine::Camoufox,
+        _ => ProfileEngine::Chromium,
+    };
+    // Headed on request (KERES_SMOKE_HEADED=1, same convention as the
+    // record→replay contract): some hosts refuse the headless sandbox while
+    // a visible browser on the same binary runs fine.
+    let headed = std::env::var_os("KERES_SMOKE_HEADED").is_some();
+    let appdata: std::path::PathBuf = std::env::var_os("APPDATA")
+        .map(std::path::PathBuf::from)
+        .expect("APPDATA must exist")
+        .join("com.keres.browser");
+    let temp = tempfile::tempdir().expect("temp dir");
+    let engines = Arc::new(EngineRegistry::new(appdata.join("runtimes")));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+    let repository = ProfileRepository::new(temp.path().join("profiles"));
+    repository.ensure_root().expect("profiles root");
+    let env_runtime = Arc::clone(&runtime_manager);
+    use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+    use crate::network::{
+        credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+        manager::NetworkManager,
+    };
+    let environments = Arc::new(EnvironmentManager::new(
+        EnvironmentRepository::new(temp.path().join("envs")),
+        Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+    ));
+    let profiles = Arc::new(ProfileManager::new(
+        repository,
+        Arc::new(ProfileEventBus::new()),
+        Arc::clone(&runtime_manager),
+        Arc::new(ChromiumSelector),
+        environments,
+        Arc::new(NetworkManager::new(
+            Arc::new(KeyringCredentialStore),
+            Arc::new(NetworkEvents::new()),
+        )),
+    ));
+    let created = profiles
+        .create(&CreateProfileRequest {
+            name: format!("smoke-copy-frame-{engine_name}"),
+            engine: Some(profile_engine),
+            headless: Some(!headed),
+            ..Default::default()
+        })
+        .expect("create profile");
+    profiles.launch(&created.id).expect("launch");
+    let runtime = {
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        loop {
+            if let Some(rt) = runtime_manager.find_active_runtime_for_profile(&created.id) {
+                break rt;
+            }
+            if std::time::Instant::now() >= deadline {
+                panic!("no runtime after 120 s");
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    };
+    let sess = sessions
+        .create_session_with_permissions(
+            &runtime.runtime_id,
+            SessionOwner::Agent {
+                id: "smoke_copy_frame".into(),
+            },
+            crate::agent::permissions::session_permissions(
+                crate::config::McpAccessPreset::FullyAutomate,
+            ),
+        )
+        .expect("session");
+    let page = sessions
+        .create_page(&sess.session_id)
+        .expect("page")
+        .page_id;
+    let run_op = |op: AutomationOperation| {
+        automation
+            .execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: op,
+            })
+            .expect("automation execute")
+    };
+    let completed_data = |op: AutomationOperation| {
+        let res = run_op(op);
+        assert_eq!(
+            res.status,
+            crate::automation::model::ActionStatus::Completed,
+            "op failed: {:?}",
+            res.error
+        );
+        res.data.unwrap_or(serde_json::Value::Null)
+    };
+
+    // 1. Same-origin iframe inbox, written by page script (about:blank +
+    // document.write keeps one origin — cross-origin would only prove the
+    // honest failure path, not the copy).
+    run_op(AutomationOperation::Navigate {
+        page_id: page.clone(),
+        url: "about:blank".to_string(),
+        wait_until: None,
+    });
+    let seed = completed_data(AutomationOperation::Evaluate {
+        page_id: page.clone(),
+        script: r#"(() => {
+  document.open();
+  document.write('<html><head><title>Smoke inbox</title></head><body><h1>Outside</h1><iframe id="mail"></iframe></body></html>');
+  document.close();
+  const f = document.getElementById('mail');
+  const d = f.contentDocument;
+  d.open();
+  d.write('<html><body><p>Please click here: https://example.com/verify?code=ABC123</p></body></html>');
+  d.close();
+  return 'ready:' + (d.body ? d.body.innerText.slice(0, 80) : 'no-body');
+})()"#
+        .to_string(),
+    });
+    let seed_text = seed.as_str().unwrap_or("");
+    println!("[smoke-frame] seed: {seed_text}");
+    assert!(
+        seed_text.contains("ABC123"),
+        "fixture frame is not same-origin readable: {seed_text}"
+    );
+
+    // 2. The step-20 class: GetText on body INSIDE the iframe.
+    let got = completed_data(AutomationOperation::GetText {
+        page_id: page.clone(),
+        target: ElementTarget::Frame {
+            frame: Locator::Css {
+                selector: "#mail".to_string(),
+            },
+            locator: Locator::Css {
+                selector: "body".to_string(),
+            },
+        },
+    });
+    let got_text = got.as_str().unwrap_or("");
+    println!("[smoke-frame] frame body: {got_text}");
+    assert!(
+        got_text.contains("ABC123"),
+        "frame body copy missed: {got_text}"
+    );
+
+    // Model-reply syntax gate, live: a plain selector parses, the
+    // jQuery `:contains()` form from the nairaland_new6 AI repair does not.
+    // (No model needed — this is the probe `ai_repair_selector` runs before
+    // spending the retry, so a bad reply stops honestly instead of dying as
+    // a SCRIPT_ERROR at replay.)
+    let probe_ok = completed_data(AutomationOperation::Evaluate {
+        page_id: page.clone(),
+        script: selector_syntax_probe_script("div.a > p"),
+    });
+    assert_eq!(probe_ok.as_str(), Some("ok"));
+    let probe_bad = completed_data(AutomationOperation::Evaluate {
+        page_id: page.clone(),
+        script: selector_syntax_probe_script("body:contains(\"Please\")"),
+    });
+    assert_eq!(probe_bad.as_str(), Some("bad"));
+    println!("[smoke-frame] syntax probe ok/bad as expected");
+
+    // Raw probe of the exact read the framed condition performs.
+    let raw_p = run_op(AutomationOperation::GetText {
+        page_id: page.clone(),
+        target: ElementTarget::Frame {
+            frame: Locator::Css {
+                selector: "#mail".to_string(),
+            },
+            locator: Locator::Css {
+                selector: "p".to_string(),
+            },
+        },
+    });
+    println!(
+        "[smoke-frame] frame p: status={:?} data={:?} error={:?}",
+        raw_p.status, raw_p.data, raw_p.error
+    );
+
+    // 3. execute_step clipboard_copy end-to-end (the unmasked path): the
+    // code writes the OS clipboard AND the named variable.
+    let mut vars = std::collections::HashMap::new();
+    let mut meta = std::collections::BTreeMap::new();
+    meta.insert("copySource".to_string(), "element".to_string());
+    let copy_step = HumanStep {
+        seq: 20,
+        kind: HumanStepKind::ClipboardCopy,
+        label: None,
+        selector: Some("body".to_string()),
+        locator: None,
+        tag: Some("body".to_string()),
+        role: None,
+        name: None,
+        text: None,
+        value: None,
+        url: None,
+        variable: Some("verification_link".to_string()),
+        attribute: None,
+        key: None,
+        condition: None,
+        resilience: None,
+        page_url: None,
+        frame_selector: Some("#mail".to_string()),
+        meta,
+        transform: None,
+        script: None,
+        run_recording: None,
+    };
+    execute_step(
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page,
+        &copy_step,
+        &mut vars,
+        None,
+        None,
+        &mut Vec::new(),
+    )
+    .expect("copy step");
+    let saved = vars.get("verification_link").cloned().unwrap_or_default();
+    println!(
+        "[smoke-frame] verification_link: {}",
+        saved.chars().take(120).collect::<String>()
+    );
+    assert!(
+        saved.contains("ABC123"),
+        "copy step saved the wrong text: {saved}"
+    );
+
+    // 3b. Frame-text excerpt (the AI-repair input for iframe steps): the same
+    // iframe read the way scoped repair reads it must surface the mail text.
+    // A blind model guesses; this text is what lets it propose a real inner
+    // selector on Camoufox/Firefox. Must run before section 6 rewrites the
+    // document.
+    let excerpt = super::playback::frame_text_excerpt(
+        &automation,
+        &sess.session_id,
+        &page,
+        "#mail",
+        1500,
+        None,
+    );
+    println!(
+        "[smoke-frame] frame excerpt len={} has_code={}",
+        excerpt.len(),
+        excerpt.contains("ABC123")
+    );
+    assert!(
+        excerpt.contains("ABC123"),
+        "frame text excerpt missed the mail body: {excerpt:?}"
+    );
+
+    // 4. Frame-aware condition reads inside the iframe. The same selector
+    // without the frame ALSO matches through the engine's child-frame
+    // fallback (documented replay semantics); the recorded frame keeps the
+    // read precise instead of relying on that fallback. A selector that
+    // exists nowhere misses under both forms (genuine negative control).
+    let cond = HumanCondition {
+        source: ConditionSource::Element,
+        selector: Some("p".to_string()),
+        locator: None,
+        frame_selector: Some("#mail".to_string()),
+        attribute: Some("text".to_string()),
+        operator: ConditionOperator::Contains,
+        expected: "ABC123".to_string(),
+        timeout_ms: 1000,
+        else_action: None,
+        then_do: None,
+    };
+    assert!(
+        eval_condition(
+            &automation,
+            &sessions,
+            &sess.session_id,
+            &page,
+            &cond,
+            &vars,
+            None
+        )
+        .expect("eval"),
+        "framed condition should match"
+    );
+    let no_frame = HumanCondition {
+        frame_selector: None,
+        ..cond.clone()
+    };
+    assert!(
+        eval_condition(
+            &automation,
+            &sessions,
+            &sess.session_id,
+            &page,
+            &no_frame,
+            &vars,
+            None
+        )
+        .expect("eval"),
+        "frameless condition matches through the child-frame fallback"
+    );
+    let missing = HumanCondition {
+        selector: Some("p.nope-missing".to_string()),
+        ..cond.clone()
+    };
+    assert!(
+        !eval_condition(
+            &automation,
+            &sessions,
+            &sess.session_id,
+            &page,
+            &missing,
+            &vars,
+            None
+        )
+        .expect("eval"),
+        "a selector that exists nowhere must miss, framed or not"
+    );
+
+    // 5. Challenge probe: clean page reads clean (no false positives that
+    // would stall runs waiting for a human with nothing to solve).
+    assert!(
+        probe_challenge_page(&automation, &sess.session_id, &page).is_none(),
+        "clean fixture page must not read as a challenge"
+    );
+
+    // 6. Seed challenge markup (title + body + challenge frame src — the
+    // probe reads attributes, nothing must actually load) and prove the
+    // honest stop instead of an auto-false.
+    completed_data(AutomationOperation::Evaluate {
+        page_id: page.clone(),
+        script: r#"(() => {
+  document.open();
+  document.write('<html><head><title>Just a moment...</title></head><body><p>Verifying you are human. Cloudflare security check.</p><iframe src="https://challenges.cloudflare.com/turnstile/v0/x"></iframe></body></html>');
+  document.close();
+  return document.title;
+})()"#
+        .to_string(),
+    });
+    let kind = probe_challenge_page(&automation, &sess.session_id, &page)
+        .expect("seeded challenge must probe");
+    println!("[smoke-frame] probe: {kind:?}");
+    let no_wait = crate::human::playback::PlaybackRunOptions {
+        human_wait_secs: 0,
+        ..Default::default()
+    };
+    match wait_for_condition_challenge(
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page,
+        &cond,
+        19,
+        21,
+        &no_wait,
+    ) {
+        ConditionChallenge::Stop(msg) => {
+            println!("[smoke-frame] honest stop: {msg}");
+            assert!(msg.contains("can't be checked"), "wrong stop text: {msg}");
+        }
+        _ => panic!("a challenge-blocked check must stop, never auto-false"),
+    }
+
+    // 7. Full If integration on the challenge page with a 1s budget: the
+    // run stops at the If naming it, instead of running otherwise-actions.
+    let if_step = HumanStep {
+        seq: 1,
+        kind: HumanStepKind::If,
+        label: None,
+        selector: None,
+        locator: None,
+        tag: None,
+        role: None,
+        name: None,
+        text: None,
+        value: None,
+        url: None,
+        variable: None,
+        attribute: None,
+        key: None,
+        condition: Some(HumanCondition {
+            expected: "Nairaland".to_string(),
+            timeout_ms: 1000,
+            ..cond.clone()
+        }),
+        resilience: None,
+        page_url: None,
+        frame_selector: None,
+        meta: Default::default(),
+        transform: None,
+        script: None,
+        run_recording: None,
+    };
+    let recording = HumanRecording {
+        schema_version: 2,
+        recording_id: "hrec_smoke_frame".to_string(),
+        name: "smoke-frame".to_string(),
+        profile_id: created.id.clone(),
+        engine: None,
+        status: "ready".to_string(),
+        created_at_ms: 0,
+        updated_at_ms: 0,
+        duration_ms: 0,
+        steps: vec![if_step],
+        ai_fix_budget: None,
+        warnings: Vec::new(),
+    };
+    let short_wait = crate::human::playback::PlaybackRunOptions {
+        run_id: "smoke-frame".to_string(),
+        human_wait_secs: 1,
+        ..Default::default()
+    };
+    let outcome = playback_recording_with_ai(
+        &recording,
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page,
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+        &short_wait,
+    );
+    println!(
+        "[smoke-frame] if RESULT failed_step={:?} error={:?}",
+        outcome.failed_step, outcome.error
+    );
+    assert_eq!(outcome.failed_step, Some(1));
+    assert!(
+        outcome
+            .error
+            .unwrap_or_default()
+            .contains("can't be checked"),
+        "If must stop honestly on a challenge-blocked check"
+    );
+
+    // 8. Polling If bounds: restore the clean inbox fixture (section 6
+    // replaced it with challenge markup), then an unsatisfiable check with
+    // a 1.5s budget must resolve promptly (completed, no failure) — never
+    // the minute-scale silence users read as "not responding".
+    completed_data(AutomationOperation::Evaluate {
+        page_id: page.clone(),
+        script: r#"(() => {
+  document.open();
+  document.write('<html><head><title>Smoke inbox</title></head><body><h1>Outside</h1><iframe id="mail"></iframe></body></html>');
+  document.close();
+  const f = document.getElementById('mail');
+  const d = f.contentDocument;
+  d.open();
+  d.write('<html><body><p>Please click here: https://example.com/verify?code=ABC123</p></body></html>');
+  d.close();
+  return 'ready:' + (d.body ? d.body.innerText.slice(0, 80) : 'no-body');
+})()"#
+        .to_string(),
+    });
+    let poll_step = HumanStep {
+        seq: 1,
+        kind: HumanStepKind::If,
+        label: None,
+        selector: None,
+        locator: None,
+        tag: None,
+        role: None,
+        name: None,
+        text: None,
+        value: None,
+        url: None,
+        variable: None,
+        attribute: None,
+        key: None,
+        condition: Some(HumanCondition {
+            selector: Some("p.nope-missing".to_string()),
+            expected: "anything".to_string(),
+            timeout_ms: 1500,
+            else_action: Some("continue".to_string()),
+            ..cond.clone()
+        }),
+        resilience: None,
+        page_url: None,
+        frame_selector: None,
+        meta: Default::default(),
+        transform: None,
+        script: None,
+        run_recording: None,
+    };
+    let poll_recording = HumanRecording {
+        steps: vec![poll_step],
+        ..recording.clone()
+    };
+    let poll_started = std::time::Instant::now();
+    let poll_outcome = playback_recording_with_ai(
+        &poll_recording,
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page,
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+        &short_wait,
+    );
+    let poll_secs = poll_started.elapsed().as_secs();
+    println!(
+        "[smoke-frame] poll RESULT failed_step={:?} completed={} secs={poll_secs}",
+        poll_outcome.failed_step, poll_outcome.completed
+    );
+    assert_eq!(poll_outcome.failed_step, None);
+    assert!(
+        poll_secs < 30,
+        "unmet condition must not hook the run ({poll_secs}s)"
+    );
+
+    // 9. Stop bites mid-If: a preset cancel ends the same unsatisfiable
+    // check as cancelled immediately — the Stop button is never dead.
+    let stop_opts = crate::human::playback::PlaybackRunOptions {
+        run_id: "smoke-frame-stop".to_string(),
+        cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        human_wait_secs: 1,
+        ..Default::default()
+    };
+    let stop_started = std::time::Instant::now();
+    let stop_outcome = playback_recording_with_ai(
+        &poll_recording,
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &page,
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+        &stop_opts,
+    );
+    let stop_secs = stop_started.elapsed().as_secs();
+    println!(
+        "[smoke-frame] stop RESULT failed_step={:?} error={:?} secs={stop_secs}",
+        stop_outcome.failed_step, stop_outcome.error
+    );
+    assert_eq!(stop_outcome.failed_step, None);
+    assert_eq!(
+        stop_outcome.error.as_deref(),
+        Some(crate::human::playback::REPLAY_STOPPED_MSG)
+    );
+    assert!(
+        stop_secs < 30,
+        "preset cancel must stop the If at once ({stop_secs}s)"
+    );
+
+    // 10. Wrong-tab auto-adopt (the dropped-Switch-tabs recovery): run the
+    // framed copy while parked on a fresh blank tab. The frame misses here
+    // and exactly one other tab holds it, so the run must move over and
+    // copy — completed with the link, never a blind guess on the blank tab.
+    let blank = sessions
+        .create_page(&sess.session_id)
+        .expect("blank tab")
+        .page_id;
+    let adopt_recording = HumanRecording {
+        steps: vec![copy_step.clone()],
+        ..recording.clone()
+    };
+    let adopt_started = std::time::Instant::now();
+    let adopt_outcome = playback_recording_with_ai(
+        &adopt_recording,
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &blank,
+        None,
+        &std::collections::HashMap::new(),
+        None,
+        None,
+        &crate::human::playback::PlaybackRunOptions::default(),
+    );
+    let adopt_secs = adopt_started.elapsed().as_secs();
+    let adopt_link = adopt_outcome
+        .variables
+        .get("verification_link")
+        .cloned()
+        .unwrap_or_default();
+    println!(
+        "[smoke-frame] adopt RESULT failed_step={:?} completed={} link_len={} secs={adopt_secs}",
+        adopt_outcome.failed_step,
+        adopt_outcome.completed,
+        adopt_link.len()
+    );
+    assert_eq!(adopt_outcome.failed_step, None);
+    assert!(
+        adopt_link.contains("ABC123"),
+        "adopted copy must save the link, got: {adopt_link:?}"
+    );
+    // Generous: the run acting on a milliseconds-old blank tab can absorb
+    // engine command races (a swallowed CDP response burns its 60s command
+    // timeout); the strict assertions above carry the proof, this only
+    // guards against a true logic hook.
+    assert!(adopt_secs < 240, "adopt must stay bounded ({adopt_secs}s)");
+    println!("[smoke-frame] ALL GREEN");
+}
+
+/// True when a url carries a Nairaland topic id (6+ digit run): `/8750177/…`.
+/// Pure, unit-tested below via the live assertion path.
+fn href_contains_topic_id(href: &str) -> bool {
+    let mut run = 0u32;
+    for ch in href.chars() {
+        if ch.is_ascii_digit() {
+            run += 1;
+            if run >= 6 {
+                return true;
+            }
+        } else {
+            run = 0;
+        }
+    }
+    false
 }

@@ -1,4 +1,4 @@
-//! Human interactive recording — the "human compiler" replacement for agent recordings.
+﻿//! Human interactive recording — the "human compiler" replacement for agent recordings.
 //!
 //! The human recorder captures what a person did in a Keres browser session
 //! (click/fill/navigate/extract + optional `If` waits) and replays it
@@ -79,6 +79,12 @@ pub struct HumanCondition {
     /// Locator JSON (when source is Element) — stable across selector rewrites.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locator: Option<Locator>,
+    /// Top-document CSS selector of the `<iframe>` whose document holds the
+    /// checked element (recorded by the frame-aware condition picker).
+    /// `None` = main document, exactly as before. Additive — old conditions
+    /// evaluate unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_selector: Option<String>,
     /// Which attribute of the element to read: "text" (default), "value", or any attribute name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attribute: Option<String>,
@@ -203,12 +209,41 @@ pub struct HumanStep {
     /// without this field replay unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resilience: Option<StepResilience>,
+    /// Top-document CSS selector of the `<iframe>` whose document holds the
+    /// step's target (recorded by the frame-aware picker). `None` = main
+    /// document, exactly as before. Additive — old recordings replay
+    /// unchanged, and the engine's child-frame fallback still applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_selector: Option<String>,
     /// Page URL at record time (diagnostics).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_url: Option<String>,
     /// Extra metadata (x/y for scroll, etc.). Stringly-typed to stay extensible.
     #[serde(default)]
     pub meta: BTreeMap<String, String>,
+    /// Anonymous-tool spec for Transform steps (`None` everywhere else).
+    /// Additive — old recordings replay unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform: Option<crate::human::transform::ValueTransform>,
+    /// Rhai recipe spec for Script steps (`None` everywhere else).
+    /// Additive — old recordings replay unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<crate::human::script::ScriptSpec>,
+    /// Sub-flow spec for RunRecording steps (`None` everywhere else).
+    /// Additive — old recordings replay unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_recording: Option<RunRecordingSpec>,
+}
+
+/// Explicit sub-flow call: run another saved recording inline on the
+/// current page. The target runs with the caller's variables (anything it
+/// saves merges back); loops, conditions, AI and tab steps inside it are
+/// refused at replay — composition stays linear and observable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunRecordingSpec {
+    pub recording_id: String,
+    pub recording_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +280,10 @@ pub enum HumanStepKind {
     Read,
     /// Write a variable (or rendered value) to a file with format choice
     Write,
+    /// Delete a file from the AI workspace. Sandboxed at replay: only the
+    /// workspace and the extracts temp dir are eligible, everything else is
+    /// refused. The editor verifies with the user before the step is added.
+    Delete,
     /// Set a variable directly to a value (may contain {{otherVar}})
     #[serde(alias = "setVariable")]
     SetVariable,
@@ -261,6 +300,25 @@ pub enum HumanStepKind {
     /// Repeat-block end. Unmatched ends fail honestly at replay.
     #[serde(rename = "loopEnd")]
     EndLoop,
+    /// Cached anonymous tool: recomputes a model-composed value from fresh
+    /// run variables with a pure [`crate::human::transform::ValueTransform`]
+    /// (zero model calls). Created only by the promote pass, which accepts a
+    /// transform it has already executed byte-equal against recorded inputs —
+    /// yesterday's cleaned value is never frozen as today's answer.
+    #[serde(alias = "transform")]
+    Transform,
+    /// AI-authored Rhai recipe over fixed Rust primitives (zero model calls
+    /// at replay). The script runs with run variables in scope and stores
+    /// its return value into `variable`. Accepted only after the authoring
+    /// pass executed it byte-equal against live inputs — see
+    /// [`crate::human::script::ScriptSpec`].
+    #[serde(alias = "script")]
+    Script,
+    /// Run another saved recording inline (explicit composition).
+    /// Cycle-guarded and depth-capped at replay; control-flow kinds
+    /// inside the target are refused — see the playback arm.
+    #[serde(alias = "runRecording")]
+    RunRecording,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -342,6 +400,170 @@ impl HumanRecording {
             // Write steps may also consume vars but not produce
         }
         names
+    }
+}
+
+/// Extracts `{{var}}` references from a template string, in order.
+/// Manual scan (no regex dependency): `{{ name }}` → `name`.
+pub(crate) fn template_vars(template: &str) -> Vec<String> {
+    let mut vars = Vec::new();
+    let mut rest = template;
+    while let Some(open) = rest.find("{{") {
+        rest = &rest[open + 2..];
+        if let Some(close) = rest.find("}}") {
+            let name = rest[..close].trim();
+            if !name.is_empty() && !vars.iter().any(|v| v == name) {
+                vars.push(name.to_string());
+            }
+            rest = &rest[close + 2..];
+        } else {
+            break;
+        }
+    }
+    vars
+}
+
+impl HumanRecording {
+    /// Lowers this recording onto the unified compiled IR (ADR-037 D1).
+    /// Human recordings have explicit variables, so provenance is known by
+    /// construction: literals the human drove are user-provided, `{{var}}`
+    /// references flow from their producer step, `Ai` steps are
+    /// intelligence, and Extract/Read steps are queries.
+    pub fn to_compiled(&self) -> crate::agent::compiler::CompiledTask {
+        use crate::agent::compiler::{
+            infer_role, CompileStats, CompiledSource, CompiledTask, FlowEdge, ProvenanceEntry,
+            QueryKind, QueryNode, StepMode, StepModeEntry, ValueProvenance,
+            COMPILED_SCHEMA_VERSION, MIN_PROVENANCE_CHARS,
+        };
+        // Variable name → defining step (first writer wins).
+        let mut producers: std::collections::HashMap<String, u32> =
+            std::collections::HashMap::new();
+        for step in &self.steps {
+            if matches!(
+                step.kind,
+                HumanStepKind::Extract
+                    | HumanStepKind::Read
+                    | HumanStepKind::SetVariable
+                    | HumanStepKind::Ai
+            ) {
+                if let Some(var) = step.variable.as_deref().map(str::trim) {
+                    if !var.is_empty() {
+                        producers.entry(var.to_string()).or_insert(step.seq);
+                    }
+                }
+            }
+        }
+        let mut nodes = Vec::new();
+        let mut edges = Vec::new();
+        let mut provenance = Vec::new();
+        let mut step_modes = Vec::new();
+        let mut role_count = 0usize;
+        for step in &self.steps {
+            match step.kind {
+                HumanStepKind::Extract | HumanStepKind::Read => {
+                    let mut roles = Vec::new();
+                    if let Some(var) = step.variable.as_deref() {
+                        if let Some(role) = infer_role(var, "") {
+                            roles.push(role);
+                        }
+                    }
+                    role_count += roles.len();
+                    nodes.push(QueryNode {
+                        seq: step.seq,
+                        kind: QueryKind::Snapshot,
+                        expr: None,
+                        roles,
+                    });
+                    step_modes.push(StepModeEntry {
+                        seq: step.seq,
+                        mode: StepMode::Query,
+                    });
+                }
+                HumanStepKind::Ai => {
+                    step_modes.push(StepModeEntry {
+                        seq: step.seq,
+                        mode: StepMode::Intelligence,
+                    });
+                }
+                _ => {
+                    step_modes.push(StepModeEntry {
+                        seq: step.seq,
+                        mode: StepMode::Deterministic,
+                    });
+                }
+            }
+            // Value flow + provenance for templated fields.
+            for (field, template) in [
+                ("value", step.value.as_deref()),
+                ("url", step.url.as_deref()),
+            ]
+            .into_iter()
+            .filter_map(|(field, template)| template.map(|t| (field, t)))
+            {
+                for var in template_vars(template) {
+                    if let Some(from_seq) = producers.get(&var) {
+                        let role = infer_role(&var, "");
+                        role_count += role.is_some() as usize;
+                        edges.push(FlowEdge {
+                            from_seq: *from_seq,
+                            to_seq: step.seq,
+                            from_path: var.clone(),
+                            to_arg_path: field.to_string(),
+                            role,
+                            transform: None,
+                            recorded_value: format!("{{{{{var}}}}}"),
+                            anchor_before: None,
+                            anchor_after: None,
+                            html_entities: false,
+                        });
+                        provenance.push(ProvenanceEntry {
+                            seq: step.seq,
+                            arg_path: field.to_string(),
+                            provenance: ValueProvenance::PageProduced,
+                            role: None,
+                            recorded_value: format!("{{{{{var}}}}}"),
+                        });
+                    }
+                }
+                // A literal (no references) the human drove is user-provided.
+                if template_vars(template).is_empty()
+                    && template.chars().count() >= MIN_PROVENANCE_CHARS
+                {
+                    provenance.push(ProvenanceEntry {
+                        seq: step.seq,
+                        arg_path: field.to_string(),
+                        provenance: ValueProvenance::UserProvided,
+                        role: None,
+                        recorded_value: template.to_string(),
+                    });
+                }
+            }
+        }
+        let intelligence_count = step_modes
+            .iter()
+            .filter(|entry| entry.mode == StepMode::Intelligence)
+            .count();
+        let stats = CompileStats {
+            source_steps: self.steps.len(),
+            query_count: nodes.len(),
+            edge_count: edges.len(),
+            role_count,
+            locator_count: 0,
+            provenance_count: provenance.len(),
+            intelligence_count,
+        };
+        CompiledTask {
+            schema_version: COMPILED_SCHEMA_VERSION,
+            recording_id: self.recording_id.clone(),
+            compiled_at_ms: crate::runtime::model::now_millis(),
+            source: CompiledSource::HumanRecording,
+            nodes,
+            edges,
+            locators: Vec::new(),
+            provenance,
+            step_modes,
+            stats,
+        }
     }
 }
 
@@ -494,7 +716,11 @@ mod tests {
                     condition: None,
                     resilience: None,
                     page_url: None,
+                    frame_selector: None,
                     meta: Default::default(),
+                    transform: None,
+                    script: None,
+                    run_recording: None,
                 },
                 HumanStep {
                     seq: 2,
@@ -514,7 +740,11 @@ mod tests {
                     condition: None,
                     resilience: None,
                     page_url: None,
+                    frame_selector: None,
                     meta: Default::default(),
+                    transform: None,
+                    script: None,
+                    run_recording: None,
                 },
             ],
         };
@@ -544,7 +774,11 @@ mod tests {
             condition: None,
             resilience: None,
             page_url: None,
+            frame_selector: None,
             meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
         });
         store.save(&r).unwrap();
         let loaded = store.load(&r.recording_id).unwrap();
@@ -552,6 +786,119 @@ mod tests {
         assert_eq!(loaded.steps.len(), 1);
         assert!(store.delete(&r.recording_id).unwrap());
         assert!(!store.delete(&r.recording_id).unwrap());
+    }
+
+    #[test]
+    fn condition_frame_selector_round_trips_and_defaults_absent() {
+        // Old conditions carry no frame: they must load with None and
+        // evaluate against the main document, exactly as before.
+        let old: HumanCondition =
+            serde_json::from_str(r#"{"source":"element","operator":"exists","expected":""}"#)
+                .unwrap();
+        assert_eq!(old.frame_selector, None);
+        let raw = r#"{"source":"element","selector":"p","frameSelector":"iframe.mail","operator":"contains","expected":"hi"}"#;
+        let c: HumanCondition = serde_json::from_str(raw).unwrap();
+        assert_eq!(c.frame_selector.as_deref(), Some("iframe.mail"));
+        let back = serde_json::to_string(&c).unwrap();
+        assert!(back.contains("\"frameSelector\":\"iframe.mail\""));
+    }
+
+    fn hstep(seq: u32, kind: HumanStepKind) -> HumanStep {
+        HumanStep {
+            seq,
+            kind,
+            label: None,
+            selector: None,
+            locator: None,
+            tag: None,
+            role: None,
+            name: None,
+            text: None,
+            value: None,
+            url: None,
+            variable: None,
+            attribute: None,
+            key: None,
+            condition: None,
+            resilience: None,
+            page_url: None,
+            frame_selector: None,
+            meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
+        }
+    }
+
+    #[test]
+    fn template_vars_extracts_references_in_order() {
+        assert_eq!(
+            template_vars("{{Email}} and {{ Name }}"),
+            vec!["Email", "Name"]
+        );
+        assert_eq!(template_vars("{{Email}} + {{Email}}"), vec!["Email"]);
+        assert!(template_vars("no references here").is_empty());
+        assert!(template_vars("unclosed {{oops").is_empty());
+    }
+
+    #[test]
+    fn to_compiled_maps_vars_modes_and_provenance() {
+        use crate::agent::compiler::{CompiledSource, StepMode, ValueProvenance};
+        let mut r = HumanRecording::new("flow", "profile_1");
+        let mut extract = hstep(1, HumanStepKind::Extract);
+        extract.variable = Some("Email".into());
+        let mut fill_var = hstep(2, HumanStepKind::Fill);
+        fill_var.value = Some("{{Email}}".into());
+        let mut fill_literal = hstep(3, HumanStepKind::Fill);
+        fill_literal.value = Some("hello world".into());
+        let mut ai = hstep(4, HumanStepKind::Ai);
+        ai.variable = Some("Summary".into());
+        r.steps = vec![extract, fill_var, fill_literal, ai];
+
+        let compiled = r.to_compiled();
+        assert_eq!(compiled.source, CompiledSource::HumanRecording);
+        assert_eq!(compiled.recording_id, r.recording_id);
+
+        // Extract is a query producing the Email role.
+        assert_eq!(compiled.nodes.len(), 1);
+        assert_eq!(compiled.nodes[0].seq, 1);
+        assert!(compiled.nodes[0].roles.contains(&"email".to_string()));
+
+        // The {{Email}} reference flows 1 → 2 as page-produced.
+        assert_eq!(compiled.edges.len(), 1);
+        let edge = &compiled.edges[0];
+        assert_eq!((edge.from_seq, edge.to_seq), (1, 2));
+        assert_eq!(edge.recorded_value, "{{Email}}");
+        let step2: Vec<_> = compiled
+            .provenance
+            .iter()
+            .filter(|entry| entry.seq == 2)
+            .collect();
+        assert_eq!(step2.len(), 1);
+        assert_eq!(step2[0].provenance, ValueProvenance::PageProduced);
+
+        // The driven literal is user-provided by construction.
+        let step3: Vec<_> = compiled
+            .provenance
+            .iter()
+            .filter(|entry| entry.seq == 3)
+            .collect();
+        assert_eq!(step3.len(), 1);
+        assert_eq!(step3[0].provenance, ValueProvenance::UserProvided);
+
+        let mode = |seq| {
+            compiled
+                .step_modes
+                .iter()
+                .find(|entry| entry.seq == seq)
+                .expect("mode")
+                .mode
+        };
+        assert_eq!(mode(1), StepMode::Query);
+        assert_eq!(mode(2), StepMode::Deterministic);
+        assert_eq!(mode(3), StepMode::Deterministic);
+        assert_eq!(mode(4), StepMode::Intelligence);
+        assert_eq!(compiled.stats.intelligence_count, 1);
     }
 
     #[test]
