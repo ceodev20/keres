@@ -1058,19 +1058,57 @@ mod tests {
 
     /// Canned-status HTTP server on loopback: exercises the REAL ureq
     /// transport (status mapping lives there, not in the fake).
+    /// A one-shot HTTP server on loopback.
+    ///
+    /// It reads the WHOLE request - headers AND body - before answering,
+    /// and closes the write side cleanly afterwards. A server that answers
+    /// while the client is still sending makes the kernel reset the
+    /// connection, and the client then sees a transport error instead of
+    /// the status under test (a race that only bites on fast machines).
+    /// Real servers behave the way this one does.
     fn serve_once(status_line: &'static str, body: &'static str) -> u16 {
         use std::io::{Read as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("loopback binds");
         let port = listener.local_addr().expect("local addr").port();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("one client");
-            let mut request = [0u8; 4096];
-            let _ = stream.read(&mut request);
+            let mut request: Vec<u8> = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Headers first: read until the blank line that ends them.
+            let headers_end = loop {
+                if let Some(index) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break index + 4;
+                }
+                let read = stream.read(&mut chunk).expect("request headers");
+                if read == 0 {
+                    return;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            };
+            // Then the body the Content-Length header promises.
+            let headers = String::from_utf8_lossy(&request[..headers_end]).to_string();
+            let length = headers
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            while request.len() - headers_end < length {
+                let read = stream.read(&mut chunk).expect("request body");
+                if read == 0 {
+                    break;
+                }
+                request.extend_from_slice(&chunk[..read]);
+            }
             let response = format!(
                 "HTTP/1.1 {status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(response.as_bytes());
+            let _ = stream.flush();
+            // A clean FIN, not a reset: the client must see the end of the
+            // response, not a broken pipe.
+            let _ = stream.shutdown(std::net::Shutdown::Write);
         });
         port
     }
