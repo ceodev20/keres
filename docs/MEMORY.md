@@ -2145,3 +2145,19 @@ User: "read opencode_input.txt and let do ci/cd workflow of windows os first and
 **Verified on this box:** `cargo fmt --check` clean · `cargo clippy --all-targets -- -D warnings` clean · **1865 lib tests pass, 0 fail** · frontend: typecheck, eslint, prettier, **490 vitest tests**, build all green.
 
 **Environment truth (this box):** 2 GB RAM, 0.2 GB free → the Rust **link step** dies with `STATUS_STACK_BUFFER_OVERRUN` (a linker OOM, not a code error). Build with `CARGO_TARGET_DIR` in Temp, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_BUILD_JOBS=2`. C: was 100 % full (freed ~6.4 GB of stale scratch build cache + `src-tauri/target`).
+
+## v0.1.2 shipped — the pipeline finally works end to end (Oct-20)
+
+**v0.1.2 is published and reachable.** `tunagy/keres-releases` release v0.1.2 carries all seven assets (MSI + .sig, NSIS .exe + .sig, `keres-cli-windows-x86_64.exe`, `latest.json`, `SHA256SUMS.txt`) — the first time that public mirror ever held a single asset. The built-in feed URL (`releases/latest/download/latest.json`) now answers with `{"version":"0.1.2", "platforms":{"windows-x86_64":{…}}}` and every artifact URL in it downloads (verified independently of the workflow).
+
+**Four pipeline bugs, each found by running it (not by reading it):**
+1. **`GITHUB_TOKEN` creates DRAFT releases** (a PAT does not) — verified with a throwaway probe release. A draft is invisible on the release page and never becomes "latest", so the built-in feed could not resolve. Both publish steps now end with `gh release edit --draft=false --latest`.
+2. **The default shell on a Windows runner is PowerShell.** The feed-fragment step was written in bash (line continuations, `${VAR:-default}`) and died with `ParserError`. `shell: bash` is now explicit on every block that needs it.
+3. **A missing `done`** in the artifact-verification loop — a bash syntax error, caught only when the step ran.
+4. **`RELEASE_PAT` was stale** → `401 Bad credentials` on the mirror step. Rotated with the PAT from `opencode_input.txt` (user `tunagy`, scopes `repo, workflow, write:packages`).
+
+**The Windows-only feed is deliberate**: the merged `latest.json` carries `windows-x86_64` only, because that is what was built. The full four-key requirement stays the default for a release that enables more OSes — a feed that claims a platform it never built would tell those users "no artifact for platform" on update day.
+
+**The tag was moved twice** (v0.1.2 → cc6b5aa → 723002b). Both times no release had been published from the old tag, so nothing was rewritten. The version bump itself (0.1.1 → 0.1.2) happened before the first run and never changed.
+
+**CI is green on master for the first time since August 2026**: Plan ✓, Frontend (typecheck, eslint, prettier, 490 vitest, build) ✓, Rust on windows-latest (fmt, clippy -D warnings, 1865 lib + 7 CLI integration tests, production build) ✓.

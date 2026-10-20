@@ -165,6 +165,19 @@ This is what the previous pipeline did not do: it published a release
 whose assets never became visible, and nothing noticed until a user
 tried to update.
 
+### 8.1 Traps this pipeline already hit
+
+Each of these cost a release run. They are recorded so the next one does
+not pay for them again.
+
+| Trap | What happens | Guard |
+| ---- | ------------ | ----- |
+| A release created with the workflow's own `GITHUB_TOKEN` lands as a **DRAFT** (a PAT does not) | The release is invisible on the release page and does not count as "latest" | Both publish steps end with `gh release edit --draft=false --latest` |
+| The default shell on a **Windows** runner is PowerShell | A `run:` block written in bash dies with a PowerShell `ParserError` | `shell: bash` on every block that needs it; the blocks are checked with `bash -n` before pushing |
+| The mirror needs a token that can write **cross-repo** | `401 Bad credentials` on the mirror step | `RELEASE_PAT` (classic PAT, `repo` scope). Rotate it when it expires — the mirror step is the only one that notices |
+| The built-in feed resolves through `releases/latest` | A newer, unrelated release in the mirror makes the feed 404 | Only app releases may be published to the mirror; the release workflow verifies the default URL after publishing |
+| A test binary that links the Tauri runtime cannot start on Windows | `STATUS_ENTRYPOINT_NOT_FOUND` before the first assertion: Common Controls v6 is not bound | `src-tauri/build.rs` embeds the side-by-side manifest into the test targets |
+
 ## 9. Toolchain and tooling
 
 - **Rust is pinned** by `rust-toolchain.toml` (channel `1.97.1`, with
