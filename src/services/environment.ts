@@ -30,10 +30,7 @@ export function auditEnvironment(profileId: string): Promise<EnvironmentAudit> {
   return invoke("environment_audit", { profileId });
 }
 
-export function setAppearance(
-  profileId: string,
-  targetOs: string,
-): Promise<EnvironmentDescriptor> {
+export function setAppearance(profileId: string, targetOs: string): Promise<EnvironmentDescriptor> {
   return invoke("environment_set_appearance", { profileId, targetOs });
 }
 

@@ -4546,21 +4546,19 @@ impl LoopIo for RunContext {
                     self.last_filled_ref = None;
                     self.pending_submit_url = None;
                 }
-                "click" | "press_key" => {
+                "click" | "press_key" if self.clicked_submit_control(call) => {
                     // A click/press on the advertised submit control ends the
-                    // pending state (the form was submitted); anything else —
-                    // a tab, a link, a search box, an unfocused Enter — leaves
+                    // pending state (the form was submitted); anything else -
+                    // a tab, a link, a search box, an unfocused Enter - leaves
                     // the reminder armed. A page move (checked below) also
                     // ends it.
-                    if self.clicked_submit_control(call) {
-                        self.pending_form_submit = false;
-                        self.pending_submit_observations = 0;
-                        self.last_filled_ref = None;
-                        self.pending_submit_url = None;
-                        // Milestone for the loop's specialist tracker
-                        // (INTERACT → VERIFY), consumed at the turn boundary.
-                        self.submit_completed = true;
-                    }
+                    self.pending_form_submit = false;
+                    self.pending_submit_observations = 0;
+                    self.last_filled_ref = None;
+                    self.pending_submit_url = None;
+                    // Milestone for the loop's specialist tracker
+                    // (INTERACT → VERIFY), consumed at the turn boundary.
+                    self.submit_completed = true;
                 }
                 _ => {}
             }
@@ -5287,7 +5285,7 @@ fn goal_next_host(goal: &str, current_url: &str) -> Option<String> {
     let Some(current_index) = current_index else {
         return None; // not on any goal host yet — the primary navigate owns it
     };
-    hosts.into_iter().skip(current_index + 1).next()
+    hosts.into_iter().nth(current_index + 1)
 }
 
 /// Resolves the goal's named host to an https URL when (a) the goal uses an
@@ -5381,7 +5379,7 @@ fn parse_wait_ms(arguments: &serde_json::Value, remaining_ms: u64) -> Result<u64
         .ok_or_else(|| {
             KeresError::invalid_argument("tool 'wait' needs a numeric argument 'seconds' (1 to 60)")
         })?;
-    if !seconds.is_finite() || seconds < 1.0 || seconds > WAIT_MAX_SECONDS {
+    if !seconds.is_finite() || !(1.0..=WAIT_MAX_SECONDS).contains(&seconds) {
         return Err(KeresError::invalid_argument(
             "tool 'wait' needs 'seconds' between 1 and 60 — poll in rounds instead of one long sleep",
         ));

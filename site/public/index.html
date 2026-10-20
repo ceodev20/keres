@@ -1,263 +1,951 @@
 ﻿<!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Keres — Every login, every session, every workflow, in its own browser</title>
-  <meta name="description" content="Keres is the browser that keeps every part of your digital life separate — isolated profiles, scheduled automation, and AI that works for you. Local-first, free to start." />
-  <meta property="og:title" content="Keres — one browser for every you" />
-  <meta property="og:description" content="Isolated profiles, scheduled automation, and AI help — local-first and free to start." />
-  <meta property="og:type" content="website" />
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css" />
-</head>
-<body>
-  <nav class="nav">
-    <div class="wrap nav-inner">
-      <a class="brand" href="/"><img class="brand-img" src="/icon.svg" alt="Keres logo" width="30" height="30">Keres</a>
-      <div class="nav-links" id="navLinks">
-        <a href="#how">How it works</a>
-        <a href="#automation">Automation</a>
-        <a href="#ai">AI</a>
-        <a href="/developer">Developers</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keres — Every login, every session, every workflow, in its own browser</title>
+    <meta
+      name="description"
+      content="Keres is the browser that keeps every part of your digital life separate — isolated profiles, scheduled automation, and AI that works for you. Local-first, free to start."
+    />
+    <meta property="og:title" content="Keres — one browser for every you" />
+    <meta
+      property="og:description"
+      content="Isolated profiles, scheduled automation, and AI help — local-first and free to start."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <nav class="nav">
+      <div class="wrap nav-inner">
+        <a class="brand" href="/"
+          ><img class="brand-img" src="/icon.svg" alt="Keres logo" width="30" height="30" />Keres</a
+        >
+        <div class="nav-links" id="navLinks">
+          <a href="#how">How it works</a>
+          <a href="#automation">Automation</a>
+          <a href="#ai">AI</a>
+          <a href="/developer">Developers</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#faq">FAQ</a>
+        </div>
+        <div class="nav-cta">
+          <a class="btn btn-ghost btn-sm" href="/developer">Developers</a>
+          <a
+            class="btn btn-primary btn-sm"
+            href="https://github.com/tunagy/keres-releases/releases/latest"
+            >Download free</a
+          >
+        </div>
+        <button class="mobile-menu-btn" id="menuBtn" aria-label="Menu">
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path d="M3 5h14M3 10h14M3 15h14" />
+          </svg>
+        </button>
       </div>
-      <div class="nav-cta">
-        <a class="btn btn-ghost btn-sm" href="/developer">Developers</a>
-        <a class="btn btn-primary btn-sm" href="https://github.com/tunagy/keres-releases/releases/latest">Download free</a>
-      </div>
-      <button class="mobile-menu-btn" id="menuBtn" aria-label="Menu">
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
-      </button>
-    </div>
-  </nav>
+    </nav>
 
-  <header class="hero">
-    <div class="orb orb-a"></div><div class="orb orb-b"></div><div class="orb orb-c"></div>
-    <div class="hero-grid-bg"></div>
-    <div class="wrap hero-inner">
-      <span class="eyebrow"><span class="dot"></span>Local-first · Windows · Mac · Linux</span>
-      <h1>One browser for <span class="grad">every you.</span></h1>
-      <p class="sub">Keres keeps work, clients, shopping, and research in completely separate browsers — then automates the boring parts on a schedule. Your logins never mix, your data never leaves your machine.</p>
-      <div class="hero-ctas">
-        <a class="btn btn-primary" href="https://github.com/tunagy/keres-releases/releases/latest">Download Keres free</a>
-        <a class="btn btn-outline-light" href="#how">See how it works</a>
-      </div>
-      <div class="hero-proof">
-        <span><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2.5 7.5l3 3 6-7"/></svg>Free forever plan</span>
-        <span><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2.5 7.5l3 3 6-7"/></svg>No account needed to start</span>
-        <span><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M2.5 7.5l3 3 6-7"/></svg>2-minute setup</span>
-      </div>
+    <header class="hero">
+      <div class="orb orb-a"></div>
+      <div class="orb orb-b"></div>
+      <div class="orb orb-c"></div>
+      <div class="hero-grid-bg"></div>
+      <div class="wrap hero-inner">
+        <span class="eyebrow"><span class="dot"></span>Local-first · Windows · Mac · Linux</span>
+        <h1>One browser for <span class="grad">every you.</span></h1>
+        <p class="sub">
+          Keres keeps work, clients, shopping, and research in completely separate browsers — then
+          automates the boring parts on a schedule. Your logins never mix, your data never leaves
+          your machine.
+        </p>
+        <div class="hero-ctas">
+          <a class="btn btn-primary" href="https://github.com/tunagy/keres-releases/releases/latest"
+            >Download Keres free</a
+          >
+          <a class="btn btn-outline-light" href="#how">See how it works</a>
+        </div>
+        <div class="hero-proof">
+          <span
+            ><svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+            >
+              <path d="M2.5 7.5l3 3 6-7" /></svg
+            >Free forever plan</span
+          >
+          <span
+            ><svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+            >
+              <path d="M2.5 7.5l3 3 6-7" /></svg
+            >No account needed to start</span
+          >
+          <span
+            ><svg
+              width="14"
+              height="14"
+              viewBox="0 0 14 14"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+            >
+              <path d="M2.5 7.5l3 3 6-7" /></svg
+            >2-minute setup</span
+          >
+        </div>
 
-      <div class="mock-stage reveal">
-        <div class="browser-mock">
-          <div class="mock-bar"><i></i><i></i><i></i>
-            <div class="mock-url">⌂&nbsp;&nbsp;client-acme — isolated profile · nothing shared</div>
-          </div>
-          <div class="mock-body">
-            <div class="mock-side">
-              <div class="mock-profile on"><span class="avatar" style="background:linear-gradient(135deg,#9b666f,#74454e)"></span><span><b>Client · Acme</b><small>Work · Private</small></span></div>
-              <div class="mock-profile"><span class="avatar" style="background:linear-gradient(135deg,#4a6b8a,#2c3e55)"></span><span><b>Personal</b><small>Everyday</small></span></div>
-              <div class="mock-profile"><span class="avatar" style="background:linear-gradient(135deg,#6b8a4a,#3e552c)"></span><span><b>Research</b><small>Automation</small></span></div>
-              <div class="mock-profile"><span class="avatar" style="background:linear-gradient(135deg,#8a6b4a,#553e2c)"></span><span><b>Shopping</b><small>Standard</small></span></div>
+        <div class="mock-stage reveal">
+          <div class="browser-mock">
+            <div class="mock-bar">
+              <i></i><i></i><i></i>
+              <div class="mock-url">
+                ⌂&nbsp;&nbsp;client-acme — isolated profile · nothing shared
+              </div>
             </div>
-            <div class="mock-main">
-              <h4>Good morning — 3 things ran overnight.</h4>
-              <p>Each in its own browser, each with its own logins. You changed nothing.</p>
-              <div class="mock-cards">
-                <div class="mock-card"><b>Price watch</b><span>12 products checked</span><span class="pill">✓ done 6:00</span></div>
-                <div class="mock-card"><b>Lead list</b><span>48 rows saved</span><span class="pill">✓ done 6:20</span></div>
-                <div class="mock-card"><b>Inbox triage</b><span>9 drafted</span><span class="pill">✓ done 7:05</span></div>
+            <div class="mock-body">
+              <div class="mock-side">
+                <div class="mock-profile on">
+                  <span
+                    class="avatar"
+                    style="background: linear-gradient(135deg, #9b666f, #74454e)"
+                  ></span
+                  ><span><b>Client · Acme</b><small>Work · Private</small></span>
+                </div>
+                <div class="mock-profile">
+                  <span
+                    class="avatar"
+                    style="background: linear-gradient(135deg, #4a6b8a, #2c3e55)"
+                  ></span
+                  ><span><b>Personal</b><small>Everyday</small></span>
+                </div>
+                <div class="mock-profile">
+                  <span
+                    class="avatar"
+                    style="background: linear-gradient(135deg, #6b8a4a, #3e552c)"
+                  ></span
+                  ><span><b>Research</b><small>Automation</small></span>
+                </div>
+                <div class="mock-profile">
+                  <span
+                    class="avatar"
+                    style="background: linear-gradient(135deg, #8a6b4a, #553e2c)"
+                  ></span
+                  ><span><b>Shopping</b><small>Standard</small></span>
+                </div>
+              </div>
+              <div class="mock-main">
+                <h4>Good morning — 3 things ran overnight.</h4>
+                <p>Each in its own browser, each with its own logins. You changed nothing.</p>
+                <div class="mock-cards">
+                  <div class="mock-card">
+                    <b>Price watch</b><span>12 products checked</span
+                    ><span class="pill">✓ done 6:00</span>
+                  </div>
+                  <div class="mock-card">
+                    <b>Lead list</b><span>48 rows saved</span><span class="pill">✓ done 6:20</span>
+                  </div>
+                  <div class="mock-card">
+                    <b>Inbox triage</b><span>9 drafted</span><span class="pill">✓ done 7:05</span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </div>
-    </div>
-  </header>
+    </header>
 
-  <div class="strip">
-    <div class="wrap strip-inner">
-      <div class="stat"><b data-count="100">0</b><span>% local-first — profiles stay on your machine</span></div>
-      <div class="stat"><b>2</b><span>browser engines: Chromium + Gecko</span></div>
-      <div class="stat"><b data-count="3">0</b><span>free profiles, unlimited with Pro</span></div>
-      <div class="stat"><b>24/7</b><span>your schedules run while you sleep</span></div>
-    </div>
-  </div>
-
-  <section id="how">
-    <div class="wrap">
-      <div class="center reveal">
-        <p class="kicker">How it works</p>
-        <h2 class="title">From download to done in three steps.</h2>
-        <p class="lede">No browser-engineering degree required. You make simple choices; Keres handles the machinery underneath.</p>
-      </div>
-      <div class="steps">
-        <div class="step reveal"><div class="num">1</div><h3>Create a profile</h3><p>Give it a name — “Client work”, “Shopping”, “Research”. Each profile is its own browser: own cookies, own logins, own history. Nothing leaks between them.</p></div>
-        <div class="step reveal"><div class="num">2</div><h3>Choose, don't configure</h3><p>Pick an environment — Standard, Private, Automation — instead of fiddling with fifty settings. Sensible defaults; expert controls stay one click away.</p></div>
-        <div class="step reveal"><div class="num">3</div><h3>Launch — or schedule</h3><p>Browse normally, or put the profile to work: record what you do once, replay it daily, and wake up to finished work.</p></div>
+    <div class="strip">
+      <div class="wrap strip-inner">
+        <div class="stat">
+          <b data-count="100">0</b><span>% local-first — profiles stay on your machine</span>
+        </div>
+        <div class="stat"><b>2</b><span>browser engines: Chromium + Gecko</span></div>
+        <div class="stat">
+          <b data-count="3">0</b><span>free profiles, unlimited with Pro</span>
+        </div>
+        <div class="stat"><b>24/7</b><span>your schedules run while you sleep</span></div>
       </div>
     </div>
-  </section>
 
-  <section id="automation" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
-    <div class="wrap split">
-      <div class="reveal">
-        <p class="kicker">Automation</p>
-        <h2 class="title">Your browser, on a schedule.</h2>
-        <p class="lede">Show Keres a task once — it records your clicks like a macro, then replays them exactly, daily, weekly, or on the dates you pick.</p>
-        <ul class="checklist">
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Record, don't code.</strong> Click through the task once; Keres captures every step.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Replay exactly.</strong> Same clicks, same pages — no AI improvisation where you need precision.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Every run keeps its history.</strong> Screenshots, results, and costs — audit anything, any time.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Copy a schedule in one click.</strong> Duplicating a scheduled task keeps it scheduled — never stranded as a draft.</span></li>
-        </ul>
-      </div>
-      <div class="panel reveal">
-        <h3>Tonight, while you sleep</h3>
-        <p>Live schedules from a real Keres workspace.</p>
-        <div class="sched-visual">
-          <div class="sched-row"><b>Price watch</b><span class="when">DAILY 6:00</span><span>12 products</span></div>
-          <div class="sched-row"><b>Competitor scan</b><span class="when">MON 8:30</span><span>5 sites</span></div>
-          <div class="sched-row"><b>Invoice download</b><span class="when">1ST MONTHLY</span><span>PDF → folder</span></div>
-          <div class="sched-row"><b>Form refill</b><span class="when">ONCE · FRI</span><span>exact replay</span></div>
+    <section id="how">
+      <div class="wrap">
+        <div class="center reveal">
+          <p class="kicker">How it works</p>
+          <h2 class="title">From download to done in three steps.</h2>
+          <p class="lede">
+            No browser-engineering degree required. You make simple choices; Keres handles the
+            machinery underneath.
+          </p>
+        </div>
+        <div class="steps">
+          <div class="step reveal">
+            <div class="num">1</div>
+            <h3>Create a profile</h3>
+            <p>
+              Give it a name — “Client work”, “Shopping”, “Research”. Each profile is its own
+              browser: own cookies, own logins, own history. Nothing leaks between them.
+            </p>
+          </div>
+          <div class="step reveal">
+            <div class="num">2</div>
+            <h3>Choose, don't configure</h3>
+            <p>
+              Pick an environment — Standard, Private, Automation — instead of fiddling with fifty
+              settings. Sensible defaults; expert controls stay one click away.
+            </p>
+          </div>
+          <div class="step reveal">
+            <div class="num">3</div>
+            <h3>Launch — or schedule</h3>
+            <p>
+              Browse normally, or put the profile to work: record what you do once, replay it daily,
+              and wake up to finished work.
+            </p>
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section id="features">
-    <div class="wrap">
-      <div class="center reveal">
-        <p class="kicker">Why Keres</p>
-        <h2 class="title">Simple on the surface. Powerful underneath.</h2>
-      </div>
-      <div class="grid-3">
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="14" height="11" rx="2"/><path d="M7 18h6M10 15v3"/></svg></div><h3>True profile isolation</h3><p>Separate storage, cookies, and sessions per profile — enforced by the runtime, not by wishful thinking. One client's login can never bleed into another's.</p></div>
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/></svg></div><h3>Runs while you sleep</h3><p>Schedules, retries, missed-run policies, and full run history. Set the cadence once; Keres handles drift, overlaps, and failures.</p></div>
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2l2.4 5.3L18 8.2l-4 4 1 5.8-5-2.8-5 2.8 1-5.8-4-4 5.6-.9z"/></svg></div><h3>Chromium, Gecko — plus Camoufox</h3><p>Two engines behind one stable interface, and a hardened Camoufox runtime for Private profiles: screen, fonts, canvas, and timezone presented coherently out of the box. Pick per profile; your tasks work identically everywhere.</p></div>
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="12" height="14" rx="2"/><circle cx="10" cy="14.5" r="1" fill="currentColor"/></svg></div><h3>Bring your own AI</h3><p>OpenAI, Claude, Gemini, Groq — or Ollama running on your own machine. Keres shows honest connection status and never pretends an offline server is reachable.</p></div>
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h12M4 10h12M4 15h7"/></svg></div><h3>Agents welcome (MCP)</h3><p>A native Model Context Protocol gateway lets AI assistants drive your profiles through safe, permission-checked tools.</p></div>
-        <div class="card reveal"><div class="icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 2l8 4.5L10 11 2 6.5z"/><path d="M2 11l8 4.5L18 11M2 15.5L10 20l8-4.5"/></svg></div><h3>Local-first, always</h3><p>Profiles, history, credentials in your OS vault, backups to your own storage. The cloud is an option for sync — never a requirement to work.</p></div>
-      </div>
-      <div class="reveal" style="margin-top:22px;border-radius:20px;padding:28px 32px;background:linear-gradient(130deg,#241a26,#4a2c38 60%,#74454e);color:#fff;display:flex;gap:22px;align-items:center;flex-wrap:wrap;box-shadow:var(--shadow-lg)">
-        <span style="flex:none;display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:16px;background:rgba(255,255,255,0.12);font-family:var(--font-display);font-weight:700;font-size:22px">🦊</span>
-        <div style="flex:1;min-width:240px">
-          <h3 style="margin:0 0 6px;font-family:var(--font-display);font-size:20px">Private profiles ride Camoufox.</h3>
-          <p style="margin:0;font-size:14.5px;line-height:1.6;color:rgba(255,255,255,0.78)">A hardened Firefox-based runtime with built-in identity defenses. Pair it with the Private environment in one click — no fingerprint artisanry required.</p>
-        </div>
-        <a class="btn btn-light" href="/developer#protocols">How engines work</a>
-      </div>
-    </div>
-  </section>
-
-  <section id="ai" style="background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)">
-    <div class="wrap split">
-      <div class="panel reveal">
-        <h3>AI that does, not just chats</h3>
-        <p>Connect a provider once — Keres agents browse, decide, and act inside the right profile.</p>
-        <div class="code"><span class="c"># Your agent, through Keres MCP — one tool call</span><br /><span class="f">navigate</span>({ <span class="k">profile</span>: <span class="s">"Client · Acme"</span>, <span class="k">url</span>: <span class="s">"https://…/invoices"</span> })<br /><span class="f">snapshot</span>() <span class="c">→ structured page, no screenshots needed</span><br /><span class="f">fill</span>({ <span class="k">field</span>: <span class="s">"PO number"</span>, <span class="k">value</span>: <span class="s">"PO-2481"</span> })<br /><span class="f">screenshot</span>() <span class="c">→ proof, stored with the run</span></div>
-      </div>
-      <div class="reveal">
-        <p class="kicker">AI, grounded</p>
-        <h2 class="title">Assistants that can actually click things.</h2>
-        <p class="lede">Keres speaks the Model Context Protocol natively, so Claude, GPT, and open models can operate your profiles — with permission boundaries, human approval where it matters, and a full audit trail of everything they touched.</p>
-        <ul class="checklist">
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Local models welcome.</strong> Point Keres at Ollama or LM Studio and keep everything on your machine.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Humans stay in the loop.</strong> Sensitive steps pause for your approval — nothing irreversible happens silently.</span></li>
-          <li><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg><span><strong>Costs tracked per run.</strong> Token usage and spend, recorded with the history — no surprise bills.</span></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <section id="pricing">
-    <div class="wrap">
-      <div class="center reveal">
-        <p class="kicker">Pricing</p>
-        <h2 class="title">Start free. Upgrade when it pays for itself.</h2>
-        <p class="lede">One automated report a week covers Pro for most people. No seat math, no credits to count.</p>
-      </div>
-      <div class="pricing">
-        <div class="price-card reveal">
-          <h3>Free</h3>
-          <div class="amount">$0<small> forever</small></div>
-          <p class="tag">For trying Keres and everyday browsing.</p>
-          <ul>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>3 isolated profiles</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Chromium + Gecko engines</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Tasks, schedules &amp; recordings</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>AI providers + MCP access</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Local backup</li>
+    <section
+      id="automation"
+      style="
+        background: #fff;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      "
+    >
+      <div class="wrap split">
+        <div class="reveal">
+          <p class="kicker">Automation</p>
+          <h2 class="title">Your browser, on a schedule.</h2>
+          <p class="lede">
+            Show Keres a task once — it records your clicks like a macro, then replays them exactly,
+            daily, weekly, or on the dates you pick.
+          </p>
+          <ul class="checklist">
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Record, don't code.</strong> Click through the task once; Keres captures
+                every step.</span
+              >
+            </li>
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Replay exactly.</strong> Same clicks, same pages — no AI improvisation
+                where you need precision.</span
+              >
+            </li>
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Every run keeps its history.</strong> Screenshots, results, and costs —
+                audit anything, any time.</span
+              >
+            </li>
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Copy a schedule in one click.</strong> Duplicating a scheduled task keeps
+                it scheduled — never stranded as a draft.</span
+              >
+            </li>
           </ul>
-          <a class="btn btn-ghost" href="https://github.com/tunagy/keres-releases/releases/latest">Download free</a>
         </div>
-        <div class="price-card pro reveal">
-          <span class="flag">Most popular</span>
-          <h3>Pro</h3>
-          <div class="amount">$29<small> / month</small></div>
-          <p class="tag">For professionals who live in their browser.</p>
-          <ul>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Unlimited profiles &amp; devices</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Everything in Free, unlimited</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Priority support</li>
-            <li><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 8.5l3.5 3.5L13 4.5"/></svg>Early access to new engines</li>
+        <div class="panel reveal">
+          <h3>Tonight, while you sleep</h3>
+          <p>Live schedules from a real Keres workspace.</p>
+          <div class="sched-visual">
+            <div class="sched-row">
+              <b>Price watch</b><span class="when">DAILY 6:00</span><span>12 products</span>
+            </div>
+            <div class="sched-row">
+              <b>Competitor scan</b><span class="when">MON 8:30</span><span>5 sites</span>
+            </div>
+            <div class="sched-row">
+              <b>Invoice download</b><span class="when">1ST MONTHLY</span><span>PDF → folder</span>
+            </div>
+            <div class="sched-row">
+              <b>Form refill</b><span class="when">ONCE · FRI</span><span>exact replay</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="center reveal">
+          <p class="kicker">Why Keres</p>
+          <h2 class="title">Simple on the surface. Powerful underneath.</h2>
+        </div>
+        <div class="grid-3">
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <rect x="3" y="4" width="14" height="11" rx="2" />
+                <path d="M7 18h6M10 15v3" />
+              </svg>
+            </div>
+            <h3>True profile isolation</h3>
+            <p>
+              Separate storage, cookies, and sessions per profile — enforced by the runtime, not by
+              wishful thinking. One client's login can never bleed into another's.
+            </p>
+          </div>
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <circle cx="10" cy="10" r="7" />
+                <path d="M10 6v4l3 2" />
+              </svg>
+            </div>
+            <h3>Runs while you sleep</h3>
+            <p>
+              Schedules, retries, missed-run policies, and full run history. Set the cadence once;
+              Keres handles drift, overlaps, and failures.
+            </p>
+          </div>
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M10 2l2.4 5.3L18 8.2l-4 4 1 5.8-5-2.8-5 2.8 1-5.8-4-4 5.6-.9z" />
+              </svg>
+            </div>
+            <h3>Chromium, Gecko — plus Camoufox</h3>
+            <p>
+              Two engines behind one stable interface, and a hardened Camoufox runtime for Private
+              profiles: screen, fonts, canvas, and timezone presented coherently out of the box.
+              Pick per profile; your tasks work identically everywhere.
+            </p>
+          </div>
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <rect x="4" y="3" width="12" height="14" rx="2" />
+                <circle cx="10" cy="14.5" r="1" fill="currentColor" />
+              </svg>
+            </div>
+            <h3>Bring your own AI</h3>
+            <p>
+              OpenAI, Claude, Gemini, Groq — or Ollama running on your own machine. Keres shows
+              honest connection status and never pretends an offline server is reachable.
+            </p>
+          </div>
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M4 5h12M4 10h12M4 15h7" />
+              </svg>
+            </div>
+            <h3>Agents welcome (MCP)</h3>
+            <p>
+              A native Model Context Protocol gateway lets AI assistants drive your profiles through
+              safe, permission-checked tools.
+            </p>
+          </div>
+          <div class="card reveal">
+            <div class="icon">
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+              >
+                <path d="M10 2l8 4.5L10 11 2 6.5z" />
+                <path d="M2 11l8 4.5L18 11M2 15.5L10 20l8-4.5" />
+              </svg>
+            </div>
+            <h3>Local-first, always</h3>
+            <p>
+              Profiles, history, credentials in your OS vault, backups to your own storage. The
+              cloud is an option for sync — never a requirement to work.
+            </p>
+          </div>
+        </div>
+        <div
+          class="reveal"
+          style="
+            margin-top: 22px;
+            border-radius: 20px;
+            padding: 28px 32px;
+            background: linear-gradient(130deg, #241a26, #4a2c38 60%, #74454e);
+            color: #fff;
+            display: flex;
+            gap: 22px;
+            align-items: center;
+            flex-wrap: wrap;
+            box-shadow: var(--shadow-lg);
+          "
+        >
+          <span
+            style="
+              flex: none;
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              width: 52px;
+              height: 52px;
+              border-radius: 16px;
+              background: rgba(255, 255, 255, 0.12);
+              font-family: var(--font-display);
+              font-weight: 700;
+              font-size: 22px;
+            "
+            >🦊</span
+          >
+          <div style="flex: 1; min-width: 240px">
+            <h3 style="margin: 0 0 6px; font-family: var(--font-display); font-size: 20px">
+              Private profiles ride Camoufox.
+            </h3>
+            <p
+              style="
+                margin: 0;
+                font-size: 14.5px;
+                line-height: 1.6;
+                color: rgba(255, 255, 255, 0.78);
+              "
+            >
+              A hardened Firefox-based runtime with built-in identity defenses. Pair it with the
+              Private environment in one click — no fingerprint artisanry required.
+            </p>
+          </div>
+          <a class="btn btn-light" href="/developer#protocols">How engines work</a>
+        </div>
+      </div>
+    </section>
+
+    <section
+      id="ai"
+      style="
+        background: #fff;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+      "
+    >
+      <div class="wrap split">
+        <div class="panel reveal">
+          <h3>AI that does, not just chats</h3>
+          <p>
+            Connect a provider once — Keres agents browse, decide, and act inside the right profile.
+          </p>
+          <div class="code">
+            <span class="c"># Your agent, through Keres MCP — one tool call</span><br /><span
+              class="f"
+              >navigate</span
+            >({ <span class="k">profile</span>: <span class="s">"Client · Acme"</span>,
+            <span class="k">url</span>: <span class="s">"https://…/invoices"</span> })<br /><span
+              class="f"
+              >snapshot</span
+            >() <span class="c">→ structured page, no screenshots needed</span><br /><span class="f"
+              >fill</span
+            >({ <span class="k">field</span>: <span class="s">"PO number"</span>,
+            <span class="k">value</span>: <span class="s">"PO-2481"</span> })<br /><span class="f"
+              >screenshot</span
+            >() <span class="c">→ proof, stored with the run</span>
+          </div>
+        </div>
+        <div class="reveal">
+          <p class="kicker">AI, grounded</p>
+          <h2 class="title">Assistants that can actually click things.</h2>
+          <p class="lede">
+            Keres speaks the Model Context Protocol natively, so Claude, GPT, and open models can
+            operate your profiles — with permission boundaries, human approval where it matters, and
+            a full audit trail of everything they touched.
+          </p>
+          <ul class="checklist">
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Local models welcome.</strong> Point Keres at Ollama or LM Studio and keep
+                everything on your machine.</span
+              >
+            </li>
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Humans stay in the loop.</strong> Sensitive steps pause for your approval —
+                nothing irreversible happens silently.</span
+              >
+            </li>
+            <li>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+              ><span
+                ><strong>Costs tracked per run.</strong> Token usage and spend, recorded with the
+                history — no surprise bills.</span
+              >
+            </li>
           </ul>
-          <a class="btn btn-light" href="https://github.com/tunagy/keres-releases/releases/latest">Start with Pro</a>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <section id="faq" style="background:#fff;border-top:1px solid var(--line)">
-    <div class="wrap">
-      <div class="center reveal">
-        <p class="kicker">Questions</p>
-        <h2 class="title">Everything else you're wondering.</h2>
-      </div>
-      <div class="faq">
-        <div class="faq-item reveal"><button class="faq-q">Is Keres a VPN or a proxy?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>No. Keres is a browser with isolated profiles and automation. You can route a profile through your own proxy if you want, but Keres doesn't sell or provide network services — it organizes and automates your browsing.</p></div></div>
-        <div class="faq-item reveal"><button class="faq-q">Do I need to know how to code?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>No. Recording a task means clicking through it once — like showing a colleague. Developers can go deeper with the automation API, Playwright compatibility, and MCP, but nothing requires code.</p></div></div>
-        <div class="faq-item reveal"><button class="faq-q">Where does my data go?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>Nowhere you don't send it. Profiles, history, and credentials live on your machine; API keys live in your OS credential vault. Optional cloud features (like cross-device sync later) will always be opt-in and documented.</p></div></div>
-        <div class="faq-item reveal"><button class="faq-q">Which computers does it run on?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>Windows, macOS, and Linux. Free covers a starter setup; Pro covers unlimited devices.</p></div></div>
-        <div class="faq-item reveal"><button class="faq-q">Can my AI assistant use it?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>Yes — Keres exposes a native MCP gateway, so Claude, GPT-based agents, and open models can drive profiles through permission-checked tools, with approvals and a full audit trail.</p></div></div>
-        <div class="faq-item reveal"><button class="faq-q">I'm a developer. Where's my docs?<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M8 3v10M3 8h10"/></svg></button><div class="faq-a"><p>On the developer page: automation API, MCP tool reference, Playwright compatibility, protocols, and CLI. Start at keresruntime.com/developer.</p></div></div>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <div class="wrap">
-      <div class="final reveal">
-        <h2>Give every part of your life its own browser.</h2>
-        <p>Free to start. Two minutes to your first isolated profile.</p>
-        <div class="row">
-          <a class="btn btn-light" href="https://github.com/tunagy/keres-releases/releases/latest">Download Keres free</a>
-          <a class="btn btn-outline-light" href="/developer">Explore the developer docs</a>
+    <section id="pricing">
+      <div class="wrap">
+        <div class="center reveal">
+          <p class="kicker">Pricing</p>
+          <h2 class="title">Start free. Upgrade when it pays for itself.</h2>
+          <p class="lede">
+            One automated report a week covers Pro for most people. No seat math, no credits to
+            count.
+          </p>
+        </div>
+        <div class="pricing">
+          <div class="price-card reveal">
+            <h3>Free</h3>
+            <div class="amount">$0<small> forever</small></div>
+            <p class="tag">For trying Keres and everyday browsing.</p>
+            <ul>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >3 isolated profiles
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Chromium + Gecko engines
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Tasks, schedules &amp; recordings
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >AI providers + MCP access
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Local backup
+              </li>
+            </ul>
+            <a class="btn btn-ghost" href="https://github.com/tunagy/keres-releases/releases/latest"
+              >Download free</a
+            >
+          </div>
+          <div class="price-card pro reveal">
+            <span class="flag">Most popular</span>
+            <h3>Pro</h3>
+            <div class="amount">$29<small> / month</small></div>
+            <p class="tag">For professionals who live in their browser.</p>
+            <ul>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Unlimited profiles &amp; devices
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Everything in Free, unlimited
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Priority support
+              </li>
+              <li>
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.2"
+                >
+                  <path d="M3 8.5l3.5 3.5L13 4.5" /></svg
+                >Early access to new engines
+              </li>
+            </ul>
+            <a class="btn btn-light" href="https://github.com/tunagy/keres-releases/releases/latest"
+              >Start with Pro</a
+            >
+          </div>
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <footer>
-    <div class="wrap">
-      <div class="foot-grid">
-        <div>
-          <a class="brand" href="/"><img class="brand-img" src="/icon.svg" alt="Keres logo" width="30" height="30">Keres</a>
-          <p>Web browser, profile management, and automation software. Simple on the surface, powerful underneath.</p>
+    <section id="faq" style="background: #fff; border-top: 1px solid var(--line)">
+      <div class="wrap">
+        <div class="center reveal">
+          <p class="kicker">Questions</p>
+          <h2 class="title">Everything else you're wondering.</h2>
         </div>
-        <div><h4>Product</h4><ul><li><a href="#how">How it works</a></li><li><a href="#automation">Automation</a></li><li><a href="#ai">AI</a></li><li><a href="#pricing">Pricing</a></li></ul></div>
-        <div><h4>Developers</h4><ul><li><a href="/developer">Developer docs</a></li><li><a href="/developer#mcp">MCP reference</a></li><li><a href="/developer#cli">CLI</a></li><li><a href="/developer#protocols">Protocols</a></li></ul></div>
-        <div><h4>Get Keres</h4><ul><li><a href="https://github.com/tunagy/keres-releases/releases/latest">Download</a></li><li><a href="#faq">FAQ</a></li><li><a href="mailto:hello@keresruntime.com">Contact</a></li></ul></div>
+        <div class="faq">
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              Is Keres a VPN or a proxy?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                No. Keres is a browser with isolated profiles and automation. You can route a
+                profile through your own proxy if you want, but Keres doesn't sell or provide
+                network services — it organizes and automates your browsing.
+              </p>
+            </div>
+          </div>
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              Do I need to know how to code?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                No. Recording a task means clicking through it once — like showing a colleague.
+                Developers can go deeper with the automation API, Playwright compatibility, and MCP,
+                but nothing requires code.
+              </p>
+            </div>
+          </div>
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              Where does my data go?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                Nowhere you don't send it. Profiles, history, and credentials live on your machine;
+                API keys live in your OS credential vault. Optional cloud features (like
+                cross-device sync later) will always be opt-in and documented.
+              </p>
+            </div>
+          </div>
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              Which computers does it run on?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                Windows, macOS, and Linux. Free covers a starter setup; Pro covers unlimited
+                devices.
+              </p>
+            </div>
+          </div>
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              Can my AI assistant use it?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                Yes — Keres exposes a native MCP gateway, so Claude, GPT-based agents, and open
+                models can drive profiles through permission-checked tools, with approvals and a
+                full audit trail.
+              </p>
+            </div>
+          </div>
+          <div class="faq-item reveal">
+            <button class="faq-q">
+              I'm a developer. Where's my docs?<svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M8 3v10M3 8h10" />
+              </svg>
+            </button>
+            <div class="faq-a">
+              <p>
+                On the developer page: automation API, MCP tool reference, Playwright compatibility,
+                protocols, and CLI. Start at keresruntime.com/developer.
+              </p>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="foot-base"><span>© 2026 Keres. All rights reserved.</span><span>keresruntime.com</span></div>
-    </div>
-  </footer>
-  <script src="/app.js" defer></script>
-</body>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="final reveal">
+          <h2>Give every part of your life its own browser.</h2>
+          <p>Free to start. Two minutes to your first isolated profile.</p>
+          <div class="row">
+            <a class="btn btn-light" href="https://github.com/tunagy/keres-releases/releases/latest"
+              >Download Keres free</a
+            >
+            <a class="btn btn-outline-light" href="/developer">Explore the developer docs</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div class="wrap">
+        <div class="foot-grid">
+          <div>
+            <a class="brand" href="/"
+              ><img
+                class="brand-img"
+                src="/icon.svg"
+                alt="Keres logo"
+                width="30"
+                height="30"
+              />Keres</a
+            >
+            <p>
+              Web browser, profile management, and automation software. Simple on the surface,
+              powerful underneath.
+            </p>
+          </div>
+          <div>
+            <h4>Product</h4>
+            <ul>
+              <li><a href="#how">How it works</a></li>
+              <li><a href="#automation">Automation</a></li>
+              <li><a href="#ai">AI</a></li>
+              <li><a href="#pricing">Pricing</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Developers</h4>
+            <ul>
+              <li><a href="/developer">Developer docs</a></li>
+              <li><a href="/developer#mcp">MCP reference</a></li>
+              <li><a href="/developer#cli">CLI</a></li>
+              <li><a href="/developer#protocols">Protocols</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Get Keres</h4>
+            <ul>
+              <li>
+                <a href="https://github.com/tunagy/keres-releases/releases/latest">Download</a>
+              </li>
+              <li><a href="#faq">FAQ</a></li>
+              <li><a href="mailto:hello@keresruntime.com">Contact</a></li>
+            </ul>
+          </div>
+        </div>
+        <div class="foot-base">
+          <span>© 2026 Keres. All rights reserved.</span><span>keresruntime.com</span>
+        </div>
+      </div>
+    </footer>
+    <script src="/app.js" defer></script>
+  </body>
 </html>

@@ -52,7 +52,7 @@ pub fn redact_secrets(text: &str) -> String {
             let start = search + pos;
             let rest = &out[start..];
             let end = rest
-                .find(|c: char| c == '\n' || c == ';' || c == '&')
+                .find(['\n', ';', '&'])
                 .map(|i| start + i)
                 .unwrap_or(out.len());
             // Keep the key name, mask the value (bounded so huge pages stay fast).

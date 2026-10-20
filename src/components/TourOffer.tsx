@@ -37,7 +37,12 @@ export function TourOffer() {
         >
           Start tour
         </Button>
-        <Button size="sm" variant="ghost" onClick={() => dismissOffer()} data-testid="tour-offer-dismiss">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => dismissOffer()}
+          data-testid="tour-offer-dismiss"
+        >
           Not now
         </Button>
         <button

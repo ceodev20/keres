@@ -157,10 +157,47 @@ function stubSupabase(world: {
 
 function adminWorld() {
   const world = {
-    accounts: [{ id: "user_1", display_label: "Owner", created_at_ms: NOW - 30 * DAY, suspended: false, suspended_reason: "", suspended_message: "", suspended_at_ms: 0 }],
-    entitlements: [{ account_id: "user_1", plan: "free", plan_version: 1, profile_cap: 3, sync_enabled: false, cli_enabled: true, cloud_enabled: false, pro_expires_at_ms: 0, updated_at_ms: NOW }],
+    accounts: [
+      {
+        id: "user_1",
+        display_label: "Owner",
+        created_at_ms: NOW - 30 * DAY,
+        suspended: false,
+        suspended_reason: "",
+        suspended_message: "",
+        suspended_at_ms: 0,
+      },
+    ],
+    entitlements: [
+      {
+        account_id: "user_1",
+        plan: "free",
+        plan_version: 1,
+        profile_cap: 3,
+        sync_enabled: false,
+        cli_enabled: true,
+        cloud_enabled: false,
+        pro_expires_at_ms: 0,
+        updated_at_ms: NOW,
+      },
+    ],
     devices: [] as Row[],
-    installs: [{ install_id: "install_old", app_version: "0.1.1", platform: "windows/x86_64", client: "desktop", first_seen_ms: NOW - 9 * DAY, last_seen_ms: NOW - 8 * DAY, last_country: "US", account_id: null, suspended: false, suspended_reason: "", suspended_message: "", suspended_at_ms: 0 }],
+    installs: [
+      {
+        install_id: "install_old",
+        app_version: "0.1.1",
+        platform: "windows/x86_64",
+        client: "desktop",
+        first_seen_ms: NOW - 9 * DAY,
+        last_seen_ms: NOW - 8 * DAY,
+        last_country: "US",
+        account_id: null,
+        suspended: false,
+        suspended_reason: "",
+        suspended_message: "",
+        suspended_at_ms: 0,
+      },
+    ],
     audit: [] as Row[],
   };
   const broadcasts = createMemoryBroadcastStore();
@@ -178,7 +215,12 @@ describe("timed Pro grants", () => {
   it("validates plan and days", async () => {
     const { call, admin } = adminWorld();
     const restore = stubSupabase(adminWorld().world);
-    for (const payload of [{ plan: "team" }, { plan: "pro", days: -1 }, { plan: "pro", days: 3651 }, {}]) {
+    for (const payload of [
+      { plan: "team" },
+      { plan: "pro", days: -1 },
+      { plan: "pro", days: 3651 },
+      {},
+    ]) {
       const res = await call(
         new Request("https://test/v1/admin/accounts/user_1/plan", {
           method: "POST",
@@ -222,14 +264,25 @@ describe("timed Pro grants", () => {
     expect(ent?.profileCap).toBeNull();
     expect(ent?.proExpiresAtMs).toBe(realNow + 30 * DAY);
     // The console sees the window too.
-    const detail = await call(new Request("https://test/v1/admin/accounts/user_1", { headers: { "x-admin-key": ADMIN_KEY } }));
-    expect(((await detail.json()) as { account: { proExpiresAtMs: number } }).account.proExpiresAtMs).toBe(realNow + 30 * DAY);
+    const detail = await call(
+      new Request("https://test/v1/admin/accounts/user_1", {
+        headers: { "x-admin-key": ADMIN_KEY },
+      }),
+    );
+    expect(
+      ((await detail.json()) as { account: { proExpiresAtMs: number } }).account.proExpiresAtMs,
+    ).toBe(realNow + 30 * DAY);
     restore();
   });
 
   it("an expired grant reads as Free without touching the row", async () => {
     const { world } = adminWorld();
-    world.entitlements[0] = { ...world.entitlements[0], plan: "pro", profile_cap: null, pro_expires_at_ms: NOW - 1000 };
+    world.entitlements[0] = {
+      ...world.entitlements[0],
+      plan: "pro",
+      profile_cap: null,
+      pro_expires_at_ms: NOW - 1000,
+    };
     const restore = stubSupabase(world);
     const ent = await fetchEntitlement({ ...ENV }, "user_1");
     expect(ent?.plan).toBe("free");
@@ -239,7 +292,12 @@ describe("timed Pro grants", () => {
 
   it("dropping back to Free clears the window", async () => {
     const { world, call, admin } = adminWorld();
-    world.entitlements[0] = { ...world.entitlements[0], plan: "pro", profile_cap: null, pro_expires_at_ms: NOW + 30 * DAY };
+    world.entitlements[0] = {
+      ...world.entitlements[0],
+      plan: "pro",
+      profile_cap: null,
+      pro_expires_at_ms: NOW + 30 * DAY,
+    };
     const restore = stubSupabase(world);
     const res = await call(
       new Request("https://test/v1/admin/accounts/user_1/plan", {
@@ -326,10 +384,13 @@ describe("account-targeted broadcasts", () => {
     }
     // The owner's personal feed (stubbed session = user_1) carries it.
     const mine = await call(
-      new Request("https://test/v1/notifications/mine", { headers: { Authorization: "Bearer sess_1" } }),
+      new Request("https://test/v1/notifications/mine", {
+        headers: { Authorization: "Bearer sess_1" },
+      }),
     );
     expect(mine.status).toBe(200);
-    const items = ((await mine.json()) as { notifications: Array<{ title: string }> }).notifications;
+    const items = ((await mine.json()) as { notifications: Array<{ title: string }> })
+      .notifications;
     expect(items.map((item) => item.title)).toEqual(["Sharing detected"]);
     // The operator console still lists everything.
     const console = await call(

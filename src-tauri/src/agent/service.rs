@@ -258,9 +258,7 @@ mod tests {
             Arc::new(StubSelector),
             Arc::new(EnvironmentManager::new(
                 EnvironmentRepository::new(temp.path().join("profiles")),
-                Box::new(move |profile_id| {
-                    env_runtime.profile_has_active_runtime(profile_id)
-                }),
+                Box::new(move |profile_id| env_runtime.profile_has_active_runtime(profile_id)),
             )),
             Arc::new(NetworkManager::new(
                 Arc::new(InMemoryCredentialStore::new()),
@@ -271,10 +269,8 @@ mod tests {
             Arc::clone(&runtime_manager),
             Arc::new(SessionEventBus::new()),
         );
-        let automation = AutomationManager::new(
-            Arc::clone(&sessions),
-            Arc::new(AutomationEventBus::new()),
-        );
+        let automation =
+            AutomationManager::new(Arc::clone(&sessions), Arc::new(AutomationEventBus::new()));
         let store = Arc::new(AgentStore::new(temp.path().join("agents")));
         let ai_providers = Arc::new(AiProviderManager::with_mock(
             std::collections::HashMap::new(),

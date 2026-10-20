@@ -187,9 +187,7 @@ describe("IntegrationsCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /save key/i }));
     await waitFor(() => expect(mock.setIntegrationsKey).toHaveBeenCalledWith("sk-test-key-123"));
     expect(useUpgradeStore.getState().feature).toBeNull();
-    expect(await screen.findByTestId("trial-meter")).toHaveTextContent(
-      /10 of 10 free runs left/i,
-    );
+    expect(await screen.findByTestId("trial-meter")).toHaveTextContent(/10 of 10 free runs left/i);
   });
 
   it("a spent trial names the upgrade with a button, not a dead end", async () => {
@@ -424,9 +422,7 @@ describe("IntegrationsCard", () => {
       ]),
     );
     // Success closes the form (values gone with it) and names the service.
-    await waitFor(() =>
-      expect(screen.queryByTestId("key-connect-form")).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByTestId("key-connect-form")).not.toBeInTheDocument());
     expect(await screen.findByRole("status")).toHaveTextContent(/apify connected/i);
   });
 

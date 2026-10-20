@@ -978,7 +978,8 @@ mod tests {
     }
 
     #[test]
-    fn helpers_behave() {        assert!(valid_email("user@example.com"));
+    fn helpers_behave() {
+        assert!(valid_email("user@example.com"));
         assert!(!valid_email("not-an-email"));
         assert!(!valid_email("a@b"));
         assert!(valid_remote_name("bk_1700000000000_a1b2c3.kbackup"));
@@ -1007,14 +1008,20 @@ mod tests {
         }
         // Anything else names the status plus a peek at the server's reason
         // — never a bare "unexpected response".
-        let error = AuthedUreq::status_error(
-            507,
-            "<error><insufficient-storage/>quota exceeded</error>",
-        );
+        let error =
+            AuthedUreq::status_error(507, "<error><insufficient-storage/>quota exceeded</error>");
         assert_eq!(error.code, "KOOFR_TRANSFER_FAILED");
         assert!(error.message.contains("HTTP 507"), "{}", error.message);
-        assert!(error.message.contains("quota exceeded"), "{}", error.message);
-        assert!(!error.message.contains("unexpected response"), "{}", error.message);
+        assert!(
+            error.message.contains("quota exceeded"),
+            "{}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("unexpected response"),
+            "{}",
+            error.message
+        );
         // Empty bodies degrade to the code alone, not a dangling dash.
         let bare = AuthedUreq::status_error(423, "");
         assert!(bare.message.contains("HTTP 423"), "{}", bare.message);
@@ -1102,7 +1109,11 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.code, "KOOFR_TRANSFER_FAILED");
         assert!(error.message.contains("HTTP 507"), "{}", error.message);
-        assert!(error.message.contains("quota exceeded"), "{}", error.message);
+        assert!(
+            error.message.contains("quota exceeded"),
+            "{}",
+            error.message
+        );
         // Auth-shaped statuses point at the credentials.
         let port = serve_once("401 Unauthorized", "");
         let error = transport

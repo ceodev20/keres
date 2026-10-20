@@ -243,7 +243,12 @@ export const useIntegrationStore = create<IntegrationStore>((set, get) => ({
       set({ toolkitAuth: auth, toolkitAuthFor: toolkit, busy: false });
       return auth;
     } catch (cause) {
-      set({ toolkitAuth: null, toolkitAuthFor: null, error: toKeresError(cause).message, busy: false });
+      set({
+        toolkitAuth: null,
+        toolkitAuthFor: null,
+        error: toKeresError(cause).message,
+        busy: false,
+      });
       return null;
     }
   },

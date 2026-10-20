@@ -617,17 +617,22 @@ fn matching_producers(
 
 /// How strongly a produced leaf accounts for an argument value, returning the
 /// exact shape the arguments embedded (`embedded`) plus the transform mapping
+/// The static text that brackets a value inside a produced blob.
+type BlobAnchors = (String, String);
+
+/// A matched relationship between a produced value and an argument: the
+/// value itself, the transform that produced it, and (for blob-embedded
+/// values) the static anchors around it.
+type MatchedRelation = (String, Option<Transform>, Option<BlobAnchors>);
+
+/// A match result: the strength score and the optional relationship.
+type MatchResult = (i32, Option<MatchedRelation>);
+
 /// a live value onto that shape. The third element, when present, is the
 /// `(anchor_before, anchor_after)` static text that brackets the value inside
 /// a produced blob, enabling live extraction of blob-embedded values.
 /// `0` = no relationship; higher = stronger.
-fn match_score(
-    produced: &str,
-    arg_value: &str,
-) -> (
-    i32,
-    Option<(String, Option<Transform>, Option<(String, String)>)>,
-) {
+fn match_score(produced: &str, arg_value: &str) -> MatchResult {
     if produced == arg_value {
         return (3, Some((produced.to_string(), None, None)));
     }

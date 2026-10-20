@@ -244,7 +244,9 @@ describe("ProviderManagePanel", () => {
     service.setProviderModel.mockResolvedValue(undefined);
     service.providerStatus.mockResolvedValue([]);
     fireEvent.click(screen.getByTestId("provider-save-model-openrouter"));
-    await waitFor(() => expect(service.setProviderModel).toHaveBeenCalledWith("openrouter", "cheap"));
+    await waitFor(() =>
+      expect(service.setProviderModel).toHaveBeenCalledWith("openrouter", "cheap"),
+    );
   });
 
   it("shows the stored choice as the selected model", () => {

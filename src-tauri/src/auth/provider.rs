@@ -231,7 +231,11 @@ pub trait AuthProvider: Send + Sync {
     /// exists to approve it. Returns true when the device is (now) active;
     /// false with the server's reason otherwise (not-pro, needs-approval).
     /// Default fails closed (providers without billing say so).
-    fn claim_purchase(&self, _account_id: &str, _device_id: &str) -> Result<ClaimOutcome, KeresError> {
+    fn claim_purchase(
+        &self,
+        _account_id: &str,
+        _device_id: &str,
+    ) -> Result<ClaimOutcome, KeresError> {
         Err(KeresError::backend_not_configured())
     }
 }
@@ -257,7 +261,8 @@ pub struct PendingLink {
 pub struct MockAuthProvider {
     pending: Mutex<std::collections::HashMap<String, (PendingLink, String, String)>>,
     plan: Mutex<Plan>,
-    devices: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, DeviceStatus>>>,
+    devices:
+        Mutex<std::collections::HashMap<String, std::collections::HashMap<String, DeviceStatus>>>,
     counter: std::sync::atomic::AtomicU64,
     /// Last descriptors delivered via register_device (test introspection).
     last_report: Mutex<Option<DeviceInfo>>,
@@ -281,7 +286,10 @@ impl MockAuthProvider {
     /// Last descriptors delivered via register_device (test introspection).
     #[cfg(test)]
     pub fn last_report(&self) -> Option<DeviceInfo> {
-        self.last_report.lock().expect("mock report lock poisoned").clone()
+        self.last_report
+            .lock()
+            .expect("mock report lock poisoned")
+            .clone()
     }
 
     fn next_id(&self, prefix: &str) -> String {
@@ -358,7 +366,8 @@ impl AuthProvider for MockAuthProvider {
         {
             let mut devices = self.devices.lock().expect("mock devices lock poisoned");
             let rows = devices.entry(account_id.clone()).or_default();
-            rows.entry(device_id.to_string()).or_insert(DeviceStatus::Active);
+            rows.entry(device_id.to_string())
+                .or_insert(DeviceStatus::Active);
         }
         let link = PendingLink {
             url: format!("https://account.keres.local/sign-in?id={link_id}"),
@@ -379,9 +388,7 @@ impl AuthProvider for MockAuthProvider {
             .expect("mock pending lock poisoned")
             .get(link_id)
             .cloned()
-            .ok_or_else(|| {
-                KeresError::invalid_argument("unknown or expired sign-in request")
-            })?;
+            .ok_or_else(|| KeresError::invalid_argument("unknown or expired sign-in request"))?;
         if now_ms > link.expires_at_ms {
             return Err(KeresError::auth_session_invalid());
         }
@@ -466,7 +473,11 @@ impl AuthProvider for MockAuthProvider {
         // No approval queue: every device is already active, so approving
         // records Active and denying records Revoked (owner control). This
         // keeps local revoke-then-propagate flows consistent.
-        let status = if approved { DeviceStatus::Active } else { DeviceStatus::Revoked };
+        let status = if approved {
+            DeviceStatus::Active
+        } else {
+            DeviceStatus::Revoked
+        };
         self.devices
             .lock()
             .expect("mock devices lock poisoned")
@@ -747,12 +758,10 @@ impl AuthProvider for SwitchableAuthProvider {
         target_device_id: &str,
         approved: bool,
     ) -> Result<DeviceStatus, KeresError> {
-        self.inner.lock().expect("backend lock poisoned").approve_device(
-            account_id,
-            caller_device_id,
-            target_device_id,
-            approved,
-        )
+        self.inner
+            .lock()
+            .expect("backend lock poisoned")
+            .approve_device(account_id, caller_device_id, target_device_id, approved)
     }
 
     fn register_device(
@@ -780,7 +789,11 @@ impl AuthProvider for SwitchableAuthProvider {
             .checkout_url(account_id, device_id, install_id, now_ms)
     }
 
-    fn claim_purchase(&self, account_id: &str, device_id: &str) -> Result<ClaimOutcome, KeresError> {
+    fn claim_purchase(
+        &self,
+        account_id: &str,
+        device_id: &str,
+    ) -> Result<ClaimOutcome, KeresError> {
         self.inner
             .lock()
             .expect("backend lock poisoned")
@@ -997,9 +1010,10 @@ fn parse_sign_in_response(body: &serde_json::Value) -> Result<PendingLink, Keres
 /// Parses `GET /v1/devices` responses. Unknown rows are skipped, never
 /// trusted: standing comes only from well-formed entries.
 fn parse_devices_response(body: &serde_json::Value) -> Result<Vec<RemoteDevice>, KeresError> {
-    let rows = body.get("devices").and_then(|v| v.as_array()).ok_or_else(|| {
-        KeresError::internal("the Keres backend returned an invalid device list")
-    })?;
+    let rows = body
+        .get("devices")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| KeresError::internal("the Keres backend returned an invalid device list"))?;
     let mut out = Vec::new();
     for row in rows {
         let Some(device_id) = row.get("deviceId").and_then(|v| v.as_str()) else {
@@ -1010,11 +1024,31 @@ fn parse_devices_response(body: &serde_json::Value) -> Result<Vec<RemoteDevice>,
         }
         out.push(RemoteDevice {
             device_id: device_id.to_string(),
-            name: row.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            platform: row.get("platform").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            status: DeviceStatus::parse(row.get("status").and_then(|v| v.as_str()).unwrap_or("active")),
-            client: row.get("client").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-            last_country: row.get("lastCountry").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            name: row
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            platform: row
+                .get("platform")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            status: DeviceStatus::parse(
+                row.get("status")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("active"),
+            ),
+            client: row
+                .get("client")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            last_country: row
+                .get("lastCountry")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
             last_seen_ms: row.get("lastSeenMs").and_then(|v| v.as_u64()).unwrap_or(0),
         });
     }
@@ -1116,9 +1150,14 @@ fn parse_poll_response(
                 // an approved machine (fail-open to active only here; the
                 // value gates still consult the cached entitlement).
                 device_status: DeviceStatus::parse(
-                    body.get("deviceStatus").and_then(|v| v.as_str()).unwrap_or("active"),
+                    body.get("deviceStatus")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("active"),
                 ),
-                suspended: body.get("suspended").and_then(|v| v.as_bool()).unwrap_or(false),
+                suspended: body
+                    .get("suspended")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
                 suspended_message: body
                     .get("suspendedMessage")
                     .and_then(|v| v.as_str())
@@ -1152,8 +1191,7 @@ impl AuthProvider for SupabaseAuthProvider {
         *self
             .device_context
             .lock()
-            .expect("auth device lock poisoned") =
-            (account_id.to_string(), device_id.to_string());
+            .expect("auth device lock poisoned") = (account_id.to_string(), device_id.to_string());
     }
 
     fn telemetry_base_url(&self) -> Option<String> {
@@ -1234,7 +1272,9 @@ impl AuthProvider for SupabaseAuthProvider {
                 KeresError::internal("the Keres backend returned an invalid approval response")
             })?;
         Ok(DeviceStatus::parse(
-            body.get("status").and_then(|v| v.as_str()).unwrap_or("active"),
+            body.get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("active"),
         ))
     }
 
@@ -1273,7 +1313,9 @@ impl AuthProvider for SupabaseAuthProvider {
                 KeresError::internal("the Keres backend returned an invalid device response")
             })?;
         Ok(DeviceStatus::parse(
-            body.get("deviceStatus").and_then(|v| v.as_str()).unwrap_or("active"),
+            body.get("deviceStatus")
+                .and_then(|v| v.as_str())
+                .unwrap_or("active"),
         ))
     }
 
@@ -1462,7 +1504,11 @@ impl AuthProvider for SupabaseAuthProvider {
     /// failures stay errors — only explicit server verdicts become outcomes.
     /// Note: ureq reports non-2xx as `Err(Status)`, so the 403 verdicts are
     /// read from the denial body (the `map_device_denial` pattern).
-    fn claim_purchase(&self, account_id: &str, device_id: &str) -> Result<ClaimOutcome, KeresError> {
+    fn claim_purchase(
+        &self,
+        account_id: &str,
+        device_id: &str,
+    ) -> Result<ClaimOutcome, KeresError> {
         if !self.is_configured() {
             return Err(KeresError::backend_not_configured());
         }
@@ -1484,7 +1530,11 @@ impl AuthProvider for SupabaseAuthProvider {
                 let body = response.into_json::<serde_json::Value>().map_err(|_| {
                     KeresError::internal("the Keres backend returned an invalid claim response")
                 })?;
-                if body.get("activated").and_then(|v| v.as_bool()).unwrap_or(false) {
+                if body
+                    .get("activated")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
                     Ok(ClaimOutcome::activated())
                 } else {
                     Ok(ClaimOutcome::inactive("ALREADY_ACTIVE"))
@@ -1529,7 +1579,9 @@ mod tests {
     #[test]
     fn mock_sign_in_round_trips() {
         let provider = MockAuthProvider::new();
-        let link = provider.begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default()).unwrap();
+        let link = provider
+            .begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default())
+            .unwrap();
         assert!(link.url.contains(&link.link_id));
         let complete = provider.poll_link(&link.link_id, 1_001).unwrap().unwrap();
         assert_eq!(complete.entitlement.plan, Plan::Free);
@@ -1539,7 +1591,9 @@ mod tests {
     #[test]
     fn mock_empty_device_rejected() {
         let provider = MockAuthProvider::new();
-        let error = provider.begin_sign_in("  ", None, 1_000, &DeviceInfo::default()).unwrap_err();
+        let error = provider
+            .begin_sign_in("  ", None, 1_000, &DeviceInfo::default())
+            .unwrap_err();
         assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
     }
 
@@ -1553,7 +1607,9 @@ mod tests {
     #[test]
     fn mock_expired_link_invalid() {
         let provider = MockAuthProvider::new();
-        let link = provider.begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default()).unwrap();
+        let link = provider
+            .begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default())
+            .unwrap();
         let error = provider
             .poll_link(&link.link_id, link.expires_at_ms + 1)
             .unwrap_err();
@@ -1585,17 +1641,25 @@ mod tests {
         let info = DeviceInfo::default();
         // Every reporting machine is active on email proof — no queue.
         assert_eq!(
-            provider.register_device("acct_a", "dev_owner", &info).unwrap(),
+            provider
+                .register_device("acct_a", "dev_owner", &info)
+                .unwrap(),
             DeviceStatus::Active
         );
         assert_eq!(
-            provider.register_device("acct_a", "dev_stranger", &info).unwrap(),
+            provider
+                .register_device("acct_a", "dev_stranger", &info)
+                .unwrap(),
             DeviceStatus::Active
         );
         // Re-reporting a revoked machine never resurrects it.
-        provider.approve_device("acct_a", "dev_owner", "dev_stranger", false).unwrap();
+        provider
+            .approve_device("acct_a", "dev_owner", "dev_stranger", false)
+            .unwrap();
         assert_eq!(
-            provider.register_device("acct_a", "dev_stranger", &info).unwrap(),
+            provider
+                .register_device("acct_a", "dev_stranger", &info)
+                .unwrap(),
             DeviceStatus::Revoked
         );
     }
@@ -1632,7 +1696,10 @@ mod tests {
         let provider = SupabaseAuthProvider::new("https://backend.example.test");
         assert!(provider.is_configured());
         assert_eq!(
-            provider.begin_sign_in("  ", None, 1_000, &DeviceInfo::default()).unwrap_err().code,
+            provider
+                .begin_sign_in("  ", None, 1_000, &DeviceInfo::default())
+                .unwrap_err()
+                .code,
             "IPC_INVALID_ARGUMENT"
         );
         // Email is the identity proof: blanks never reach the network.
@@ -1699,7 +1766,10 @@ mod tests {
         );
         let unconfigured = SupabaseAuthProvider::new("not-a-url");
         assert_eq!(
-            unconfigured.claim_purchase("acct_1", "dev_1").unwrap_err().code,
+            unconfigured
+                .claim_purchase("acct_1", "dev_1")
+                .unwrap_err()
+                .code,
             "BACKEND_NOT_CONFIGURED"
         );
         let configured = SupabaseAuthProvider::new("https://backend.example.test");
@@ -1844,7 +1914,9 @@ mod tests {
         let switchable = SwitchableAuthProvider::local();
         assert_eq!(switchable.mode(), BackendMode::Local);
         // Local behavior delegates to the mock.
-        let link = switchable.begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default()).unwrap();
+        let link = switchable
+            .begin_sign_in("dev_1", None, 1_000, &DeviceInfo::default())
+            .unwrap();
         assert!(switchable
             .poll_link(&link.link_id, 1_001)
             .unwrap()

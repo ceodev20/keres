@@ -26,7 +26,12 @@ export function TourOverlay() {
   const finish = useTourStore((state) => state.finish);
   const navigate = useNavigate();
   const location = useLocation();
-  const [ring, setRing] = useState<{ top: number; left: number; width: number; height: number } | null>(null);
+  const [ring, setRing] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const tour = getTour(activeTourId);
   const step = tour?.steps[stepIndex] ?? null;

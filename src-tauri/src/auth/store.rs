@@ -234,7 +234,12 @@ impl AuthStore {
             .unwrap_or((false, String::new(), String::new())))
     }
 
-    pub fn save_suspended(&self, suspended: bool, message: &str, origin: &str) -> Result<(), KeresError> {
+    pub fn save_suspended(
+        &self,
+        suspended: bool,
+        message: &str,
+        origin: &str,
+    ) -> Result<(), KeresError> {
         #[derive(Serialize)]
         struct SuspensionFile {
             schema_version: u32,
@@ -372,7 +377,9 @@ mod tests {
             pending: false,
             last_country: String::new(),
         };
-        store.save_devices("dev_1", &[device.clone()]).unwrap();
+        store
+            .save_devices("dev_1", std::slice::from_ref(&device))
+            .unwrap();
         let (local, devices) = store.load_devices().unwrap().unwrap();
         assert_eq!(local, "dev_1");
         assert_eq!(devices, vec![device]);

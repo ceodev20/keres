@@ -49,7 +49,7 @@ naturally ends it.
 ### D3 — Visible, never buried; only the action is gated
 
 A paywalled surface renders fully for Free users: the integration catalog,
-the connection screen, the engine option, the sync status. The *action*
+the connection screen, the engine option, the sync status. The _action_
 (connect, authorize, link, install, launch-on-Camoufox) opens the single
 upgrade moment instead of executing. Copy names the feature in plain
 language, never "something went wrong." This is a standing rule for every
@@ -69,7 +69,7 @@ the cheapest anti-sharing control — five friends cannot share one Free
 account without someone being locked out. Pro abuse is handled by device
 approval + anomaly signals (separate track), not by a number.
 
-Enforcement mirrors D2: only *new* registrations are denied
+Enforcement mirrors D2: only _new_ registrations are denied
 (`AUTH_DEVICE_ISSUE` with "Free covers 2 devices — revoke one … or upgrade
 to Pro"), enforced locally and by a plan-aware DB trigger; existing devices
 are never signed out by the policy change. Each device entry also records
@@ -85,6 +85,6 @@ users can tell their machines apart when revoking.
 - No UI-only gates: every gated action is enforced in Rust (`require_feature`
   → `ENTITLEMENT_REQUIRED`); the UI only decides what to show.
 - MCP, Playwright, agents/tasks/scheduler, memory, HITL, local backup, and
-  both free engines are assertion-covered as *never gated*.
+  both free engines are assertion-covered as _never gated_.
 - Explicitly deferred: Team tier, remote license checks beyond the current
   design, touching any ✅ row.

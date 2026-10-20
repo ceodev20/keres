@@ -12,13 +12,13 @@ paths:
     get:
       summary: Liveness probe
       responses:
-        '200':
+        "200":
           description: Healthy
   /version:
     get:
       summary: API + policy versions
       responses:
-        '200':
+        "200":
           description: Versions (api v1, planVersion 1, caps; Pro devices unlimited)
   /v1/auth/sign-in:
     post:
@@ -37,14 +37,18 @@ paths:
                 platform: { type: string }
                 client: { type: string }
                 appVersion: { type: string }
-                installId: { type: string, description: "Anonymous install id (ADR-042); claims the install row to this account, enabling paid restore (ADR-041 D2f)" }
+                installId:
+                  {
+                    type: string,
+                    description: "Anonymous install id (ADR-042); claims the install row to this account, enabling paid restore (ADR-041 D2f)",
+                  }
       responses:
-        '201':
+        "201":
           description: Magic link emailed; URL is the portal status page
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/SignInLink'
+                $ref: "#/components/schemas/SignInLink"
   /v1/auth/callback:
     get:
       summary: Magic-link landing page (reads Supabase's #access_token fragment, posts to complete)
@@ -54,7 +58,7 @@ paths:
           required: false
           schema: { type: string }
       responses:
-        '200':
+        "200":
           description: HTML page that finishes sign-in in the browser (or 400 friendly failure page)
   /v1/auth/complete:
     post:
@@ -74,13 +78,13 @@ paths:
                 token: { type: string }
                 type: { type: string }
       responses:
-        '200':
-          description: '{ ok: true } once the link is complete (or ok:false with a plain message)'
+        "200":
+          description: "{ ok: true } once the link is complete (or ok:false with a plain message)"
   /signin:
     get:
       summary: Portal status page (auto-continues when poll completes)
       responses:
-        '200':
+        "200":
           description: HTML
   /v1/billing/checkout:
     post:
@@ -89,7 +93,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        '200':
+        "200":
           description: Hosted checkout URL
   /v1/billing/claim-purchase:
     post:
@@ -98,13 +102,13 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        '200':
-          description: '{ activated: true } or { activated: false, reason: already-active }'
+        "200":
+          description: "{ activated: true } or { activated: false, reason: already-active }"
   /v1/webhooks/lemonsqueezy:
     post:
       summary: Lemon Squeezy webhook (HMAC-verified, flips entitlements)
       responses:
-        '200':
+        "200":
           description: Stored
   /v1/notifications:
     get:
@@ -116,8 +120,8 @@ paths:
           required: false
           schema: { type: string }
       responses:
-        '200':
-          description: '{ notifications: [...] }'
+        "200":
+          description: "{ notifications: [...] }"
   /v1/notifications/mine:
     get:
       summary: Signed-in account's personal feed (its targeted warnings)
@@ -125,16 +129,16 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        '200':
-          description: '{ notifications: [...] }'
+        "200":
+          description: "{ notifications: [...] }"
   /v1/admin/notifications:
     get:
       summary: Operator view of every broadcast (incl. targeted)
       security:
         - adminKey: []
       responses:
-        '200':
-          description: '{ notifications: [...] }'
+        "200":
+          description: "{ notifications: [...] }"
   /v1/admin/notifications:
     post:
       summary: Compose a broadcast (title, body, priority, audience checkboxes, link, visibility days)
@@ -142,16 +146,16 @@ paths:
       security:
         - adminKey: []
       responses:
-        '201':
-          description: '{ notification }'
+        "201":
+          description: "{ notification }"
   /v1/admin/notifications/{id}:
     delete:
       summary: Delete a broadcast from every app
       security:
         - adminKey: []
       responses:
-        '200':
-          description: '{ removed: true }'
+        "200":
+          description: "{ removed: true }"
   /v1/admin/accounts/{id}/plan:
     post:
       summary: Timed Pro grant (days 0–3650, 0 = no expiry) or drop to Free
@@ -159,29 +163,29 @@ paths:
       security:
         - adminKey: []
       responses:
-        '200':
-          description: '{ accountId, plan, days }'
+        "200":
+          description: "{ accountId, plan, days }"
   /v1/admin/accounts/{id}:
     delete:
       summary: Delete an account with devices, entitlements, subscriptions, audit
       security:
         - adminKey: []
       responses:
-        '200':
-          description: '{ deleted: true, accountId }'
+        "200":
+          description: "{ deleted: true, accountId }"
   /v1/admin/installs/{id}:
     delete:
       summary: Delete one anonymous install row
       security:
         - adminKey: []
       responses:
-        '200':
-          description: '{ deleted: true, installId }'
+        "200":
+          description: "{ deleted: true, installId }"
   /billing/success:
     get:
       summary: Post-purchase landing (tells the user to Refresh in-app)
       responses:
-        '200':
+        "200":
           description: HTML
   /v1/auth/poll:
     get:
@@ -192,12 +196,12 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200':
+        "200":
           description: Pending or complete
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PollResponse'
+                $ref: "#/components/schemas/PollResponse"
   /v1/entitlements:
     get:
       summary: Fetch entitlement snapshot (maps to AuthProvider.fetch_entitlements)
@@ -209,19 +213,19 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        '200':
+        "200":
           description: Entitlement
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Entitlement'
+                $ref: "#/components/schemas/Entitlement"
   /v1/devices:
     get:
       summary: List registered devices with standing and alerts (ADR-040)
       security:
         - bearerAuth: []
       responses:
-        '200':
+        "200":
           description: Devices (no secrets) plus advisory alerts
     post:
       summary: Report this machine (descriptors + heartbeat; backfills old accounts)
@@ -240,16 +244,20 @@ paths:
                 platform: { type: string }
                 client: { type: string }
                 appVersion: { type: string }
-                installId: { type: string, description: "Anonymous install id (ADR-042); claims the install row to this account, enabling paid restore (ADR-041 D2f)" }
+                installId:
+                  {
+                    type: string,
+                    description: "Anonymous install id (ADR-042); claims the install row to this account, enabling paid restore (ADR-041 D2f)",
+                  }
       responses:
-        '200':
+        "200":
           description: Current device standing
     delete:
       summary: Revoke one device
       security:
         - bearerAuth: []
       responses:
-        '204':
+        "204":
           description: Revoked
   /v1/devices/approve:
     post:
@@ -269,7 +277,7 @@ paths:
                 callerDeviceId: { type: string }
                 approved: { type: boolean }
       responses:
-        '200':
+        "200":
           description: New device standing
   /v1/auth/revoke:
     post:
@@ -277,7 +285,7 @@ paths:
       security:
         - bearerAuth: []
       responses:
-        '204':
+        "204":
           description: Revoked
   /v1/auth/refresh:
     post:
@@ -294,29 +302,29 @@ paths:
                 accountId: { type: string }
                 deviceId: { type: string }
       responses:
-        '200':
+        "200":
           description: Fresh tokens
-        '401':
+        "401":
           description: Revoked device or invalid session
-        '403':
+        "403":
           description: Device waiting for owner approval
   /v1/webhooks/lemonsqueezy:
     post:
       summary: Lemon Squeezy webhook (replaces the generic plan webhook)
       responses:
-        '200':
+        "200":
           description: Stored (non-200 asks Lemon Squeezy to retry)
   /v1/admin/accounts:
     get:
       summary: Operator account lookup (ADR-041; X-Admin-Key)
       responses:
-        '200':
+        "200":
           description: Account summaries (no secrets)
   /v1/admin/accounts/{id}:
     get:
       summary: Operator account detail with devices, alerts, audit (ADR-041)
       responses:
-        '200':
+        "200":
           description: Full operator view (no secrets)
   /v1/admin/accounts/{id}/suspend:
     post:
@@ -331,13 +339,13 @@ paths:
                 reason: { type: string }
                 message: { type: string }
       responses:
-        '200':
+        "200":
           description: Suspension recorded
   /v1/admin/accounts/{id}/unsuspend:
     post:
       summary: Restore a suspended account (ADR-041)
       responses:
-        '200':
+        "200":
           description: Suspension cleared
   /v1/telemetry/heartbeat:
     post:
@@ -355,19 +363,19 @@ paths:
                 platform: { type: string }
                 client: { type: string }
       responses:
-        '200':
+        "200":
           description: Install standing (suspended + message)
   /v1/admin/installs:
     get:
       summary: Operator anonymous-install lookup (ADR-042; X-Admin-Key)
       responses:
-        '200':
+        "200":
           description: Install rows (no secrets, no content)
   /v1/admin/installs/{id}:
     get:
       summary: Operator install detail (ADR-042)
       responses:
-        '200':
+        "200":
           description: Full install row
   /v1/admin/installs/{id}/suspend:
     post:
@@ -382,13 +390,13 @@ paths:
                 reason: { type: string }
                 message: { type: string }
       responses:
-        '200':
+        "200":
           description: Suspension recorded
   /v1/admin/installs/{id}/unsuspend:
     post:
       summary: Restore a suspended install (ADR-042)
       responses:
-        '200':
+        "200":
           description: Suspension cleared
 components:
   securitySchemes:
@@ -414,7 +422,7 @@ components:
         accessToken: { type: string }
         accessExpiresAtMs: { type: integer }
         refreshToken: { type: string }
-        entitlement: { $ref: '#/components/schemas/Entitlement' }
+        entitlement: { $ref: "#/components/schemas/Entitlement" }
         deviceStatus: { type: string, enum: [active, pending, revoked] }
         approvalRequired: { type: boolean }
     Entitlement:

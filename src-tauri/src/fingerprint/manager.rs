@@ -207,10 +207,7 @@ impl EnvironmentManager {
                 "OS pin `{pinned}` needs device `mobile` or `tablet`; change the device first, then pin the OS"
             )));
         }
-        if !pin_is_mobile
-            && pinned != TARGET_OS_HOST
-            && model.os.device_class == DEVICE_MOBILE
-        {
+        if !pin_is_mobile && pinned != TARGET_OS_HOST && model.os.device_class == DEVICE_MOBILE {
             return Err(KeresError::environment_generation_failed(format!(
                 "device `mobile` needs a mobile OS pin (`android`|`ios`); change the device to `tablet` or `desktop` first, then pin `{pinned}`"
             )));
@@ -266,8 +263,7 @@ impl EnvironmentManager {
             is_mobile_platform, parse_device, DEVICE_MOBILE, DEVICE_TABLET,
         };
         self.ensure_unlocked(profile_id)?;
-        let picked =
-            parse_device(device).map_err(KeresError::environment_generation_failed)?;
+        let picked = parse_device(device).map_err(KeresError::environment_generation_failed)?;
         let mut model = self.repository.load(profile_id)?;
         if picked == model.os.device_class {
             return Ok(EnvironmentDescriptor::from_model(profile_id, &model));
@@ -276,9 +272,9 @@ impl EnvironmentManager {
         let mobile_platform = is_mobile_platform(&effective);
         let picked_handheld = picked == DEVICE_MOBILE || picked == DEVICE_TABLET;
         if picked == DEVICE_MOBILE && !mobile_platform {
-            return Err(KeresError::environment_generation_failed(format!(
-                "device `mobile` needs a mobile OS pin (`android`|`ios`); pin the OS first, then change the device"
-            )));
+            return Err(KeresError::environment_generation_failed(
+                "device `mobile` needs a mobile OS pin (`android`|`ios`); pin the OS first, then change the device".to_string(),
+            ));
         }
         if mobile_platform && !picked_handheld {
             return Err(KeresError::environment_generation_failed(format!(

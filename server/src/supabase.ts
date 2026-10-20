@@ -283,7 +283,9 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
         console.error(`device register insert failed: HTTP ${res.status} (device_id hidden)`);
       }
     } catch (err) {
-      console.error(`device register insert threw: ${err instanceof Error ? err.message : "unknown"}`);
+      console.error(
+        `device register insert threw: ${err instanceof Error ? err.message : "unknown"}`,
+      );
     }
     // A lost race (two devices at once) resolves to the row standing: the
     // duplicate insert is ignored.
@@ -294,13 +296,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
     // refresh descriptors silently, heartbeats never audit, and a failed
     // insert audits nothing — the error above is the signal, not the audit.
     if (inserted && created.length > 0 && created[0].registered_at_ms >= nowMs - 5000) {
-      await recordAudit(
-        this.env,
-        accountId,
-        "device.auto_approved",
-        input.deviceId,
-        nowMs,
-      );
+      await recordAudit(this.env, accountId, "device.auto_approved", input.deviceId, nowMs);
     }
     return toRegistry(row);
   }
@@ -312,9 +308,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
 
   async list(accountId: string): Promise<RegistryDevice[]> {
     const found = await this.rows(accountId);
-    return found
-      .sort((a, b) => b.last_seen_ms - a.last_seen_ms)
-      .map(toRegistry);
+    return found.sort((a, b) => b.last_seen_ms - a.last_seen_ms).map(toRegistry);
   }
 
   async approve(
@@ -400,7 +394,13 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
     await recordAudit(this.env, accountId, "device.auto_approved_purchase", deviceId, nowMs);
     return {
       ok: true,
-      device: { ...target, status: "active", revoked: false, approvedByDevice: deviceId, lastSeenMs: nowMs },
+      device: {
+        ...target,
+        status: "active",
+        revoked: false,
+        approvedByDevice: deviceId,
+        lastSeenMs: nowMs,
+      },
     };
   }
 
@@ -429,7 +429,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
     // machine (one per session start), so a lost increment under true
     // concurrency is acceptable — presence (last_seen) never races.
     const found = await this.rows(accountId, deviceId);
-    const current = found.length > 0 ? found[0].sign_in_count ?? 0 : 0;
+    const current = found.length > 0 ? (found[0].sign_in_count ?? 0) : 0;
     const body: Record<string, unknown> = {
       last_seen_ms: nowMs,
       sign_in_count: current + 1,

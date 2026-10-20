@@ -63,8 +63,8 @@ export function ReplayProgressLog({ runId }: { runId: string | null }) {
         <ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto text-xs text-muted">
           {visible.log.map((line, i) => (
             <li
-              // Lines are append-only backend messages; index keys are stable.
-              // eslint-disable-next-line react/no-array-index-key
+              // Lines are append-only backend messages; the index+prefix key
+              // is stable for a given run and never collides.
               key={`${i}-${line.slice(0, 24)}`}
               className={i === visible.log.length - 1 && visible.active ? "text-text" : undefined}
             >

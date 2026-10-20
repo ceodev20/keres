@@ -32,7 +32,11 @@ describe("operator broadcasts", () => {
   it("creates with the operator key and serves newest-first", async () => {
     const { call, adminHeaders } = testWorld();
     const first = await call(
-      post("/v1/admin/notifications", { title: "Old", body: "first", priority: "low" }, adminHeaders),
+      post(
+        "/v1/admin/notifications",
+        { title: "Old", body: "first", priority: "low" },
+        adminHeaders,
+      ),
     );
     expect(first.status).toBe(201);
     const second = await call(
@@ -44,7 +48,9 @@ describe("operator broadcasts", () => {
     );
     expect(second.status).toBe(201);
     const feed = await call(new Request("https://test/v1/notifications"));
-    const body = (await feed.json()) as { notifications: Array<{ title: string; priority: string }> };
+    const body = (await feed.json()) as {
+      notifications: Array<{ title: string; priority: string }>;
+    };
     expect(body.notifications.map((item) => item.title)).toEqual(["New", "Old"]);
     expect(body.notifications[0].priority).toBe("high");
   });
@@ -52,7 +58,11 @@ describe("operator broadcasts", () => {
   it("refuses creation without the operator key", async () => {
     const { call } = testWorld();
     const res = await call(
-      post("/v1/admin/notifications", { title: "X", body: "Y" }, { "content-type": "application/json" }),
+      post(
+        "/v1/admin/notifications",
+        { title: "X", body: "Y" },
+        { "content-type": "application/json" },
+      ),
     );
     expect(res.status).toBe(403);
   });
@@ -77,10 +87,32 @@ describe("operator broadcasts", () => {
 
   it("hides expired broadcasts from the feed", async () => {
     const { broadcasts } = testWorld();
-    await broadcasts.create({ title: "Gone", body: "old", priority: "normal", audiences: [], accountIds: [], link: null, ttlMs: -1, nowMs: NOW });
-    await broadcasts.create({ title: "Live", body: "new", priority: "normal", audiences: [], accountIds: [], link: null, ttlMs: 3_600_000, nowMs: NOW });
+    await broadcasts.create({
+      title: "Gone",
+      body: "old",
+      priority: "normal",
+      audiences: [],
+      accountIds: [],
+      link: null,
+      ttlMs: -1,
+      nowMs: NOW,
+    });
+    await broadcasts.create({
+      title: "Live",
+      body: "new",
+      priority: "normal",
+      audiences: [],
+      accountIds: [],
+      link: null,
+      ttlMs: 3_600_000,
+      nowMs: NOW,
+    });
     // A later clock prunes the expired one.
-    const later = createApp({ links: createMemoryLinkStore(), now: () => NOW + 60_000, broadcasts });
+    const later = createApp({
+      links: createMemoryLinkStore(),
+      now: () => NOW + 60_000,
+      broadcasts,
+    });
     const res = await later(new Request("https://test/v1/notifications"), { ...ENV });
     const body = (await res.json()) as { notifications: Array<{ title: string }> };
     expect(body.notifications.map((item) => item.title)).toEqual(["Live"]);
@@ -116,7 +148,9 @@ describe("operator broadcasts", () => {
       call(
         post("/v1/admin/notifications", { title, body: `${title} body`, audiences }, adminHeaders),
       );
-    expect(await (await send("Everyone", [])).json()).toMatchObject({ notification: { title: "Everyone" } });
+    expect(await (await send("Everyone", [])).json()).toMatchObject({
+      notification: { title: "Everyone" },
+    });
     expect((await send("Pros", ["pro"])).status).toBe(201);
     expect((await send("FreeAnon", ["free", "anonymous"])).status).toBe(201);
     // Junk entries are ignored, unknown slices never stored.

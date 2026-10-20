@@ -46,7 +46,8 @@ interface TourStore {
 }
 
 export const useTourStore = create<TourStore>((set, get) => {
-  const initial = typeof window !== "undefined" ? loadPersisted() : { completed: {}, offerDismissed: false };
+  const initial =
+    typeof window !== "undefined" ? loadPersisted() : { completed: {}, offerDismissed: false };
   return {
     activeTourId: null,
     stepIndex: 0,
@@ -70,7 +71,9 @@ export const useTourStore = create<TourStore>((set, get) => {
 
     finish: () => {
       const { activeTourId, completed } = get();
-      const nextCompleted = activeTourId ? { ...completed, [activeTourId]: true as const } : completed;
+      const nextCompleted = activeTourId
+        ? { ...completed, [activeTourId]: true as const }
+        : completed;
       persist({ completed: nextCompleted, offerDismissed: true });
       set({ activeTourId: null, stepIndex: 0, completed: nextCompleted, offerDismissed: true });
     },

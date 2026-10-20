@@ -8,7 +8,7 @@
 
 ## Context
 
-Stage 27 shipped sign-in *plumbing* with no identity proof: the Worker issued
+Stage 27 shipped sign-in _plumbing_ with no identity proof: the Worker issued
 pending links nobody could approve, so backend sign-in dead-ended on
 "pending". Users need a password-free way to prove an email, and Pro needs a
 payment path that flips entitlements without manual intervention — both kept

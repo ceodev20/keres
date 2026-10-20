@@ -128,13 +128,9 @@ impl NotificationManager {
         let base = base.trim_end_matches('/');
         let agent = ureq::AgentBuilder::new().timeout(HTTP_TIMEOUT).build();
         let url = format!("{base}/v1/notifications?audience={audience}");
-        let mut items = Self::read_feed(
-            agent.get(&url).call().map_err(|_| {
-                KeresError::internal(
-                    "could not reach the Keres backend for announcements; will retry",
-                )
-            }),
-        )?;
+        let mut items = Self::read_feed(agent.get(&url).call().map_err(|_| {
+            KeresError::internal("could not reach the Keres backend for announcements; will retry")
+        }))?;
         // Personal warnings ride the session; a dead token degrades to the
         // public feed (the next poll rotates the token and retries).
         if let Some(token) = session_token {
@@ -173,7 +169,9 @@ impl NotificationManager {
                 )
             })?
             .into_json()
-            .map_err(|_| KeresError::storage("announcement feed returned an unreadable response"))?;
+            .map_err(|_| {
+                KeresError::storage("announcement feed returned an unreadable response")
+            })?;
         Ok(body
             .get("notifications")
             .and_then(|value| value.as_array())

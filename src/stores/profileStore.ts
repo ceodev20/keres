@@ -122,10 +122,7 @@ export const useProfileStore = create<ProfileStore>((set, get) => ({
       // plan-gated engine) — name it from the profile's own engine field
       // rather than guessing. Anything else renders as before.
       const engine = get().profiles.find((profile) => profile.id === profileId)?.engine;
-      if (
-        engine === "camoufox" &&
-        openUpgradeForEntitlement(cause, "Camoufox hardened browser")
-      ) {
+      if (engine === "camoufox" && openUpgradeForEntitlement(cause, "Camoufox hardened browser")) {
         return;
       }
       set({ error: toKeresError(cause).message });

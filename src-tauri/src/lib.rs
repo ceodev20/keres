@@ -21,7 +21,8 @@ mod mcp_app;
 mod network;
 mod notifications;
 #[cfg(test)]
-mod perf;mod platform;
+mod perf;
+mod platform;
 mod profile;
 mod runtime;
 #[cfg(test)]
@@ -291,6 +292,7 @@ impl agent::approvals::PermissionAudit for EnterprisePermissionAudit {
 /// Wires the Stage 23 task system: durable store over `<data>/tasks`, the
 /// AgentService-backed dispatch seam, and the single dispatcher tick thread.
 /// Startup recovery reclassifies interrupted attempts deterministically.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_tasks(
     app: Option<&tauri::AppHandle>,
     tasks_dir: std::path::PathBuf,
@@ -546,9 +548,8 @@ pub fn run() {
             }
             // Operator broadcasts (Stage 31): local seen/dismissed state;
             // the feed itself is polled from the frontend on a timer.
-            let notifications = Arc::new(notifications::NotificationManager::new(
-                &storage.data_dir,
-            ));
+            let notifications =
+                Arc::new(notifications::NotificationManager::new(&storage.data_dir));
             // ADR-038: every Composio execute — IPC, recorder, tasks — passes
             // the Pro-or-grandfathered gate installed here.
             composio.set_auth_gate(Arc::clone(&auth));

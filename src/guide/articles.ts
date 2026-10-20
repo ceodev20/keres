@@ -207,8 +207,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         shot: {
           src: shotTasks,
           alt: "Workflows page with the connected AI provider card on top",
-          caption:
-            "The provider card fuels AI steps. Click a provider chip to update its key.",
+          caption: "The provider card fuels AI steps. Click a provider chip to update its key.",
         },
       },
       {
@@ -251,8 +250,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         shot: {
           src: shotUpgrade,
           alt: "Upgrade prompt offering sign-in then Pro",
-          caption:
-            "The upgrade moment: create your account with one email link, then go Pro.",
+          caption: "The upgrade moment: create your account with one email link, then go Pro.",
         },
       },
     ],

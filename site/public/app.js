@@ -14,11 +14,15 @@
           }
         });
       },
-      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" }
+      { threshold: 0.12, rootMargin: "0px 0px -40px 0px" },
     );
-    revealEls.forEach(function (el) { io.observe(el); });
+    revealEls.forEach(function (el) {
+      io.observe(el);
+    });
   } else {
-    revealEls.forEach(function (el) { el.classList.add("in"); });
+    revealEls.forEach(function (el) {
+      el.classList.add("in");
+    });
   }
 
   // Animated counters (data-count).
@@ -39,15 +43,20 @@
     requestAnimationFrame(frame);
   }
   if ("IntersectionObserver" in window && counters.length) {
-    var cio = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          animateCount(entry.target);
-          cio.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.5 });
-    counters.forEach(function (el) { cio.observe(el); });
+    var cio = new IntersectionObserver(
+      function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            animateCount(entry.target);
+            cio.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.5 },
+    );
+    counters.forEach(function (el) {
+      cio.observe(el);
+    });
   }
 
   // FAQ accordion.
@@ -76,7 +85,9 @@
       navLinks.classList.toggle("open");
     });
     navLinks.querySelectorAll("a").forEach(function (a) {
-      a.addEventListener("click", function () { navLinks.classList.remove("open"); });
+      a.addEventListener("click", function () {
+        navLinks.classList.remove("open");
+      });
     });
   }
 
@@ -89,7 +100,9 @@
       function done() {
         var original = btn.textContent;
         btn.textContent = "Copied";
-        setTimeout(function () { btn.textContent = original; }, 1400);
+        setTimeout(function () {
+          btn.textContent = original;
+        }, 1400);
       }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(done, done);
@@ -98,7 +111,11 @@
         ta.value = text;
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand("copy"); } catch (e) { /* clipboard unavailable */ }
+        try {
+          document.execCommand("copy");
+        } catch (e) {
+          /* clipboard unavailable */
+        }
         document.body.removeChild(ta);
         done();
       }

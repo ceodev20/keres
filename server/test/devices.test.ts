@@ -7,7 +7,14 @@ import { deviceAlerts, MemoryDeviceRegistry } from "../src/devices.js";
 const NOW = 1_000_000;
 
 function input(deviceId: string, client = "desktop") {
-  return { deviceId, name: "Laptop", platform: "windows/x86_64", client, appVersion: "0.1.1", installId: "" };
+  return {
+    deviceId,
+    name: "Laptop",
+    platform: "windows/x86_64",
+    client,
+    appVersion: "0.1.1",
+    installId: "",
+  };
 }
 
 describe("MemoryDeviceRegistry", () => {

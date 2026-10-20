@@ -14,12 +14,8 @@ import type { HumanStepKind } from "../types";
 describe("add-step tools list", () => {
   it("splits cleanly into standard + advanced, legacy file kinds hidden", () => {
     expect(new Set(TOOL_KINDS).size).toBe(TOOL_KINDS.length);
-    expect([...STANDARD_TOOL_KINDS, ...ADVANCED_TOOL_KINDS].sort()).toEqual(
-      [...TOOL_KINDS].sort(),
-    );
-    expect(
-      STANDARD_TOOL_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k)),
-    ).toEqual([]);
+    expect([...STANDARD_TOOL_KINDS, ...ADVANCED_TOOL_KINDS].sort()).toEqual([...TOOL_KINDS].sort());
+    expect(STANDARD_TOOL_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k))).toEqual([]);
     const labeled = Object.keys(KIND_LABEL) as HumanStepKind[];
     const expected = labeled.filter((k) => !LEGACY_HIDDEN_KINDS.includes(k));
     expect([...TOOL_KINDS].sort()).toEqual([...expected].sort());

@@ -3,7 +3,14 @@ import { create } from "zustand";
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/auth";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
-import type { AuthDevice, AuthStatus, BackendInfo, DisconnectAllReport, EntitlementInfo, SignInLink } from "../types";
+import type {
+  AuthDevice,
+  AuthStatus,
+  BackendInfo,
+  DisconnectAllReport,
+  EntitlementInfo,
+  SignInLink,
+} from "../types";
 
 interface AuthStore {
   status: AuthStatus | null;
@@ -121,7 +128,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     try {
       await api.authSignOut();
       const status = await api.authStatus();
-      set({ status, devices: [], entitlement: null, busy: false, checkoutUrl: null, linkNotice: null, copiedLink: false });
+      set({
+        status,
+        devices: [],
+        entitlement: null,
+        busy: false,
+        checkoutUrl: null,
+        linkNotice: null,
+        copiedLink: false,
+      });
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
@@ -134,7 +149,15 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
     try {
       const report = await api.authDisconnectAll();
       const status = await api.authStatus();
-      set({ status, devices: [], entitlement: null, busy: false, checkoutUrl: null, linkNotice: null, copiedLink: false });
+      set({
+        status,
+        devices: [],
+        entitlement: null,
+        busy: false,
+        checkoutUrl: null,
+        linkNotice: null,
+        copiedLink: false,
+      });
       return report;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
@@ -275,9 +298,9 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       set({ checkoutUrl: url, linkNotice: null, copiedLink: false });
       const result = await tryOpenExternalUrl(url);
       if (!result.ok) {
-      set({
-        linkNotice: `Couldn't open the checkout automatically (${result.error ?? "blocked"}). Use the link below instead.`,
-      });
+        set({
+          linkNotice: `Couldn't open the checkout automatically (${result.error ?? "blocked"}). Use the link below instead.`,
+        });
       }
       return result.ok;
     } catch (cause) {

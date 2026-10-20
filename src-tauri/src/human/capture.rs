@@ -330,13 +330,28 @@ pub fn highlight_script(selector: &str) -> String {
     )
 }
 
+pub fn selection_text_script() -> String {
+    r##"
+(() => {
+  const sel = window.getSelection();
+  if (sel && sel.toString().trim().length > 0) return JSON.stringify({ ok: true, text: sel.toString().slice(0, 8000) });
+  const active = document.activeElement;
+  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+    const v = (active.value || "").slice(active.selectionStart || 0, active.selectionEnd || active.value.length);
+    if (v.trim()) return JSON.stringify({ ok: true, text: v.slice(0,8000) });
+  }
+  return JSON.stringify({ ok: false });
+})();
+"##.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn capture_drops_events_while_paused() {
-        // Pausing only stops the drain poll — without the in-page guard,
+        // Pausing only stops the drain poll - without the in-page guard,
         // pause-era clicks queue up and land as steps on resume.
         assert!(capture_script().contains("window.__keresHumanPaused"));
     }
@@ -350,7 +365,7 @@ mod tests {
         assert!(!script.contains("wrapNav"));
         assert!(!script.contains("addEventListener(\"popstate\""));
         assert!(!script.contains("addEventListener('popstate'"));
-        assert!(!script.contains("push(\"navigate\""));        // Clicks (the only navigation driver) still capture.
+        assert!(!script.contains("push(\"navigate\"")); // Clicks (the only navigation driver) still capture.
         assert!(script.contains("\"click\""));
     }
 
@@ -368,19 +383,4 @@ mod tests {
         assert!(clear.contains("__keresSuppressCapture = false"));
         assert!(clear.contains("__keres_hrec_queue__"));
     }
-}
-
-pub fn selection_text_script() -> String {
-    r##"
-(() => {
-  const sel = window.getSelection();
-  if (sel && sel.toString().trim().length > 0) return JSON.stringify({ ok: true, text: sel.toString().slice(0, 8000) });
-  const active = document.activeElement;
-  if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
-    const v = (active.value || "").slice(active.selectionStart || 0, active.selectionEnd || active.value.length);
-    if (v.trim()) return JSON.stringify({ ok: true, text: v.slice(0,8000) });
-  }
-  return JSON.stringify({ ok: false });
-})();
-"##.to_string()
 }

@@ -45,9 +45,7 @@ describe("TourOverlay", () => {
     fireEvent.click(screen.getByTestId("tour-next"));
     // Last step finishes and marks completion.
     fireEvent.click(screen.getByTestId("tour-next"));
-    await waitFor(() =>
-      expect(screen.queryByTestId("tour-overlay")).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByTestId("tour-overlay")).not.toBeInTheDocument());
     expect(useTourStore.getState().completed[FIRST_WORKFLOW_TOUR_ID]).toBe(true);
   });
 

@@ -29,9 +29,10 @@ Stage 27 a plug-in contract, not rework.
 ### D1 — Local-first with optional account; core never requires sign-in
 
 Local browser + profiles (within the free cap) + automation + agents + tasks
-+ scheduler work with no account and no network. Sign-in unlocks premium
-entitlements only. Airplane-mode operation is an acceptance criterion, not a
-fallback. (`AUTHENTICATION_ARCHITECTURE.md` §§6,35: Local vs Connected Mode.)
+
+- scheduler work with no account and no network. Sign-in unlocks premium
+  entitlements only. Airplane-mode operation is an acceptance criterion, not a
+  fallback. (`AUTHENTICATION_ARCHITECTURE.md` §§6,35: Local vs Connected Mode.)
 
 ### D2 — Generic `AuthProvider` trait; mock now, Supabase in Stage 27
 

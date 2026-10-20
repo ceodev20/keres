@@ -70,10 +70,23 @@ function stubPostgrest(options: { insertOk: boolean }) {
     }
     return new Response("{}", { status: 200 });
   }) as typeof fetch;
-  return { devices, audits, restore: () => { globalThis.fetch = original; } };
+  return {
+    devices,
+    audits,
+    restore: () => {
+      globalThis.fetch = original;
+    },
+  };
 }
 
-const input = { deviceId: "dev_1", name: "m", platform: "p", client: "desktop", appVersion: "1", installId: "" };
+const input = {
+  deviceId: "dev_1",
+  name: "m",
+  platform: "p",
+  client: "desktop",
+  appVersion: "1",
+  installId: "",
+};
 
 describe("supabase device registration audit discipline", () => {
   it("audits exactly once across repeated registrations", async () => {
@@ -109,7 +122,9 @@ describe("supabase device registration audit discipline", () => {
     const stub = stubPostgrest({ insertOk: false });
     const errors: unknown[] = [];
     const originalError = console.error;
-    console.error = (...args: unknown[]) => { errors.push(args); };
+    console.error = (...args: unknown[]) => {
+      errors.push(args);
+    };
     try {
       const registry = new SupabaseDeviceRegistry(env());
       const row = await registry.register("acct_1", input, NOW);

@@ -133,8 +133,8 @@ export function TasksPanel({
     <div className="space-y-4" data-testid="tasks-panel">
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
-          Every task lands here with its run history — run it now, change when it fires,
-          or switch it off.
+          Every task lands here with its run history — run it now, change when it fires, or switch
+          it off.
         </p>
       )}
 
@@ -243,9 +243,7 @@ export function TasksPanel({
         }}
         title={`Delete "${deleteTarget?.name ?? "task"}"?`}
         confirmLabel="Delete task"
-        message={
-          <>The task and its run history will be removed. Other tasks are not touched.</>
-        }
+        message={<>The task and its run history will be removed. Other tasks are not touched.</>}
       />
     </div>
   );

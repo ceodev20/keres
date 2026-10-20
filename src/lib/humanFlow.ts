@@ -170,9 +170,7 @@ export const ADVANCED_TOOL_KINDS: HumanStepKind[] = [
  *   (branch-unsafe: repeats steer the top-level loop, nested checks no-op)
  *   and `transform` (promote-only).
  */
-export const ADD_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
-  (k) => k !== "transform",
-);
+export const ADD_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter((k) => k !== "transform");
 export const LOGIC_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
   (k) => k !== "if" && k !== "loop" && k !== "loopEnd" && k !== "transform",
 );

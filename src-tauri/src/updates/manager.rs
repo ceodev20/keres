@@ -13,13 +13,13 @@ use serde::Serialize;
 
 use crate::errors::KeresError;
 use crate::updates::feed::{FeedFetcher, UreqFetcher};
-use crate::updates::install::{staging_extension_for_url, stage_artifact, Installer};
-#[cfg(target_os = "windows")]
-use crate::updates::install::WindowsInstaller;
-#[cfg(target_os = "macos")]
-use crate::updates::install::MacInstaller;
 #[cfg(target_os = "linux")]
 use crate::updates::install::LinuxInstaller;
+#[cfg(target_os = "macos")]
+use crate::updates::install::MacInstaller;
+#[cfg(target_os = "windows")]
+use crate::updates::install::WindowsInstaller;
+use crate::updates::install::{stage_artifact, staging_extension_for_url, Installer};
 use crate::updates::model::{
     compare_versions, platform_key, sha256_hex, validate_update_url, UpdateCheckOutcome,
     UpdateFeed, UpdateInfo, DEFAULT_FEED_URL,

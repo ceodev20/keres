@@ -529,7 +529,6 @@ pub fn human_files_sheet_preview(
     if truncated {
         grid.truncate(200);
     }
-    let mut grid = grid;
     let headers = if grid.is_empty() {
         Vec::new()
     } else {

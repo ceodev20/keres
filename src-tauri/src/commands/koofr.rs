@@ -38,7 +38,10 @@ fn require_sync(auth: &crate::auth::AuthManager, linked: bool) -> Result<(), Ker
 }
 
 fn is_linked(state: &State<'_, AppState>) -> bool {
-    manager(state).status().map(|status| status.connected).unwrap_or(false)
+    manager(state)
+        .status()
+        .map(|status| status.connected)
+        .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -60,7 +63,10 @@ pub fn koofr_connect(
 ) -> Result<KoofrStatus, KeresErrorDto> {
     // A new link — Pro only (grandfathering covers existing links, which
     // never pass through here).
-    state.auth.require_feature(Feature::Sync).map_err(KeresErrorDto::from)?;
+    state
+        .auth
+        .require_feature(Feature::Sync)
+        .map_err(KeresErrorDto::from)?;
     let status = manager(&state)
         .connect(&request.email, &request.app_password)
         .map_err(KeresErrorDto::from)?;

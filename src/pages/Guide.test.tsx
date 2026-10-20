@@ -28,7 +28,8 @@ describe("Guide", () => {
     }
   });
 
-  it("search narrows the article list", () => {    renderGuide();
+  it("search narrows the article list", () => {
+    renderGuide();
     fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "koofr" } });
     expect(screen.getByTestId("guide-article-sync")).toBeInTheDocument();
     expect(screen.queryByTestId("guide-article-profiles")).not.toBeInTheDocument();

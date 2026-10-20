@@ -747,6 +747,7 @@ fn session_evaluate(
 /// `session read --target REF --kind text|attr|html`: per-element scraping
 /// without script permission (same Safe-tier ops as the AI step). Accepts
 /// `--profile/--url` for single-invocation ANY-element reads.
+#[allow(clippy::too_many_arguments)]
 fn session_read(
     ctx: &Ctx,
     session_id: &str,
@@ -815,6 +816,7 @@ fn session_read(
 /// Single-invocation `--profile/--runtime` mode opens (launching if needed),
 /// creates a page, and scrapes in one process because CLI sessions are
 /// process-local.
+#[allow(clippy::too_many_arguments)]
 fn session_scrape(
     ctx: &Ctx,
     session_id: &str,
@@ -941,7 +943,7 @@ fn open_scrape_session(
         let descriptor = ctx
             .core
             .sessions
-            .create_session(&runtime_id, SessionOwner::User { id: None })?;
+            .create_session(runtime_id, SessionOwner::User { id: None })?;
         let value = val(&descriptor);
         return Ok(value
             .get("sessionId")

@@ -129,7 +129,8 @@ describe("KoofrCard", () => {
     await waitFor(() => expect(mock.backupNowToKoofr).toHaveBeenCalledWith(true, "pw"));
   });
 
-  it("backs up to Koofr and lists remote files with download", async () => {    mock.getKoofrStatus.mockResolvedValue({ connected: true, email: "user@example.com" });
+  it("backs up to Koofr and lists remote files with download", async () => {
+    mock.getKoofrStatus.mockResolvedValue({ connected: true, email: "user@example.com" });
     mock.listKoofrBackups.mockResolvedValue([{ name: "bk_1.kbackup", size: 1024 }]);
     mock.backupNowToKoofr.mockResolvedValue({ name: "bk_2.kbackup", bytes: 2048 });
     mock.dialogSave.mockResolvedValue("/tmp/bk_1.kbackup");

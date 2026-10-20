@@ -229,7 +229,11 @@ describe("device trust over HTTP (ADR-040 D8)", () => {
       const refresh = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_second" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_second",
+          }),
         }),
       );
       expect(refresh.status).toBe(401);
@@ -249,7 +253,11 @@ describe("device trust over HTTP (ADR-040 D8)", () => {
       const refresh = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_stranger" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_stranger",
+          }),
         }),
       );
       expect(refresh.status).toBe(200);
@@ -297,7 +305,8 @@ describe("device trust over HTTP (ADR-040 D8)", () => {
     }
   });
 
-  it("device upsert backfills the registry: every device active, never escalating", async () => {    const world = testWorld();
+  it("device upsert backfills the registry: every device active, never escalating", async () => {
+    const world = testWorld();
     try {
       const report = (deviceId: string, client = "desktop") =>
         world.call(

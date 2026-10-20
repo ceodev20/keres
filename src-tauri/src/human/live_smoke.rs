@@ -1,4 +1,4 @@
-﻿#![cfg(test)]
+#![cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -646,7 +646,7 @@ fn live_replay_saved_recording() {
     println!("[replay] capture script injected on {}", page_id);
 
     let result = super::playback::playback_recording_with_ai(
-        &recording,
+        recording,
         &automation,
         &sessions,
         &sess.session_id,
@@ -2673,7 +2673,9 @@ fn live_script_topics_over_browser_html() {
             match sessions.create_session(&runtime.runtime_id, SessionOwner::User { id: None }) {
                 Ok(s) => break s,
                 Err(e) if attempt < 4 => {
-                    eprintln!("[script-live] session attempt {attempt} failed ({e:?}); retrying...");
+                    eprintln!(
+                        "[script-live] session attempt {attempt} failed ({e:?}); retrying..."
+                    );
                     std::thread::sleep(Duration::from_secs(8));
                 }
                 Err(e) => panic!("session: {e:?}"),
@@ -2704,7 +2706,11 @@ fn live_script_topics_over_browser_html() {
         url: "about:blank".to_string(),
         wait_until: None,
     });
-    assert_eq!(blank.status, ActionStatus::Completed, "about:blank: {blank:?}");
+    assert_eq!(
+        blank.status,
+        ActionStatus::Completed,
+        "about:blank: {blank:?}"
+    );
     let fixture = r#"<html><head><title>Board</title></head><body><div class="topics"><a HREF="/t/1"><b>First &amp; Best</b><span> (12)</span></a><a href='/t/2'>Second topic<a href="/t/3"><img src="x.png">Third</a><a>No href here</a></div></body></html>"#;
     let write = run(AutomationOperation::Evaluate {
         page_id: page_id.clone(),
@@ -2713,14 +2719,22 @@ fn live_script_topics_over_browser_html() {
             serde_json::to_string(fixture).expect("fixture escapes to JSON string"),
         ),
     });
-    assert_eq!(write.status, ActionStatus::Completed, "fixture write: {write:?}");
+    assert_eq!(
+        write.status,
+        ActionStatus::Completed,
+        "fixture write: {write:?}"
+    );
 
     // The page-source bridge, exactly as whole-page HTML extract reads it.
     let read = run(AutomationOperation::Evaluate {
         page_id: page_id.clone(),
         script: "(() => document.documentElement.outerHTML)()".to_string(),
     });
-    assert_eq!(read.status, ActionStatus::Completed, "outerHTML read: {read:?}");
+    assert_eq!(
+        read.status,
+        ActionStatus::Completed,
+        "outerHTML read: {read:?}"
+    );
     let page_html = read
         .data
         .as_ref()
@@ -2732,7 +2746,10 @@ fn live_script_topics_over_browser_html() {
         "browser round-trip lost the fixture ({} chars)",
         page_html.len()
     );
-    eprintln!("[script-live] browser HTML round-trip OK ({} chars)", page_html.len());
+    eprintln!(
+        "[script-live] browser HTML round-trip OK ({} chars)",
+        page_html.len()
+    );
 
     // The canonical topics script over REAL browser HTML.
     let mut vars = std::collections::BTreeMap::new();
@@ -2755,10 +2772,20 @@ fn live_script_topics_over_browser_html() {
         ctx,
     )
     .expect("topics script runs over browser HTML");
-    for want in ["First & Best", "/t/1", "Second topic", "/t/2", "Third", "/t/3"] {
+    for want in [
+        "First & Best",
+        "/t/1",
+        "Second topic",
+        "/t/2",
+        "Third",
+        "/t/3",
+    ] {
         assert!(out.contains(want), "missing {want} in: {out}");
     }
-    assert!(!out.contains("No href here"), "href-less anchor leaked in: {out}");
+    assert!(
+        !out.contains("No href here"),
+        "href-less anchor leaked in: {out}"
+    );
     eprintln!("[script-live] VERDICT 100%: browser HTML in, topic names + urls out");
 }
 
@@ -2892,7 +2919,9 @@ fn live_script_test_recording_replay() {
             match sessions.create_session(&runtime.runtime_id, SessionOwner::User { id: None }) {
                 Ok(s) => break s,
                 Err(e) if attempt < 4 => {
-                    eprintln!("[script-test] session attempt {attempt} failed ({e:?}); retrying...");
+                    eprintln!(
+                        "[script-test] session attempt {attempt} failed ({e:?}); retrying..."
+                    );
                     std::thread::sleep(Duration::from_secs(8));
                 }
                 Err(e) => panic!("session: {e:?}"),
@@ -2945,7 +2974,10 @@ fn live_script_test_recording_replay() {
     );
     assert!(outcome.is_ok(), "extract step failed: {outcome:?}");
     let page_source = vars.get("page_source").cloned().unwrap_or_default();
-    eprintln!("[script-test] page_source harvested: {} chars", page_source.len());
+    eprintln!(
+        "[script-test] page_source harvested: {} chars",
+        page_source.len()
+    );
     assert!(
         page_source.len() > 1000,
         "page_source too small to be a real page ({} chars)",
@@ -2956,7 +2988,7 @@ fn live_script_test_recording_replay() {
         "page_source holds no links at all"
     );
 
-// Link inventory of the REAL page: where do the links live? This is
+    // Link inventory of the REAL page: where do the links live? This is
     // what decides whether "all topics" is even answerable from this
     // HTML, and which container the script must scope to.
     let mut scope = std::collections::BTreeMap::new();
@@ -3033,7 +3065,7 @@ fn live_script_test_recording_replay() {
                 chain.join(" < ")
             );
         }
-// URL shape histogram: how do SECTION links (single path segment) differ
+        // URL shape histogram: how do SECTION links (single path segment) differ
         // from DETAIL links (id + slug)? This is what the model needs to
         // pick "all topics" out of a nav-heavy page, without guessing.
         {
@@ -3056,8 +3088,7 @@ fn live_script_test_recording_replay() {
                     .trim_start_matches("http://")
                     .trim_start_matches("www.")
                     .to_string();
-                let segments: Vec<&str> =
-                    path.split('/').filter(|s| !s.is_empty()).collect();
+                let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
                 let key = if href.is_empty() {
                     "empty".to_string()
                 } else if href.starts_with('#') {
@@ -3079,7 +3110,7 @@ fn live_script_test_recording_replay() {
                     detail_samples.push(format!("{} -> {}", text, href));
                 }
             }
-eprintln!("[script-test] url shape histogram: {buckets:?}");
+            eprintln!("[script-test] url shape histogram: {buckets:?}");
             for sample in &detail_samples {
                 eprintln!("[script-test] detail link: {sample}");
             }
@@ -3095,13 +3126,15 @@ eprintln!("[script-test] url shape histogram: {buckets:?}");
                 "[{index}] cls={:?} url={:?} text={:?}",
                 row.get("cls").and_then(|v| v.as_str()).unwrap_or(""),
                 row.get("u").and_then(|v| v.as_str()).unwrap_or(""),
-                row.get("t").and_then(|v| v.as_str()).unwrap_or("").chars().take(40).collect::<String>(),
+                row.get("t")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(40)
+                    .collect::<String>(),
             );
         }
-        eprintln!(
-            "[script-test] totals: {} links",
-            rows.len()
-        );
+        eprintln!("[script-test] totals: {} links", rows.len());
     }
 
     // The canonical topics script over the LIVE-harvested HTML.
@@ -3224,12 +3257,14 @@ eprintln!("[script-test] url shape histogram: {buckets:?}");
         "element_text lost the body text: {bs4}"
     );
 
-    eprintln!("[script-test] VERDICT 100%: script_test extract + topics script + BS4 parity live-OK");
+    eprintln!(
+        "[script-test] VERDICT 100%: script_test extract + topics script + BS4 parity live-OK"
+    );
 }
 
-fn flatten_links<'a>(
-    el: &'a crate::automation::model::SnapshotElement,
-) -> Vec<&'a crate::automation::model::SnapshotElement> {
+fn flatten_links(
+    el: &crate::automation::model::SnapshotElement,
+) -> Vec<&crate::automation::model::SnapshotElement> {
     let mut out = vec![el];
     for child in &el.children {
         out.extend(flatten_links(child));

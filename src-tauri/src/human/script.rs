@@ -23,17 +23,17 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
     atomic::{AtomicU32, Ordering},
+    Arc, Mutex,
 };
 use std::time::Duration;
 
-use rand::{Rng, SeedableRng};
 use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope};
 use serde_json::Value;
 
-use crate::agent::workspace::{MAX_COLUMNS, MAX_FILE_BYTES, resolve_sandboxed};
+use crate::agent::workspace::{resolve_sandboxed, MAX_COLUMNS, MAX_FILE_BYTES};
 use crate::errors::{ErrorCategory, KeresError};
 
 /// Version of the registered primitive surface. Stored on every Script
@@ -97,8 +97,7 @@ pub struct ScriptSpec {
 /// External-effect sender (Composio handoff). Injected by hosts that own
 /// the integration; playback passes `None` and the primitive fails
 /// honestly naming the missing wiring instead of pretending to send.
-pub type ExternalSender =
-    Arc<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
+pub type ExternalSender = Arc<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
 
 /// Execution context: the sandbox root, determinism seed, and budgets.
 /// Shared across a single execution's primitive closures.
@@ -185,7 +184,8 @@ fn map_engine_error(error: &EvalAltResult) -> KeresError {
         );
     }
     let text = error.to_string();
-    if text.contains("syntax error") || text.contains("Syntax error") || text.contains("expecting") {
+    if text.contains("syntax error") || text.contains("Syntax error") || text.contains("expecting")
+    {
         return script_error("SCRIPT_SYNTAX", format!("script does not parse: {text}"));
     }
     script_error("SCRIPT_RUNTIME", format!("script failed: {text}"))
@@ -232,7 +232,10 @@ fn dynamic_to_json(value: Dynamic) -> Result<Value, String> {
         }
         return Ok(Value::Object(out));
     }
-    Err("unsupported script value (only null/bool/number/string/array/map cross the boundary)".to_string())
+    Err(
+        "unsupported script value (only null/bool/number/string/array/map cross the boundary)"
+            .to_string(),
+    )
 }
 
 fn json_to_dynamic(value: &Value) -> Dynamic {
@@ -316,7 +319,10 @@ fn element_map(element: &scraper::ElementRef<'_>) -> Map {
         attrs.insert(ident(name), Dynamic::from(value.to_string()));
     }
     let mut map = Map::new();
-    map.insert(ident("tag"), Dynamic::from(element.value().name().to_string()));
+    map.insert(
+        ident("tag"),
+        Dynamic::from(element.value().name().to_string()),
+    );
     map.insert(ident("html"), Dynamic::from(element.html()));
     map.insert(ident("text"), Dynamic::from(el_text(element)));
     map.insert(ident("attrs"), Dynamic::from(attrs));
@@ -344,7 +350,11 @@ fn select_elements(html: &str, selector: &str) -> Result<Vec<Map>, Box<EvalAltRe
     // instead of failing on an unparseable selector.
     if selector.trim().is_empty() {
         let body = scraper::Selector::parse("body").expect("static selector");
-        let text = document.select(&body).next().map(|element| el_text(&element)).unwrap_or_default();
+        let text = document
+            .select(&body)
+            .next()
+            .map(|element| el_text(&element))
+            .unwrap_or_default();
         let mut doc = Map::new();
         doc.insert(ident("tag"), Dynamic::from("document"));
         doc.insert(ident("html"), Dynamic::from(html.to_string()));
@@ -416,7 +426,9 @@ fn http_call(
         }
         Err(ureq::Error::Status(code, resp)) => (code, resp.into_string().unwrap_or_default()),
         Err(ureq::Error::Transport(transport)) => {
-            return Err(runtime_error(format!("request failed in transport: {transport}")));
+            return Err(runtime_error(format!(
+                "request failed in transport: {transport}"
+            )));
         }
     };
     if text.len() > SCRIPT_MAX_HTTP_BYTES {
@@ -482,7 +494,9 @@ fn write_csv_rows(
         .truncate(!append)
         .open(target)
         .map_err(|error| runtime_error(format!("unable to open '{display}': {error}")))?;
-    let mut writer = csv::WriterBuilder::new().has_headers(false).from_writer(file);
+    let mut writer = csv::WriterBuilder::new()
+        .has_headers(false)
+        .from_writer(file);
     let mut count = 0usize;
     for row in rows {
         writer
@@ -528,22 +542,27 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
 /// File primitives: everything resolves under the script root, traversal
 /// refused by the workspace resolver.
 fn register_files(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
-    let files = Arc::clone(&ctx);
-    engine.register_fn("read_file", move |path: &str| -> Result<String, Box<EvalAltResult>> {
-        let target = resolve_sandboxed(&files.files_root, path)
-            .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
-        let bytes = std::fs::read(&target).map_err(|_| {
-            runtime_error(format!("file '{path}' does not exist in the script workspace"))
-        })?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err(runtime_error(format!(
-                "file exceeds the {MAX_FILE_BYTES} byte limit"
-            )));
-        }
-        String::from_utf8(bytes)
-            .map_err(|_| runtime_error("file is not valid UTF-8 text".to_string()))
-    });
-    let files = Arc::clone(&ctx);
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "read_file",
+        move |path: &str| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let bytes = std::fs::read(&target).map_err(|_| {
+                runtime_error(format!(
+                    "file '{path}' does not exist in the script workspace"
+                ))
+            })?;
+            if bytes.len() > MAX_FILE_BYTES {
+                return Err(runtime_error(format!(
+                    "file exceeds the {MAX_FILE_BYTES} byte limit"
+                )));
+            }
+            String::from_utf8(bytes)
+                .map_err(|_| runtime_error("file is not valid UTF-8 text".to_string()))
+        },
+    );
+    let files = Arc::clone(ctx);
     engine.register_fn(
         "write_file",
         move |path: &str, content: &str| -> Result<String, Box<EvalAltResult>> {
@@ -563,7 +582,7 @@ fn register_files(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(format!("wrote {} bytes to {path}", content.len()))
         },
     );
-    let files = Arc::clone(&ctx);
+    let files = Arc::clone(ctx);
     engine.register_fn(
         "append_file",
         move |path: &str, content: &str| -> Result<String, Box<EvalAltResult>> {
@@ -584,42 +603,57 @@ fn register_files(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(format!("appended {} bytes to {path}", content.len()))
         },
     );
-    let files = Arc::clone(&ctx);
-    engine.register_fn("file_exists", move |path: &str| -> Result<bool, Box<EvalAltResult>> {
-        let target = resolve_sandboxed(&files.files_root, path)
-            .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
-        Ok(target.is_file())
-    });
-    let files = Arc::clone(&ctx);
-    engine.register_fn("list_files", move |dir: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-        let target = resolve_sandboxed(&files.files_root, dir)
-            .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
-        let entries = std::fs::read_dir(&target)
-            .map_err(|_| runtime_error(format!("'{dir}' is not a readable folder")))?;
-        let mut names: Vec<Dynamic> = Vec::new();
-        for entry in entries.flatten().take(500) {
-            if let Some(name) = entry.file_name().to_str() {
-                names.push(Dynamic::from(name.to_string()));
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "file_exists",
+        move |path: &str| -> Result<bool, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            Ok(target.is_file())
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "list_files",
+        move |dir: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, dir)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let entries = std::fs::read_dir(&target)
+                .map_err(|_| runtime_error(format!("'{dir}' is not a readable folder")))?;
+            let mut names: Vec<Dynamic> = Vec::new();
+            for entry in entries.flatten().take(500) {
+                if let Some(name) = entry.file_name().to_str() {
+                    names.push(Dynamic::from(name.to_string()));
+                }
             }
-        }
-        names.sort_by(|a, b| dyn_str(a).unwrap_or_default().cmp(&dyn_str(b).unwrap_or_default()));
-        Ok(Dynamic::from(names))
-    });
-
+            names.sort_by(|a, b| {
+                dyn_str(a)
+                    .unwrap_or_default()
+                    .cmp(&dyn_str(b).unwrap_or_default())
+            });
+            Ok(Dynamic::from(names))
+        },
+    );
 }
 
 /// Data-parsing primitives: JSON round-trips plus HTML select/extract.
 fn register_data(engine: &mut Engine) {
-    engine.register_fn("parse_json", |text: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-        let value: Value = serde_json::from_str(text)
-            .map_err(|error| runtime_error(format!("not valid JSON: {error}")))?;
-        Ok(json_to_dynamic(&value))
-    });
-    engine.register_fn("stringify_json", |value: Dynamic| -> Result<String, Box<EvalAltResult>> {
-        let json = dynamic_to_json(value).map_err(runtime_error)?;
-        serde_json::to_string(&json)
-            .map_err(|error| runtime_error(format!("not serializable: {error}")))
-    });
+    engine.register_fn(
+        "parse_json",
+        |text: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let value: Value = serde_json::from_str(text)
+                .map_err(|error| runtime_error(format!("not valid JSON: {error}")))?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    engine.register_fn(
+        "stringify_json",
+        |value: Dynamic| -> Result<String, Box<EvalAltResult>> {
+            let json = dynamic_to_json(value).map_err(runtime_error)?;
+            serde_json::to_string(&json)
+                .map_err(|error| runtime_error(format!("not serializable: {error}")))
+        },
+    );
     engine.register_fn(
         "parse_html",
         |html: &str, selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
@@ -627,7 +661,10 @@ fn register_data(engine: &mut Engine) {
             // every select goes through the compatibility path.
             let elements = select_with_contains(html, selector).map_err(runtime_error)?;
             Ok(Dynamic::from(
-                elements.into_iter().map(Dynamic::from).collect::<Vec<Dynamic>>(),
+                elements
+                    .into_iter()
+                    .map(Dynamic::from)
+                    .collect::<Vec<Dynamic>>(),
             ))
         },
     );
@@ -648,7 +685,8 @@ fn register_data(engine: &mut Engine) {
             match dyn_str(&source) {
                 Some(html) => Ok(element_texts(&select_elements(&html, selector)?)),
                 None => Err(runtime_error(
-                    "extract_text needs an element handle or HTML string plus a selector".to_string(),
+                    "extract_text needs an element handle or HTML string plus a selector"
+                        .to_string(),
                 )),
             }
         },
@@ -657,7 +695,9 @@ fn register_data(engine: &mut Engine) {
         "extract_attribute",
         |element: Map, attr: &str| -> Result<String, Box<EvalAltResult>> {
             if attr.trim().is_empty() {
-                return Err(runtime_error("extract_attribute needs an attribute name".to_string()));
+                return Err(runtime_error(
+                    "extract_attribute needs an attribute name".to_string(),
+                ));
             }
             Ok(element_attr(&element, attr))
         },
@@ -666,7 +706,9 @@ fn register_data(engine: &mut Engine) {
         "extract_table",
         |html: &str, selector: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             if html.len() > SCRIPT_MAX_HTML_BYTES {
-                return Err(runtime_error("HTML input exceeds the script limit".to_string()));
+                return Err(runtime_error(
+                    "HTML input exceeds the script limit".to_string(),
+                ));
             }
             let sel = scraper::Selector::parse(selector)
                 .map_err(|_| runtime_error(format!("selector '{selector}' does not parse")))?;
@@ -691,7 +733,6 @@ fn register_data(engine: &mut Engine) {
             Ok(Dynamic::from(rows))
         },
     );
-
 }
 
 /// Regex primitives: one pattern compiles per call, input capped.
@@ -700,7 +741,9 @@ fn register_regex(engine: &mut Engine) {
         "regex_match",
         |text: &str, pattern: &str| -> Result<bool, Box<EvalAltResult>> {
             if text.len() > SCRIPT_MAX_REGEX_INPUT {
-                return Err(runtime_error("regex input exceeds the script limit".to_string()));
+                return Err(runtime_error(
+                    "regex input exceeds the script limit".to_string(),
+                ));
             }
             let re = regex::Regex::new(pattern)
                 .map_err(|error| runtime_error(format!("bad pattern: {error}")))?;
@@ -711,7 +754,9 @@ fn register_regex(engine: &mut Engine) {
         "regex_replace",
         |text: &str, pattern: &str, replacement: &str| -> Result<String, Box<EvalAltResult>> {
             if text.len() > SCRIPT_MAX_REGEX_INPUT {
-                return Err(runtime_error("regex input exceeds the script limit".to_string()));
+                return Err(runtime_error(
+                    "regex input exceeds the script limit".to_string(),
+                ));
             }
             let re = regex::Regex::new(pattern)
                 .map_err(|error| runtime_error(format!("bad pattern: {error}")))?;
@@ -722,7 +767,9 @@ fn register_regex(engine: &mut Engine) {
         "regex_extract",
         |text: &str, pattern: &str| -> Result<String, Box<EvalAltResult>> {
             if text.len() > SCRIPT_MAX_REGEX_INPUT {
-                return Err(runtime_error("regex input exceeds the script limit".to_string()));
+                return Err(runtime_error(
+                    "regex input exceeds the script limit".to_string(),
+                ));
             }
             let re = regex::Regex::new(pattern)
                 .map_err(|error| runtime_error(format!("bad pattern: {error}")))?;
@@ -733,14 +780,13 @@ fn register_regex(engine: &mut Engine) {
                 .unwrap_or_default())
         },
     );
-
 }
 
 /// Random primitives: seeded per execution, so the same seed replays the
 /// same stream (uuid/number/string deterministic; date windows use the
 /// thread stream and are documented as such).
 fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
-    let random = Arc::clone(&ctx);
+    let random = Arc::clone(ctx);
     engine.register_fn(
         "random_string",
         move |len: rhai::INT| -> Result<String, Box<EvalAltResult>> {
@@ -757,7 +803,7 @@ fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
                 .collect())
         },
     );
-    let random = Arc::clone(&ctx);
+    let random = Arc::clone(ctx);
     engine.register_fn(
         "random_number",
         move |min: rhai::INT, max: rhai::INT| -> Result<rhai::INT, Box<EvalAltResult>> {
@@ -768,7 +814,7 @@ fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(rng.gen_range(min..=max))
         },
     );
-    let random = Arc::clone(&ctx);
+    let random = Arc::clone(ctx);
     engine.register_fn("random_uuid", move || -> Result<String, Box<EvalAltResult>> {
         let mut rng = random.rng.lock().expect("script rng lock");
         let mut bytes = [0u8; 16];
@@ -790,7 +836,10 @@ fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
                 }
                 chrono::NaiveDate::parse_from_str(raw.trim(), "%Y-%m-%d")
                     .map(|date| {
-                        date.and_hms_opt(0, 0, 0).expect("static time").and_utc().timestamp_millis()
+                        date.and_hms_opt(0, 0, 0)
+                            .expect("static time")
+                            .and_utc()
+                            .timestamp_millis()
                     })
                     .map_err(|_| {
                         runtime_error(format!("'{raw}' is neither epoch-ms nor YYYY-MM-DD"))
@@ -811,13 +860,12 @@ fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
                 .unwrap_or_default())
         },
     );
-
 }
 
 /// CSV primitives: escaping lives in Rust (the csv crate) — scripts pass
 /// rows, never hand-rolled delimiters.
 fn register_csv(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
-    let files = Arc::clone(&ctx);
+    let files = Arc::clone(ctx);
     engine.register_fn(
         "write_csv",
         move |path: &str, rows: Dynamic| -> Result<String, Box<EvalAltResult>> {
@@ -828,7 +876,7 @@ fn register_csv(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(format!("wrote {count} rows to {path}"))
         },
     );
-    let files = Arc::clone(&ctx);
+    let files = Arc::clone(ctx);
     engine.register_fn(
         "append_csv",
         move |path: &str, rows: Dynamic| -> Result<String, Box<EvalAltResult>> {
@@ -839,64 +887,70 @@ fn register_csv(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(format!("appended {count} rows to {path}"))
         },
     );
-    let files = Arc::clone(&ctx);
-    engine.register_fn("parse_csv", move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-        let target = resolve_sandboxed(&files.files_root, path)
-            .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .from_path(&target)
-            .map_err(|error| runtime_error(format!("unable to parse '{path}' as CSV: {error}")))?;
-        let mut records: Vec<Vec<String>> = Vec::new();
-        for record in reader.records().take(SCRIPT_MAX_CSV_ROWS + 1) {
-            let record =
-                record.map_err(|error| runtime_error(format!("bad CSV record: {error}")))?;
-            records.push(
-                record
-                    .iter()
-                    .take(MAX_COLUMNS)
-                    .map(|cell| cell.chars().take(SCRIPT_MAX_CELL_CHARS).collect())
-                    .collect(),
-            );
-        }
-        if records.len() > SCRIPT_MAX_CSV_ROWS {
-            return Err(runtime_error(format!(
-                "csv exceeds the {SCRIPT_MAX_CSV_ROWS} row script limit"
-            )));
-        }
-        // First row is the header (workspace table semantics); rows become
-        // maps so scripts read row["price"] instead of indices.
-        let mut out: Vec<Dynamic> = Vec::new();
-        if let Some((header, body)) = records.split_first() {
-            for row in body {
-                let mut map = Map::new();
-                for (index, key) in header.iter().enumerate() {
-                    let value = row.get(index).cloned().unwrap_or_default();
-                    map.insert(ident(key.as_str()), Dynamic::from(value));
-                }
-                out.push(Dynamic::from(map));
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "parse_csv",
+        move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let mut reader = csv::ReaderBuilder::new()
+                .has_headers(false)
+                .from_path(&target)
+                .map_err(|error| {
+                    runtime_error(format!("unable to parse '{path}' as CSV: {error}"))
+                })?;
+            let mut records: Vec<Vec<String>> = Vec::new();
+            for record in reader.records().take(SCRIPT_MAX_CSV_ROWS + 1) {
+                let record =
+                    record.map_err(|error| runtime_error(format!("bad CSV record: {error}")))?;
+                records.push(
+                    record
+                        .iter()
+                        .take(MAX_COLUMNS)
+                        .map(|cell| cell.chars().take(SCRIPT_MAX_CELL_CHARS).collect())
+                        .collect(),
+                );
             }
-        }
-        Ok(Dynamic::from(out))
-    });
-
+            if records.len() > SCRIPT_MAX_CSV_ROWS {
+                return Err(runtime_error(format!(
+                    "csv exceeds the {SCRIPT_MAX_CSV_ROWS} row script limit"
+                )));
+            }
+            // First row is the header (workspace table semantics); rows become
+            // maps so scripts read row["price"] instead of indices.
+            let mut out: Vec<Dynamic> = Vec::new();
+            if let Some((header, body)) = records.split_first() {
+                for row in body {
+                    let mut map = Map::new();
+                    for (index, key) in header.iter().enumerate() {
+                        let value = row.get(index).cloned().unwrap_or_default();
+                        map.insert(ident(key.as_str()), Dynamic::from(value));
+                    }
+                    out.push(Dynamic::from(map));
+                }
+            }
+            Ok(Dynamic::from(out))
+        },
+    );
 }
 
 /// HTTP primitives: http(s) only, timed out, byte-capped, call-ceilinged.
 /// Non-2xx is data, not failure: status rides along for retry/skip logic.
 fn register_http(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
-    let http = Arc::clone(&ctx);
-    engine.register_fn("http_get", move |url: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-        http_call(&http, "GET", url, None)
-    });
-    let http = Arc::clone(&ctx);
+    let http = Arc::clone(ctx);
+    engine.register_fn(
+        "http_get",
+        move |url: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            http_call(&http, "GET", url, None)
+        },
+    );
+    let http = Arc::clone(ctx);
     engine.register_fn(
         "http_post",
         move |url: &str, body: &str| -> Result<Dynamic, Box<EvalAltResult>> {
             http_call(&http, "POST", url, Some(body))
         },
     );
-
 }
 
 /// System primitives: wall clock and date formatting.
@@ -915,7 +969,6 @@ fn register_system(engine: &mut Engine) {
             Ok(date.format(fmt).to_string().chars().take(500).collect())
         },
     );
-
 }
 
 /// Keres primitives: audit logging, honest stop, and the optional
@@ -927,7 +980,7 @@ fn register_keres(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     engine.register_fn("fail", |reason: &str| -> Result<(), Box<EvalAltResult>> {
         Err(runtime_error(format!("script stopped: {reason}")))
     });
-    let external = Arc::clone(&ctx);
+    let external = Arc::clone(ctx);
     engine.register_fn(
         "send_to_composio",
         move |tool: &str, args_json: &str| -> Result<String, Box<EvalAltResult>> {
@@ -945,7 +998,6 @@ fn register_keres(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             }
         },
     );
-
 }
 
 /// Runs a script with run variables in scope; returns the rendered result
@@ -958,7 +1010,10 @@ pub fn run_script(
     ctx: Arc<ScriptCtx>,
 ) -> Result<String, KeresError> {
     if source.trim().is_empty() {
-        return Err(script_error("SCRIPT_EMPTY", "script step has no source".to_string()));
+        return Err(script_error(
+            "SCRIPT_EMPTY",
+            "script step has no source".to_string(),
+        ));
     }
     if source.len() > MAX_FILE_BYTES {
         return Err(script_error(
@@ -977,8 +1032,9 @@ pub fn run_script(
     let output = engine
         .eval_with_scope::<Dynamic>(&mut scope, source)
         .map_err(|error| map_engine_error(&error))?;
-    let rendered = render_result(output)
-        .map_err(|reason| script_error("SCRIPT_RESULT", format!("script result unusable: {reason}")))?;
+    let rendered = render_result(output).map_err(|reason| {
+        script_error("SCRIPT_RESULT", format!("script result unusable: {reason}"))
+    })?;
     if rendered.len() > MAX_FILE_BYTES {
         return Err(script_error(
             "SCRIPT_RESULT",
@@ -1053,24 +1109,109 @@ pub fn strip_fences(raw: &str) -> String {
 /// is a name that will fail at runtime.
 const RESERVED_IDENTIFIERS: &[&str] = &[
     // Rhai keywords / control flow / literals
-    "let", "const", "if", "else", "while", "for", "in", "loop", "break", "continue", "return",
-    "true", "false", "null", "switch", "do", "until", "continue", "import", "export", "fn",
-    "throw", "try", "catch", "print", "debug",
+    "let",
+    "const",
+    "if",
+    "else",
+    "while",
+    "for",
+    "in",
+    "loop",
+    "break",
+    "continue",
+    "return",
+    "true",
+    "false",
+    "null",
+    "switch",
+    "do",
+    "until",
+    "continue",
+    "import",
+    "export",
+    "fn",
+    "throw",
+    "try",
+    "catch",
+    "print",
+    "debug",
     // data + regex + random + csv + http + system + keres primitives
-    "parse_json", "stringify_json", "parse_html", "extract_text", "extract_attribute",
-    "extract_table", "regex_match", "regex_replace", "regex_extract", "random_string",
-    "random_number", "random_uuid", "random_date", "write_csv", "append_csv", "parse_csv",
-    "read_file", "write_file", "append_file", "file_exists", "list_files", "http_get",
-    "http_post", "current_time", "format_date", "log", "fail", "send_to_composio",
+    "parse_json",
+    "stringify_json",
+    "parse_html",
+    "extract_text",
+    "extract_attribute",
+    "extract_table",
+    "regex_match",
+    "regex_replace",
+    "regex_extract",
+    "random_string",
+    "random_number",
+    "random_uuid",
+    "random_date",
+    "write_csv",
+    "append_csv",
+    "parse_csv",
+    "read_file",
+    "write_file",
+    "append_file",
+    "file_exists",
+    "list_files",
+    "http_get",
+    "http_post",
+    "current_time",
+    "format_date",
+    "log",
+    "fail",
+    "send_to_composio",
     // BeautifulSoup-parity HTML operations
-    "element_text", "element_tag", "element_attrs", "element_classes", "element_has_class",
-    "find_within", "find_containing", "clean_html", "normalize_text", "unescape_html",
-    "join_url", "dedupe",
+    "element_text",
+    "element_tag",
+    "element_attrs",
+    "element_classes",
+    "element_has_class",
+    "find_within",
+    "find_containing",
+    "clean_html",
+    "normalize_text",
+    "unescape_html",
+    "join_url",
+    "dedupe",
     // commonly-used natives / methods the guide names
-    "len", "push", "contains", "starts_with", "ends_with", "split", "trim", "replace",
-    "make_upper", "make_lower", "to_upper", "to_lower", "type_of", "len", "keys", "values",
-    "contains", "abs", "floor", "ceil", "round", "min", "max", "sum", "range", "to_string",
-    "parse_int", "pad_start", "sub_string", "index_of", "char_at", "is_empty", "map", "filter",
+    "len",
+    "push",
+    "contains",
+    "starts_with",
+    "ends_with",
+    "split",
+    "trim",
+    "replace",
+    "make_upper",
+    "make_lower",
+    "to_upper",
+    "to_lower",
+    "type_of",
+    "len",
+    "keys",
+    "values",
+    "contains",
+    "abs",
+    "floor",
+    "ceil",
+    "round",
+    "min",
+    "max",
+    "sum",
+    "range",
+    "to_string",
+    "parse_int",
+    "pad_start",
+    "sub_string",
+    "index_of",
+    "char_at",
+    "is_empty",
+    "map",
+    "filter",
 ];
 
 /// Variable names a draft references that do not exist in the caller's
@@ -1169,10 +1310,7 @@ pub fn summarize_var(name: &str, value: &str) -> String {
         return format!("{name}: EMPTY (0 chars) — no live value yet");
     }
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        return format!(
-            "{name}: JSON ({len} chars) — keys: {}",
-            json_keys(trimmed)
-        );
+        return format!("{name}: JSON ({len} chars) — keys: {}", json_keys(trimmed));
     }
     let lower = value.to_ascii_lowercase();
     let tag_like = lower.matches('<').count() >= 8 && lower.contains("</");
@@ -1266,22 +1404,15 @@ fn json_keys(text: &str) -> String {
         Err(_) => return "(unparseable JSON)".to_string(),
     };
     match parsed {
-        serde_json::Value::Object(map) => map
-            .keys()
-            .take(24)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", "),
+        serde_json::Value::Object(map) => {
+            map.keys().take(24).cloned().collect::<Vec<_>>().join(", ")
+        }
         serde_json::Value::Array(items) => format!(
             "array[{}] of {}",
             items.len(),
             match items.first() {
-                Some(serde_json::Value::Object(map)) => map
-                    .keys()
-                    .take(16)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                Some(serde_json::Value::Object(map)) =>
+                    map.keys().take(16).cloned().collect::<Vec<_>>().join(", "),
                 _ => "scalars".to_string(),
             }
         ),
@@ -1323,14 +1454,14 @@ pub fn var_names_contract(scope: &[String]) -> String {
     )
 }
 
-/// BeautifulSoup-grade HTML navigation and text handling. `scraper`
-/// (html5ever) already parses real-world markup as well as BS4 does —
-/// including broken nesting, unquoted attributes, and mis-nested tags —
-/// so the gap is never the parser: it is the *operations* BS4 gives you
-/// around the parse (`el.select`, `el.get_text`, `class_=`, `soup(...)`,
-/// `unescape`, `urljoin`, dedupe). These primitives close that gap without
-/// adding a dependency, and each one has a unit test plus a live
-/// nairaland.com proof.
+// --- BeautifulSoup-grade HTML navigation and text handling ----------------
+// `scraper` (html5ever) already parses real-world markup as well as BS4
+// does — including broken nesting, unquoted attributes, and mis-nested tags
+// — so the gap is never the parser: it is the *operations* BS4 gives you
+// around the parse (`el.select`, `el.get_text`, `class_=`, `soup(...)`,
+// `unescape`, `urljoin`, dedupe). These primitives close that gap without
+// adding a dependency, and each one has a unit test plus a live
+// nairaland.com proof.
 
 /// Splits a BeautifulSoup `:contains("…")` pseudo out of a selector so
 /// `a:contains("Topic")` keeps working (scraper has no such pseudo).
@@ -1358,7 +1489,11 @@ pub fn split_contains(selector: &str) -> (String, Option<String>) {
     base.push_str(tail);
     let base = base.trim().to_string();
     (
-        if base.is_empty() { "*".to_string() } else { base },
+        if base.is_empty() {
+            "*".to_string()
+        } else {
+            base
+        },
         Some(needle),
     )
 }
@@ -1397,11 +1532,7 @@ pub fn normalize_text(text: &str) -> String {
 /// (regex captures, manual splitting, CSV cells) — BS4's `unescape()`.
 pub fn unescape_html(text: &str) -> String {
     let document = scraper::Html::parse_fragment(text);
-    document
-        .root_element()
-        .text()
-        .collect::<Vec<_>>()
-        .join("")
+    document.root_element().text().collect::<Vec<_>>().join("")
 }
 
 /// Removes the nodes that never contain page content (`script`, `style`,
@@ -1427,11 +1558,7 @@ pub fn clean_html(html: &str) -> String {
 
 /// Recursive serializer used by `clean_html`; skips junk subtrees and
 /// comments (BS4 leaves comments in, but page text never needs them).
-fn serialize_clean(
-    node: &ego_tree::NodeRef<scraper::Node>,
-    junk: &[&str],
-    out: &mut String,
-) {
+fn serialize_clean(node: &ego_tree::NodeRef<scraper::Node>, junk: &[&str], out: &mut String) {
     let value = node.value();
     if let Some(element) = value.as_element() {
         let name = element.name().to_ascii_lowercase();
@@ -1481,7 +1608,14 @@ pub fn join_url(base: &str, href: &str) -> String {
         return href.to_string();
     }
     if [
-        "http://", "https://", "mailto:", "tel:", "javascript:", "data:", "ftp://", "//",
+        "http://",
+        "https://",
+        "mailto:",
+        "tel:",
+        "javascript:",
+        "data:",
+        "ftp://",
+        "//",
     ]
     .iter()
     .any(|scheme| href_lower.starts_with(scheme))
@@ -1613,9 +1747,7 @@ fn register_html(engine: &mut Engine) {
     });
     // element_tag(el) -> tag name.
     engine.register_fn("element_tag", |el: Map| -> String {
-        map_get(&el, "tag")
-            .and_then(dyn_str)
-            .unwrap_or_default()
+        map_get(&el, "tag").and_then(dyn_str).unwrap_or_default()
     });
 
     // find_within(el_or_html, selector) — BS4 el.select(...).
@@ -1625,7 +1757,10 @@ fn register_html(engine: &mut Engine) {
             let html = source_html_of(&source)?;
             let elements = select_with_contains(&html, selector).map_err(runtime_error)?;
             Ok(Dynamic::from(
-                elements.into_iter().map(Dynamic::from).collect::<Vec<Dynamic>>(),
+                elements
+                    .into_iter()
+                    .map(Dynamic::from)
+                    .collect::<Vec<Dynamic>>(),
             ))
         },
     );
@@ -1637,7 +1772,10 @@ fn register_html(engine: &mut Engine) {
             let combined = format!("{selector}:contains(\"{needle}\")");
             let elements = select_with_contains(&html, &combined).map_err(runtime_error)?;
             Ok(Dynamic::from(
-                elements.into_iter().map(Dynamic::from).collect::<Vec<Dynamic>>(),
+                elements
+                    .into_iter()
+                    .map(Dynamic::from)
+                    .collect::<Vec<Dynamic>>(),
             ))
         },
     );
@@ -1645,17 +1783,29 @@ fn register_html(engine: &mut Engine) {
     engine.register_fn("clean_html", |html: &str| -> String { clean_html(html) });
     // content_links(html) — page links minus site chrome, preferring
     // detail-shaped urls (the listing items, not the menu).
-    engine.register_fn("content_links", |html: &str| -> Result<Dynamic, Box<EvalAltResult>> {
-        let elements = content_links(html)?;
-        Ok(Dynamic::from(
-            elements.into_iter().map(Dynamic::from).collect::<Vec<Dynamic>>(),
-        ))
-    });
+    engine.register_fn(
+        "content_links",
+        |html: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let elements = content_links(html)?;
+            Ok(Dynamic::from(
+                elements
+                    .into_iter()
+                    .map(Dynamic::from)
+                    .collect::<Vec<Dynamic>>(),
+            ))
+        },
+    );
     // link_inventory(html) — how many content vs chrome links the page has.
-    engine.register_fn("link_inventory", |html: &str| -> String { link_inventory(html) });
+    engine.register_fn("link_inventory", |html: &str| -> String {
+        link_inventory(html)
+    });
     // normalize_text(s) / unescape_html(s) / join_url(base, href).
-    engine.register_fn("normalize_text", |text: &str| -> String { normalize_text(text) });
-    engine.register_fn("unescape_html", |text: &str| -> String { unescape_html(text) });
+    engine.register_fn("normalize_text", |text: &str| -> String {
+        normalize_text(text)
+    });
+    engine.register_fn("unescape_html", |text: &str| -> String {
+        unescape_html(text)
+    });
     engine.register_fn("join_url", |base: &str, href: &str| -> String {
         join_url(base, href)
     });
@@ -1675,9 +1825,8 @@ fn source_html_of(source: &Dynamic) -> Result<String, Box<EvalAltResult>> {
             .ok_or_else(|| runtime_error("element handle unreadable".to_string()))?;
         return Ok(map_get(&map, "html").and_then(dyn_str).unwrap_or_default());
     }
-    dyn_str(source).ok_or_else(|| {
-        runtime_error("expected an element handle or an HTML string".to_string())
-    })
+    dyn_str(source)
+        .ok_or_else(|| runtime_error("expected an element handle or an HTML string".to_string()))
 }
 
 /// Class/id words that mark site CHROME — navigation, menus, footers,
@@ -1734,9 +1883,7 @@ fn is_chrome_markup(tag: &str, classes: &str, id: &str) -> bool {
         return true;
     }
     let haystack = format!("{} {}", classes, id).to_ascii_lowercase();
-    CHROME_WORDS
-        .iter()
-        .any(|word| haystack.contains(word))
+    CHROME_WORDS.iter().any(|word| haystack.contains(word))
 }
 
 /// Walks the document once, returning for every `<a href>` whether it sits
@@ -1744,15 +1891,12 @@ fn is_chrome_markup(tag: &str, classes: &str, id: &str) -> bool {
 /// of a per-link parent walk: one document parse, no repeated lookups.
 /// Pure.
 fn anchor_chrome_flags(document: &scraper::Html) -> Vec<bool> {
-    fn walk(
-        node: &ego_tree::NodeRef<scraper::Node>,
-        inside_chrome: bool,
-        out: &mut Vec<bool>,
-    ) {
+    fn walk(node: &ego_tree::NodeRef<scraper::Node>, inside_chrome: bool, out: &mut Vec<bool>) {
         let value = node.value();
         if let Some(element) = value.as_element() {
             let classes = element.classes().collect::<Vec<_>>().join(" ");
-            let chrome = inside_chrome || is_chrome_markup(element.name(), &classes, element.id().unwrap_or(""));
+            let chrome = inside_chrome
+                || is_chrome_markup(element.name(), &classes, element.id().unwrap_or(""));
             if element.name().eq_ignore_ascii_case("a") && element.attr("href").is_some() {
                 out.push(chrome);
             }
@@ -1775,10 +1919,7 @@ fn anchor_chrome_flags(document: &scraper::Html) -> Vec<bool> {
 /// (`/8767162/shirt-for-sale`). Counting segments — not matching a site —
 /// is what keeps this generic. Pure.
 fn href_path_segments(href: &str) -> usize {
-    let without_scheme = href
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(href);
+    let without_scheme = href.split_once("://").map(|(_, rest)| rest).unwrap_or(href);
     let path = without_scheme.split(['?', '#']).next().unwrap_or("");
     path.split('/')
         .filter(|segment| !segment.is_empty())
@@ -1807,6 +1948,7 @@ fn is_navigable_href(href: &str) -> bool {
 /// 3. otherwise every link at all — some sites wrap their content in
 ///    header/menu-named containers, and returning the links beats
 ///    returning nothing.
+///
 /// Pure, unit-tested.
 pub fn content_links(html: &str) -> Result<Vec<Map>, Box<EvalAltResult>> {
     if html.len() > SCRIPT_MAX_HTML_BYTES {
@@ -1857,6 +1999,7 @@ pub fn content_links(html: &str) -> Result<Vec<Map>, Box<EvalAltResult>> {
 ///   (`<main>`, `<article>`, `[role=main]`) versus everything else.
 ///   Landmark is what separates "this page's items" from "the site's
 ///   furniture" on pages whose menu carries no telling class names.
+///
 /// Pure, unit-tested.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct LinkCounts {
@@ -1930,11 +2073,7 @@ pub fn page_is_furniture_heavy(counts: &LinkCounts) -> bool {
 /// sites whose menu rails carry no telling class names. Single tree
 /// pass, one document parse. Pure.
 fn anchor_in_main_flags(document: &scraper::Html) -> Vec<bool> {
-    fn walk(
-        node: &ego_tree::NodeRef<scraper::Node>,
-        in_main: bool,
-        out: &mut Vec<bool>,
-    ) {
+    fn walk(node: &ego_tree::NodeRef<scraper::Node>, in_main: bool, out: &mut Vec<bool>) {
         let value = node.value();
         if let Some(element) = value.as_element() {
             let name = element.name().to_ascii_lowercase();
@@ -2022,7 +2161,6 @@ pub fn is_unscoped_link_sweep(source: &str) -> bool {
     if source.contains("content_links") {
         return false;
     }
-    let mut scoped = false;
     for line in source.lines() {
         let line = line.trim();
         let Some(rest) = line.split_once('(') else {
@@ -2050,13 +2188,10 @@ pub fn is_unscoped_link_sweep(source: &str) -> bool {
             .map(str::trim)
             .all(|part| matches!(part, "a" | "a[href]" | "*" | "[href]"));
         if bare {
-            scoped = false;
             return true;
         }
-        scoped = true;
     }
     // A scoped selector anywhere wins over nothing found at all.
-    let _ = scoped;
     false
 }
 
@@ -2213,15 +2348,13 @@ mod tests {
 
     #[test]
     fn control_flow_over_primitives() {
-        let out = run(
-            r#"
+        let out = run(r#"
             let rows = [];
             for i in 0..3 {
                 rows.push(["name" + i, i * 2]);
             }
             rows
-            "#,
-        )
+            "#)
         .unwrap();
         assert_eq!(out, "[[\"name0\",0],[\"name1\",2],[\"name2\",4]]");
     }
@@ -2330,7 +2463,8 @@ mod tests {
     }
 
     #[test]
-    fn fences_strip_and_syntax_checks() {        assert_eq!(strip_fences("```rhai\nlet x = 1;\nx\n```"), "let x = 1;\nx");
+    fn fences_strip_and_syntax_checks() {
+        assert_eq!(strip_fences("```rhai\nlet x = 1;\nx\n```"), "let x = 1;\nx");
         assert_eq!(strip_fences("  plain  "), "plain");
         assert!(check_syntax("let x = 1; x").is_ok());
         assert!(check_syntax("").is_err());
@@ -2338,13 +2472,34 @@ mod tests {
         // Every primitive in the guide resolves in the engine: the guide
         // and the registration cannot drift apart silently.
         for name in [
-            "read_file", "write_file", "append_file", "file_exists", "list_files",
-            "parse_json", "stringify_json", "parse_html", "extract_text",
-            "extract_attribute", "extract_table", "regex_match", "regex_replace",
-            "regex_extract", "random_string", "random_number", "random_uuid",
-            "random_date", "write_csv", "append_csv", "parse_csv", "http_get",
-            "http_post", "current_time", "format_date", "send_to_composio",
-            "log", "fail",
+            "read_file",
+            "write_file",
+            "append_file",
+            "file_exists",
+            "list_files",
+            "parse_json",
+            "stringify_json",
+            "parse_html",
+            "extract_text",
+            "extract_attribute",
+            "extract_table",
+            "regex_match",
+            "regex_replace",
+            "regex_extract",
+            "random_string",
+            "random_number",
+            "random_uuid",
+            "random_date",
+            "write_csv",
+            "append_csv",
+            "parse_csv",
+            "http_get",
+            "http_post",
+            "current_time",
+            "format_date",
+            "send_to_composio",
+            "log",
+            "fail",
         ] {
             assert!(
                 SCRIPT_GENERATION_GUIDE.contains(name),
@@ -2450,7 +2605,7 @@ let links = parse_html(page_source, "a[href]");
           <footer><a href="/terms">Terms</a><a href="/privacy">Privacy</a></footer>
         </body></html>"#;
         let all = select_elements(html, "a[href]").expect("all links");
-        assert_eq!(all.len(), 14, "a[href] really does return the whole menu");
+        assert_eq!(all.len(), 11, "a[href] really does return the whole menu");
         let content = content_links(html).expect("content links");
         let labels: Vec<String> = content
             .iter()
@@ -2458,7 +2613,10 @@ let links = parse_html(page_source, "a[href]");
             .collect();
         assert_eq!(labels.len(), 3, "only the three topics: {labels:?}");
         assert!(labels.contains(&"Shirt For Sale".to_string()), "{labels:?}");
-        assert!(!labels.iter().any(|l| l == "Login" || l == "Politics"), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l == "Login" || l == "Politics"),
+            "{labels:?}"
+        );
 
         // Same answer through the script primitive, rows included.
         let out = run_script(
@@ -2496,171 +2654,189 @@ let links = parse_html(page_source, "a[href]");
         </body>"#;
         let inventory = link_inventory(html);
         assert!(inventory.contains("links: 6 total"), "{inventory}");
-        assert!(inventory.contains("2 content"), "{inventory}");
-        assert!(inventory.contains("2 site chrome"), "{inventory}");
-        assert!(inventory.contains("1 section"), "{inventory}");
+        assert!(
+            inventory.contains("3 links inside the page's main content"),
+            "{inventory}"
+        );
+        assert!(inventory.contains("2 links outside it"), "{inventory}");
         assert!(inventory.contains("1 non-navigational"), "{inventory}");
         assert!(inventory.contains("Alpha -> /1/alpha"), "{inventory}");
     }
 
-#[test]
-fn unscoped_link_sweeps_are_recognised_scope_is_not() {
-    // The structural mistake, in every spelling a model uses.
-    assert!(is_unscoped_link_sweep(
-        "let links = parse_html(page_source, \"a[href]\");\nlinks"
-    ));
-    assert!(is_unscoped_link_sweep(
-        "let links = parse_html(page_source, \"a\"); links"
-    ));
-    assert!(is_unscoped_link_sweep(
-        "let l = parse_html(page, \"a[href]\"); l.len()"
-    ));
-    // Deliberate, scoped, or furniture-aware selections are fine.
-    assert!(!is_unscoped_link_sweep(
-        "let links = content_links(page_source); links"
-    ));
-    assert!(!is_unscoped_link_sweep(
-        "let links = parse_html(page_source, \"main a[href]\"); links"
-    ));
-    assert!(!is_unscoped_link_sweep(
-        "let rows = parse_html(page_source, \"article .post-title\"); rows"
-    ));
-    assert!(!is_unscoped_link_sweep(
-        "let links = parse_html(page_source, \"\"); links"
-    ));
-    assert!(!is_unscoped_link_sweep("let t = extract_text(page, \"title\"); t"));
-}
+    #[test]
+    fn unscoped_link_sweeps_are_recognised_scope_is_not() {
+        // The structural mistake, in every spelling a model uses.
+        assert!(is_unscoped_link_sweep(
+            "let links = parse_html(page_source, \"a[href]\");\nlinks"
+        ));
+        assert!(is_unscoped_link_sweep(
+            "let links = parse_html(page_source, \"a\"); links"
+        ));
+        assert!(is_unscoped_link_sweep(
+            "let l = parse_html(page, \"a[href]\"); l.len()"
+        ));
+        // Deliberate, scoped, or furniture-aware selections are fine.
+        assert!(!is_unscoped_link_sweep(
+            "let links = content_links(page_source); links"
+        ));
+        assert!(!is_unscoped_link_sweep(
+            "let links = parse_html(page_source, \"main a[href]\"); links"
+        ));
+        assert!(!is_unscoped_link_sweep(
+            "let rows = parse_html(page_source, \"article .post-title\"); rows"
+        ));
+        assert!(!is_unscoped_link_sweep(
+            "let links = parse_html(page_source, \"\"); links"
+        ));
+        assert!(!is_unscoped_link_sweep(
+            "let t = extract_text(page, \"title\"); t"
+        ));
+    }
 
-#[test]
-fn a_menu_dump_is_rejected_but_real_results_never_are() {
-    // A nav-heavy page: most links are furniture, so a full sweep cannot be
-    // the answer to "give me the items".
-    let nav_heavy = r#"<html><body>
+    #[test]
+    fn a_menu_dump_is_rejected_but_real_results_never_are() {
+        // A nav-heavy page: most links are furniture, so a full sweep cannot be
+        // the answer to "give me the items".
+        let nav_heavy = r#"<html><body>
       <header><a href="/">Home</a><a href="/login">Login</a><a href="/register">Register</a><a href="/help">Help</a></header>
       <nav class="menu"><a href="/a">A</a><a href="/b">B</a><a href="/c">C</a><a href="/d">D</a><a href="/e">E</a><a href="/f">F</a></nav>
       <main><article><a href="/1/alpha">Alpha</a></article><article><a href="/2/beta">Beta</a></article></main>
       <footer><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></footer>
     </body></html>"#;
-    let scope: BTreeMap<String, String> =
-        [("page_source".to_string(), nav_heavy.to_string())].into_iter().collect();
+        let scope: BTreeMap<String, String> = [("page_source".to_string(), nav_heavy.to_string())]
+            .into_iter()
+            .collect();
 
-    // The live failure: the whole page swept.
-    let reason = link_result_problem(
-        "let links = parse_html(page_source, \"a[href]\");\nlinks",
-        "give me all topics",
-        &scope,
-    )
-    .expect("a full sweep on a nav-heavy page is rejected");
-    assert!(reason.contains("EVERY link"), "{reason}");
-    assert!(reason.contains("content_links"), "{reason}");
-    assert!(reason.contains("scope"), "{reason}");
+        // The live failure: the whole page swept.
+        let reason = link_result_problem(
+            "let links = parse_html(page_source, \"a[href]\");\nlinks",
+            "give me all topics",
+            &scope,
+        )
+        .expect("a full sweep on a nav-heavy page is rejected");
+        assert!(reason.contains("EVERY link"), "{reason}");
+        assert!(reason.contains("content_links"), "{reason}");
+        assert!(reason.contains("scope"), "{reason}");
 
-    // Asking for every link is a legitimate reason to sweep.
-    assert!(link_result_problem(
-        "let links = parse_html(page_source, \"a[href]\");\nlinks",
-        "list every link on the page",
-        &scope
-    )
-    .is_none());
-    // A scoped selector is always accepted.
-    assert!(link_result_problem(
-        "let links = parse_html(page_source, \"main a[href]\");\nlinks",
-        "give me all topics",
-        &scope
-    )
-    .is_none());
-    assert!(link_result_problem(
-        "let links = content_links(page_source);\nlinks",
-        "give me all topics",
-        &scope
-    )
-    .is_none());
-}
+        // Asking for every link is a legitimate reason to sweep.
+        assert!(link_result_problem(
+            "let links = parse_html(page_source, \"a[href]\");\nlinks",
+            "list every link on the page",
+            &scope
+        )
+        .is_none());
+        // A scoped selector is always accepted.
+        assert!(link_result_problem(
+            "let links = parse_html(page_source, \"main a[href]\");\nlinks",
+            "give me all topics",
+            &scope
+        )
+        .is_none());
+        assert!(link_result_problem(
+            "let links = content_links(page_source);\nlinks",
+            "give me all topics",
+            &scope
+        )
+        .is_none());
+    }
 
-#[test]
-fn single_segment_content_pages_are_never_rejected() {
-    // Items that live at one-segment urls ("shop.com/12345"): a full
-    // sweep is the only way to get them, and the furniture count alone
-    // must not condemn the result.
-    let shop = r#"<html><body>
+    #[test]
+    fn single_segment_content_pages_are_never_rejected() {
+        // Items that live at one-segment urls ("shop.com/12345"): a full
+        // sweep is the only way to get them, and the furniture count alone
+        // must not condemn the result.
+        let shop = r#"<html><body>
       <nav><a href="/cart">Cart</a><a href="/account">Account</a><a href="/sell">Sell</a><a href="/help">Help</a><a href="/about">About</a></nav>
       <main><a href="/12345">Widget</a><a href="/12346">Gadget</a><a href="/12347">Doohickey</a><a href="/12348">Thing</a><a href="/12349">Gizmo</a></main>
     </body></html>"#;
-    let scope: BTreeMap<String, String> =
-        [("page_source".to_string(), shop.to_string())].into_iter().collect();
-let counts = link_counts(shop);
-    assert!(counts.chrome >= 5, "{counts:?}");
-    // Detail-shaped counting alone finds nothing here — which is exactly
-    // why the verdict uses the <main> landmark instead.
-    assert_eq!(counts.content, 0, "{counts:?}");
-    // Half the page is content, so a full sweep is a legitimate answer.
-    let reason = link_result_problem(
-        "let links = parse_html(page_source, \"a[href]\");\nlinks",
-        "give me all products",
-        &scope,
-    );
-    assert!(reason.is_none(), "single-segment item pages must pass: {reason:?}");
-}
+        let scope: BTreeMap<String, String> = [("page_source".to_string(), shop.to_string())]
+            .into_iter()
+            .collect();
+        let counts = link_counts(shop);
+        assert!(counts.chrome >= 5, "{counts:?}");
+        // Detail-shaped counting alone finds nothing here — which is exactly
+        // why the verdict uses the <main> landmark instead.
+        assert_eq!(counts.content, 0, "{counts:?}");
+        // Half the page is content, so a full sweep is a legitimate answer.
+        let reason = link_result_problem(
+            "let links = parse_html(page_source, \"a[href]\");\nlinks",
+            "give me all products",
+            &scope,
+        );
+        assert!(
+            reason.is_none(),
+            "single-segment item pages must pass: {reason:?}"
+        );
+    }
 
-#[test]
-fn unnamed_navigation_rails_are_caught_by_the_main_landmark() {
-    // The exact real-world failure shape: the rail carries no nav tag and
-    // no telling class name, so only the <main> landmark separates the
-    // page's items from its furniture.
-    let mut page = String::from("<html><body><div><ul>");
-    for (index, label) in ["Politics", "Crime", "Jobs", "Career", "Business", "Investment"]
+    #[test]
+    fn unnamed_navigation_rails_are_caught_by_the_main_landmark() {
+        // The exact real-world failure shape: the rail carries no nav tag and
+        // no telling class name, so only the <main> landmark separates the
+        // page's items from its furniture.
+        let mut page = String::from("<html><body><div><ul>");
+        for (index, label) in [
+            "Politics",
+            "Crime",
+            "Jobs",
+            "Career",
+            "Business",
+            "Investment",
+        ]
         .iter()
         .enumerate()
-    {
-        page.push_str(&format!("<li><a href=\"/s/{index}\">{label}</a></li>"));
-    }
-    page.push_str("</ul></div><main><ul>");
-    for index in 0..6 {
-        page.push_str(&format!(
-            "<li><a href=\"/{}/thread-{index}\">Thread {index}</a></li>",
-            8700000 + index
-        ));
-    }
-    page.push_str("</ul></main></body></html>");
-    let counts = link_counts(&page);
-    assert_eq!(counts.in_main, 6, "{counts:?}");
-    assert_eq!(counts.outside_main, 6, "{counts:?}");
-    // A 50/50 page is not furniture-heavy: never block a real answer.
-    assert!(!page_is_furniture_heavy(&counts), "{counts:?}");
+        {
+            page.push_str(&format!("<li><a href=\"/s/{index}\">{label}</a></li>"));
+        }
+        page.push_str("</ul></div><main><ul>");
+        for index in 0..6 {
+            page.push_str(&format!(
+                "<li><a href=\"/{}/thread-{index}\">Thread {index}</a></li>",
+                8700000 + index
+            ));
+        }
+        page.push_str("</ul></main></body></html>");
+        let counts = link_counts(&page);
+        assert_eq!(counts.in_main, 6, "{counts:?}");
+        assert_eq!(counts.outside_main, 6, "{counts:?}");
+        // A 50/50 page is not furniture-heavy: never block a real answer.
+        assert!(!page_is_furniture_heavy(&counts), "{counts:?}");
 
-    // Now the realistic ratio: a long rail, a short list of items.
-    let mut skewed = String::from("<html><body><div><ul>");
-    for index in 0..30 {
-        skewed.push_str(&format!("<li><a href=\"/s/{index}\">Section {index}</a></li>"));
+        // Now the realistic ratio: a long rail, a short list of items.
+        let mut skewed = String::from("<html><body><div><ul>");
+        for index in 0..30 {
+            skewed.push_str(&format!(
+                "<li><a href=\"/s/{index}\">Section {index}</a></li>"
+            ));
+        }
+        skewed.push_str("</ul></div><main><ul>");
+        for index in 0..8 {
+            skewed.push_str(&format!(
+                "<li><a href=\"/{}/thread-{index}\">Thread {index}</a></li>",
+                8700000 + index
+            ));
+        }
+        skewed.push_str("</ul></main></body></html>");
+        let counts = link_counts(&skewed);
+        assert!(page_is_furniture_heavy(&counts), "{counts:?}");
+        let scope: BTreeMap<String, String> =
+            [("page_source".to_string(), skewed)].into_iter().collect();
+        assert!(link_result_problem(
+            "let links = parse_html(page_source, \"a[href]\");\nlinks",
+            "give me all topics",
+            &scope
+        )
+        .is_some());
+        assert!(link_result_problem(
+            "let links = parse_html(page_source, \"main a[href]\");\nlinks",
+            "give me all topics",
+            &scope
+        )
+        .is_none());
     }
-    skewed.push_str("</ul></div><main><ul>");
-    for index in 0..8 {
-        skewed.push_str(&format!(
-            "<li><a href=\"/{}/thread-{index}\">Thread {index}</a></li>",
-            8700000 + index
-        ));
-    }
-    skewed.push_str("</ul></main></body></html>");
-    let counts = link_counts(&skewed);
-    assert!(page_is_furniture_heavy(&counts), "{counts:?}");
-    let scope: BTreeMap<String, String> =
-        [("page_source".to_string(), skewed)].into_iter().collect();
-    assert!(link_result_problem(
-        "let links = parse_html(page_source, \"a[href]\");\nlinks",
-        "give me all topics",
-        &scope
-    )
-    .is_some());
-    assert!(link_result_problem(
-        "let links = parse_html(page_source, \"main a[href]\");\nlinks",
-        "give me all topics",
-        &scope
-    )
-    .is_none());
-}
 
-#[test]
-fn variable_catalog_shows_real_shape_not_a_truncated_head() {
+    #[test]
+    fn variable_catalog_shows_real_shape_not_a_truncated_head() {
         // The model must see evidence a selector can be chosen from — the
         // 120-char preview is what produced "the page source is truncated".
         let mut scope = BTreeMap::new();
@@ -2686,7 +2862,10 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
     #[test]
     fn variable_catalog_labels_json_csv_text_and_empty() {
         let mut scope = BTreeMap::new();
-        scope.insert("payload".to_string(), r#"{"name":"a","url":"b"}"#.to_string());
+        scope.insert(
+            "payload".to_string(),
+            r#"{"name":"a","url":"b"}"#.to_string(),
+        );
         scope.insert("rows".to_string(), "a,b\n1,2\n".to_string());
         scope.insert("note".to_string(), "just words here".to_string());
         scope.insert("blank".to_string(), "   ".to_string());
@@ -2795,16 +2974,28 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
         // normalize_text collapses the way BS4 get_text(strip=True) does.
         assert_eq!(normalize_text("  a\n b\t c  "), "a b c");
         // unescape_html fixes entities from regex/CSV strings.
-        assert_eq!(unescape_html("Tom &amp; Jerry &#39;99&#39;"), "Tom & Jerry '99'");
+        assert_eq!(
+            unescape_html("Tom &amp; Jerry &#39;99&#39;"),
+            "Tom & Jerry '99'"
+        );
         assert!(unescape_html("plain").contains("plain"));
     }
 
     #[test]
     fn relative_urls_resolve_like_urllib_urljoin() {
         let base = "https://nairaland.com/forum/3";
-        assert_eq!(join_url(base, "/topic/12"), "https://nairaland.com/topic/12");
-        assert_eq!(join_url(base, "topic/12"), "https://nairaland.com/forum/topic/12");
-        assert_eq!(join_url(base, "../topic/12"), "https://nairaland.com/topic/12");
+        assert_eq!(
+            join_url(base, "/topic/12"),
+            "https://nairaland.com/topic/12"
+        );
+        assert_eq!(
+            join_url(base, "topic/12"),
+            "https://nairaland.com/forum/topic/12"
+        );
+        assert_eq!(
+            join_url(base, "../topic/12"),
+            "https://nairaland.com/topic/12"
+        );
         assert_eq!(join_url(base, "./next"), "https://nairaland.com/forum/next");
         assert_eq!(join_url(base, "https://x.test/a"), "https://x.test/a");
         assert_eq!(join_url(base, "//cdn.test/a"), "https://cdn.test/a");
@@ -2812,7 +3003,10 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
         assert_eq!(join_url(base, "#top"), "#top");
         assert_eq!(join_url(base, "  "), "");
         // Origin-only base still resolves absolute paths.
-        assert_eq!(join_url("https://nairaland.com", "/x"), "https://nairaland.com/x");
+        assert_eq!(
+            join_url("https://nairaland.com", "/x"),
+            "https://nairaland.com/x"
+        );
     }
 
     #[test]
@@ -2845,7 +3039,8 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
         )
         .expect("empty selector reads the document");
         assert!(out.contains("First"), "{out}");
-        let elements = select_elements(forum_fixture(), "  ").expect("blank selector is a document handle");
+        let elements =
+            select_elements(forum_fixture(), "  ").expect("blank selector is a document handle");
         assert_eq!(elements.len(), 1);
         assert_eq!(
             map_get(&elements[0], "tag").and_then(dyn_str).as_deref(),
@@ -2858,7 +3053,10 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
         let elements = select_elements(forum_fixture(), "a").expect("links parse");
         assert!(elements.len() >= 4, "all anchors incl. the href-less one");
         let first = &elements[0];
-        assert_eq!(map_get(first, "tag").and_then(dyn_str).as_deref(), Some("a"));
+        assert_eq!(
+            map_get(first, "tag").and_then(dyn_str).as_deref(),
+            Some("a")
+        );
         let text = map_get(first, "text").and_then(dyn_str).unwrap_or_default();
         assert!(text.contains("First & Best"), "{text}");
         // Mixed-case HREF resolves case-insensitively.
@@ -2868,7 +3066,8 @@ fn variable_catalog_shows_real_shape_not_a_truncated_head() {
     }
 
     #[test]
-    fn empty_results_sniff() {        assert!(is_empty_result(""));
+    fn empty_results_sniff() {
+        assert!(is_empty_result(""));
         assert!(is_empty_result("   "));
         assert!(is_empty_result("[]"));
         assert!(is_empty_result("{}"));

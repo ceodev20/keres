@@ -204,14 +204,24 @@ export class MemoryDeviceRegistry implements DeviceRegistry {
     return { ok: true, device: { ...row } };
   }
 
-  async heartbeat(accountId: string, deviceId: string, country: string, nowMs: number): Promise<void> {
+  async heartbeat(
+    accountId: string,
+    deviceId: string,
+    country: string,
+    nowMs: number,
+  ): Promise<void> {
     const row = this.rows.get(this.key(accountId, deviceId));
     if (!row) return;
     row.lastSeenMs = nowMs;
     if (country) row.lastCountry = country;
   }
 
-  async noteSignIn(accountId: string, deviceId: string, country: string, nowMs: number): Promise<void> {
+  async noteSignIn(
+    accountId: string,
+    deviceId: string,
+    country: string,
+    nowMs: number,
+  ): Promise<void> {
     const row = this.rows.get(this.key(accountId, deviceId));
     if (!row) return;
     row.lastSeenMs = nowMs;

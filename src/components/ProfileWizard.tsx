@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 
-import { APPEARANCE_CHOICES, BROWSER_CHOICES, DEVICE_CHOICES, IDENTITY_PRESETS } from "../lib/engines";
+import {
+  APPEARANCE_CHOICES,
+  BROWSER_CHOICES,
+  DEVICE_CHOICES,
+  IDENTITY_PRESETS,
+} from "../lib/engines";
 import { useIsKnownFree } from "../lib/entitlement";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { useEngineStore } from "../stores/engineStore";
 import { useProfileStore } from "../stores/profileStore";
 import { Button, Field, Input, Modal, toast } from "./ui";
-import type {
-  Engine,
-  PinnedOs,
-  ProfileDevice,
-  ProfileEngine,
-  ProfileEnvironment,
-} from "../types";
+import type { Engine, PinnedOs, ProfileDevice, ProfileEngine, ProfileEnvironment } from "../types";
 
 const STEPS = ["Name", "Browser", "Identity", "Device", "System", "Review"] as const;
 
@@ -259,9 +258,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
 
       {step === 4 ? (
         <div data-testid="wizard-step-appearance">
-          <p className="mb-3 text-sm text-muted">
-            Which operating system should websites see?
-          </p>
+          <p className="mb-3 text-sm text-muted">Which operating system should websites see?</p>
           <div className="grid gap-2.5 sm:grid-cols-2">
             {APPEARANCE_CHOICES.map((choice) => (
               <ChoiceCard

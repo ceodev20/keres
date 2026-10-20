@@ -1,4 +1,4 @@
-﻿//! Human playback — interprets a `HumanRecording` through the same
+//! Human playback — interprets a `HumanRecording` through the same
 //! `AutomationManager` seam as agent replay. Variables (`{{Name}}`) are live
 //! extracts; conditions are polled waits (not a workflow engine).
 
@@ -2307,7 +2307,7 @@ fn retarget_ai_page(
                 .filter(drivable)
                 .find(|page| matches!(page.state, PageState::Ready | PageState::Active))
         })
-        .or_else(|| pages.iter().filter(drivable).next())?;
+        .or_else(|| pages.iter().find(drivable))?;
     let title: String = if next.title.trim().is_empty() {
         "(no title)".to_string()
     } else {
@@ -3085,7 +3085,7 @@ fn streak_after(fired: bool, saw_new_key: bool, current: usize) -> usize {
 fn history_distinct_keys(history: &[(String, String)]) -> usize {
     let mut seen: Vec<&(String, String)> = Vec::new();
     for entry in history {
-        if !seen.iter().any(|known| *known == entry) {
+        if !seen.contains(&entry) {
             seen.push(entry);
         }
     }
@@ -3435,6 +3435,7 @@ pub(crate) const RECORDER_WRAP_UP_MSG: &str = "The step's tool budget is spent �
 /// tool-call blob, or disobeys with more tool calls — callers fall back to
 /// the honest error in those cases. Unit-tested with MockAdapter (no
 /// network, no browser).
+#[allow(clippy::too_many_arguments)]
 fn forced_wrap_up_text(
     adapter: &dyn crate::agent::provider::ProviderAdapter,
     conn: &crate::agent::provider::ProviderConnection,
@@ -4659,7 +4660,7 @@ pub(crate) fn resolve_json_path_value(
     let parts: Vec<&str> = json_path.split('.').collect();
     let mut tmp_cur: &serde_json::Value = target;
     for (i, part) in parts.iter().enumerate() {
-        if let Some(idx) = part.parse::<usize>().ok() {
+        if let Ok(idx) = part.parse::<usize>() {
             if let Some(arr) = tmp_cur.as_array() {
                 tmp_cur = arr.get(idx).unwrap_or(&serde_json::Value::Null);
                 if i == parts.len() - 1 {
@@ -5945,7 +5946,7 @@ fn run_branch_actions(
         }
         // Same wrong-tab recovery as top-level steps: the branch may run on
         // a stale tab while its target sits elsewhere.
-        if is_missing_target_error(&err.code, &err.message)
+        if is_missing_target_error(err.code, err.message.as_str())
             && adopt_tab_with_target(automation, sessions, session_id, page_id, sub, options)
         {
             match execute_step(
@@ -6211,7 +6212,8 @@ fn op_needs_target(op: &AutomationOperation) -> bool {
 /// 1. exact tab name → the page registered by a TabOpen step;
 /// 2. exact URL recorded when the tab was picked (ignoring query strings);
 /// 3. substring match on URL/title/pageId.
-/// Never returns an arbitrary page — callers decide the fallback.
+///
+/// Never returns an arbitrary page - callers decide the fallback.
 fn resolve_tab_page(
     tab_names: &HashMap<String, String>,
     meta: &std::collections::BTreeMap<String, String>,
@@ -6356,7 +6358,7 @@ pub(crate) fn eval_condition(
                         }
                     }
                     Err(e) => {
-                        if first && !is_missing_target_error(&e.code, &e.message) {
+                        if first && !is_missing_target_error(e.code, e.message.as_str()) {
                             break;
                         }
                     }
@@ -6459,6 +6461,7 @@ pub(crate) enum StepRecovery {
     Regenerated,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn execute_step(
     automation: &AutomationManager,
     _sessions: &SessionManager,
@@ -6752,10 +6755,11 @@ pub fn execute_step(
             // random_uuid calls do not collide.
             const SCRIPT_SEED_SALT: u64 = 0x9E37_79B9_7F4A_7C15;
             let seed = SCRIPT_SEED_SALT.wrapping_add(u64::from(step.seq));
-            let scope_vars: std::collections::BTreeMap<String, String> =
-                vars.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
-            let ctx =
-                std::sync::Arc::new(crate::human::script::ScriptCtx::new(files_root, seed));
+            let scope_vars: std::collections::BTreeMap<String, String> = vars
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let ctx = std::sync::Arc::new(crate::human::script::ScriptCtx::new(files_root, seed));
             match crate::human::script::run_script(&spec.source, &scope_vars, ctx) {
                 Ok(output) => {
                     vars.insert(var_name, output);
@@ -6841,14 +6845,7 @@ pub fn execute_step(
                     }
                 }
                 match execute_step(
-                    automation,
-                    _sessions,
-                    session_id,
-                    page_id,
-                    sub_step,
-                    vars,
-                    storage,
-                    run_opts,
+                    automation, _sessions, session_id, page_id, sub_step, vars, storage, run_opts,
                     sub_stack,
                 ) {
                     Ok(_) => continue,
@@ -6900,11 +6897,7 @@ pub fn execute_step(
                 let content = std::fs::read_to_string(&resolved_path).unwrap_or_else(|_| {
                     // Try alternative locations: data/extracts
                     let alt = std::path::PathBuf::from(&resolved_path);
-                    if let Ok(s) = std::fs::read_to_string(&alt) {
-                        s
-                    } else {
-                        String::new()
-                    }
+                    std::fs::read_to_string(&alt).unwrap_or_default()
                 });
                 if format == "txt" {
                     let lines: Vec<&str> = content.lines().collect();
@@ -7024,9 +7017,11 @@ pub fn execute_step(
                         }
                         // also set primary var if mapped
                         if let Some(primary) = step.variable.clone() {
-                            if !vars.contains_key(&primary) {
+                            if let std::collections::hash_map::Entry::Vacant(slot) =
+                                vars.entry(primary)
+                            {
                                 if let Some(first) = row.first() {
-                                    vars.insert(primary, first.clone());
+                                    slot.insert(first.clone());
                                 }
                             }
                         }
@@ -7307,7 +7302,7 @@ pub fn execute_step(
                 };
                 let base = file_name_hint.trim_end_matches(&format!(".{ext}"));
                 let dir_clean = dir_hint.trim_end_matches(['/', '\\']);
-                format!("{}/{}", dir_clean, format!("{base}.{ext}"))
+                format!("{dir_clean}/{base}.{ext}")
             } else {
                 substitute_vars(&path_raw, vars, clipboard_text.as_deref())
             };
@@ -8071,8 +8066,10 @@ pub fn execute_step(
     // challenge pages). Treat as done so the rest of the flow can auto-wait for
     // its real target element. For other ops a timeout is still a hard failure.
     let is_navigate = matches!(op, AutomationOperation::Navigate { .. });
-    let mut recovery = StepRecovery::Direct;
-    loop {
+    // The attempt ladder below never re-enters: every path either yields a
+    // recovery or returns. A labeled block expresses that directly (a `loop`
+    // that never loops is a lint error, and the shape is clearer).
+    let recovery: StepRecovery = 'attempt: {
         let res = match exec_automation(automation, session_id, op.clone(), run_opts) {
             Ok(r) => r,
             Err(e)
@@ -8084,12 +8081,12 @@ pub fn execute_step(
                     "human playback navigate soft-timeout at step {} — continuing",
                     step.seq
                 );
-                break;
+                break 'attempt StepRecovery::Direct;
             }
             Err(e) => return Err(e),
         };
         if res.status == crate::automation::model::ActionStatus::Completed {
-            break;
+            break 'attempt StepRecovery::Direct;
         }
         let code = res.error.as_ref().map(|e| e.code.as_str()).unwrap_or("");
         // Navigate soft-timeout via result payload (some adapters surface it this way).
@@ -8100,7 +8097,7 @@ pub fn execute_step(
                 "human playback navigate result timeout at step {} — continuing",
                 step.seq
             );
-            break;
+            break 'attempt StepRecovery::Direct;
         }
         if code == "ELEMENT_NOT_FOUND" || code == "ELEMENT_STALE" {
             // Ladder rung 1: retry with the other locator form (semantic ↔
@@ -8133,8 +8130,7 @@ pub fn execute_step(
                             "human playback step {} recovered via alternate locator",
                             step.seq
                         );
-                        recovery = StepRecovery::AlternateLocator;
-                        break;
+                        break 'attempt StepRecovery::AlternateLocator;
                     }
                     Ok(_) | Err(_) => {}
                 }
@@ -8205,8 +8201,7 @@ pub fn execute_step(
                     };
                     let res2 = exec_automation(automation, session_id, op2, run_opts)?;
                     if res2.status == crate::automation::model::ActionStatus::Completed {
-                        recovery = StepRecovery::Regenerated;
-                        break;
+                        break 'attempt StepRecovery::Regenerated;
                     }
                     return Err(KeresError::internal(
                         res2.error
@@ -8221,7 +8216,7 @@ pub fn execute_step(
                 .map(|e| format!("{}: {}", e.code, e.message))
                 .unwrap_or_else(|| "action failed".to_string()),
         ));
-    }
+    };
     // Inbuilt explicit wait: the action succeeded — navigation-class steps
     // settle the page before the run continues, so the NEXT step never races
     // the load. Best-effort and bounded; never fails a run.
@@ -8512,6 +8507,7 @@ fn emit_run_cancelled(options: &PlaybackRunOptions, index: usize, total: usize) 
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn playback_recording_with_ai(
     recording: &HumanRecording,
     automation: &AutomationManager,
@@ -8700,7 +8696,7 @@ pub fn playback_recording_with_ai(
         }
 
         match step.kind {
-        HumanStepKind::Ai => {
+            HumanStepKind::Ai => {
                 let prompt_raw = step.value.as_deref().unwrap_or("");
                 // Empty variable = AI-decides mode (the dialog no longer
                 // makes users declare answer names): the model names its own
@@ -8924,7 +8920,7 @@ pub fn playback_recording_with_ai(
             }
             HumanStepKind::If => {
                 if let Some(cond) = &step.condition {
-                    let timeout = Duration::from_millis(cond.timeout_ms.max(500).min(60_000));
+                    let timeout = Duration::from_millis(cond.timeout_ms.clamp(500, 60_000));
                     let start = Instant::now();
                     let mut satisfied = false;
                     // A challenge probe costs a round-trip and a wait costs
@@ -9352,7 +9348,7 @@ pub fn playback_recording_with_ai(
                 // step, a popup that stole the flow). One unique hit moves
                 // the run there and retries; otherwise the ladder below
                 // continues on this page.
-                if is_missing_target_error(&err.code, &err.message)
+                if is_missing_target_error(err.code, err.message.as_str())
                     && adopt_tab_with_target(
                         automation,
                         sessions,
@@ -9396,7 +9392,7 @@ pub fn playback_recording_with_ai(
                         }
                     }
                 }
-                let mut missing = is_missing_target_error(&err.code, &err.message);
+                let mut missing = is_missing_target_error(err.code, err.message.as_str());
                 // Rung 0 — verification challenge: when the target is missing
                 // because the page shows a human check (Cloudflare, captcha),
                 // NO amount of selector healing can help — the page itself is
@@ -9463,8 +9459,10 @@ pub fn playback_recording_with_ai(
                                         }
                                         Err(e2) => {
                                             err = e2;
-                                            missing =
-                                                is_missing_target_error(&err.code, &err.message);
+                                            missing = is_missing_target_error(
+                                                err.code,
+                                                err.message.as_str(),
+                                            );
                                         }
                                     }
                                 }
@@ -9823,7 +9821,8 @@ mod tests {
     }
 
     #[test]
-    fn sub_flow_allows_linear_steps_but_refuses_control_flow() {        use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
+    fn sub_flow_allows_linear_steps_but_refuses_control_flow() {
+        use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
         let step = |kind: HumanStepKind| HumanStep {
             seq: 1,
             kind,
@@ -9862,19 +9861,17 @@ mod tests {
             rec
         };
         // Linear page/data work (plus nested run steps) is fine.
-        assert!(
-            validate_sub_flow_steps(
-                &flow(vec![
-                    HumanStepKind::Navigate,
-                    HumanStepKind::Click,
-                    HumanStepKind::Extract,
-                    HumanStepKind::Script,
-                    HumanStepKind::RunRecording,
-                ]),
-                "sub",
-            )
-            .is_ok()
-        );
+        assert!(validate_sub_flow_steps(
+            &flow(vec![
+                HumanStepKind::Navigate,
+                HumanStepKind::Click,
+                HumanStepKind::Extract,
+                HumanStepKind::Script,
+                HumanStepKind::RunRecording,
+            ]),
+            "sub",
+        )
+        .is_ok());
         assert!(validate_sub_flow_steps(&flow(vec![]), "sub").is_ok());
         // Loops, conditions, AI and tab steps name the fix.
         for kind in [
@@ -9893,7 +9890,11 @@ mod tests {
                 "kind {kind:?} refused wrongly: {}",
                 err.message
             );
-            assert!(err.message.contains("Login"), "names the flow: {}", err.message);
+            assert!(
+                err.message.contains("Login"),
+                "names the flow: {}",
+                err.message
+            );
         }
         assert_eq!(MAX_SUB_FLOW_DEPTH, 3);
     }
@@ -11860,8 +11861,11 @@ mod tests {
         let file = root.join("gone.txt");
         let _ = std::fs::write(&file, "x");
         let canon = file.canonicalize().expect("temp file");
-        assert!(delete_target_eligible(&canon, &[root.clone()]));
-        assert!(!delete_target_eligible(&canon, &[inner.clone()]));
+        assert!(delete_target_eligible(&canon, std::slice::from_ref(&root)));
+        assert!(!delete_target_eligible(
+            &canon,
+            std::slice::from_ref(&inner)
+        ));
         // A `..` hop that stays inside still matches (it resolves inside);
         // one that leaves never does.
         let inside = inner
@@ -11869,11 +11873,14 @@ mod tests {
             .join("gone.txt")
             .canonicalize()
             .expect("hop");
-        assert!(delete_target_eligible(&inside, &[root.clone()]));
+        assert!(delete_target_eligible(&inside, std::slice::from_ref(&root)));
         let outside = std::env::temp_dir().join("keres-delete-test-outside.txt");
         let _ = std::fs::write(&outside, "x");
         let outside_canon = outside.canonicalize().expect("outside file");
-        assert!(!delete_target_eligible(&outside_canon, &[root.clone()]));
+        assert!(!delete_target_eligible(
+            &outside_canon,
+            std::slice::from_ref(&root)
+        ));
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_file(&outside);
         let _ = std::fs::remove_dir_all(&root);
@@ -11975,10 +11982,10 @@ mod tests {
         // A broken path fails loudly instead of silently skipping the block.
         let missing = rows_loop(
             1,
-            &std::env::temp_dir()
+            std::env::temp_dir()
                 .join("keres-loop-test-nope.csv")
                 .to_string_lossy()
-                .to_string(),
+                .as_ref(),
             "csv",
             "",
         );

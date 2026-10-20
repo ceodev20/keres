@@ -128,8 +128,8 @@ export function ScheduleRecordingDialog({
       <div className="space-y-3" data-testid={`schedule-recording-${recording.recordingId}`}>
         {done ? (
           <p className="text-sm text-text">
-            Scheduled. The replay runs on its own from here — watch it under Schedules,
-            where you can change when it fires.
+            Scheduled. The replay runs on its own from here — watch it under Schedules, where you
+            can change when it fires.
           </p>
         ) : (
           <>

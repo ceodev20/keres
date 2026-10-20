@@ -32,7 +32,12 @@ export async function sendMagicLink(
   redirectTo: string,
 ): Promise<{ ok: true } | { ok: false; code: string; message: string; status: number }> {
   if (!authConfigured(env)) {
-    return { ok: false, code: "BACKEND_NOT_CONFIGURED", message: "Backend is not configured.", status: 503 };
+    return {
+      ok: false,
+      code: "BACKEND_NOT_CONFIGURED",
+      message: "Backend is not configured.",
+      status: 503,
+    };
   }
   let res: Response;
   try {
@@ -47,17 +52,27 @@ export async function sendMagicLink(
       }),
     });
   } catch {
-    return { ok: false, code: "AUTH_UNREACHABLE", message: "Could not reach the sign-in service. Try again.", status: 502 };
+    return {
+      ok: false,
+      code: "AUTH_UNREACHABLE",
+      message: "Could not reach the sign-in service. Try again.",
+      status: 502,
+    };
   }
   if (!res.ok) {
     // Supabase rejects unknown redirect hosts (allow-list) and throttled
     // addresses; surface plain language, never provider detail.
-    return { ok: false, code: "AUTH_EMAIL_FAILED", message: "Could not send the sign-in email. Check the address and try again.", status: 502 };
+    return {
+      ok: false,
+      code: "AUTH_EMAIL_FAILED",
+      message: "Could not send the sign-in email. Check the address and try again.",
+      status: 502,
+    };
   }
   return { ok: true };
 }
 
-/** Verifies a magic-link callback (token or token_hash + type from Supabase). */export async function verifyCallbackToken(
+/** Verifies a magic-link callback (token or token_hash + type from Supabase). */ export async function verifyCallbackToken(
   env: Env,
   proof: { tokenHash?: string; token?: string },
   type: string,
@@ -80,7 +95,10 @@ export async function sendMagicLink(
     return { ok: false, message: "Could not reach the sign-in service. Try again." };
   }
   if (!res.ok) {
-    return { ok: false, message: "This sign-in link is invalid or expired. Start again from the app." };
+    return {
+      ok: false,
+      message: "This sign-in link is invalid or expired. Start again from the app.",
+    };
   }
   const body = (await res.json()) as {
     access_token?: string;
@@ -89,7 +107,10 @@ export async function sendMagicLink(
     user?: { id?: string; email?: string };
   };
   if (!body.access_token || !body.refresh_token || !body.user?.id) {
-    return { ok: false, message: "This sign-in link is invalid or expired. Start again from the app." };
+    return {
+      ok: false,
+      message: "This sign-in link is invalid or expired. Start again from the app.",
+    };
   }
   return {
     ok: true,
@@ -129,11 +150,17 @@ export async function validateSessionTokens(
     return { ok: false, message: "Could not reach the sign-in service. Try again." };
   }
   if (!res.ok) {
-    return { ok: false, message: "This sign-in link is invalid or expired. Start again from the app." };
+    return {
+      ok: false,
+      message: "This sign-in link is invalid or expired. Start again from the app.",
+    };
   }
   const body = (await res.json()) as { id?: string; email?: string };
   if (!body.id) {
-    return { ok: false, message: "This sign-in link is invalid or expired. Start again from the app." };
+    return {
+      ok: false,
+      message: "This sign-in link is invalid or expired. Start again from the app.",
+    };
   }
   return {
     ok: true,

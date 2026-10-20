@@ -71,7 +71,9 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
   },
 
   markAllSeen: async () => {
-    const ids = get().items.filter((item) => !item.seen).map((item) => item.id);
+    const ids = get()
+      .items.filter((item) => !item.seen)
+      .map((item) => item.id);
     if (ids.length === 0) return;
     try {
       await markAllNotificationsSeen(ids);
@@ -103,7 +105,13 @@ export function resetNotificationStore(): void {
     clearInterval(pollTimer);
     pollTimer = null;
   }
-  useNotificationStore.setState({ items: [], polling: false, lastRefreshMs: 0, unreadCount: 0, pendingHigh: null });
+  useNotificationStore.setState({
+    items: [],
+    polling: false,
+    lastRefreshMs: 0,
+    unreadCount: 0,
+    pendingHigh: null,
+  });
 }
 
 /** Starts the feed: immediate refresh, then every 10 minutes. Idempotent. */

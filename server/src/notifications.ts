@@ -84,13 +84,28 @@ export function sanitizeBroadcast(input: {
   accountIds?: unknown;
   link?: unknown;
   ttlDays?: unknown;
-}): { ok: true; value: { title: string; body: string; priority: BroadcastPriority; audiences: BroadcastSlice[]; accountIds: string[]; link: string | null; ttlMs: number } } | { ok: false; message: string } {
+}):
+  | {
+      ok: true;
+      value: {
+        title: string;
+        body: string;
+        priority: BroadcastPriority;
+        audiences: BroadcastSlice[];
+        accountIds: string[];
+        link: string | null;
+        ttlMs: number;
+      };
+    }
+  | { ok: false; message: string } {
   const title = typeof input.title === "string" ? input.title.trim() : "";
   const body = typeof input.body === "string" ? input.body.trim() : "";
   if (!title) return { ok: false, message: "A title is required." };
-  if (title.length > 120) return { ok: false, message: "The title must be at most 120 characters." };
+  if (title.length > 120)
+    return { ok: false, message: "The title must be at most 120 characters." };
   if (!body) return { ok: false, message: "A message body is required." };
-  if (body.length > 1000) return { ok: false, message: "The body must be at most 1000 characters." };
+  if (body.length > 1000)
+    return { ok: false, message: "The body must be at most 1000 characters." };
   const priority = input.priority ?? "normal";
   if (priority !== "low" && priority !== "normal" && priority !== "high") {
     return { ok: false, message: "Priority must be low, normal, or high." };
@@ -131,7 +146,18 @@ export function sanitizeBroadcast(input: {
   if (!Number.isFinite(ttlDays) || ttlDays < 1 || ttlDays > 90) {
     return { ok: false, message: "Visibility must be 1–90 days." };
   }
-  return { ok: true, value: { title, body, priority, audiences, accountIds, link, ttlMs: Math.round(ttlDays * 86_400_000) } };
+  return {
+    ok: true,
+    value: {
+      title,
+      body,
+      priority,
+      audiences,
+      accountIds,
+      link,
+      ttlMs: Math.round(ttlDays * 86_400_000),
+    },
+  };
 }
 
 export function createMemoryBroadcastStore(): BroadcastStore {
@@ -184,7 +210,9 @@ export function createKvBroadcastStore(kv: KVNamespace): BroadcastStore {
     if (!raw) return [];
     try {
       const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string" && validId(id)) : [];
+      return Array.isArray(parsed)
+        ? parsed.filter((id): id is string => typeof id === "string" && validId(id))
+        : [];
     } catch {
       return [];
     }

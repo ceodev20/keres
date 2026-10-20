@@ -30,12 +30,15 @@ import {
   isProGrant,
   verifyWebhookSignature,
 } from "./billing.js";
-import { adminPage, billingSuccessPage, callbackPage, landingPage, signedInPage, signInPage } from "./portal.js";
 import {
-  deviceAlerts,
-  MemoryDeviceRegistry,
-  type DeviceRegistry,
-} from "./devices.js";
+  adminPage,
+  billingSuccessPage,
+  callbackPage,
+  landingPage,
+  signedInPage,
+  signInPage,
+} from "./portal.js";
+import { deviceAlerts, MemoryDeviceRegistry, type DeviceRegistry } from "./devices.js";
 import {
   MemoryTelemetryStore,
   SupabaseTelemetryStore,
@@ -53,13 +56,13 @@ import {
   validDeviceId,
   validLinkId,
 } from "./security.js";
-import { createMemoryLinkStore, createKvLinkStore, type LinkStore, type PendingLink } from "./store.js";
 import {
-  configured,
-  ensureAccount,
-  fetchEntitlement,
-  SupabaseDeviceRegistry,
-} from "./supabase.js";
+  createMemoryLinkStore,
+  createKvLinkStore,
+  type LinkStore,
+  type PendingLink,
+} from "./store.js";
+import { configured, ensureAccount, fetchEntitlement, SupabaseDeviceRegistry } from "./supabase.js";
 import {
   sendMagicLink,
   validateSessionTokens,
@@ -84,7 +87,13 @@ function rateLimit(key: string, limit: number, windowMs: number): boolean {
   return entry.count <= limit;
 }
 
-export function createApp(deps?: { links?: LinkStore; now?: () => number; devices?: DeviceRegistry; telemetry?: TelemetryStore; broadcasts?: BroadcastStore }) {
+export function createApp(deps?: {
+  links?: LinkStore;
+  now?: () => number;
+  devices?: DeviceRegistry;
+  telemetry?: TelemetryStore;
+  broadcasts?: BroadcastStore;
+}) {
   const links: LinkStore = deps?.links ?? createMemoryLinkStore();
   const now = deps?.now ?? Date.now;
   // Device trust registry. Production uses Supabase (per-request instance,
@@ -122,10 +131,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     accountId: string,
     deviceId: string,
     req: Request,
-  ): Promise<
-    | { ok: true; status: "active" }
-    | { ok: false; response: Response }
-  > {
+  ): Promise<{ ok: true; status: "active" } | { ok: false; response: Response }> {
     if (configured(env)) {
       const suspension = await fetchSuspension(env, accountId);
       if (suspension?.suspended) {
@@ -210,11 +216,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     // allow-list matching fails on dynamic query strings and silently falls
     // back to SITE_URL (previously localhost). Path form + `/*` allow-list
     // entries match reliably. The callback still accepts ?link_id= too.
-    const sent = await sendMagicLink(
-      env,
-      normalizedEmail,
-      `${origin}/v1/auth/callback/${linkId}`,
-    );
+    const sent = await sendMagicLink(env, normalizedEmail, `${origin}/v1/auth/callback/${linkId}`);
     if (!sent.ok) {
       return fail(sent.code, sent.message, sent.status);
     }
@@ -272,7 +274,14 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       (await registry.get(link.accountId, link.deviceId)) ??
       (await registry.register(
         link.accountId,
-        { deviceId: link.deviceId, name: "", platform: "", client: "", appVersion: "", installId: "" },
+        {
+          deviceId: link.deviceId,
+          name: "",
+          platform: "",
+          client: "",
+          appVersion: "",
+          installId: "",
+        },
         now(),
       ));
     // The poll runs on the app itself (unlike completion, which runs in a
@@ -385,7 +394,10 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       }
       if (targets.length === 0) {
         return json(
-          { ok: false, message: "No pending sign-in found for this address. Start again from the app." },
+          {
+            ok: false,
+            message: "No pending sign-in found for this address. Start again from the app.",
+          },
           404,
         );
       }
@@ -616,7 +628,11 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     const callerDeviceId = typeof fields.callerDeviceId === "string" ? fields.callerDeviceId : "";
     const approved = fields.approved === true;
     if (!accountId || !validDeviceId(targetDeviceId) || !validDeviceId(callerDeviceId)) {
-      return fail("AUTH_INVALID_REQUEST", "accountId, targetDeviceId and callerDeviceId are required.", 400);
+      return fail(
+        "AUTH_INVALID_REQUEST",
+        "accountId, targetDeviceId and callerDeviceId are required.",
+        400,
+      );
     }
     if (!configured(env)) {
       return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
@@ -731,11 +747,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
     }
     if (!env.ADMIN_API_KEY) {
-      return fail(
-        "ADMIN_NOT_CONFIGURED",
-        "The operator console is disabled on this backend.",
-        503,
-      );
+      return fail("ADMIN_NOT_CONFIGURED", "The operator console is disabled on this backend.", 503);
     }
     if (!adminAuthorized(req, env)) {
       return fail("AUTH_FORBIDDEN", "Forbidden.", 403);
@@ -798,11 +810,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       return fail("AUTH_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
     }
     if (!env.ADMIN_API_KEY) {
-      return fail(
-        "ADMIN_NOT_CONFIGURED",
-        "The operator console is disabled on this backend.",
-        503,
-      );
+      return fail("ADMIN_NOT_CONFIGURED", "The operator console is disabled on this backend.", 503);
     }
     if (!adminAuthorized(req, env)) {
       return fail("AUTH_FORBIDDEN", "Forbidden.", 403);
@@ -889,7 +897,8 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     env: Env,
     accountId: string,
     suspended: boolean,
-  ): Promise<Response> {    const denied = adminGate(req, env);
+  ): Promise<Response> {
+    const denied = adminGate(req, env);
     if (denied) return denied;
     let reason = "";
     let message = "";
@@ -994,7 +1003,10 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     const denied = adminGate(req, env);
     if (denied) return denied;
     const params = new URL(req.url).searchParams;
-    const installs = await telemetryFor(env).list(params.get("search") ?? "", Number.parseInt(params.get("limit") ?? "50", 10));
+    const installs = await telemetryFor(env).list(
+      params.get("search") ?? "",
+      Number.parseInt(params.get("limit") ?? "50", 10),
+    );
     return json({ installs });
   }
 
@@ -1034,13 +1046,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     if (suspended && !reason.trim()) {
       return fail("AUTH_INVALID_REQUEST", "A reason is required to suspend an install.", 400);
     }
-    const ok = await telemetryFor(env).setSuspended(
-      installId,
-      suspended,
-      reason,
-      message,
-      now(),
-    );
+    const ok = await telemetryFor(env).setSuspended(installId, suspended, reason, message, now());
     if (!ok) {
       return fail("AUTH_SESSION_INVALID", "Unknown install.", 404);
     }
@@ -1070,8 +1076,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     // token. They rotate unbound (the token itself is still Supabase-
     // verified below); binding applies once the machine updates and starts
     // sending its ids. Never strand an old build on a 400 here.
-    const bound =
-      typeof accountId === "string" && accountId && validDeviceId(deviceId);
+    const bound = typeof accountId === "string" && accountId && validDeviceId(deviceId);
     if (bound) {
       // Device binding (ADR-040): a refresh token is only useful on the
       // machine it was issued to. Unknown machines are registered as pending
@@ -1148,12 +1153,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     // was last active — signing out stays visible instead of going stale.
     // (Standing untouched: sign-out is not revocation; the machine may
     // return, and its row stays for the owner to manage.)
-    await registryFor(env).heartbeat(
-      accountId,
-      deviceId as string,
-      requestCountry(req),
-      now(),
-    );
+    await registryFor(env).heartbeat(accountId, deviceId as string, requestCountry(req), now());
     return new Response(null, { status: 204 });
   }
 
@@ -1172,7 +1172,8 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
     const { accountId, email, deviceId, installId } =
-      (body as { accountId?: unknown; email?: unknown; deviceId?: unknown; installId?: unknown }) ?? {};
+      (body as { accountId?: unknown; email?: unknown; deviceId?: unknown; installId?: unknown }) ??
+      {};
     if (typeof accountId !== "string" || !accountId) {
       return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
     }
@@ -1218,7 +1219,11 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     const event = body as {
       meta?: {
         event_name?: string;
-        custom_data?: { account_id?: unknown; purchasing_device_id?: unknown; purchasing_install_id?: unknown };
+        custom_data?: {
+          account_id?: unknown;
+          purchasing_device_id?: unknown;
+          purchasing_install_id?: unknown;
+        };
       };
       data?: { attributes?: { status?: string }; id?: string };
     };
@@ -1239,8 +1244,7 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     // (non-200) while the plan itself is already safe.
     if (isProGrant(eventName, { attributes: event.data?.attributes, id: event.data?.id })) {
       const custom = event.meta?.custom_data ?? {};
-      const accountId =
-        typeof custom.account_id === "string" ? custom.account_id : "";
+      const accountId = typeof custom.account_id === "string" ? custom.account_id : "";
       const purchasingDevice =
         typeof custom.purchasing_device_id === "string" ? custom.purchasing_device_id : "";
       const purchasingInstall =
@@ -1289,7 +1293,11 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
     const registry = registryFor(env);
     const device = await registry.get(caller, deviceId);
     if (!device) {
-      return fail("UNKNOWN_DEVICE", "This machine is not registered on the account. Sign in again.", 404);
+      return fail(
+        "UNKNOWN_DEVICE",
+        "This machine is not registered on the account. Sign in again.",
+        404,
+      );
     }
     if (device.status === "active") {
       return json({ activated: false, reason: "already-active" });
@@ -1384,12 +1392,15 @@ export function createApp(deps?: { links?: LinkStore; now?: () => number; device
       }
       {
         // /v1/admin/installs/<id>[ /suspend | /unsuspend]
-        const installMatch = /^\/v1\/admin\/installs\/([^/]+)(\/(suspend|unsuspend))?\/?$/.exec(path);
+        const installMatch = /^\/v1\/admin\/installs\/([^/]+)(\/(suspend|unsuspend))?\/?$/.exec(
+          path,
+        );
         if (installMatch) {
           const installId = decodeURIComponent(installMatch[1]);
           const action = installMatch[3];
           if (req.method === "GET" && !action) return handleAdminInstall(req, env, installId);
-          if (req.method === "DELETE" && !action) return handleAdminDeleteInstall(req, env, installId);
+          if (req.method === "DELETE" && !action)
+            return handleAdminDeleteInstall(req, env, installId);
           if (req.method === "POST" && action === "suspend") {
             return handleAdminInstallSuspend(req, env, installId, true);
           }

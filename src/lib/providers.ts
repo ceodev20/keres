@@ -155,5 +155,9 @@ export function isProviderLive(
 export function preferredProvider<T extends Pick<AdapterStatus, "configured" | "error">>(
   providers: readonly T[],
 ): T | null {
-  return providers.find((provider) => isProviderLive(provider)) ?? providers.find((provider) => provider.configured) ?? null;
+  return (
+    providers.find((provider) => isProviderLive(provider)) ??
+    providers.find((provider) => provider.configured) ??
+    null
+  );
 }

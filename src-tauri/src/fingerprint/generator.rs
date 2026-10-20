@@ -483,10 +483,7 @@ impl EnvironmentGenerator {
                     "device `mobile` needs a mobile OS pin (`--as android|ios`); `{target_os}` has no real handheld form"
                 )));
             }
-            if mobile_platform
-                && device != DEVICE_MOBILE
-                && device != DEVICE_TABLET
-            {
+            if mobile_platform && device != DEVICE_MOBILE && device != DEVICE_TABLET {
                 return Err(KeresError::environment_generation_failed(format!(
                     "OS pin `{target_os}` needs device `mobile` or `tablet`; a mobile identity in a desktop window is incoherent"
                 )));
@@ -590,14 +587,8 @@ impl EnvironmentGenerator {
                 // tablet pins select the handheld/tablet UA branch. Legacy
                 // host-mirrored environments keep `None` and present the
                 // engine's real UA.
-                user_agent: explicit_pin.then(|| {
-                    os_user_agent(
-                        platform,
-                        family,
-                        version,
-                        &display_row.device_class,
-                    )
-                }),
+                user_agent: explicit_pin
+                    .then(|| os_user_agent(platform, family, version, display_row.device_class)),
             },
             os: OperatingSystem {
                 target_os: target_os.clone(),
@@ -729,8 +720,7 @@ mod tests {
         assert!(model.display.available_width <= model.display.width);
         assert!(model.display.available_height <= model.display.height);
         assert!(model.display.device_pixel_ratio > 0.0);
-        assert!(["desktop", "laptop", "tablet", "mobile"]
-            .contains(&model.os.device_class.as_str()));
+        assert!(["desktop", "laptop", "tablet", "mobile"].contains(&model.os.device_class.as_str()));
     }
 
     #[test]
@@ -897,9 +887,16 @@ mod tests {
         assert_eq!(model.os.device_class, "mobile");
         assert_eq!(model.os.target_os, "android");
         assert!(model.display.width <= 428, "width {}", model.display.width);
-        assert!(model.display.height <= 926, "height {}", model.display.height);
+        assert!(
+            model.display.height <= 926,
+            "height {}",
+            model.display.height
+        );
         let ua = model.browser.user_agent.expect("mobile pin must set a UA");
-        assert!(ua.contains("Android 14") && ua.contains("Mobile"), "unexpected UA: {ua}");
+        assert!(
+            ua.contains("Android 14") && ua.contains("Mobile"),
+            "unexpected UA: {ua}"
+        );
     }
 
     #[test]

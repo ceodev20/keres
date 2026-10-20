@@ -224,7 +224,7 @@ heuristic) run only when the step's own `meta.allowDestructive` toggle is
 ticked in the editor; otherwise they refuse naming the checkbox, and the
 model is told up front not to attempt them. Preview and replay share the
 flag through one funnel. The documented limit: a write-class tool with
-destructive *effects* cannot be caught by slug shape.
+destructive _effects_ cannot be caught by slug shape.
 
 Seventh (AI-decides toolset): the step's model now sees one unified tool
 list and routes by description — connected-service actions (everywhere),

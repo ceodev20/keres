@@ -83,20 +83,12 @@ fn profile_create_parses_all_options() {
 #[test]
 fn profile_create_parses_device_and_appearance() {
     let parsed = parse(argv(&[
-        "profile",
-        "create",
-        "Phone",
-        "--as",
-        "android",
-        "--device",
-        "mobile",
+        "profile", "create", "Phone", "--as", "android", "--device", "mobile",
     ]))
     .unwrap();
     match parsed.command {
         Command::Profile(ProfileCmd::Create {
-            appearance,
-            device,
-            ..
+            appearance, device, ..
         }) => {
             assert_eq!(appearance.as_deref(), Some("android"));
             assert_eq!(device.as_deref(), Some("mobile"));

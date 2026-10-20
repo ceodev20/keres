@@ -338,7 +338,8 @@ describe("Diagnostics", () => {
     expect(await screen.findByTestId("storage-result")).toHaveTextContent(/2\.0 GiB/);
   });
 
-  it("reports honestly when there is nothing to clean", async () => {    renderPage();
+  it("reports honestly when there is nothing to clean", async () => {
+    renderPage();
     mock.sweepProfileCaches.mockResolvedValue({
       profilesScanned: 2,
       entriesRemoved: 0,

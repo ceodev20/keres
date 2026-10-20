@@ -208,7 +208,12 @@ describe("operator console (ADR-041)", () => {
       );
       expect(list.status).toBe(200);
       const body = (await list.json()) as {
-        accounts: Array<{ id: string; plan: string; deviceActive: number; subscriptionStatus: string }>;
+        accounts: Array<{
+          id: string;
+          plan: string;
+          deviceActive: number;
+          subscriptionStatus: string;
+        }>;
       };
       expect(body.accounts).toHaveLength(1);
       expect(body.accounts[0]).toMatchObject({
@@ -276,7 +281,11 @@ describe("operator console (ADR-041)", () => {
       const refresh = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_owner" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_owner",
+          }),
         }),
       );
       expect(refresh.status).toBe(403);
@@ -299,7 +308,11 @@ describe("operator console (ADR-041)", () => {
       const refreshOk = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_owner" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_owner",
+          }),
         }),
       );
       expect(refreshOk.status).toBe(200);
@@ -311,7 +324,8 @@ describe("operator console (ADR-041)", () => {
     }
   });
 
-  it("operator can revoke a device with the key alone", async () => {    const world = testWorld();
+  it("operator can revoke a device with the key alone", async () => {
+    const world = testWorld();
     try {
       const revoke = await world.call(
         new Request("https://backend/v1/devices?account_id=user_1&device_id=dev_owner", {
@@ -323,7 +337,11 @@ describe("operator console (ADR-041)", () => {
       const refresh = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_owner" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_owner",
+          }),
         }),
       );
       expect(refresh.status).toBe(401);
@@ -348,7 +366,11 @@ describe("operator console (ADR-041)", () => {
       const refresh = await world.call(
         new Request("https://backend/v1/auth/refresh", {
           method: "POST",
-          body: JSON.stringify({ refreshToken: "rt_1", accountId: "user_1", deviceId: "dev_owner" }),
+          body: JSON.stringify({
+            refreshToken: "rt_1",
+            accountId: "user_1",
+            deviceId: "dev_owner",
+          }),
         }),
       );
       expect(refresh.status).toBe(403);
@@ -357,9 +379,10 @@ describe("operator console (ADR-041)", () => {
       const detail = await world.call(
         new Request("https://backend/v1/admin/accounts/user_1", { headers: world.admin }),
       );
-      expect(((await detail.json()) as { account: { suspendedMessage: string } }).account.suspendedMessage).toBe(
-        notice,
-      );
+      expect(
+        ((await detail.json()) as { account: { suspendedMessage: string } }).account
+          .suspendedMessage,
+      ).toBe(notice);
       // Unsuspend clears both reason and message.
       await world.call(
         new Request("https://backend/v1/admin/accounts/user_1/unsuspend", {

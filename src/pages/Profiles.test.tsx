@@ -208,10 +208,7 @@ describe("Profiles", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
 
     fireEvent.click(within(dialog).getByTestId("identity-private"));
-    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute("aria-pressed", "true");
     expect(within(dialog).getByText(/pairing this with the Camoufox/i)).toBeInTheDocument();
   });
 
@@ -228,10 +225,7 @@ describe("Profiles", () => {
     });
     advance();
     fireEvent.click(within(dialog).getByTestId("browser-camoufox"));
-    expect(within(dialog).getByTestId("browser-camoufox")).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(within(dialog).getByTestId("browser-camoufox")).toHaveAttribute("aria-pressed", "true");
     advance();
     advance();
     advance();

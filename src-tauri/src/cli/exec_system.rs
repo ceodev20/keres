@@ -713,7 +713,10 @@ fn koofr_app_password() -> Result<String, CliError> {
 /// ADR-038: Koofr sync is Pro; a pre-existing link keeps working. The link
 /// check is local keyring state — no network, so offline use is unaffected.
 fn require_koofr_sync(ctx: &Ctx, manager: &crate::koofr::KoofrManager) -> Result<(), CliError> {
-    let linked = manager.status().map(|status| status.connected).unwrap_or(false);
+    let linked = manager
+        .status()
+        .map(|status| status.connected)
+        .unwrap_or(false);
     ctx.core
         .auth
         .require_feature_or_grandfathered(crate::auth::Feature::Sync, linked)
@@ -1687,7 +1690,6 @@ pub fn stop_target(ctx: &Ctx, target: &str) -> Result<(), CliError> {
 // --- interactive menu ---
 /// Bare `keres` in a terminal: a numbered menu over the same executors.
 /// Scripts (non-TTY) get help text instead of a hanging prompt.
-
 pub fn interactive_menu(global: GlobalFlags) -> Result<(), CliError> {
     if !std::io::stdin().is_terminal() {
         print!("{}", super::parser::help_text(None));

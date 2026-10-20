@@ -18,10 +18,7 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   const tasks = useTaskStore((state) => state.tasks);
   const busyId = useTaskStore((state) => state.busyId);
 
-  const scheduled = useMemo(
-    () => tasks.filter((task) => task.schedule != null),
-    [tasks],
-  );
+  const scheduled = useMemo(() => tasks.filter((task) => task.schedule != null), [tasks]);
 
   if (scheduled.length === 0) {
     return (
@@ -41,8 +38,8 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   return (
     <div className="space-y-3" data-testid="schedules-tab">
       <p className="px-1 text-xs text-muted">
-        Every task that runs on its own. Switch one off, run it now, or change when it fires
-        right here.
+        Every task that runs on its own. Switch one off, run it now, or change when it fires right
+        here.
       </p>
       <ul className="space-y-2">
         {scheduled.map((task) => (
@@ -53,13 +50,7 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   );
 }
 
-function ScheduleRow({
-  task,
-  busy,
-}: {
-  task: TaskDefinition;
-  busy: boolean;
-}) {
+function ScheduleRow({ task, busy }: { task: TaskDefinition; busy: boolean }) {
   const store = useTaskStore.getState();
   const [editing, setEditing] = useState(false);
   const paused = task.schedule?.paused ?? false;
@@ -77,11 +68,7 @@ function ScheduleRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="truncate text-sm font-medium text-text">{task.name}</p>
-              {paused ? (
-                <Badge tone="neutral">Off</Badge>
-              ) : (
-                <Badge tone="success">On</Badge>
-              )}
+              {paused ? <Badge tone="neutral">Off</Badge> : <Badge tone="success">On</Badge>}
             </div>
             <p className="mt-1 truncate text-xs text-muted">
               {scheduleSummary(task) ?? "Custom schedule"}
@@ -122,7 +109,10 @@ function ScheduleRow({
           </div>
         </div>
         {editing ? (
-          <div className="border-t border-line px-4 py-3" data-testid={`schedule-editor-${task.id}`}>
+          <div
+            className="border-t border-line px-4 py-3"
+            data-testid={`schedule-editor-${task.id}`}
+          >
             <ScheduleEditor task={task} />
           </div>
         ) : null}

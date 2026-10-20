@@ -167,7 +167,10 @@ mod tests {
         // Second adoption is a no-op, and genuinely foreign ids still deny.
         manager.adopt_tasks(&["ghost_1".to_string()]).unwrap();
         assert!(manager
-            .enforce_local(Permission::TaskDelete, Some((&ResourceKind::Task, "stranger")))
+            .enforce_local(
+                Permission::TaskDelete,
+                Some((&ResourceKind::Task, "stranger"))
+            )
             .is_err());
     }
 

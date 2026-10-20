@@ -103,7 +103,10 @@ export function ScriptStepEditor({
   }, []);
   const aiReady = aiNames === null ? null : aiNames.length > 0;
 
-  const emit = (next: Partial<ScriptFragment>, base?: { source: string; variable: string; hash: string | null; verifiedFor: string | null }) => {
+  const emit = (
+    next: Partial<ScriptFragment>,
+    base?: { source: string; variable: string; hash: string | null; verifiedFor: string | null },
+  ) => {
     const current = base ?? { source, variable, hash, verifiedFor };
     onChange({ ...current, ...next });
   };
@@ -183,9 +186,9 @@ export function ScriptStepEditor({
   return (
     <div className="space-y-2">
       <p className="text-[11px] text-muted">
-        Describe what you want in plain English — the AI writes the script and proves it
-        against your live values, so Generate usually finishes verified. Only a verified
-        script can be added.
+        Describe what you want in plain English — the AI writes the script and proves it against
+        your live values, so Generate usually finishes verified. Only a verified script can be
+        added.
       </p>
       <p className="text-[11px] text-faint" data-testid="script-ai-note">
         {aiReady === null
@@ -290,7 +293,10 @@ export function ScriptStepEditor({
         )}
       </div>
       {error ? (
-        <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-800 dark:bg-red-950 dark:text-red-200">
+        <p
+          role="alert"
+          className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-800 dark:bg-red-950 dark:text-red-200"
+        >
           {error}
         </p>
       ) : null}

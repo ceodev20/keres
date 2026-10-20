@@ -31,9 +31,9 @@ describe("tourStore", () => {
     expect(state.activeTourId).toBeNull();
     expect(state.completed[FIRST_WORKFLOW_TOUR_ID]).toBe(true);
     expect(state.offerDismissed).toBe(true);
-    expect(JSON.parse(localStorage.getItem("keres-tour") ?? "{}").completed?.[FIRST_WORKFLOW_TOUR_ID]).toBe(
-      true,
-    );
+    expect(
+      JSON.parse(localStorage.getItem("keres-tour") ?? "{}").completed?.[FIRST_WORKFLOW_TOUR_ID],
+    ).toBe(true);
   });
 
   it("dismissOffer hides the offer without starting anything", () => {

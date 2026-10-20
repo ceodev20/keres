@@ -45,8 +45,7 @@ pub const INTEGRATIONS_TRIAL_RUNS_PER_MONTH: u32 = 10;
 /// Wall-clock by definition, never the mockable ms clock; tests that need
 /// determinism craft the trial doc directly.
 fn current_month() -> String {
-    let now =
-        time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     format!("{:04}-{:02}", now.year(), now.month() as u8)
 }
 
@@ -363,7 +362,8 @@ impl AuthManager {
             complete.access_expires_at_ms,
         );
         // Device binding (ADR-040): rotation speaks for this account+machine.
-        self.provider.set_device_context(&complete.account.id, &device_id);
+        self.provider
+            .set_device_context(&complete.account.id, &device_id);
         let session = AuthSession {
             session_id: self.next_id("sess"),
             account_id: complete.account.id.clone(),
@@ -381,9 +381,9 @@ impl AuthManager {
         self.mark_device_standing(&device_id, complete.device_status)?;
         // Operator suspension (ADR-041) travels the same way; a fresh
         // sign-in on a clear account always clears a stale local flag.
-        let _ = self
-            .store
-            .save_suspended(complete.suspended, &complete.suspended_message, "account");
+        let _ =
+            self.store
+                .save_suspended(complete.suspended, &complete.suspended_message, "account");
         // Report this machine (descriptors + heartbeat) so the registry —
         // and the operator console — sees it even if this account predates
         // trust enforcement. Best-effort: never fails sign-in.
@@ -457,7 +457,11 @@ impl AuthManager {
     /// Records server-reported trust standing on one device (ADR-040).
     /// Pending clears only via approval; revoked is sticky until a fresh
     /// sign-in re-registers the machine.
-    fn mark_device_standing(&self, device_id: &str, status: DeviceStatus) -> Result<(), KeresError> {
+    fn mark_device_standing(
+        &self,
+        device_id: &str,
+        status: DeviceStatus,
+    ) -> Result<(), KeresError> {
         let (local, mut devices) = self
             .store
             .load_devices()?
@@ -495,7 +499,10 @@ impl AuthManager {
             return;
         };
         let info = self.device_info();
-        match self.provider.register_device(&account.id, &device_id, &info) {
+        match self
+            .provider
+            .register_device(&account.id, &device_id, &info)
+        {
             Ok(status) => {
                 let _ = self.mark_device_standing(&device_id, status);
             }
@@ -572,7 +579,10 @@ impl AuthManager {
         let mut doc = doc;
         doc.last_beat_ms = now;
         let _ = self.store.save_install(&doc);
-        let suspended = payload.get("suspended").and_then(|v| v.as_bool()).unwrap_or(false);
+        let suspended = payload
+            .get("suspended")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let message = payload
             .get("message")
             .and_then(|v| v.as_str())
@@ -722,7 +732,9 @@ impl AuthManager {
                 "a device cannot approve itself; approve from a different approved device",
             ));
         }
-        let status = self.provider.approve_device(&account.id, &caller, target, approved)?;
+        let status = self
+            .provider
+            .approve_device(&account.id, &caller, target, approved)?;
         self.mark_device_standing(target, status)?;
         log::info!("auth device approval recorded");
         Ok(())
@@ -858,7 +870,9 @@ impl AuthManager {
     /// reads fail safe to clear here (status must never hard-fail); writes
     /// are the enforcement paths' job.
     fn suspension(&self) -> (bool, String, String) {
-        self.store.load_suspended().unwrap_or((false, String::new(), String::new()))
+        self.store
+            .load_suspended()
+            .unwrap_or((false, String::new(), String::new()))
     }
 
     /// Test-only tripwire: files an install-origin ban through the real
@@ -874,8 +888,8 @@ impl AuthManager {
     /// it deletes the suspension file the gate reads.
     #[cfg(test)]
     pub fn suspended_harness_for_tests() -> (tempfile::TempDir, Self) {
-        use super::provider::MockAuthProvider;
         use super::model::Plan;
+        use super::provider::MockAuthProvider;
         use crate::network::credential_store::InMemoryCredentialStore;
         let dir = tempfile::tempdir().expect("auth test dir");
         let auth = Self::with_clock(
@@ -935,8 +949,9 @@ impl AuthManager {
         // here never blocks the local mark — the machine is cut off locally
         // regardless, and the next online refresh re-syncs standing.
         if let Some((account, _)) = self.store.load_account()? {
-            if let Err(error) =
-                self.provider.approve_device(&account.id, &local, device_id, false)
+            if let Err(error) = self
+                .provider
+                .approve_device(&account.id, &local, device_id, false)
             {
                 log::info!("auth remote revoke best-effort failed: {error}");
             }
@@ -1238,7 +1253,11 @@ impl EntitlementLaunchGate {
         auth: Arc<AuthManager>,
         engines_usable: Arc<dyn Fn(crate::runtime::model::Engine) -> bool + Send + Sync>,
     ) -> Self {
-        Self { inner, auth, engines_usable }
+        Self {
+            inner,
+            auth,
+            engines_usable,
+        }
     }
 }
 
@@ -1457,7 +1476,8 @@ mod tests {
             claim_result: claim,
         });
         let now = Arc::new(|| 1_000_000u64);
-        let manager = AuthManager::with_clock(dir.path().to_path_buf(), credentials, spy.clone(), now);
+        let manager =
+            AuthManager::with_clock(dir.path().to_path_buf(), credentials, spy.clone(), now);
         (dir, manager, spy)
     }
 
@@ -1475,7 +1495,10 @@ mod tests {
             .expect("checkout must carry the buying machine");
         assert!(!account.is_empty());
         assert!(device.starts_with("dev_"), "unexpected device {device}");
-        assert!(install.starts_with("install_"), "unexpected install {install}");
+        assert!(
+            install.starts_with("install_"),
+            "unexpected install {install}"
+        );
     }
 
     #[test]
@@ -1557,10 +1580,16 @@ mod tests {
     /// ADR-038 D1: app integrations and Camoufox are Pro-only.
     #[test]
     fn new_pro_features_require_pro() {
-        assert_eq!(Feature::from_key("integrations"), Some(Feature::Integrations));
+        assert_eq!(
+            Feature::from_key("integrations"),
+            Some(Feature::Integrations)
+        );
         assert_eq!(Feature::from_key("camoufox"), Some(Feature::Camoufox));
         assert_eq!(Feature::Integrations.display_name(), "app integrations");
-        assert_eq!(Feature::Camoufox.display_name(), "the Camoufox hardened browser");
+        assert_eq!(
+            Feature::Camoufox.display_name(),
+            "the Camoufox hardened browser"
+        );
 
         let (_tmp, free) = manager_with_plan(Plan::Free);
         sign_in(&free);
@@ -1619,7 +1648,8 @@ mod tests {
     fn trial_resets_each_calendar_month() {
         let (_tmp, manager) = manager_with_plan(Plan::Free);
         sign_in(&manager);
-        manager.store
+        manager
+            .store
             .save_trial(&TrialDoc {
                 schema_version: AUTH_SCHEMA_VERSION,
                 month: "2000-01".to_string(),
@@ -1681,10 +1711,10 @@ mod tests {
     /// engine delegates untouched, and an installed runtime grandfathers.
     #[test]
     fn launch_gate_adds_only_the_camoufox_entitlement() {
-        use crate::enterprise::EnterpriseManager;
         use crate::enterprise::model::{EnterpriseState, ResourceRegistry};
         use crate::enterprise::policy::PolicyDocument;
         use crate::enterprise::store::EnterpriseStore;
+        use crate::enterprise::EnterpriseManager;
         use crate::runtime::model::Engine;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1813,7 +1843,10 @@ mod tests {
         sign_in_via(&second);
         let devices = second.devices().unwrap();
         assert_eq!(devices.len(), 1);
-        assert_eq!(devices[0].clients_seen, vec!["cli".to_string(), "desktop".to_string()]);
+        assert_eq!(
+            devices[0].clients_seen,
+            vec!["cli".to_string(), "desktop".to_string()]
+        );
     }
 
     #[test]
@@ -1909,7 +1942,9 @@ mod tests {
         let manager = AuthManager::with_clock(
             tmp.path().to_path_buf(),
             Arc::new(InMemoryCredentialStore::new()),
-            Arc::new(SuspendedProvider { inner: MockAuthProvider::with_plan(Plan::Pro) }),
+            Arc::new(SuspendedProvider {
+                inner: MockAuthProvider::with_plan(Plan::Pro),
+            }),
             now,
         );
         // Sign-in succeeds (identity works); the lease is already Free.
@@ -2011,9 +2046,15 @@ mod tests {
     fn heartbeat_gate_collapses_bursts() {
         // Never reported: due as soon as a full interval could have passed.
         assert!(AuthManager::heartbeat_due(0, HEARTBEAT_EVERY_MS));
-        assert!(AuthManager::heartbeat_due(1_000, 1_000 + HEARTBEAT_EVERY_MS));
+        assert!(AuthManager::heartbeat_due(
+            1_000,
+            1_000 + HEARTBEAT_EVERY_MS
+        ));
         // Fresh beats and clock skew never storm.
-        assert!(!AuthManager::heartbeat_due(1_000, 1_000 + HEARTBEAT_EVERY_MS - 1));
+        assert!(!AuthManager::heartbeat_due(
+            1_000,
+            1_000 + HEARTBEAT_EVERY_MS - 1
+        ));
         assert!(!AuthManager::heartbeat_due(9_999_999, 1_000));
         // Fresh launches bypass the gate (restart must pick up enforcement
         // state immediately); everything else obeys it.
@@ -2027,15 +2068,21 @@ mod tests {
         let (_tmp, manager) = manager_with_plan(Plan::Free);
         // Suspended installs block with the operator's message...
         manager.apply_telemetry_standing(true, "Upgrade to Pro.");
-        assert_eq!(manager.suspension(), (true, "Upgrade to Pro.".to_string(), "install".to_string()));
+        assert_eq!(
+            manager.suspension(),
+            (true, "Upgrade to Pro.".to_string(), "install".to_string())
+        );
         assert!(manager.require_feature(Feature::Cli).is_err());
         // ...a clear beat lifts install-origin flags...
         manager.apply_telemetry_standing(false, "");
-        assert_eq!(manager.suspension().0, false);
+        assert!(!manager.suspension().0);
         // ...but never touches account-origin flags.
-        manager.store.save_suspended(true, "operator", "account").unwrap();
+        manager
+            .store
+            .save_suspended(true, "operator", "account")
+            .unwrap();
         manager.apply_telemetry_standing(false, "");
-        assert_eq!(manager.suspension().0, true);
+        assert!(manager.suspension().0);
     }
 
     #[test]
@@ -2048,10 +2095,10 @@ mod tests {
 
     #[test]
     fn suspended_mode_denies_everything_with_the_notice() {
-        use crate::enterprise::EnterpriseManager;
         use crate::enterprise::model::{EnterpriseState, ResourceRegistry};
         use crate::enterprise::policy::PolicyDocument;
         use crate::enterprise::store::EnterpriseStore;
+        use crate::enterprise::EnterpriseManager;
         use crate::enterprise::LaunchPolicy;
         use crate::runtime::model::Engine;
 
@@ -2060,12 +2107,17 @@ mod tests {
         let auth = Arc::new(AuthManager::with_clock(
             tmp.path().to_path_buf(),
             Arc::new(InMemoryCredentialStore::new()),
-            Arc::new(SuspendedProvider { inner: MockAuthProvider::with_plan(Plan::Pro) }),
+            Arc::new(SuspendedProvider {
+                inner: MockAuthProvider::with_plan(Plan::Pro),
+            }),
             now,
         ));
         sign_in_via(&auth);
         // Suspension lands on refresh: cache downgrades, flag sets.
-        assert_eq!(auth.refresh_entitlements().unwrap_err().code, "ACCOUNT_SUSPENDED");
+        assert_eq!(
+            auth.refresh_entitlements().unwrap_err().code,
+            "ACCOUNT_SUSPENDED"
+        );
         // Even free features deny — a blocked account cannot act in-app.
         let denied = auth.require_feature(Feature::Cli).unwrap_err();
         assert_eq!(denied.code, "ACCOUNT_SUSPENDED");
@@ -2096,7 +2148,8 @@ mod tests {
     }
 
     #[test]
-    fn denied_device_is_cut_off_locally() {        let mock = Arc::new(MockAuthProvider::with_plan(Plan::Pro));
+    fn denied_device_is_cut_off_locally() {
+        let mock = Arc::new(MockAuthProvider::with_plan(Plan::Pro));
         let now = Arc::new(|| 1_000_000u64);
         let tmp_owner = tempfile::tempdir().unwrap();
         let owner = AuthManager::with_clock(
@@ -2115,7 +2168,12 @@ mod tests {
         );
         sign_in_via(&buyer);
         let stranger = owner.refresh_devices().unwrap();
-        let target = stranger.iter().find(|d| !d.is_this_device).unwrap().device_id.clone();
+        let target = stranger
+            .iter()
+            .find(|d| !d.is_this_device)
+            .unwrap()
+            .device_id
+            .clone();
         owner.approve_device(&target, false).unwrap();
         // Deny propagates as revocation on next sync; refresh surfaces the
         // structured denial instead of a generic failure.

@@ -11,7 +11,9 @@ import { entitlementForPlan } from "./entitlements.js";
 const LS_API = "https://api.lemonsqueezy.com/v1";
 
 export function billingConfigured(env: Env): boolean {
-  return Boolean(env.LEMON_SQUEEZY_API_KEY && env.LEMON_SQUEEZY_STORE_ID && env.LEMON_SQUEEZY_VARIANT_ID);
+  return Boolean(
+    env.LEMON_SQUEEZY_API_KEY && env.LEMON_SQUEEZY_STORE_ID && env.LEMON_SQUEEZY_VARIANT_ID,
+  );
 }
 
 function lsHeaders(env: Env): Record<string, string> {
@@ -32,9 +34,16 @@ export async function createProCheckout(
   email: string | null,
   origin: string,
   purchaser?: { deviceId?: string; installId?: string },
-): Promise<{ ok: true; url: string } | { ok: false; code: string; message: string; status: number }> {
+): Promise<
+  { ok: true; url: string } | { ok: false; code: string; message: string; status: number }
+> {
   if (!billingConfigured(env)) {
-    return { ok: false, code: "BILLING_NOT_CONFIGURED", message: "Upgrades are not available in this build yet.", status: 503 };
+    return {
+      ok: false,
+      code: "BILLING_NOT_CONFIGURED",
+      message: "Upgrades are not available in this build yet.",
+      status: 503,
+    };
   }
   const testMode = (env.LEMON_SQUEEZY_TEST_MODE ?? "true") !== "false";
   let res: Response;
@@ -69,15 +78,30 @@ export async function createProCheckout(
       }),
     });
   } catch {
-    return { ok: false, code: "BILLING_UNREACHABLE", message: "Could not reach the payment service. Try again.", status: 502 };
+    return {
+      ok: false,
+      code: "BILLING_UNREACHABLE",
+      message: "Could not reach the payment service. Try again.",
+      status: 502,
+    };
   }
   if (!res.ok) {
-    return { ok: false, code: "BILLING_FAILED", message: "Could not start checkout. Try again.", status: 502 };
+    return {
+      ok: false,
+      code: "BILLING_FAILED",
+      message: "Could not start checkout. Try again.",
+      status: 502,
+    };
   }
   const body = (await res.json()) as { data?: { attributes?: { url?: string } } };
   const url = body.data?.attributes?.url;
   if (!url) {
-    return { ok: false, code: "BILLING_FAILED", message: "Could not start checkout. Try again.", status: 502 };
+    return {
+      ok: false,
+      code: "BILLING_FAILED",
+      message: "Could not start checkout. Try again.",
+      status: 502,
+    };
   }
   return { ok: true, url };
 }
@@ -114,10 +138,13 @@ interface BillingWrite {
   providerRef: string;
 }
 
-function eventToWrite(eventName: string, data: {
-  attributes?: { status?: string; order_id?: number; identifier?: string };
-  id?: string;
-}): BillingWrite | null {
+function eventToWrite(
+  eventName: string,
+  data: {
+    attributes?: { status?: string; order_id?: number; identifier?: string };
+    id?: string;
+  },
+): BillingWrite | null {
   const attrs = data.attributes ?? {};
   switch (eventName) {
     case "subscription_created":
@@ -128,7 +155,11 @@ function eventToWrite(eventName: string, data: {
       if (attrs.status === "active" || attrs.status === "on_trial" || attrs.status === "past_due") {
         return { plan: "pro", status: attrs.status, providerRef: `ls:sub:${data.id ?? ""}` };
       }
-      return { plan: "free", status: attrs.status ?? "inactive", providerRef: `ls:sub:${data.id ?? ""}` };
+      return {
+        plan: "free",
+        status: attrs.status ?? "inactive",
+        providerRef: `ls:sub:${data.id ?? ""}`,
+      };
     case "subscription_cancelled":
       return { plan: "free", status: "cancelled", providerRef: `ls:sub:${data.id ?? ""}` };
     case "order_created":
@@ -149,7 +180,11 @@ export function isProGrant(
   return eventToWrite(eventName, data)?.plan === "pro";
 }
 
-async function writeEntitlement(env: Env, accountId: string, write: BillingWrite): Promise<boolean> {
+async function writeEntitlement(
+  env: Env,
+  accountId: string,
+  write: BillingWrite,
+): Promise<boolean> {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return false;
   const headers = {
     apikey: env.SUPABASE_SERVICE_ROLE_KEY,
@@ -159,28 +194,25 @@ async function writeEntitlement(env: Env, accountId: string, write: BillingWrite
   };
   const base = entitlementForPlan(write.plan);
   const now = Date.now();
-  const ent = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/keres_entitlements?on_conflict=account_id`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        account_id: accountId,
-        plan: base.plan,
-        plan_version: base.planVersion,
-        profile_cap: base.profileCap,
-        sync_enabled: base.syncEnabled,
-        cli_enabled: base.cliEnabled,
-        cloud_enabled: base.cloudEnabled,
-        // A real purchase is the source of truth: any operator grant
-        // window ends here so expiry can never downgrade a paying account.
-        pro_expires_at_ms: 0,
-        granted_by: "",
-        granted_at_ms: 0,
-        updated_at_ms: now,
-      }),
-    },
-  );
+  const ent = await fetch(`${env.SUPABASE_URL}/rest/v1/keres_entitlements?on_conflict=account_id`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      account_id: accountId,
+      plan: base.plan,
+      plan_version: base.planVersion,
+      profile_cap: base.profileCap,
+      sync_enabled: base.syncEnabled,
+      cli_enabled: base.cliEnabled,
+      cloud_enabled: base.cloudEnabled,
+      // A real purchase is the source of truth: any operator grant
+      // window ends here so expiry can never downgrade a paying account.
+      pro_expires_at_ms: 0,
+      granted_by: "",
+      granted_at_ms: 0,
+      updated_at_ms: now,
+    }),
+  });
   if (!ent.ok) return false;
   const sub = await fetch(
     `${env.SUPABASE_URL}/rest/v1/keres_subscriptions?on_conflict=account_id`,
@@ -204,7 +236,11 @@ export async function applyBillingEvent(
   env: Env,
   eventName: string,
   meta: {
-    custom_data?: { account_id?: unknown; purchasing_device_id?: unknown; purchasing_install_id?: unknown };
+    custom_data?: {
+      account_id?: unknown;
+      purchasing_device_id?: unknown;
+      purchasing_install_id?: unknown;
+    };
   },
   data: { attributes?: { status?: string }; id?: string },
 ): Promise<boolean> {

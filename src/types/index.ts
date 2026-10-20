@@ -2078,37 +2078,37 @@ export interface AuthConfig {
   enabled: boolean;
 }
 
-  export interface ServiceLink {
-    accountId: string;
-    redirectUrl: string;
-    toolkit: string;
-    authConfigName: string;
-  }
+export interface ServiceLink {
+  accountId: string;
+  redirectUrl: string;
+  toolkit: string;
+  authConfigName: string;
+}
 
-  /** One credential field a service asks for (names come from Composio). */
-  export interface ToolkitAuthField {
-    name: string;
-    label: string;
-    secret: boolean;
-    required: boolean;
-  }
+/** One credential field a service asks for (names come from Composio). */
+export interface ToolkitAuthField {
+  name: string;
+  label: string;
+  secret: boolean;
+  required: boolean;
+}
 
-  /** One way to sign in: browser OAuth or a pasted credential. */
-  export interface ToolkitAuthMethod {
-    mode: string;
-    name: string;
-    hintUrl?: string | null;
-    fields: ToolkitAuthField[];
-  }
+/** One way to sign in: browser OAuth or a pasted credential. */
+export interface ToolkitAuthMethod {
+  mode: string;
+  name: string;
+  hintUrl?: string | null;
+  fields: ToolkitAuthField[];
+}
 
-  /** How a service signs in (managed OAuth, credential methods, or both). */
-  export interface ToolkitAuth {
-    slug: string;
-    name: string;
-    managedOauth: boolean;
-    methods: ToolkitAuthMethod[];
-    guideUrl?: string | null;
-  }
+/** How a service signs in (managed OAuth, credential methods, or both). */
+export interface ToolkitAuth {
+  slug: string;
+  name: string;
+  managedOauth: boolean;
+  methods: ToolkitAuthMethod[];
+  guideUrl?: string | null;
+}
 
 export interface ExecuteToolResult {
   successful: boolean;

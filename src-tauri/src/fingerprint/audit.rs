@@ -140,7 +140,9 @@ pub fn build_audit(
         Some(format!(
             "{} ({}x{} @{})",
             model.os.device_class,
-            model.display.width, model.display.height, model.display.device_pixel_ratio
+            model.display.width,
+            model.display.height,
+            model.display.device_pixel_ratio
         )),
     ));
 

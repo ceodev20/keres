@@ -347,9 +347,7 @@ fn translate_op(
         AutomationOperation::Reload { .. }
         | AutomationOperation::Back { .. }
         | AutomationOperation::Forward { .. } => {
-            let Some(url) = page_url.clone() else {
-                return None;
-            };
+            let url = page_url.clone()?;
             let mut s = base_step(HumanStepKind::Navigate);
             s.url = Some(url);
             s.meta.insert(

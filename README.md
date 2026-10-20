@@ -10,11 +10,11 @@ account system that stays out of the way until you need Pro.
 Grab the installer for your OS from the
 [public releases](https://github.com/tunagy/keres-releases/releases):
 
-| OS | Installer | Updates via |
-| -- | --------- | ----------- |
-| Windows (x64) | `Keres_*_x64.msi` (or NSIS `.exe`) | In-app (Settings → Updates) |
-| macOS (Apple Silicon + Intel) | `Keres_*.dmg` | In-app |
-| Linux (x64) | `.AppImage` (or `.deb`) | In-app (AppImage swaps itself; `.deb` updates through apt) |
+| OS                            | Installer                          | Updates via                                                |
+| ----------------------------- | ---------------------------------- | ---------------------------------------------------------- |
+| Windows (x64)                 | `Keres_*_x64.msi` (or NSIS `.exe`) | In-app (Settings → Updates)                                |
+| macOS (Apple Silicon + Intel) | `Keres_*.dmg`                      | In-app                                                     |
+| Linux (x64)                   | `.AppImage` (or `.deb`)            | In-app (AppImage swaps itself; `.deb` updates through apt) |
 
 Every update artifact is minisign-signed and verified before it runs.
 Installers are Authenticode/Apple-notarization unsigned for now —
@@ -60,14 +60,14 @@ the terminal always matches your binary.
 
 ## Documentation map
 
-| Path | For |
-| ---- | --- |
-| `docs/CLI.md` | CLI users: install, reference, scripting |
-| `docs/PRODUCT.md` | What the product is and isn't |
-| `docs/architecture/` | System, runtime, profile, automation, MCP… |
-| `api/` | Machine contracts (CLI, automation, gateway…) |
-| `docs/RELEASE.md` | Cutting a release (maintainers) |
-| `decisions/` | Architecture Decision Records |
+| Path                 | For                                           |
+| -------------------- | --------------------------------------------- |
+| `docs/CLI.md`        | CLI users: install, reference, scripting      |
+| `docs/PRODUCT.md`    | What the product is and isn't                 |
+| `docs/architecture/` | System, runtime, profile, automation, MCP…    |
+| `api/`               | Machine contracts (CLI, automation, gateway…) |
+| `docs/RELEASE.md`    | Cutting a release (maintainers)               |
+| `decisions/`         | Architecture Decision Records                 |
 
 ## Development
 

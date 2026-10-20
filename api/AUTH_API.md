@@ -43,27 +43,27 @@ separate concerns).
 
 All requests/responses use camelCase; errors serialize as `KeresErrorDto`.
 
-| Command | Args | Returns | Notes |
-| ------- | ---- | ------- | ----- |
-| `auth_status` | — | `AuthStatus` | Always succeeds locally; signed-out reads as Free with cap 3 |
-| `auth_sign_in` | `email?` | `SignInLink` | Magic link emailed; frontend opens the portal URL, then polls |
-| `auth_poll` | `linkId` | `boolean` | `true` once active; `false` = still waiting; rejects on expiry |
-| `auth_sign_out` | — | `void` | Best-effort server revoke, then local keyring + session cleared; drops to Free |
-| `auth_devices` | — | `AuthDevice[]` | Registry with `isThisDevice` + per-device `clientsSeen` (`desktop`/`cli`); no secrets |
-| `auth_device_revoke` | `deviceId` | `void` | Revoking this device also signs out locally; Free covers 2 devices, Pro unlimited |
-| `auth_entitlements` | — | `EntitlementInfo` | Explicit revalidation; offline keeps the cache honestly (stale flag) |
-| `auth_require_feature` | `feature` | `true` | `profiles.unlimited` \| `sync` \| `cli` \| `cloud`; denial is structured `ENTITLEMENT_REQUIRED` |
-| `auth_backend` | — | `BackendInfo` | Always succeeds locally: `{mode, url, defaultUrl, envOverride}` for Settings |
-| `auth_set_backend` | `url: string \| null` | `BackendInfo` | Switches the account server at runtime (null/blank = local-only); https-only, persisted, audited as `auth.backend_change` |
-| `auth_checkout` | — | `{url}` | Pro checkout URL for the signed-in account (Lemon Squeezy); the buying device + install travel as custom data so the webhook activates exactly it, Refresh picks it up |
-| `auth_claim_purchase` | — | `{activated, code}` | Heals the purchase dead end: activates this pending device when the account is Pro and zero active devices exist. Codes: `ACTIVATED` / `ALREADY_ACTIVE` / `NOT_PRO` (show upgrade) / `NEEDS_APPROVAL` (ask an active device). Refresh runs it first. |
-| `notif_refresh` | — | `BroadcastFeedItem[]` | Polls `GET /v1/notifications?audience=` (anonymous/free/pro from sign-in + plan; local-only → empty) and merges local seen/dismissed; failures keep the last feed silently |
-| `notif_mark_seen` | `id` | `void` | Local read marker |
-| `notif_mark_all_seen` | `ids` | `void` | Local read markers for the whole feed |
-| `notif_dismiss` | `id` | `void` | Closes a high-priority modal (implies seen); shown once per broadcast |
+| Command                | Args                  | Returns               | Notes                                                                                                                                                                                                                                                |
+| ---------------------- | --------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `auth_status`          | —                     | `AuthStatus`          | Always succeeds locally; signed-out reads as Free with cap 3                                                                                                                                                                                         |
+| `auth_sign_in`         | `email?`              | `SignInLink`          | Magic link emailed; frontend opens the portal URL, then polls                                                                                                                                                                                        |
+| `auth_poll`            | `linkId`              | `boolean`             | `true` once active; `false` = still waiting; rejects on expiry                                                                                                                                                                                       |
+| `auth_sign_out`        | —                     | `void`                | Best-effort server revoke, then local keyring + session cleared; drops to Free                                                                                                                                                                       |
+| `auth_devices`         | —                     | `AuthDevice[]`        | Registry with `isThisDevice` + per-device `clientsSeen` (`desktop`/`cli`); no secrets                                                                                                                                                                |
+| `auth_device_revoke`   | `deviceId`            | `void`                | Revoking this device also signs out locally; Free covers 2 devices, Pro unlimited                                                                                                                                                                    |
+| `auth_entitlements`    | —                     | `EntitlementInfo`     | Explicit revalidation; offline keeps the cache honestly (stale flag)                                                                                                                                                                                 |
+| `auth_require_feature` | `feature`             | `true`                | `profiles.unlimited` \| `sync` \| `cli` \| `cloud`; denial is structured `ENTITLEMENT_REQUIRED`                                                                                                                                                      |
+| `auth_backend`         | —                     | `BackendInfo`         | Always succeeds locally: `{mode, url, defaultUrl, envOverride}` for Settings                                                                                                                                                                         |
+| `auth_set_backend`     | `url: string \| null` | `BackendInfo`         | Switches the account server at runtime (null/blank = local-only); https-only, persisted, audited as `auth.backend_change`                                                                                                                            |
+| `auth_checkout`        | —                     | `{url}`               | Pro checkout URL for the signed-in account (Lemon Squeezy); the buying device + install travel as custom data so the webhook activates exactly it, Refresh picks it up                                                                               |
+| `auth_claim_purchase`  | —                     | `{activated, code}`   | Heals the purchase dead end: activates this pending device when the account is Pro and zero active devices exist. Codes: `ACTIVATED` / `ALREADY_ACTIVE` / `NOT_PRO` (show upgrade) / `NEEDS_APPROVAL` (ask an active device). Refresh runs it first. |
+| `notif_refresh`        | —                     | `BroadcastFeedItem[]` | Polls `GET /v1/notifications?audience=` (anonymous/free/pro from sign-in + plan; local-only → empty) and merges local seen/dismissed; failures keep the last feed silently                                                                           |
+| `notif_mark_seen`      | `id`                  | `void`                | Local read marker                                                                                                                                                                                                                                    |
+| `notif_mark_all_seen`  | `ids`                 | `void`                | Local read markers for the whole feed                                                                                                                                                                                                                |
+| `notif_dismiss`        | `id`                  | `void`                | Closes a high-priority modal (implies seen); shown once per broadcast                                                                                                                                                                                |
 
 Identity bootstrap cannot depend on enterprise authorization (sign-in is
-what *establishes* identity), so these commands call the `AuthManager`
+what _establishes_ identity), so these commands call the `AuthManager`
 directly and record IDs-only audit events (`auth.sign_in[_started]`,
 `auth.sign_out`, `auth.device_revoke`) best-effort instead of
 `enterprise.guarded`. The profile-creation cap is enforced inside
@@ -134,7 +134,7 @@ interface AuthStatus {
   signedIn: boolean;
   displayLabel?: string | null;
   plan: "free" | "pro";
-  stale: boolean;            // past revalidation age, inside 30-day grace
+  stale: boolean; // past revalidation age, inside 30-day grace
   deviceCount: number;
   profileCap?: number | null; // Free = 3, Pro = null (unlimited)
   syncAvailable: boolean;

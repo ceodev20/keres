@@ -197,22 +197,20 @@ impl CliCore {
         // ADR-038: `connectors run` passes the Pro-or-grandfathered gate.
         composio.set_auth_gate(Arc::clone(&auth));
         // Launch-policy gate (enterprise policy + Camoufox entitlement).
-        profiles.set_launch_policy(Arc::new(
-            crate::auth::EntitlementLaunchGate::wrapping(
-                crate::enterprise::EnterpriseLaunchGate {
-                    active_runtimes: {
-                        let runtime = Arc::clone(&runtime);
-                        Arc::new(move || runtime.list_runtimes().len())
-                    },
-                    enterprise: Arc::clone(&enterprise),
+        profiles.set_launch_policy(Arc::new(crate::auth::EntitlementLaunchGate::wrapping(
+            crate::enterprise::EnterpriseLaunchGate {
+                active_runtimes: {
+                    let runtime = Arc::clone(&runtime);
+                    Arc::new(move || runtime.list_runtimes().len())
                 },
-                Arc::clone(&auth),
-                {
-                    let engines = Arc::clone(&engines);
-                    Arc::new(move |engine| engines.is_usable(engine))
-                },
-            ),
-        ));
+                enterprise: Arc::clone(&enterprise),
+            },
+            Arc::clone(&auth),
+            {
+                let engines = Arc::clone(&engines);
+                Arc::new(move |engine| engines.is_usable(engine))
+            },
+        )));
 
         let agents = build_agents(
             None,

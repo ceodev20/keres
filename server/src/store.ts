@@ -47,7 +47,9 @@ export function createMemoryLinkStore(): LinkStore {
       links.delete(linkId);
     },
     async findByEmail(email: string): Promise<PendingLink[]> {
-      return [...links.values()].filter((link) => link.email === email).map((link) => ({ ...link }));
+      return [...links.values()]
+        .filter((link) => link.email === email)
+        .map((link) => ({ ...link }));
     },
   };
 }

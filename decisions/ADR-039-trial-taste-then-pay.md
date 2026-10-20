@@ -7,7 +7,7 @@
 
 ## Context
 
-ADR-038 put Composio integrations behind Pro at *connect* time: Free users
+ADR-038 put Composio integrations behind Pro at _connect_ time: Free users
 could see the catalog but never touch it. That charges for access before the
 user has felt value — people pay to keep something they already love, not to
 unlock a door. Without cloud execution as a Pro anchor, integrations are the
@@ -19,7 +19,7 @@ the funnel that sells Pro.
 ### D1 — Connects are free; runs are metered (10/month)
 
 Free users connect any service (key, OAuth, key-form) with no paywall. Each
-tool *execution* consumes one trial run: 10 per calendar month (local
+tool _execution_ consumes one trial run: 10 per calendar month (local
 month bucket, `YYYY-MM`), then `ENTITLEMENT_REQUIRED` naming the quota.
 Reads (status, test, list, catalog) are never metered.
 

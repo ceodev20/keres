@@ -142,7 +142,12 @@ describe("telemetry heartbeat over HTTP (ADR-042)", () => {
             body: JSON.stringify(body),
           }),
         );
-      const first = await beat({ installId: "install_a", appVersion: "0.1.1", platform: "w", client: "desktop" });
+      const first = await beat({
+        installId: "install_a",
+        appVersion: "0.1.1",
+        platform: "w",
+        client: "desktop",
+      });
       expect(first.status).toBe(200);
       expect(await first.json()).toEqual({ suspended: false, message: "" });
 
@@ -158,7 +163,10 @@ describe("telemetry heartbeat over HTTP (ADR-042)", () => {
       );
       expect(suspend.status).toBe(200);
       const denied = await beat({ installId: "install_a", appVersion: "0.1.1" });
-      expect(await denied.json()).toEqual({ suspended: true, message: "Upgrade to Pro to keep using Keres." });
+      expect(await denied.json()).toEqual({
+        suspended: true,
+        message: "Upgrade to Pro to keep using Keres.",
+      });
 
       const ghost = await world.call(
         new Request("https://backend/v1/admin/installs/install_z/suspend", {
@@ -183,7 +191,9 @@ describe("telemetry heartbeat over HTTP (ADR-042)", () => {
       const list = await world.call(
         new Request("https://backend/v1/admin/installs", { headers: admin }),
       );
-      const body = (await list.json()) as { installs: Array<{ installId: string; appVersion: string }> };
+      const body = (await list.json()) as {
+        installs: Array<{ installId: string; appVersion: string }>;
+      };
       expect(body.installs).toHaveLength(1);
       expect(body.installs[0].appVersion).toBe("0.1.1");
       expect(world.audit.map((e) => e.event)).toEqual(
@@ -255,7 +265,11 @@ describe("telemetry heartbeat over HTTP (ADR-042)", () => {
       expect(world.installs[0].suspended_message).toBe("");
       expect(world.audit.map((e) => e.event)).toContain("admin.install_unsuspend");
       // Unclaimed installs never restore, even with Pro accounts around.
-      world.installs.push({ install_id: "install_ghost", suspended: true, suspended_message: "No." });
+      world.installs.push({
+        install_id: "install_ghost",
+        suspended: true,
+        suspended_message: "No.",
+      });
       expect(await (await beat({ installId: "install_ghost" })).json()).toEqual({
         suspended: true,
         message: "No.",

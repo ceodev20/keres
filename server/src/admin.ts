@@ -92,9 +92,7 @@ export function accountAnomalies(
     });
   }
   const countries = new Set(
-    live
-      .filter((d) => nowMs - d.lastSeenMs < 7 * day && d.lastCountry)
-      .map((d) => d.lastCountry),
+    live.filter((d) => nowMs - d.lastSeenMs < 7 * day && d.lastCountry).map((d) => d.lastCountry),
   );
   if (countries.size >= 2) {
     out.push({
@@ -212,37 +210,42 @@ export async function listAdminAccounts(
     }
   };
   const [accounts, ents, devs, subs] = await Promise.all([
-    get(`keres_accounts?select=id,display_label,created_at_ms,suspended,suspended_reason,suspended_message,suspended_at_ms&order=id&limit=${cap}`) as Promise<AccountRow[]>,
+    get(
+      `keres_accounts?select=id,display_label,created_at_ms,suspended,suspended_reason,suspended_message,suspended_at_ms&order=id&limit=${cap}`,
+    ) as Promise<AccountRow[]>,
     get(`keres_entitlements?select=account_id,plan,pro_expires_at_ms&limit=1000`),
-  get(`keres_devices?select=account_id,status,last_seen_ms,registered_at_ms,last_country&limit=2000`),
-  get(`keres_subscriptions?select=account_id,status&limit=1000`),
+    get(
+      `keres_devices?select=account_id,status,last_seen_ms,registered_at_ms,last_country&limit=2000`,
+    ),
+    get(`keres_subscriptions?select=account_id,status&limit=1000`),
   ]);
   const planOf = new Map(ents.map((e) => [String(e.account_id), String(e.plan)]));
-  const expiryOf = new Map(ents.map((e) => [String(e.account_id), Number(e.pro_expires_at_ms) || 0]));
+  const expiryOf = new Map(
+    ents.map((e) => [String(e.account_id), Number(e.pro_expires_at_ms) || 0]),
+  );
   const subOf = new Map(subs.map((s) => [String(s.account_id), String(s.status)]));
   const devRows = new Map<string, Array<{ status: string; lastSeen: number }>>();
   const anomalyDevices = new Map<string, AnomalyDevice[]>();
   for (const d of devs) {
-  const key = String(d.account_id);
-  const status = String(d.status);
-  const list = devRows.get(key) ?? [];
-  list.push({ status, lastSeen: Number(d.last_seen_ms) || 0 });
-  devRows.set(key, list);
-  const devices = anomalyDevices.get(key) ?? [];
-  devices.push({
-  status,
-  revoked: status === "revoked",
-  registeredAtMs: Number(d.registered_at_ms) || 0,
-  lastSeenMs: Number(d.last_seen_ms) || 0,
-  lastCountry: String(d.last_country ?? ""),
-  });
-  anomalyDevices.set(key, devices);
+    const key = String(d.account_id);
+    const status = String(d.status);
+    const list = devRows.get(key) ?? [];
+    list.push({ status, lastSeen: Number(d.last_seen_ms) || 0 });
+    devRows.set(key, list);
+    const devices = anomalyDevices.get(key) ?? [];
+    devices.push({
+      status,
+      revoked: status === "revoked",
+      registeredAtMs: Number(d.registered_at_ms) || 0,
+      lastSeenMs: Number(d.last_seen_ms) || 0,
+      lastCountry: String(d.last_country ?? ""),
+    });
+    anomalyDevices.set(key, devices);
   }
   const matches = (a: AccountRow): boolean => {
     if (!term) return true;
     return (
-      a.id.toLowerCase().includes(term) ||
-      (a.display_label ?? "").toLowerCase().includes(term)
+      a.id.toLowerCase().includes(term) || (a.display_label ?? "").toLowerCase().includes(term)
     );
   };
   return accounts.filter(matches).map((a) => {
@@ -380,7 +383,12 @@ export async function deleteAdminAccount(
   accountId: string,
 ): Promise<{ account: boolean }> {
   const gone = { account: false };
-  const tables = ["keres_devices", "keres_entitlements", "keres_subscriptions", "keres_security_audit"];
+  const tables = [
+    "keres_devices",
+    "keres_entitlements",
+    "keres_subscriptions",
+    "keres_security_audit",
+  ];
   for (const table of tables) {
     try {
       await fetch(`${restBase(env)}/${table}?account_id=eq.${encodeURIComponent(accountId)}`, {

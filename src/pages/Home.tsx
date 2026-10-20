@@ -94,7 +94,9 @@ export function Home() {
       <TourOffer />
 
       {availableUpdate ? (
-        <Card className="border-success/40 bg-success/5" data-testid="update-available">          <CardBody className="flex items-center gap-3 py-3">
+        <Card className="border-success/40 bg-success/5" data-testid="update-available">
+          {" "}
+          <CardBody className="flex items-center gap-3 py-3">
             <Download
               size={16}
               aria-hidden="true"

@@ -98,7 +98,9 @@ describe("sign-in + poll", () => {
       const link = (await signIn.json()) as { linkId: string; url: string; expiresAtMs: number };
       expect(link.url).toContain("/signin?id=");
 
-      const pending = await call(new Request(`https://backend/v1/auth/poll?link_id=${link.linkId}`));
+      const pending = await call(
+        new Request(`https://backend/v1/auth/poll?link_id=${link.linkId}`),
+      );
       expect((await pending.json()) as { status: string }).toEqual({ status: "pending" });
 
       // Email click lands on the callback PAGE (Supabase puts the session in
@@ -155,12 +157,20 @@ describe("sign-in + poll", () => {
       const complete = await call(
         new Request("https://backend/v1/auth/complete", {
           method: "POST",
-          body: JSON.stringify({ link_id: link.linkId, access_token: "at_live", refresh_token: "rt_live" }),
+          body: JSON.stringify({
+            link_id: link.linkId,
+            access_token: "at_live",
+            refresh_token: "rt_live",
+          }),
         }),
       );
       expect((await complete.json()) as { ok: boolean }).toEqual({ ok: true });
       const done = await call(new Request(`https://backend/v1/auth/poll?link_id=${link.linkId}`));
-      const completePoll = (await done.json()) as { status: string; accountId: string; refreshToken: string };
+      const completePoll = (await done.json()) as {
+        status: string;
+        accountId: string;
+        refreshToken: string;
+      };
       expect(completePoll.status).toBe("complete");
       expect(completePoll.accountId).toBe("user_1");
       expect(completePoll.refreshToken).toBe("rt_live");
@@ -242,7 +252,8 @@ describe("sign-in + poll", () => {
     }
   });
 
-  it("rejects completion without proof, for unknown links, and after expiry", async () => {    const restore = supaStub();
+  it("rejects completion without proof, for unknown links, and after expiry", async () => {
+    const restore = supaStub();
     try {
       const links = createMemoryLinkStore();
       const app = createApp({ links, now: () => 1_000_000 });
@@ -328,9 +339,14 @@ describe("sign-in + poll", () => {
       );
       const link = (await signIn.json()) as { linkId: string };
       const expired = createApp({ links, now: () => 1_000 + 11 * 60 * 1000 });
-      const poll = await expired(new Request(`https://backend/v1/auth/poll?link_id=${link.linkId}`), {});
+      const poll = await expired(
+        new Request(`https://backend/v1/auth/poll?link_id=${link.linkId}`),
+        {},
+      );
       expect(poll.status).toBe(410);
-      expect((await poll.json()) as { code: string }).toMatchObject({ code: "AUTH_SESSION_INVALID" });
+      expect((await poll.json()) as { code: string }).toMatchObject({
+        code: "AUTH_SESSION_INVALID",
+      });
     } finally {
       restore();
     }
@@ -394,7 +410,9 @@ describe("auth boundaries", () => {
       ["sign"],
     );
     const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
-    const signature = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+    const signature = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
     // Unknown account: stored=false -> 500 (asks Lemon Squeezy to retry).
     const restore = stubFetch((url) => {
       if (url.includes("/rest/v1/keres_entitlements") && url.includes("select=")) {
@@ -532,7 +550,8 @@ describe("paid restore (purchase-bound activation + dead-end claim)", () => {
     const restore = (() => {
       const original = globalThis.fetch;
       globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         const method = (init?.method ?? "GET").toUpperCase();
         if (url.endsWith("/auth/v1/user")) {
           return Response.json({ id: "user_1", email: "buyer@example.test" });
@@ -547,7 +566,8 @@ describe("paid restore (purchase-bound activation + dead-end claim)", () => {
             const device = eq(url, "device_id");
             return Response.json(
               devices.filter(
-                (r) => (!account || r.account_id === account) && (!device || r.device_id === device),
+                (r) =>
+                  (!account || r.account_id === account) && (!device || r.device_id === device),
               ),
             );
           }
@@ -645,7 +665,9 @@ describe("paid restore (purchase-bound activation + dead-end claim)", () => {
       ["sign"],
     );
     const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw));
-    const signature = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join("");
+    const signature = Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, "0")).join(
+      "",
+    );
     return call(
       new Request("https://backend/v1/webhooks/lemonsqueezy", {
         method: "POST",
@@ -656,10 +678,16 @@ describe("paid restore (purchase-bound activation + dead-end claim)", () => {
   }
 
   it("isProGrant mirrors the entitlement rule", () => {
-    expect(isProGrant("subscription_created", { attributes: { status: "active" }, id: "1" })).toBe(true);
+    expect(isProGrant("subscription_created", { attributes: { status: "active" }, id: "1" })).toBe(
+      true,
+    );
     expect(isProGrant("order_created", { attributes: {}, id: "2" })).toBe(true);
-    expect(isProGrant("subscription_cancelled", { attributes: { status: "cancelled" }, id: "3" })).toBe(false);
-    expect(isProGrant("subscription_updated", { attributes: { status: "expired" }, id: "4" })).toBe(false);
+    expect(
+      isProGrant("subscription_cancelled", { attributes: { status: "cancelled" }, id: "3" }),
+    ).toBe(false);
+    expect(isProGrant("subscription_updated", { attributes: { status: "expired" }, id: "4" })).toBe(
+      false,
+    );
   });
 
   it("memory registry activates purchasers, never revoked or unknown", async () => {

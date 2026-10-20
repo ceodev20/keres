@@ -248,7 +248,8 @@ pub async fn human_script_verify(
         let files_root = storage.human_recordings_dir.join("script_files");
         let sender = script_composio_sender(&composio);
         let ctx = Arc::new(
-            crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0)).with_composio(sender),
+            crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0))
+                .with_composio(sender),
         );
         match crate::human::script::verify_script(&source, &scope_vars, ctx, expected.as_deref()) {
             Ok(output) => ScriptVerifyDto {
@@ -269,7 +270,9 @@ pub async fn human_script_verify(
     })
     .await
     .map_err(|error| {
-        KeresErrorDto::from(KeresError::internal(format!("script verify task panicked: {error}")))
+        KeresErrorDto::from(KeresError::internal(format!(
+            "script verify task panicked: {error}"
+        )))
     })
 }
 
@@ -371,7 +374,9 @@ fn script_composio_sender(
             connected_account_id: None,
         };
         request.validate().map_err(|error| error.message.clone())?;
-        let result = composio.execute(&request).map_err(|error| error.message.clone())?;
+        let result = composio
+            .execute(&request)
+            .map_err(|error| error.message.clone())?;
         Ok(crate::integrations::composio::ComposioManager::preview_result(&result))
     })
 }
@@ -395,10 +400,9 @@ pub async fn human_script_generate(
     }
     let providers = state.agents.providers();
     if !providers.status().iter().any(|s| s.configured) {
-        return Err(KeresError::invalid_argument(
-            crate::human::playback::AI_PROVIDER_REQUIRED_MSG,
-        )
-        .into());
+        return Err(
+            KeresError::invalid_argument(crate::human::playback::AI_PROVIDER_REQUIRED_MSG).into(),
+        );
     }
     let prompt = request.prompt.trim().to_string();
     let storage = state.storage.clone();
@@ -530,9 +534,7 @@ pub async fn human_script_generate(
                             // like any other failure instead of shipping an
                             // empty "verified" draft. A genuinely empty page
                             // exhausts attempts and loads unverified.
-                            last_failure = format!(
-                                "the script ran but found NOTHING (empty result). The selector likely missed: re-check it against the variable previews, prefer broader selectors (e.g. \"a[href]\" over a guessed class), and read element fields directly (link.text, extract_attribute(link, \"href\"))."
-                            );
+                            last_failure = "the script ran but found NOTHING (empty result). The selector likely missed: re-check it against the variable previews, prefer broader selectors (e.g. \"a[href]\" over a guessed class), and read element fields directly (link.text, extract_attribute(link, \"href\")).".to_string();
                             system = format!(
                                 "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                                 crate::human::script::SCRIPT_GENERATION_GUIDE,
@@ -904,7 +906,7 @@ pub(crate) fn prefer_live_page_id(pages: &[crate::session::model::PageModel]) ->
                 .filter(drivable)
                 .find(|page| matches!(page.state, PageState::Ready | PageState::Active))
         })
-        .or_else(|| pages.iter().filter(drivable).next())
+        .or_else(|| pages.iter().find(drivable))
         .map(|page| page.page_id.clone())
 }
 
@@ -2523,11 +2525,10 @@ pub async fn human_recording_replay_draft(
     }
 }
 
-/// Live record mirroring: copy/paste steps act on the page the moment they
-/// are added — not only at replay. These commands are the recorder's
-/// hands, not UI buttons: clipboard content is returned, never logged or
-/// stored (it routinely holds passwords and tokens, AGENTS.md §22).
-
+// Live record mirroring: copy/paste steps act on the page the moment they
+// are added — not only at replay. These commands are the recorder's
+// hands, not UI buttons: clipboard content is returned, never logged or
+// stored (it routinely holds passwords and tokens, AGENTS.md §22).
 /// Reads the OS clipboard text. `None` when empty or unavailable — the
 /// caller falls back to the step's baked-in value, exactly like replay.
 #[tauri::command]
@@ -2602,7 +2603,8 @@ mod tests {
     };
 
     #[test]
-    fn script_missing_var_error_names_available_vars() {        use std::collections::BTreeMap;
+    fn script_missing_var_error_names_available_vars() {
+        use std::collections::BTreeMap;
         let scope: BTreeMap<String, String> = [
             ("pageHtml".to_string(), "<html>".to_string()),
             ("items".to_string(), "[]".to_string()),
@@ -2615,7 +2617,10 @@ mod tests {
             &scope,
         );
         assert!(out.contains("page_source"), "{out}");
-        assert!(out.contains("Available variables: items, pageHtml"), "{out}");
+        assert!(
+            out.contains("Available variables: items, pageHtml"),
+            "{out}"
+        );
         // Anything else passes through untouched.
         let same = script_error_with_hint("Function not found: frobnicate".to_string(), &scope);
         assert_eq!(same, "Function not found: frobnicate");
@@ -2654,14 +2659,16 @@ mod tests {
         let err = empty_scope_error(&BTreeMap::new()).expect("errors");
         assert!(err.contains("Extract"), "{err}");
         // The script_test failure: variable exists but holds nothing.
-        let scope: BTreeMap<String, String> =
-            [("page_source".to_string(), String::new())].into_iter().collect();
+        let scope: BTreeMap<String, String> = [("page_source".to_string(), String::new())]
+            .into_iter()
+            .collect();
         let err = empty_scope_error(&scope).expect("errors");
         assert!(err.contains("page_source"), "{err}");
         assert!(err.contains("Play"), "{err}");
         // Live values pass through silently.
-        let scope: BTreeMap<String, String> =
-            [("page_source".to_string(), "<html>".to_string())].into_iter().collect();
+        let scope: BTreeMap<String, String> = [("page_source".to_string(), "<html>".to_string())]
+            .into_iter()
+            .collect();
         assert!(empty_scope_error(&scope).is_none());
     }
 

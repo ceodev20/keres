@@ -1,10 +1,4 @@
-import type {
-  Engine,
-  PinnedOs,
-  ProfileDevice,
-  ProfileEnvironment,
-  ProfileEngine,
-} from "../types";
+import type { Engine, PinnedOs, ProfileDevice, ProfileEnvironment, ProfileEngine } from "../types";
 
 export interface BrowserChoice {
   id: ProfileEngine;

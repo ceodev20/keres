@@ -60,9 +60,9 @@ impl Installer for MacInstaller {
                 "could not locate the running Keres.app bundle".to_string(),
             )
         })?;
-        let workdir = staged
-            .parent()
-            .ok_or_else(|| KeresError::update_install_failed("staged path has no parent".to_string()))?;
+        let workdir = staged.parent().ok_or_else(|| {
+            KeresError::update_install_failed("staged path has no parent".to_string())
+        })?;
         let extract_dir = workdir.join(format!(
             ".extract-{}",
             current_bundle
@@ -78,9 +78,7 @@ impl Installer for MacInstaller {
             .map_err(|error| KeresError::update_install_failed(error.to_string()))?;
         extract_tar_gz(staged, &extract_dir)?;
         let new_bundle = find_app_bundle(&extract_dir).ok_or_else(|| {
-            KeresError::update_install_failed(
-                "update archive contains no .app bundle".to_string(),
-            )
+            KeresError::update_install_failed("update archive contains no .app bundle".to_string())
         })?;
         let backup = current_bundle.with_extension("bak");
         if backup.exists() {
@@ -126,9 +124,9 @@ impl Installer for LinuxInstaller {
                 "Keres was installed via the system package manager — update it with your package manager (e.g. `sudo apt upgrade keres`) instead of in-app updates".to_string(),
             )
         })?;
-        let workdir = staged
-            .parent()
-            .ok_or_else(|| KeresError::update_install_failed("staged path has no parent".to_string()))?;
+        let workdir = staged.parent().ok_or_else(|| {
+            KeresError::update_install_failed("staged path has no parent".to_string())
+        })?;
         let extract_dir = workdir.join(".extract-appimage");
         if extract_dir.exists() {
             std::fs::remove_dir_all(&extract_dir)
@@ -138,9 +136,7 @@ impl Installer for LinuxInstaller {
             .map_err(|error| KeresError::update_install_failed(error.to_string()))?;
         extract_tar_gz(staged, &extract_dir)?;
         let new_image = find_appimage(&extract_dir).ok_or_else(|| {
-            KeresError::update_install_failed(
-                "update archive contains no AppImage".to_string(),
-            )
+            KeresError::update_install_failed("update archive contains no AppImage".to_string())
         })?;
         let backup = target.with_extension("bak");
         if backup.exists() {
@@ -171,11 +167,9 @@ impl Installer for LinuxInstaller {
         }
         let _ = std::fs::remove_file(&backup);
         let _ = std::fs::remove_dir_all(&extract_dir);
-        Command::new(&target)
-            .spawn()
-            .map_err(|error| {
-                KeresError::update_install_failed(format!("could not relaunch Keres: {error}"))
-            })?;
+        Command::new(&target).spawn().map_err(|error| {
+            KeresError::update_install_failed(format!("could not relaunch Keres: {error}"))
+        })?;
         Ok(())
     }
 }
@@ -202,19 +196,19 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<(), KeresError> {
 /// Finds the `.app` bundle inside an extracted update (Tauri ships exactly
 /// one top-level bundle). Pure and unit-tested; the installer only moves
 /// what this returns.
+#[cfg(target_os = "macos")]
 pub fn find_app_bundle(dir: &Path) -> Option<PathBuf> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|path| {
-            path.is_dir() && path.extension().is_some_and(|ext| ext == "app")
-        })
+        .filter(|path| path.is_dir() && path.extension().is_some_and(|ext| ext == "app"))
         .collect();
     entries.sort();
     entries.into_iter().next()
 }
 
 /// Finds the AppImage inside an extracted update. Pure and unit-tested.
+#[cfg(target_os = "linux")]
 pub fn find_appimage(dir: &Path) -> Option<PathBuf> {
     let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -234,6 +228,7 @@ pub fn find_appimage(dir: &Path) -> Option<PathBuf> {
 /// Resolves `/…/Keres.app/Contents/MacOS/keres` to `/…/Keres.app`.
 /// Anything else (a dev binary, a bare executable) is not an installed
 /// bundle — returns `None` rather than guessing. Pure and unit-tested.
+#[cfg(target_os = "macos")]
 pub fn current_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
     let mut current = exe.parent()?;
     loop {
@@ -248,10 +243,8 @@ pub fn current_bundle_from_exe(exe: &Path) -> Option<PathBuf> {
 /// running from one (`APPIMAGE` env), else the current executable when it
 /// already is an AppImage file. Package installs return `None` (the
 /// package manager owns those files). Pure and unit-tested.
-pub fn appimage_replace_target(
-    current_exe: &Path,
-    appimage_env: Option<&str>,
-) -> Option<PathBuf> {
+#[cfg(target_os = "linux")]
+pub fn appimage_replace_target(current_exe: &Path, appimage_env: Option<&str>) -> Option<PathBuf> {
     if let Some(mounted) = appimage_env.filter(|v| !v.trim().is_empty()) {
         return Some(PathBuf::from(mounted));
     }
@@ -351,9 +344,13 @@ mod tests {
             staging_extension_for_url("https://m.example/Keres_0.2_amd64.AppImage.tar.gz"),
             "tar.gz"
         );
-        assert_eq!(staging_extension_for_url("https://m.example/latest.json"), "");
+        assert_eq!(
+            staging_extension_for_url("https://m.example/latest.json"),
+            ""
+        );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn bundle_discovery_finds_the_single_app() {
         let dir = tempfile::tempdir().unwrap();
@@ -364,6 +361,12 @@ mod tests {
             find_app_bundle(dir.path()).unwrap(),
             dir.path().join("Keres.app")
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_discovery_finds_the_single_image() {
+        let dir = tempfile::tempdir().unwrap();
         assert!(find_appimage(dir.path()).is_none());
         std::fs::write(dir.path().join("Keres_0.2_amd64.AppImage"), b"x").unwrap();
         assert_eq!(
@@ -372,22 +375,18 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn current_bundle_resolution_never_guesses() {
         assert_eq!(
             current_bundle_from_exe(Path::new("/Applications/Keres.app/Contents/MacOS/keres")),
             Some(PathBuf::from("/Applications/Keres.app"))
         );
-        assert_eq!(
-            current_bundle_from_exe(Path::new("/usr/bin/keres")),
-            None
-        );
-        assert_eq!(
-            current_bundle_from_exe(Path::new("keres")),
-            None
-        );
+        assert_eq!(current_bundle_from_exe(Path::new("/usr/bin/keres")), None);
+        assert_eq!(current_bundle_from_exe(Path::new("keres")), None);
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn appimage_target_prefers_the_mount_then_the_file() {
         assert_eq!(

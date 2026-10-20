@@ -560,7 +560,8 @@ pub fn integrations_connect(
                 // ADR-039 taste-then-pay: starting a hosted link flow
                 // enrolls the free trial (connects are free); runs metered.
                 auth.integrations_trial_enroll()?;
-                let session = state.composio.create_link(auth_config_id.trim())?;                Ok(LinkSessionDto {
+                let session = state.composio.create_link(auth_config_id.trim())?;
+                Ok(LinkSessionDto {
                     id: session.id,
                     redirect_url: session.redirect_url,
                 })

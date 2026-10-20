@@ -61,8 +61,7 @@ export function NewTaskDialog({
   // can't mint the quiet runner: require a live one, and auto-pick the
   // live one first.
   const needsProvider = agents.length === 0 && !providers.some(isProviderLive);
-  const canSave =
-    name.trim().length > 0 && recording !== undefined && !saving && !needsProvider;
+  const canSave = name.trim().length > 0 && recording !== undefined && !saving && !needsProvider;
   const error = useTaskStore((state) => state.error);
 
   // Quiet replay owner: an existing runner on the recording's profile, else
@@ -84,8 +83,7 @@ export function NewTaskDialog({
     });
     if (!created) return "";
     return (
-      useAgentStore.getState().agents.find((agent) => agent.profileId === entry.profileId)?.id ??
-      ""
+      useAgentStore.getState().agents.find((agent) => agent.profileId === entry.profileId)?.id ?? ""
     );
   };
 
@@ -194,11 +192,7 @@ export function NewTaskDialog({
               </div>
             </Field>
             <div className="flex items-center gap-3">
-              <Switch
-                checked={scheduled}
-                onChange={setScheduled}
-                label="Run on a schedule"
-              />
+              <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
               <span className="text-sm text-text">Run on a schedule</span>
             </div>
             {scheduled ? (

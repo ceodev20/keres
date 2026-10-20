@@ -179,7 +179,7 @@ impl AutomationManager {
 
         // Batch is handled recursively; each sub-action is validated itself.
         if let AutomationOperation::Batch { actions } = &request.operation {
-            let batch_result = self.run_batch(&request.session_id, actions, &cancel);
+            let batch_result = self.run_batch(&request.session_id, actions, cancel);
             let status = if batch_result.failed {
                 ActionStatus::Failed
             } else {
@@ -191,7 +191,7 @@ impl AutomationManager {
                 operation_name,
                 status,
                 started,
-                &cancel,
+                cancel,
             );
             return Ok(ActionResult::completed(
                 action_id,
@@ -200,7 +200,7 @@ impl AutomationManager {
             ));
         }
 
-        let result = self.run_operation(&request.session_id, &request.operation, &cancel);
+        let result = self.run_operation(&request.session_id, &request.operation, cancel);
 
         // Navigation invalidates element refs for the navigated page: the old
         // DOM is gone, so refs must not silently resolve to new elements.
@@ -259,7 +259,7 @@ impl AutomationManager {
             operation_name,
             status,
             started,
-            &cancel,
+            cancel,
         );
         let _ = context;
 

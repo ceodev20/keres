@@ -79,6 +79,7 @@ signing out cannot lift it and the button would be a dead end. It
 offers the single upgrade funnel instead ("Restore access"), plus
 "I've upgraded — check again". But a button that takes money while
 the ban persists is a trap, so paying must lift the ban:
+
 - The client reports its anonymous install id at sign-in and device
   registration (the same id beats already send — no new data). The
   backend claims the install row to the account there.
@@ -96,6 +97,7 @@ Deleting the overlay in devtools must yield a dead app, not a usable
 one — the overlay is presentation, and presentation can always be
 removed. So every effect floor enforces suspension itself, following
 the established `set_auth_gate` precedent (first used for Composio):
+
 - `RuntimeManager` (create/start/restart/recover): no new browsers
   from any surface — desktop, CLI, profile launch, crash recovery,
   agents, tasks, MCP.
@@ -110,11 +112,11 @@ the established `set_auth_gate` precedent (first used for Composio):
   denial and resumes on restore.
 - Trial/integration gates deny first — grandfathering never overrides
   a ban.
-Reads, stops, sign-out, and export stay open: the machine is stopped,
-never held hostage. CLI gets the identical wiring (same managers, no
-overlay, deny-only — already-running browsers are stopped with
-`runtime stop`). Per-command checks that the floors subsume were
-removed so there is one enforcement point per effect, not two.
+  Reads, stops, sign-out, and export stay open: the machine is stopped,
+  never held hostage. CLI gets the identical wiring (same managers, no
+  overlay, deny-only — already-running browsers are stopped with
+  `runtime stop`). Per-command checks that the floors subsume were
+  removed so there is one enforcement point per effect, not two.
 
 ### D3 — One operator key, separate from everything
 
@@ -158,7 +160,7 @@ ever. The privacy boundary does not move.
   flag + banner; CLI/Settings copy names suspension plainly.
 - Key lives in `opencode_input.txt` (git-ignored, memory-only) and as a
   Worker secret on both envs; rotation = generate + `wrangler secret put`
-  + hand over once.
+  - hand over once.
 - Explicitly deferred: email/push alerts to the operator, multi-admin
   roles, IP allow-listing (Cloudflare Access in front of `/admin` is the
   natural next hardening step).

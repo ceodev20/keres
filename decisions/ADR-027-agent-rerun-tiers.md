@@ -19,7 +19,7 @@ and repair in one place.
 1. **Three-tier rerun is the only rerun path.**
    - Tier 1 — Fast replay: compiled blueprint, ~0 tokens (existing
      recording/playback + compiler, hardened).
-   - Tier 2 — Blueprint repair: one failed step goes to a *scoped* repair
+   - Tier 2 — Blueprint repair: one failed step goes to a _scoped_ repair
      call (`agent::repair` policy: ≤2 attempts, 200 tokens, 15 s, sanitized
      selector, fail-closed on `Ask`, `RECOVERY_STARTED/COMPLETED` trace).
      Page excerpts are secret-redacted and injection-screened
@@ -41,7 +41,7 @@ and repair in one place.
    as pure Rust: specialist phases in the system prompt
    (NAVIGATE → INTERACT → VERIFY → FINISH), guardrail screens, bounded
    session compaction (unchanged), trace export (unchanged funnel). A future
-   TS-sidecar Runner remains possible but is *not* introduced here.
+   TS-sidecar Runner remains possible but is _not_ introduced here.
 5. **Choose-don't-configure.** Wizard keeps `browse_and_interact` +
    `balanced` defaults and auto-selects the first connected provider; new
    goal templates (incl. the emailnator → nairaland registration flow) seed

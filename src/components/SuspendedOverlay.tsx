@@ -55,9 +55,7 @@ export function SuspendedOverlay() {
         const live = runtimes.filter(
           (runtime) => runtime.state === "RUNNING" || runtime.state === "STARTING",
         );
-        await Promise.allSettled(
-          live.map((runtime) => stopRuntime(runtime.runtimeId)),
-        );
+        await Promise.allSettled(live.map((runtime) => stopRuntime(runtime.runtimeId)));
       } catch {
         // Best-effort: the gates still refuse every new launch, so a failed
         // sweep degrades to "no new activity", never to open access.
@@ -97,8 +95,8 @@ export function SuspendedOverlay() {
           {notice}
         </p>
         <p className="text-xs text-faint">
-          Keres Pro restores access automatically — usually within a minute
-          of upgrading, no support ticket needed.
+          Keres Pro restores access automatically — usually within a minute of upgrading, no support
+          ticket needed.
         </p>
         <div className="flex flex-col items-center gap-2 pt-1">
           <Button size="sm" onClick={() => openUpgrade("Restore access")}>

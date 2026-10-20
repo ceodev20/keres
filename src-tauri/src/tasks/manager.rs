@@ -2977,11 +2977,14 @@ mod tests {
         assert_eq!(schedule.pending_occurrence, None);
         assert_eq!(schedule.last_triggered_at_ms, None);
         assert_eq!(schedule.trigger_count, 0);
-        assert_eq!(schedule.paused, false);
+        assert!(!schedule.paused);
         // Armed, not authoring-only: the cursor is anchored for the copy.
         assert!(schedule.next_run_at_ms.is_some());
         // The original is untouched.
-        assert_eq!(h.manager.get(&task_id).unwrap().status, TaskStatus::Scheduled);
+        assert_eq!(
+            h.manager.get(&task_id).unwrap().status,
+            TaskStatus::Scheduled
+        );
     }
 
     #[test]

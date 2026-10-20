@@ -454,7 +454,7 @@ impl SessionManager {
             .lock()
             .unwrap()
             .create_page()
-            .map_err(|error| {
+            .inspect_err(|error| {
                 // A failed tab mutation must not fail the session: the other
                 // tabs stay usable, and the caller reports the failure honestly.
                 // (Observed live: a restart closing an already-vanished churn tab
@@ -465,7 +465,6 @@ impl SessionManager {
                     entry.session_id,
                     error.message
                 );
-                error
             })?;
         let page = PageModel {
             page_id: allocate_page_id(),
@@ -527,13 +526,12 @@ impl SessionManager {
             .lock()
             .unwrap()
             .close_page(&native_id)
-            .map_err(|error| {
+            .inspect_err(|error| {
                 log::warn!(
                     "session {} close page failed ({}); session stays alive",
                     entry.session_id,
                     error.message
                 );
-                error
             })?;
         let mut model = entry.model.lock().unwrap();
         model.pages.retain(|page| page.page_id != page_id);
@@ -566,13 +564,12 @@ impl SessionManager {
             .lock()
             .unwrap()
             .activate_page(&native_id)
-            .map_err(|error| {
+            .inspect_err(|error| {
                 log::warn!(
                     "session {} activate page failed ({}); session stays alive",
                     entry.session_id,
                     error.message
                 );
-                error
             })?;
         Ok(())
     }

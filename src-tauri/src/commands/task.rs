@@ -525,9 +525,10 @@ pub async fn task_duplicate(
     let tasks = state.tasks.clone();
     let enterprise = state.enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let copy = enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
-            tasks.duplicate(&task_id)
-        })?;
+        let copy =
+            enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
+                tasks.duplicate(&task_id)
+            })?;
         let _ = enterprise.register_resource(ResourceKind::Task, &copy.id);
         Ok::<_, KeresError>(copy)
     })

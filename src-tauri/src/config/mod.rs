@@ -405,8 +405,9 @@ mod tests {
 
     #[test]
     fn account_server_accepts_blank_and_rejects_cleartext() {
-        let mut settings = super::AccountSettings::default();
-        settings.backend_url = String::new();
+        let mut settings = super::AccountSettings {
+            backend_url: String::new(),
+        };
         assert!(settings.validate().is_ok());
         settings.backend_url = "http://local.example.test".to_string();
         assert!(settings.validate().is_err());

@@ -199,8 +199,7 @@ pub fn validate(model: &EnvironmentModel) -> ValidationReport {
         );
     } else {
         let mobile_os = is_mobile_platform(model.os.effective_platform());
-        let handheld =
-            model.os.device_class == "mobile" || model.os.device_class == "tablet";
+        let handheld = model.os.device_class == "mobile" || model.os.device_class == "tablet";
         if model.os.device_class == "mobile" && !mobile_os {
             issues.push(
                 Severity::Error,

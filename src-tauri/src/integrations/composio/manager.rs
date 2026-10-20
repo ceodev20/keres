@@ -261,7 +261,7 @@ impl ComposioManager {
             .connected_account_id
             .as_deref()
             .is_some_and(|id| !id.trim().is_empty());
-        let user = (!pinned).then(|| self.user_id.as_str());
+        let user = (!pinned).then_some(self.user_id.as_str());
         self.client.execute(&key, user, request)
     }
 

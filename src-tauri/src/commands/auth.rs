@@ -173,7 +173,10 @@ pub struct InstallTelemetry {
 #[tauri::command]
 pub fn auth_telemetry(state: State<'_, AppState>) -> Result<InstallTelemetry, KeresErrorDto> {
     let (install_id, last_beat_ms) = state.auth.install_telemetry();
-    Ok(InstallTelemetry { install_id, last_beat_ms })
+    Ok(InstallTelemetry {
+        install_id,
+        last_beat_ms,
+    })
 }
 
 /// Forces an install heartbeat now (ADR-041 D2f "I've upgraded" check:
@@ -384,7 +387,9 @@ pub struct DisconnectAllReport {
 /// Koofr app password stay valid at their providers until revoked there.
 /// The UI must say so.
 #[tauri::command]
-pub fn auth_disconnect_all(state: State<'_, AppState>) -> Result<DisconnectAllReport, KeresErrorDto> {
+pub fn auth_disconnect_all(
+    state: State<'_, AppState>,
+) -> Result<DisconnectAllReport, KeresErrorDto> {
     let mut report = DisconnectAllReport {
         cleared: Vec::new(),
         failed: Vec::new(),
@@ -427,10 +432,9 @@ pub fn auth_disconnect_all(state: State<'_, AppState>) -> Result<DisconnectAllRe
         }
         match providers.clear_credentials(kind) {
             Ok(()) => keys += 1,
-            Err(error) => report.failed.push(format!(
-                "{} key: {error}",
-                kind.display_name()
-            )),
+            Err(error) => report
+                .failed
+                .push(format!("{} key: {error}", kind.display_name())),
         }
     }
     if keys > 0 {

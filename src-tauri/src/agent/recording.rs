@@ -681,24 +681,20 @@ fn match_score(
         }
     }
     if let Some(wanted) = &identity.text {
-        match &element.text {
-            Some(have) => {
-                let wanted = wanted.trim();
-                if wanted.is_empty() {
-                    return None;
-                }
-                if have.contains(wanted) {
-                    score += 30;
-                } else {
-                    let discriminator = text_discriminator(wanted);
-                    if !discriminator.is_empty() && have.contains(discriminator) {
-                        score += 18;
-                    } else {
-                        return None;
-                    }
-                }
+        let have = element.text.as_deref()?;
+        let wanted = wanted.trim();
+        if wanted.is_empty() {
+            return None;
+        }
+        if have.contains(wanted) {
+            score += 30;
+        } else {
+            let discriminator = text_discriminator(wanted);
+            if !discriminator.is_empty() && have.contains(discriminator) {
+                score += 18;
+            } else {
+                return None;
             }
-            None => return None,
         }
     }
     Some(score)

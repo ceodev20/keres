@@ -219,9 +219,9 @@ export function AccountCard() {
         {!signedIn && !pendingLink ? (
           <>
             <p className="text-sm text-muted">
-              Optional — browsing, profiles, automation, and agents work without one. Sign in
-              with your email to unlock Pro: unlimited profiles, app integrations, cross-device
-              sync, and the Camoufox hardened browser.
+              Optional — browsing, profiles, automation, and agents work without one. Sign in with
+              your email to unlock Pro: unlimited profiles, app integrations, cross-device sync, and
+              the Camoufox hardened browser.
             </p>
             <div className="flex items-center gap-2 text-xs text-faint">
               <Badge tone="neutral">Free includes 3 profiles · unlimited automation</Badge>
@@ -264,14 +264,14 @@ export function AccountCard() {
               Sign-in email sent — open the link in it on any device.
             </p>
             <p className="text-xs text-muted">
-              Nothing in your inbox? Check your spam or junk folder — new senders often land
-              there first. The link expires in 10 minutes. Keep this open — the app signs
-              you in by itself the moment the link is used.
+              Nothing in your inbox? Check your spam or junk folder — new senders often land there
+              first. The link expires in 10 minutes. Keep this open — the app signs you in by itself
+              the moment the link is used.
             </p>
             {waitingNotice ? (
               <p className="text-xs text-muted" data-testid="signin-waiting">
-                Still waiting — the link hasn&apos;t been used yet. It can take a minute for
-                the email to arrive.
+                Still waiting — the link hasn&apos;t been used yet. It can take a minute for the
+                email to arrive.
               </p>
             ) : null}
             <p className="break-all text-xs text-faint">{pendingLink.url}</p>
@@ -299,7 +299,10 @@ export function AccountCard() {
               Signed in{status.displayLabel ? ` as ${status.displayLabel}` : ""}.
             </p>
             {status.suspended ? (
-              <p className="text-xs text-danger-strong dark:text-danger" data-testid="account-suspended">
+              <p
+                className="text-xs text-danger-strong dark:text-danger"
+                data-testid="account-suspended"
+              >
                 {status.suspendedMessage?.trim()
                   ? status.suspendedMessage
                   : "This account has been suspended — Pro is disabled on all of its devices. Your local data stays on your machines. Contact support if this is a mistake."}
@@ -325,9 +328,7 @@ export function AccountCard() {
                   : `${status.profileCap} profiles included`}
               </span>
               <span aria-hidden="true">·</span>
-              <span>
-                {status.syncAvailable ? "Sync: on" : "Sync across devices: Pro"}
-              </span>
+              <span>{status.syncAvailable ? "Sync: on" : "Sync across devices: Pro"}</span>
               <span aria-hidden="true">·</span>
               <span>{status.cliAvailable ? "CLI: on" : "CLI: off"}</span>
             </div>
@@ -385,16 +386,20 @@ export function AccountCard() {
             </div>
             <p className="text-xs text-faint">
               Signing out ends this device&apos;s account session and drops it to Free. Your
-              profiles, website logins, connected integrations, and saved keys stay on this
-              machine — Disconnect everything below removes those too.
+              profiles, website logins, connected integrations, and saved keys stay on this machine
+              — Disconnect everything below removes those too.
               {plan !== "pro"
                 ? " After paying, Pro unlocks here by itself within a minute — or press Refresh."
                 : null}
             </p>
             {checkoutUrl ? (
-              <div className="space-y-1.5 rounded border border-line p-2" data-testid="checkout-manual">
+              <div
+                className="space-y-1.5 rounded border border-line p-2"
+                data-testid="checkout-manual"
+              >
                 <p className="text-xs text-muted">
-                  {linkNotice ?? "Your Pro checkout is ready — finish paying there, then press Refresh above."}
+                  {linkNotice ??
+                    "Your Pro checkout is ready — finish paying there, then press Refresh above."}
                 </p>
                 {plan !== "pro" ? (
                   <p className="text-xs text-muted" data-testid="checkout-watching">
@@ -502,14 +507,14 @@ export function AccountCard() {
                   Forget the account session and every integration credential on this machine?
                 </p>
                 <p className="text-xs text-muted">
-                  Clears: the Keres account session, the Composio key, the Koofr link, and all
-                  saved AI provider keys. Keeps: profiles, tasks, recordings, and backups — delete
-                  those where they live.
+                  Clears: the Keres account session, the Composio key, the Koofr link, and all saved
+                  AI provider keys. Keeps: profiles, tasks, recordings, and backups — delete those
+                  where they live.
                 </p>
                 <p className="text-xs text-muted">
-                  Server-side grants stay valid at their providers until revoked there: remove
-                  this device&apos;s connections in Composio and delete the Keres app password in
-                  Koofr for the full effect.
+                  Server-side grants stay valid at their providers until revoked there: remove this
+                  device&apos;s connections in Composio and delete the Keres app password in Koofr
+                  for the full effect.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
@@ -554,10 +559,9 @@ function PrivacySection() {
     <div className="border-t border-line pt-3" data-testid="privacy-section">
       <p className="text-xs font-medium text-text">Anonymous usage stats · On</p>
       <p className="text-xs text-muted">
-        A random install id, the app version, your OS, and coarse presence
-        while Keres runs (plus country, never your IP or anything you
-        browse). No account, no identity, nothing you do inside the app.
-        Always on.
+        A random install id, the app version, your OS, and coarse presence while Keres runs (plus
+        country, never your IP or anything you browse). No account, no identity, nothing you do
+        inside the app. Always on.
       </p>
       {telemetry ? (
         <p className="break-all text-xs text-faint" data-testid="privacy-install-id">
@@ -614,8 +618,8 @@ function BackendSection({ signedIn }: { signedIn: boolean }) {
       {open ? (
         <div className="space-y-2 pt-2" data-testid="backend-section">
           <p className="text-xs text-muted">
-            Account server — where sign-in and Pro status are verified. You
-            shouldn&apos;t need to change this.
+            Account server — where sign-in and Pro status are verified. You shouldn&apos;t need to
+            change this.
           </p>
           <p className="text-xs text-muted" data-testid="backend-status">
             {backend == null ? (
@@ -624,8 +628,7 @@ function BackendSection({ signedIn }: { signedIn: boolean }) {
               <>Managed by your environment — the stored setting is dormant.</>
             ) : backend.mode === "connected" ? (
               <>
-                Using {backend.url}{" "}
-                {isDefault ? <Badge tone="neutral">Default</Badge> : null}
+                Using {backend.url} {isDefault ? <Badge tone="neutral">Default</Badge> : null}
               </>
             ) : (
               "Local only — sign-in is disabled."
@@ -682,8 +685,8 @@ function BackendSection({ signedIn }: { signedIn: boolean }) {
               ) : null}
               {signedIn ? (
                 <p className="text-xs text-faint">
-                  Switching servers keeps you signed in here — press Refresh
-                  above to re-check Pro status against the new server.
+                  Switching servers keeps you signed in here — press Refresh above to re-check Pro
+                  status against the new server.
                 </p>
               ) : null}
             </>

@@ -46,7 +46,7 @@ created instead:
   `GET /v1/projects/{ref}/api-keys`).
 - End-to-end proof per env (throwaway account, then deleted): Worker returns
   `200 plan=pro profileCap=null`, devices `200 []`, post-delete `404
-  AUTH_SESSION_INVALID`. Nothing test-related remains in the database.
+AUTH_SESSION_INVALID`. Nothing test-related remains in the database.
 - Owner-held secrets (shown once at deploy time, never in git): DB password,
   both `ENTITLEMENT_WEBHOOK_SECRET` values, anon/service_role keys (always
   re-fetchable via the Management API with a valid token).
@@ -99,11 +99,11 @@ created instead:
   not match the redirect allow-list, so GoTrue silently fell back to
   SITE_URL. Fixes, all live:
   1. `SITE_URL` → `https://api.keresruntime.com`
-      (fallbacks land on us, never localhost). OWNER ACTION on the Oct 2026
-      custom-domain move: update `SITE_URL` in the Supabase dashboard
-      (Authentication → URL Configuration) to the custom domain, and make
-      sure the redirect allow-list includes `https://api.keresruntime.com/*`
-      (magic-link callback) alongside staging's twin.
+     (fallbacks land on us, never localhost). OWNER ACTION on the Oct 2026
+     custom-domain move: update `SITE_URL` in the Supabase dashboard
+     (Authentication → URL Configuration) to the custom domain, and make
+     sure the redirect allow-list includes `https://api.keresruntime.com/*`
+     (magic-link callback) alongside staging's twin.
   2. `link_id` moved into the callback PATH (`/v1/auth/callback/<id>`;
      `?link_id=` still accepted) with `/*` allow-list entries, then
      origin-only entries — path form matches reliably.
@@ -203,11 +203,13 @@ created instead:
   spam note. Copy updated in AccountCard + portal; tests updated.
 
 ## Device trust + operator console launch record (Oct 2026)- Migrations via the Management API (`POST /v1/projects/{ref}/database/migrations`,
-  Node `fetch` — PowerShell `ConvertTo-Json` mangles the body):
-  `0002_plan_aware_device_cap` (Free 2 / Pro unlimited trigger),
-  `0003_device_trust_states` (status/approved_by/client/last_country),
-  `0004_account_suspension` (suspended/reason/at). All three verified in the
-  migration list afterwards.
+
+Node `fetch` — PowerShell `ConvertTo-Json` mangles the body):
+`0002_plan_aware_device_cap` (Free 2 / Pro unlimited trigger),
+`0003_device_trust_states` (status/approved_by/client/last_country),
+`0004_account_suspension` (suspended/reason/at). All three verified in the
+migration list afterwards.
+
 - Worker (device-bound leases, owner approval, caller verification,
   heartbeats, `/admin` console + `/v1/admin/*`): staging smoke-green
   (health/version/sign-in/poll/401-shape all hold), then production.
@@ -218,6 +220,7 @@ created instead:
   memory-only). Rotation = generate + put + hand over once.
 - Console: `https://api.keresruntime.com/admin`
   (staging twin on the staging host). Key in page memory only.
+
 ## Admin fixes + Free-disable follow-up (Oct 2026)
 
 Live diagnosis showed two real issues, both fixed and redeployed:

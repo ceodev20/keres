@@ -6,10 +6,10 @@
 
 ## Context
 
-ADR-025 defined playback as *re-executing the recorded step stream through the
-same tool dispatch*. That made replays deterministic but **literal**: a
+ADR-025 defined playback as _re-executing the recorded step stream through the
+same tool dispatch_. That made replays deterministic but **literal**: a
 recording that generated a fresh temporary email, read it, and pasted it into a
-registration form replayed the *compiled* email, not a freshly generated one —
+registration form replayed the _compiled_ email, not a freshly generated one —
 so re-runs of any task with dynamic values silently failed or produced stale
 output. The agent's brain is a loop of `(query the page → act on the page)`;
 the LLM only chooses the next query/action and supplies literal constants.
@@ -23,7 +23,7 @@ declarative IR (a `CompiledTask`), which the replay interpreter executes.**
 
 1. **Compiled artifact** — `agent::compiler::CompiledTask`, stored at
    `recordings/<id>.compiled.json` beside the raw recording (which stays the
-   authoritative source). Declarative JSON *describes* conditions and value
+   authoritative source). Declarative JSON _describes_ conditions and value
    flow; it never executes. The Rust interpreter supplies the executable
    semantics (branching on live state, retries, fallbacks) — JSON is data, the
    runtime is the conditional engine.
@@ -36,7 +36,7 @@ declarative IR (a `CompiledTask`), which the replay interpreter executes.**
    re-runs each query, reads the live value at the recorded path, and flows it
    into the consuming actions instead of the compiled literal.
 3. **Locator regeneration** — at record time every snapshot ref resolves to a
-   stable CSS selector *and* its element's semantic identity
+   stable CSS selector _and_ its element's semantic identity
    (tag/role/name/text). If a replayed action fails with `ELEMENT_NOT_FOUND`
    (a drifted page moved a positional selector), the interpreter re-snapshots
    the page, finds the element by its recorded identity — the agent's way of
@@ -49,7 +49,7 @@ declarative IR (a `CompiledTask`), which the replay interpreter executes.**
 
 ## Non-goals
 
-- No LLM, no replanning, no invented branches. The recording's linear flow *is*
+- No LLM, no replanning, no invented branches. The recording's linear flow _is_
   the control flow; only the branch the agent took exists. If live state
   diverges beyond the recorded premise, replay aborts honestly rather than
   fabricate steps.
@@ -66,7 +66,7 @@ Production replay against ad-heavy sites on constrained hosts exposed several
 gaps that the interpreter now bridges:
 
 - **Failed/denied recording steps are skipped.** A step the agent failed (or
-  was denied) during recording belongs to its *recovery path*, not the
+  was denied) during recording belongs to its _recovery path_, not the
   successful flow — it usually carries no captured selector, and re-running it
   only reproduces the failure. Replay (and the compiled model) follows the
   completed flow.
@@ -87,7 +87,7 @@ gaps that the interpreter now bridges:
   scrolls into view, re-checks, and falls back to a DOM click (which bypasses
   hit-testing) when still covered.
 - **URL-encoded and case-transformed value flow.** `FlowEdge.recorded_value` is
-  the value *exactly as the consumer embedded it* (the substitution key). This
+  the value _exactly as the consumer embedded it_ (the substitution key). This
   fixes case-normalized consumers (the recorded lowercase username was never
   found in the arguments because the stored key kept the original case) and
   adds `Transform::UrlEncode` so a produced email embedded as
@@ -101,7 +101,7 @@ gaps that the interpreter now bridges:
 ## Consequences
 
 - Replays of tasks with dynamic values (temp emails, generated passwords,
-  confirmation links, timestamps) now regenerate and reuse the *fresh* values —
+  confirmation links, timestamps) now regenerate and reuse the _fresh_ values —
   the observable difference between "replay" and "the agent's run" narrows to
   the recorded control flow itself.
 - Locator regeneration fixes the class of replay failures caused by DOM drift

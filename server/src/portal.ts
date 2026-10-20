@@ -7,7 +7,8 @@
 // from the plain version — presentation only, so the desktop polling flow
 // and the backend tests keep working untouched.
 
-const CSS = `<style>` +
+const CSS =
+  `<style>` +
   `:root{color-scheme:light}` +
   `*{box-sizing:border-box}` +
   `body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:2rem 1rem;` +
@@ -50,12 +51,14 @@ const CSS = `<style>` +
   `</style>`;
 
 function shell(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="theme-color" content="#f6f6fb">` +
     `<title>${title} — Keres</title>${CSS}</head>` +
     `<body><main class="card"><div class="badge" aria-hidden="true">K</div>` +
-    `${body}<footer>Keres · local-first browsing</footer></main></body></html>`;
+    `${body}<footer>Keres · local-first browsing</footer></main></body></html>`
+  );
 }
 
 /** Status page the desktop opens: "check your inbox", auto-continues. */
@@ -135,7 +138,8 @@ export function landingPage(): string {
  * lookup, inspect, suspend/unsuspend, revoke a device, audit tail.
  */
 export function adminPage(): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+  return (
+    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="theme-color" content="#f6f6fb">` +
     `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%239b666f'/%3E%3Cstop offset='.55' stop-color='%238a5560'/%3E%3Cstop offset='1' stop-color='%2374454e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='45' font-family='Arial,sans-serif' font-size='36' font-weight='bold' fill='white' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">` +
@@ -407,7 +411,8 @@ export function adminPage(): string {
     `api('/v1/devices?account_id='+encodeURIComponent(a.id)+'&device_id='+encodeURIComponent(d),{method:'DELETE'}).then(function(x){` +
     `if(x.status===204){loadDetail(a.id);}else{err("Revoke failed.");}});};}` +
     `});};` +
-    `})();</script></body></html>`;
+    `})();</script></body></html>`
+  );
 }
 
 /**

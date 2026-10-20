@@ -115,7 +115,7 @@ faked.
 Three frictions surfaced after Stage 29:
 
 1. Every Automation-preset Chromium launch shows Chrome's permanent
-   *"Chrome is being controlled by automated test software"* infobar
+   _"Chrome is being controlled by automated test software"_ infobar
    (summoned by `--enable-automation`). Users read it as "this is a test
    browser", get confused, and lose trust in the profile — pure friction
    with zero automation value (CDP attaches through
@@ -132,7 +132,7 @@ Three frictions surfaced after Stage 29:
 
 **A30.1 — Automation disclosure is retired; Keres ships a clean browser.**
 Stock Chromium couples `navigator.webdriver = true` to
-`--enable-automation`, and that switch *is* the testing infobar — the two
+`--enable-automation`, and that switch _is_ the testing infobar — the two
 cannot be separated on a stock build (the only separator is a custom
 Chromium patch, still future work per §5). Keres therefore never passes
 `--enable-automation`: every stock Chromium launch presents
@@ -185,7 +185,7 @@ with the profile's real engine).
   already CSS-suppressed; the Chromium infobar is gone by construction,
   guarded by a launch-command regression test); Camoufox opens light;
   users replicate real devices with two visible choices instead of a flag
-  soup — *choose, don't configure* held.
+  soup — _choose, don't configure_ held.
 - **Trade-off:** Keres no longer declares automation to websites on stock
   engines. This is a deliberate product stance (clean user-facing browser),
   recorded here — not a detection claim (AGENTS.md §4 still holds: no

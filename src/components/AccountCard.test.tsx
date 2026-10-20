@@ -178,14 +178,20 @@ describe("AccountCard", () => {
     mock.authStatus.mockResolvedValue(SIGNED_IN_FREE);
     mock.authBackend.mockResolvedValue(BACKEND_CONNECTED_DEFAULT);
     mock.authCheckout.mockResolvedValue({ url: "https://checkout.test/pro" });
-    openerMock.tryOpenExternalUrl.mockResolvedValue({ ok: false, method: "none", error: "blocked" });
+    openerMock.tryOpenExternalUrl.mockResolvedValue({
+      ok: false,
+      method: "none",
+      error: "blocked",
+    });
     render(<AccountCard />);
     fireEvent.click(await screen.findByTestId("account-upgrade"));
     const manual = await screen.findByTestId("checkout-manual");
     expect(manual).toHaveTextContent("https://checkout.test/pro");
     expect(manual).toHaveTextContent(/use the link below instead/i);
     fireEvent.click(screen.getByRole("button", { name: /copy link/i }));
-    await waitFor(() => expect(openerMock.copyText).toHaveBeenCalledWith("https://checkout.test/pro"));
+    await waitFor(() =>
+      expect(openerMock.copyText).toHaveBeenCalledWith("https://checkout.test/pro"),
+    );
   });
 
   it("shows Upgrade disabled (not hidden) when local-only", async () => {
@@ -308,7 +314,11 @@ describe("AccountCard", () => {
 
   it("sends null for local-only and surfaces rejection errors", async () => {
     mock.authBackend.mockResolvedValue(BACKEND_CONNECTED_DEFAULT);
-    mock.authSetBackend.mockResolvedValue({ ...BACKEND_CONNECTED_DEFAULT, mode: "local", url: null });
+    mock.authSetBackend.mockResolvedValue({
+      ...BACKEND_CONNECTED_DEFAULT,
+      mode: "local",
+      url: null,
+    });
     render(<AccountCard />);
     fireEvent.click(await screen.findByTestId("backend-advanced-toggle"));
     await screen.findByTestId("backend-section");

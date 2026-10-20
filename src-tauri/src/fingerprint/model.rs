@@ -54,12 +54,7 @@ pub const DEVICE_TABLET: &str = "tablet";
 pub const DEVICE_MOBILE: &str = "mobile";
 
 /// All accepted device choices, in stable order.
-pub const DEVICES: &[&str] = &[
-    DEVICE_DESKTOP,
-    DEVICE_LAPTOP,
-    DEVICE_TABLET,
-    DEVICE_MOBILE,
-];
+pub const DEVICES: &[&str] = &[DEVICE_DESKTOP, DEVICE_LAPTOP, DEVICE_TABLET, DEVICE_MOBILE];
 
 /// Parses a user-supplied device choice (`--device mobile`, `Device` in
 /// creation UI). Accepts the four vocabulary values case-insensitively;
@@ -210,12 +205,7 @@ pub fn client_hints_platform_for(platform: &str) -> &'static str {
 /// while `tablet` presents the real tablet UA (tablets omit the `Mobile`
 /// token, and iPads browse in desktop mode with a Macintosh UA) — mirroring
 /// how those devices actually behave.
-pub fn os_user_agent(
-    platform: &str,
-    family: &str,
-    version: &str,
-    device_class: &str,
-) -> String {
+pub fn os_user_agent(platform: &str, family: &str, version: &str, device_class: &str) -> String {
     let tablet = device_class == DEVICE_TABLET;
     match (family, platform) {
         ("gecko", "android") if tablet => format!(
@@ -532,8 +522,7 @@ mod tests {
     #[test]
     fn mobile_user_agents_mirror_real_handhelds() {
         // Android handheld: Chrome Mobile token, ARM platform string.
-        let android =
-            os_user_agent("android", "chromium", "149.0.0.0", "mobile");
+        let android = os_user_agent("android", "chromium", "149.0.0.0", "mobile");
         assert!(android.contains("Android 14"), "unexpected UA: {android}");
         assert!(android.contains("Mobile"), "unexpected UA: {android}");
         assert!(!android.contains("Windows NT"), "unexpected UA: {android}");
@@ -555,8 +544,14 @@ mod tests {
     fn tablet_user_agents_mirror_real_tablets() {
         // Tablets omit the Mobile token; iPads browse in desktop mode.
         let android_tab = os_user_agent("android", "chromium", "149.0.0.0", "tablet");
-        assert!(android_tab.contains("Android 14"), "unexpected UA: {android_tab}");
-        assert!(!android_tab.contains("Mobile"), "unexpected UA: {android_tab}");
+        assert!(
+            android_tab.contains("Android 14"),
+            "unexpected UA: {android_tab}"
+        );
+        assert!(
+            !android_tab.contains("Mobile"),
+            "unexpected UA: {android_tab}"
+        );
         let ipad = os_user_agent("ios", "chromium", "149.0.0.0", "tablet");
         assert!(ipad.contains("Macintosh") && ipad.contains("CriOS/149.0.0.0"));
     }

@@ -5,12 +5,15 @@ import { ScriptStepEditor, type ScriptFragment } from "./ScriptStepEditor";
 import type { ScriptGenerateResult, ScriptVerifyResult } from "../types";
 
 const service = vi.hoisted(() => ({
-  verifyScriptSource: vi.fn(
-    async (): Promise<ScriptVerifyResult> => ({ ok: true, output: "done", hash: "abc123" }),
-  ),
-  generateScriptSource: vi.fn(
-    async (): Promise<ScriptGenerateResult> => ({ source: '"gen"', syntaxOk: true }),
-  ),
+  verifyScriptSource: vi.fn(async (): Promise<ScriptVerifyResult> => ({
+    ok: true,
+    output: "done",
+    hash: "abc123",
+  })),
+  generateScriptSource: vi.fn(async (): Promise<ScriptGenerateResult> => ({
+    source: '"gen"',
+    syntaxOk: true,
+  })),
 }));
 
 vi.mock("../services/humanRecording", () => service);
@@ -33,7 +36,13 @@ describe("ScriptStepEditor", () => {
   it("reports invalid until the script verifies", () => {
     let latest: ScriptFragment | null = null;
     render(
-      <ScriptStepEditor variables={["pageHtml"]} varValues={LIVE_VARS} onChange={(frag) => { latest = frag; }} />,
+      <ScriptStepEditor
+        variables={["pageHtml"]}
+        varValues={LIVE_VARS}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
     );
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi"' },
@@ -45,7 +54,13 @@ describe("ScriptStepEditor", () => {
   it("verify success marks the exact source verified, with live values in scope", async () => {
     let latest: ScriptFragment | null = null;
     render(
-      <ScriptStepEditor variables={[]} varValues={LIVE_VARS} onChange={(frag) => { latest = frag; }} />,
+      <ScriptStepEditor
+        variables={[]}
+        varValues={LIVE_VARS}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
     );
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi"' },
@@ -62,7 +77,13 @@ describe("ScriptStepEditor", () => {
   it("editing after verify invalidates the proof", async () => {
     let latest: ScriptFragment | null = null;
     render(
-      <ScriptStepEditor variables={[]} varValues={{}} onChange={(frag) => { latest = frag; }} />,
+      <ScriptStepEditor
+        variables={[]}
+        varValues={{}}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
     );
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi"' },
@@ -82,9 +103,7 @@ describe("ScriptStepEditor", () => {
       error: "Function not found: frobnicate",
       errorCode: "SCRIPT_RUNTIME",
     });
-    render(
-      <ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />,
-    );
+    render(<ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />);
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: "frobnicate()" },
     });
@@ -95,7 +114,13 @@ describe("ScriptStepEditor", () => {
   it("generating loads the AI draft unverified, with the variable catalog", async () => {
     let latest: ScriptFragment | null = null;
     render(
-      <ScriptStepEditor variables={["pageHtml"]} varValues={LIVE_VARS} onChange={(frag) => { latest = frag; }} />,
+      <ScriptStepEditor
+        variables={["pageHtml"]}
+        varValues={LIVE_VARS}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
     );
     fireEvent.change(screen.getByPlaceholderText(/plain english/i), {
       target: { value: "Say hi" },
@@ -121,7 +146,13 @@ describe("ScriptStepEditor", () => {
       attempts: 2,
     });
     render(
-      <ScriptStepEditor variables={[]} varValues={{}} onChange={(frag) => { latest = frag; }} />,
+      <ScriptStepEditor
+        variables={[]}
+        varValues={{}}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
     );
     fireEvent.change(screen.getByPlaceholderText(/plain english/i), {
       target: { value: "Say hi" },
@@ -133,9 +164,7 @@ describe("ScriptStepEditor", () => {
   });
 
   it("discloses AI use and the no-provider state", async () => {
-    render(
-      <ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />,
-    );
+    render(<ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />);
     expect(await screen.findByTestId("script-ai-note")).toHaveTextContent(/Generate uses AI/);
     expect(await screen.findByTestId("script-ai-note")).toHaveTextContent(/always free/);
   });

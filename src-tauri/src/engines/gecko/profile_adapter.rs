@@ -113,8 +113,6 @@ pub fn write_camoufox_profile_prefs(
 }
 
 /// Writes the managed `user.js` into `profile_dir`, creating it if needed.
-
-/// Writes the managed `user.js` into `profile_dir`, creating it if needed.
 /// An optional environment manifest adds its translateable prefs (Stage 7).
 /// An optional credential-free proxy URL adds its `network.proxy.*` prefs
 /// (Stage 8). A proxy with embedded credentials is refused by the network
@@ -228,9 +226,9 @@ mod tests {
         let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
         assert!(user_js.contains("user_pref(\"browser.theme.content-theme\", 1);"));
         assert!(user_js.contains("user_pref(\"browser.theme.toolbar-theme\", 1);"));
-        assert!(user_js.contains(
-            "user_pref(\"layout.css.prefers-color-scheme.content-override\", 1);"
-        ));
+        assert!(
+            user_js.contains("user_pref(\"layout.css.prefers-color-scheme.content-override\", 1);")
+        );
         // Base prefs travel with the variant; stock env prefs never do.
         assert!(user_js.contains("user_pref(\"app.update.enabled\", false);"));
         assert!(!user_js.contains("intl.locale.requested"));

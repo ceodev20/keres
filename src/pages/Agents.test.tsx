@@ -162,10 +162,7 @@ describe("Agents", () => {
     expect(screen.getByTestId("provider-setup")).toBeInTheDocument();
     expect(screen.getByTestId("workflows-tabs")).toBeInTheDocument();
     // Tasks first: the runnable units lead, schedules and captures follow.
-    expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(mock.state.load).toHaveBeenCalled());
     expect(mock.state.loadProviders).toHaveBeenCalled();
   });

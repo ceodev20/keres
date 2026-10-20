@@ -92,12 +92,10 @@ pub struct LinkSession {
 }
 
 // --- auth configs (OAuth-first connect) ---------------------------------------
-///
-/// Auth configs define HOW users authenticate with a toolkit (Composio-
-/// managed OAuth vs custom/API-key schemes). The Settings UI resolves a
-/// toolkit → default auth config so users click "Connect Slack" instead of
-/// pasting auth-config ids from the Composio dashboard.
-
+// Auth configs define HOW users authenticate with a toolkit (Composio-
+// managed OAuth vs custom/API-key schemes). The Settings UI resolves a
+// toolkit → default auth config so users click "Connect Slack" instead of
+// pasting auth-config ids from the Composio dashboard.
 /// One authentication configuration for a toolkit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

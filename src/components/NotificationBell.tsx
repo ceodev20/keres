@@ -52,7 +52,7 @@ export function NotificationBell() {
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open ]);
+  }, [open]);
 
   const openLink = (item: BroadcastFeedItem) => {
     void markSeen(item.id);
@@ -65,7 +65,11 @@ export function NotificationBell() {
         type="button"
         onClick={() => setOpen((value) => !value)}
         data-testid="notification-bell"
-        title={unreadCount > 0 ? `${unreadCount} unread announcement${unreadCount === 1 ? "" : "s"}` : "Announcements"}
+        title={
+          unreadCount > 0
+            ? `${unreadCount} unread announcement${unreadCount === 1 ? "" : "s"}`
+            : "Announcements"
+        }
         aria-label={unreadCount > 0 ? `Announcements, ${unreadCount} unread` : "Announcements"}
         aria-expanded={open}
         className="relative rounded-lg p-1.5 text-muted transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-brand-500"
@@ -130,7 +134,9 @@ export function NotificationBell() {
                         <span className="truncate text-[13px] font-semibold text-text">
                           {item.title}
                         </span>
-                        <span className="flex-none text-[11px] text-faint">{ago(item.createdAtMs)}</span>
+                        <span className="flex-none text-[11px] text-faint">
+                          {ago(item.createdAtMs)}
+                        </span>
                       </span>
                       <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-muted">
                         {item.body}

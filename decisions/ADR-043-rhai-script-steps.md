@@ -26,7 +26,7 @@ New dependencies, §26 justification each:
   larger, faster-moving targets).
 - **`scraper 0.27`** (MIT/Apache): real HTML parsing for `parse_html` /
   `extract_text` / `extract_table`. The browser DOM stays the live path;
-  scripts parse *saved* HTML offline.
+  scripts parse _saved_ HTML offline.
 - **`chrono 0.4`** (MIT/Apache): `current_time` / `format_date`.
 - **`regex 1.13`** (MIT/Apache): match/replace/extract with per-call
   compile and capped inputs.
@@ -89,6 +89,6 @@ for script authoring must too, or every first draft fails with
 - Hostile scripts (infinite loop, huge allocation, traversal, `import`,
   non-http schemes) die inside the engine with named codes; replay
   pauses honestly via the existing healing ladder.
-- Promote-pass script *synthesis* (AI proposing scripts mid-promote) is
+- Promote-pass script _synthesis_ (AI proposing scripts mid-promote) is
   explicitly out of scope — the engine + gate land first, synthesis
   follows on evidence of demand.

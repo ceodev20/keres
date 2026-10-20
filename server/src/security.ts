@@ -36,7 +36,9 @@ export function validDeviceId(deviceId: unknown): deviceId is string {
 export function newLinkId(): string {
   const bytes = new Uint8Array(24);
   crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".charAt(b % 64)).join("");
+  return Array.from(bytes, (b) =>
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".charAt(b % 64),
+  ).join("");
 }
 
 export function bearerToken(req: Request): string | null {

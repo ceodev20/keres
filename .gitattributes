@@ -1,0 +1,12 @@
+# Line endings are normalized to LF in the repository AND in every checkout.
+#
+# Without this, Windows clones (core.autocrlf=true) get CRLF files while the
+# Linux CI runners get LF - and every formatter that defaults to LF
+# (prettier, rustfmt) then disagrees with the working tree. Pinning the
+# endings makes `npm run format:check` and `cargo fmt --check` behave
+# identically on every developer machine and every CI runner.
+* text=auto eol=lf
+
+# Batch files are executed by cmd.exe, which needs CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf

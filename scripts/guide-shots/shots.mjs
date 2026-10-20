@@ -8,7 +8,15 @@
  * Usage: node scripts/guide-shots/shots.mjs [--only <name>...]
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -110,21 +118,31 @@ const SHOTS = [
   { name: "guide-profiles", route: "/profiles", wait: "text=Work" },
   { name: "guide-workflows-tasks", route: "/agents", wait: "text=Weekday sheet report" },
   {
-    name: "guide-workflows-schedules", route: "/agents", tab: "Schedules",
-    wait: "text=Schedules", afterTab: "text=Weekday sheet report",
+    name: "guide-workflows-schedules",
+    route: "/agents",
+    tab: "Schedules",
+    wait: "text=Schedules",
+    afterTab: "text=Weekday sheet report",
   },
   {
-    name: "guide-new-task-dialog", route: "/agents", wait: "text=Weekday sheet report",
-    click: '[data-testid="new-task-link"]', element: '[role="dialog"]',
+    name: "guide-new-task-dialog",
+    route: "/agents",
+    wait: "text=Weekday sheet report",
+    click: '[data-testid="new-task-link"]',
+    element: '[role="dialog"]',
   },
   {
-    name: "guide-recorder-open", route: "/agents",
+    name: "guide-recorder-open",
+    route: "/agents",
     wait: '[data-testid="record-flow"]',
-    click: '[data-testid="record-flow"]', element: '[data-testid="floating-human-recorder"]',
+    click: '[data-testid="record-flow"]',
+    element: '[data-testid="floating-human-recorder"]',
     waitAfter: '[data-testid="floating-human-recorder"]',
   },
   {
-    name: "guide-recorder-tools", route: "/agents", variant: "recorder",
+    name: "guide-recorder-tools",
+    route: "/agents",
+    variant: "recorder",
     wait: '[data-testid="record-flow"]',
     click: '[data-testid="record-flow"]',
     select: { selector: 'select[aria-label="Choose a profile to record"]', value: "profile_work" },
@@ -132,39 +150,59 @@ const SHOTS = [
     waitAfter: "text=Steps",
   },
   {
-    name: "guide-workflows-recordings", route: "/agents", tab: "Recordings",
-    wait: "text=Recordings", afterTab: "text=Morning price check",
+    name: "guide-workflows-recordings",
+    route: "/agents",
+    tab: "Recordings",
+    wait: "text=Recordings",
+    afterTab: "text=Morning price check",
   },
   {
-    name: "guide-recorder-open", route: "/agents", tab: "Recordings",
-    wait: "text=Recordings", afterTab: "text=Morning price check",
-    click: '[data-testid="record-flow"]', element: '[data-testid="floating-human-recorder"]',
+    name: "guide-recorder-open",
+    route: "/agents",
+    tab: "Recordings",
+    wait: "text=Recordings",
+    afterTab: "text=Morning price check",
+    click: '[data-testid="record-flow"]',
+    element: '[data-testid="floating-human-recorder"]',
     waitAfter: '[data-testid="floating-human-recorder"]',
   },
   {
-    name: "guide-recorder-tools", route: "/agents", variant: "recorder", tab: "Recordings",
-    wait: "text=Recordings", afterTab: "text=Morning price check",
+    name: "guide-recorder-tools",
+    route: "/agents",
+    variant: "recorder",
+    tab: "Recordings",
+    wait: "text=Recordings",
+    afterTab: "text=Morning price check",
     click: '[data-testid="record-flow"]',
     select: { selector: 'select[aria-label="Choose a profile to record"]', value: "profile_work" },
     element: '[data-testid="floating-human-recorder"]',
     waitAfter: "text=Steps",
   },
   {
-    name: "guide-integrations-card", route: "/settings", element: '[data-testid="integrations-card"]',
+    name: "guide-integrations-card",
+    route: "/settings",
+    element: '[data-testid="integrations-card"]',
     wait: '[data-testid="trial-meter"]',
   },
   {
-    name: "guide-koofr-card", route: "/settings", element: '[data-testid="koofr-card"]',
+    name: "guide-koofr-card",
+    route: "/settings",
+    element: '[data-testid="koofr-card"]',
     wait: "text=user@example.com",
   },
   {
-    name: "guide-account-card", route: "/settings", element: '[data-testid="account-card"]',
+    name: "guide-account-card",
+    route: "/settings",
+    element: '[data-testid="account-card"]',
     wait: "text=Keres account",
   },
   {
-    name: "guide-upgrade-modal", route: "/settings", variant: "trial-spent",
+    name: "guide-upgrade-modal",
+    route: "/settings",
+    variant: "trial-spent",
     wait: '[data-testid="trial-upgrade"]',
-    click: '[data-testid="trial-upgrade"]', element: '[role="dialog"]',
+    click: '[data-testid="trial-upgrade"]',
+    element: '[role="dialog"]',
     waitAfter: '[data-testid="upgrade-modal"]',
   },
   { name: "guide-diagnostics", route: "/diagnostics", wait: '[data-testid="storage-card"]' },
@@ -175,10 +213,16 @@ function startVite() {
   // dies cleanly with .kill(), unlike shell-spawned grandchildren.
   const child = spawn(
     process.execPath,
-    ["node_modules/vite/bin/vite.js", "--port", String(PORT), "--strictPort",
+    [
+      "node_modules/vite/bin/vite.js",
+      "--port",
+      String(PORT),
+      "--strictPort",
       // IPv4 loopback explicitly: bare `localhost` may resolve to ::1 while
       // this script fetches 127.0.0.1, which then never connects.
-      "--host", "127.0.0.1"],
+      "--host",
+      "127.0.0.1",
+    ],
     { cwd: root, stdio: ["ignore", "pipe", "pipe"] },
   );
   child.stderr?.on("data", (chunk) => {

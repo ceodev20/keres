@@ -1985,13 +1985,7 @@ function EditStepSheet({
         />
       );
     case "runRecording":
-      return (
-        <RunRecordingSheet
-          onAdd={shared.onAdd}
-          onClose={shared.onClose}
-          initial={step}
-        />
-      );
+      return <RunRecordingSheet onAdd={shared.onAdd} onClose={shared.onClose} initial={step} />;
     case "ai":
       return <AiSheet {...shared} varValues={varValues} />;
     case "if":
@@ -2087,8 +2081,7 @@ function RunRecordingFields({
   useEffect(() => {
     void load();
   }, [load]);
-  const initialId =
-    initial?.runRecording?.recordingId ?? initial?.meta?.["recordingId"] ?? "";
+  const initialId = initial?.runRecording?.recordingId ?? initial?.meta?.["recordingId"] ?? "";
   const [selectedId, setSelectedId] = useState(initialId);
   // Report the initial selection once the list arrives (edit mode).
   useEffect(() => {
@@ -2100,9 +2093,9 @@ function RunRecordingFields({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">
-        Runs a saved flow right here, on the current page — its steps run in order and
-        anything it saves stays saved for the steps after. Loops, conditions and AI steps
-        inside it are refused at replay: keep those in the main flow.
+        Runs a saved flow right here, on the current page — its steps run in order and anything it
+        saves stays saved for the steps after. Loops, conditions and AI steps inside it are refused
+        at replay: keep those in the main flow.
       </p>
       {loading && recordings.length === 0 ? (
         <p className="text-sm text-muted">Loading recordings…</p>
@@ -3878,12 +3871,12 @@ function AddStepSheet({
                     kind === "runRecording" && subFlow
                       ? `Run “${subFlow.recordingName}”`
                       : kind === "loop" && loopMode === "rows"
-                      ? `Repeat each row in ${loopFileName || loopFilePath.split(/[/\\]/).pop() || "file"}`
-                      : kind === "loop" && loopMode === "count"
-                        ? `Repeat ${loopTimesClean}×`
-                        : kind === "loop"
-                          ? `Repeat while ${loopExpected || "condition"}`
-                          : undefined,
+                        ? `Repeat each row in ${loopFileName || loopFilePath.split(/[/\\]/).pop() || "file"}`
+                        : kind === "loop" && loopMode === "count"
+                          ? `Repeat ${loopTimesClean}×`
+                          : kind === "loop"
+                            ? `Repeat while ${loopExpected || "condition"}`
+                            : undefined,
                   condition: kind === "loop" ? loopCondition : null,
                   selector: pick?.selector || initial?.selector || null,
                   // Semantic-first: replay tries this before the CSS record.
@@ -3930,12 +3923,12 @@ function AddStepSheet({
                           : kind === "script"
                             ? scriptFrag?.variable.trim() || null
                             : kind === "loop" && loopMode === "rows"
-                            ? (() => {
-                                const bound = Object.values(loopColMap).filter(Boolean);
-                                if (loopFormat === "txt") bound.push(loopRowVar.trim() || "row");
-                                return bound.length ? bound.join(",") : null;
-                              })()
-                            : null,
+                              ? (() => {
+                                  const bound = Object.values(loopColMap).filter(Boolean);
+                                  if (loopFormat === "txt") bound.push(loopRowVar.trim() || "row");
+                                  return bound.length ? bound.join(",") : null;
+                                })()
+                              : null,
                   tag: pick?.tag || initial?.tag || null,
                   text: pick?.text || initial?.text || null,
                   name: pick?.name || initial?.name || null,
@@ -3982,25 +3975,25 @@ function AddStepSheet({
                                   recordingName: subFlow.recordingName,
                                 }
                               : kind === "wait"
-                              ? { ms: waitMs ?? "1000", seconds: value || "1" }
-                              : kind === "loop" && loopRowsMeta
-                                ? loopRowsMeta
-                                : kind === "loop" && loopTimesClean
-                                  ? { times: loopTimesClean }
-                                  : pick?.href
-                                    ? { href: pick.href }
-                                    : kind === "tabSwitch" || kind === "tabClose"
-                                      ? {
-                                          target: value,
-                                          ...(tabOptions.find((o) => o.value === value)?.url
-                                            ? {
-                                                targetUrl: tabOptions.find(
-                                                  (o) => o.value === value,
-                                                )!.url,
-                                              }
-                                            : {}),
-                                        }
-                                      : {},
+                                ? { ms: waitMs ?? "1000", seconds: value || "1" }
+                                : kind === "loop" && loopRowsMeta
+                                  ? loopRowsMeta
+                                  : kind === "loop" && loopTimesClean
+                                    ? { times: loopTimesClean }
+                                    : pick?.href
+                                      ? { href: pick.href }
+                                      : kind === "tabSwitch" || kind === "tabClose"
+                                        ? {
+                                            target: value,
+                                            ...(tabOptions.find((o) => o.value === value)?.url
+                                              ? {
+                                                  targetUrl: tabOptions.find(
+                                                    (o) => o.value === value,
+                                                  )!.url,
+                                                }
+                                              : {}),
+                                          }
+                                        : {},
                 });
                 onAdd(step);
                 // Set-variable steps seed the draft's live values so later
@@ -4167,8 +4160,8 @@ function ExtractSheet({
           )
         ) : (
           <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
-            Will capture the entire page when this step runs — text, or its HTML source
-            if HTML is chosen below.
+            Will capture the entire page when this step runs — text, or its HTML source if HTML is
+            chosen below.
           </p>
         )}
         <div className="flex gap-2">
@@ -4519,9 +4512,7 @@ function LogicSheet({
     }
     const s: DraftStep = newStep(actKind, {
       label:
-        actKind === "runRecording" && actSubFlow
-          ? `Run “${actSubFlow.recordingName}”`
-          : undefined,
+        actKind === "runRecording" && actSubFlow ? `Run “${actSubFlow.recordingName}”` : undefined,
       selector: actNeedsPick ? (actPick?.selector ?? null) : null,
       locator: actPick ? (semanticLocator(actPick) ?? null) : null,
       frameSelector: actPick?.frameSelector ?? null,

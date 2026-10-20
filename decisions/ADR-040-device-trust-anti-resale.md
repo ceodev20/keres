@@ -14,7 +14,7 @@ email link signs the requesting machine in. Without device trust, one Pro
 account becomes an unlimited resale good — the buyer forwards one link per
 machine and every copy gets full Pro. A client-side kill-switch cannot fix
 this (the reseller controls the client); the backend must stop issuing
-*value* to strangers' machines.
+_value_ to strangers' machines.
 
 ## Decisions
 
@@ -41,7 +41,7 @@ Rotation (`POST /v1/auth/refresh`) requires `accountId + deviceId`, checks
 standing first, and verifies the rotated Supabase session belongs to the
 claimed account. A refresh token lifted onto another machine is denied at
 the gate even though the token itself is valid. Unknown machines are
-registered as pending on first contact so the owner *sees the attempt*.
+registered as pending on first contact so the owner _sees the attempt_.
 
 ### D4 — Caller identity is verified live, per request
 
@@ -64,7 +64,7 @@ more than ten freeloaders.
 
 ### D6 — Existing devices and offline use are never broken by this
 
-Only *new* registrations pend; every device that already holds a lease
+Only _new_ registrations pend; every device that already holds a lease
 keeps working through its grace window. Offline machines evaluate their
 cached lease exactly as before. Approval/deny/revoke are explicit
 online actions with structured errors — approval must never be recorded
@@ -102,7 +102,7 @@ machine (checkout custom data). The fix binds them.
 server stores them as Lemon Squeezy custom data alongside `account_id`.
 
 **D7.2 — The payment webhook activates the buyer.** On every Pro-granting
-event, after the entitlement write, the server flips a *pending*
+event, after the entitlement write, the server flips a _pending_
 purchasing device to active (`device.auto_approved_purchase` audit) and
 claims its install to the account (so install-ban restore links too).
 This is not self-approval: the trust event is the processor's verified

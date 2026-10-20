@@ -133,8 +133,7 @@ export function IntegrationsCard() {
   // user who just connected — and the nudge must never promise "unlimited"
   // to a metered trial.
   const grandfathered = trial?.state === "grandfathered";
-  const trialRunsLeft =
-    trial?.state === "trial" ? Math.max(0, trial.quota - trial.used) : null;
+  const trialRunsLeft = trial?.state === "trial" ? Math.max(0, trial.quota - trial.used) : null;
 
   // Toolkit catalog for the service picker: loaded once per configured
   // session, silently in the background (the picker shows its own loading
@@ -284,8 +283,8 @@ export function IntegrationsCard() {
             className="rounded-lg border border-line bg-surface2 p-3 text-xs text-muted"
             data-testid="integrations-grandfathered"
           >
-            Connected before Pro — your setup keeps working, unlimited. New connections start a
-            free trial.
+            Connected before Pro — your setup keeps working, unlimited. New connections start a free
+            trial.
           </p>
         ) : null}
         {isFree && !grandfathered && trial?.state === "unenrolled" ? (
@@ -406,7 +405,9 @@ export function IntegrationsCard() {
             <p className="text-xs text-muted">
               Stored in your OS keyring, never shown again. Afterwards every service below connects
               with one click — no more keys.
-              {isFree ? " Connecting apps needs Keres Pro — saving a key will ask you to upgrade." : null}
+              {isFree
+                ? " Connecting apps needs Keres Pro — saving a key will ask you to upgrade."
+                : null}
             </p>
           </div>
         ) : (
@@ -545,7 +546,9 @@ export function IntegrationsCard() {
                   auth={toolkitAuth}
                   methods={keyableMethods(toolkitAuth)}
                   busy={busy}
-                  onConnect={(mode, fields) => void handleConnectWithKey(toolkitAuth.slug, mode, fields)}
+                  onConnect={(mode, fields) =>
+                    void handleConnectWithKey(toolkitAuth.slug, mode, fields)
+                  }
                   onCancel={handleCancelKeyForm}
                 />
               ) : null}
@@ -750,10 +753,13 @@ function KeyConnectPanel({
       (field) => field.required && (values[field.name] ?? "").trim().length === 0,
     );
     if (missing) return;
-    onConnect(method.mode, method.fields.map((field) => ({
-      name: field.name,
-      value: (values[field.name] ?? "").trim(),
-    })));
+    onConnect(
+      method.mode,
+      method.fields.map((field) => ({
+        name: field.name,
+        value: (values[field.name] ?? "").trim(),
+      })),
+    );
   }
 
   if (!method) return null;
@@ -767,9 +773,9 @@ function KeyConnectPanel({
       <div className="space-y-1">
         <h4 className="text-sm font-medium text-text">Connect {auth.name}</h4>
         <p className="text-xs text-muted">
-          {auth.name} signs in with {method.name.toLowerCase()} instead of a browser page — paste
-          it below. It goes straight to Composio and lives on the connection there; Keres never
-          saves it.
+          {auth.name} signs in with {method.name.toLowerCase()} instead of a browser page — paste it
+          below. It goes straight to Composio and lives on the connection there; Keres never saves
+          it.
         </p>
       </div>
       {methods.length > 1 ? (

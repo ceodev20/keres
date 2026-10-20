@@ -333,7 +333,7 @@ impl ProfileManager {
         let runtime = self.runtime.start_runtime(&created.runtime_id)?;
         self.publish_runtime_lifecycle(id, &runtime);
         log::info!("profile {id} launched (runtime {})", runtime.runtime_id);
-        Ok(self.to_descriptor(&metadata))
+        Ok(self.to_descriptor(metadata))
     }
 
     /// Stops the profile's active runtime. Idempotent when already stopped.
