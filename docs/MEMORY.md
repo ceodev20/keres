@@ -2124,3 +2124,24 @@ Built: (1) Anomaly engine `accountAnomalies` (fleet≥5, free-cap overage, 24h b
 Verified: server 67/67 (12 new admin-ops), Rust full lib 1837 (1824 pass, 0 fail), tsc 0, frontend notifications 13/13; staging+prod deployed + smoke-green; /admin has Broadcasts/plan/anomaly/audit-toggle/deletes; feeds live; console JS node-checked; site redeployed (logo+Camoufox both pages); exe 4D365455 sync; dist Da-Hd_2m (bell/modal/footer in bundle). CLI binary not relinked (os-112; code compiled, CI builds release CLIs). C: ~809MB.
 NOT live-proven: operator-key mutations (grant/delete/compose/delete-broadcast) — key is owner-held; owner exercises from /admin. OWNER ACTIONS: (a) RESTART the app (nothing new appears until then — bell, modal, devices sync all need the new build running); (b) Settings → account server must be api.keresruntime.com (where broadcasts are composed); (c) sign in (or Refresh) once so this machine registers its device row; (d) Supabase SITE_URL still pending from before.
 
+
+## Windows-first CI/CD, and the pipeline that never shipped (Oct-19)
+
+User: "read opencode_input.txt and let do ci/cd workflow of windows os first and when it works as expected we can do the other os distribution". The file held a GitHub PAT (never committed, never printed; the file stays git-ignored).
+
+**State found:** the source repo (private) was red on every CI run since Aug 2026 — lint failed on a stale `eslint-disable react/no-array-index-key` (rule not installed), `cargo fmt --check` failed with 192 diffs over 30 files, and `cargo clippy --all-targets -- -D warnings` had **77** errors, including Windows-only dead code (the macOS/Linux updater helpers were compiled on Windows and flagged). The public mirror `tunagy/keres-releases` held releases with **zero assets**: the old workflow's release action reported "Uploaded …" for six files, and none of them became visible. The built-in feed URL 404ed, so no installed app could update.
+
+**Fixed, in order:**
+1. Lint: removed the stale disable comment (the rule is not installed; the key is already `${i}-${line}`).
+2. `cargo fmt` over the tree (master had never been rustfmt-clean — one file even had test functions at column 0 inside `mod tests`).
+3. All 77 clippy errors, by hand (clippy's own `--fix` aborted on a bad suggestion): needless borrows, `map_err`→`inspect_err`, `too_many_arguments` (allowed, documented), dead code re-gated with `#[cfg(target_os = …)]` (and the updater tests split per OS), a `never_loop` rewritten as a labelled block `'attempt: { … break 'attempt StepRecovery::…; }` with identical control flow, `question_mark`, `manual_clamp`, `map_entry`, `doc_lazy_continuation`.
+4. `.gitattributes` (`* text=auto eol=lf`) + `prettier --write .` (94 files): Windows clones were CRLF while CI was LF, and Prettier (LF by default) disagreed with the working tree. Line endings are now pinned per platform.
+5. `rust-toolchain.toml` pinning **1.97.1** (with rustfmt+clippy): a floating `stable` is why CI was red for weeks — upstream lint additions broke an unrelated release.
+6. **Windows-first distribution as configuration**: `CI_TARGETS` / `RELEASE_TARGETS` repo variables (both `windows`) drive `.github/scripts/release-plan.mjs`, which yields the build matrix, the feed fragments and the platform keys a complete feed must carry. `merge-feed.mjs` gained `--require`, so a Windows-only release publishes a Windows-only feed (honest) instead of failing on platforms nobody ships. Adding macOS/Linux later = one variable change.
+7. **The release pipeline now proves itself**: publishes via `gh release upload --clobber` (the action's cross-repo uploads vanished), then fetches the versioned URL *and* the built-in default URL, parses them, checks the version, and fetches every artifact the feed points at. A green run that published a broken feed is a failed release.
+
+**Also fixed:** `merge-feed.mjs` parsed its fragments as "everything after `--sums`", so the `--require` value was read as a fragment path — argument parsing is now positional-agnostic. `SHA256SUMS.txt` no longer lists the build fragments it does not publish.
+
+**Verified on this box:** `cargo fmt --check` clean · `cargo clippy --all-targets -- -D warnings` clean · **1865 lib tests pass, 0 fail** · frontend: typecheck, eslint, prettier, **490 vitest tests**, build all green.
+
+**Environment truth (this box):** 2 GB RAM, 0.2 GB free → the Rust **link step** dies with `STATUS_STACK_BUFFER_OVERRUN` (a linker OOM, not a code error). Build with `CARGO_TARGET_DIR` in Temp, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_BUILD_JOBS=2`. C: was 100 % full (freed ~6.4 GB of stale scratch build cache + `src-tauri/target`).

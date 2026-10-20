@@ -1,6 +1,6 @@
 # ADR-017 — Updates & Distribution
 
-**Status:** Accepted
+**Status:** Accepted (D7/D8 added October 2026 — Windows-first distribution)
 **Date:** August 2026
 **Stage:** 17 — Updates & Distribution
 
@@ -106,6 +106,43 @@ binary present + recorded version match) extends the Stage 16 ledger as
 cheap tamper evidence — never claimed to be re-verification of deleted
 artifacts.
 
+### D7 — Windows ships first; the OS set is configuration
+
+Distribution starts on Windows. The other desktops join when their
+distribution path is ready, not before.
+
+- The OS set lives in two repository variables (`CI_TARGETS`,
+  `RELEASE_TARGETS`, comma separated: `windows`, `macos`, `linux`), both
+  defaulting to `windows`. `.github/scripts/release-plan.mjs` turns the
+  list into the build matrix, the per-OS feed fragments and the platform
+  keys a complete feed must carry; both workflows read it, so adding an
+  OS is a variable change, not a code change.
+- The feed merger is told which platform keys a complete feed must
+  carry. A Windows-only release therefore publishes a `windows-x86_64`
+  feed — not a feed that also claims `darwin-aarch64` and
+  `linux-x86_64` it never built (an installed app would then tell macOS
+  and Linux users "no artifact for platform"), and not a failure over
+  platforms nobody ships yet. The full four-key requirement stays the
+  default, so a release that enabled an OS and failed to build it still
+  fails instead of publishing a hole.
+- A release is only "done" when the public feed it published actually
+  resolves: the workflow fetches the versioned URL _and_ the built-in
+  default URL, parses them, and fetches every artifact the feed points
+  at. The earlier pipeline published releases whose assets never became
+  visible (the mirror held zero assets and the feed 404ed) and nothing
+  noticed until a user tried to update.
+
+### D8 — Deterministic toolchain, deterministic line endings
+
+The Rust toolchain is pinned (`rust-toolchain.toml`, channel `1.97.1`)
+and line endings are pinned (`.gitattributes`, `* text=auto eol=lf`).
+
+Rationale: a floating `stable` turns every upstream lint addition into a
+red CI run, and a mixed CRLF/LF checkout turns every LF-defaulting
+formatter (Prettier, rustfmt) into a disagreement with the working tree.
+Both cost real time and both produced exactly the failure they are meant
+to prevent. Upgrades are deliberate, together with the code they flag.
+
 ## Consequences
 
 - New Rust module `updates/`; new `ErrorCategory::Updates`; config schema
@@ -115,3 +152,11 @@ artifacts.
   stale `ci.yml` trigger (`main`) is fixed to `master` so CI finally runs.
 - Unsigned-install reality and private-repo download limits are visible
   limitations, not silent ones; both have documented unblock paths.
+- The public mirror is published with the GitHub CLI (`gh release
+upload --clobber`) instead of the release action: the action reported
+  successful uploads for assets that never became visible on the
+  cross-repo release.
+- The default feed URL resolves through `releases/latest`, so only app
+  releases may be published to the mirror — a newer unrelated release
+  would make the built-in feed 404. The release workflow verifies the
+  default URL after publishing.
