@@ -206,6 +206,11 @@ jobs:
               --title "Keres $TAG" --generate-notes
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber $files latest.json SHA256SUMS.txt
+          # A release created with the workflow's own GITHUB_TOKEN lands as a
+          # DRAFT (a PAT does not). Publish it explicitly, and mark it as the
+          # latest - a draft release is invisible to the release page and to
+          # `releases/latest`.
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 
       # PUBLIC distribution (ADR-017 D1, enabled): installers + the signed
       # feed go to tunagy/keres-releases (public), which DEFAULT_FEED_URL in
@@ -225,6 +230,10 @@ jobs:
               --title "Keres $TAG" --generate-notes --target main
           fi
           gh release upload "$TAG" --repo "$REPO" --clobber $files latest.json SHA256SUMS.txt
+          # Publish it explicitly and mark it as the latest: the built-in
+          # feed URL resolves through `releases/latest`, so a release that
+          # stays a draft (or an older one that stays latest) breaks updates.
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest
 
       # The point of the mirror is that an installed app can UPDATE. Prove
       # it: the feed the app actually fetches must resolve, parse, name this
