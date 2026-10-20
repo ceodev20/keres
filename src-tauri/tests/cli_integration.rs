@@ -14,6 +14,20 @@ fn argv(words: &[&str]) -> Vec<String> {
         .collect()
 }
 
+/// The CLI boots the real Core, which binds the local MCP HTTP server and
+/// the gateway WebSocket to FIXED ports. Two CLI runs at the same time
+/// therefore fight over the same port, and the loser fails with
+/// `MCP_TRANSPORT_ERROR` ("could not bind 127.0.0.1:…") before the command
+/// under test ever runs.
+///
+/// The CLI is a singleton on this machine, so the test serializes the
+/// commands that boot a Core. Commands that never open one (help, version,
+/// parse errors) need no lock.
+fn cli_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[test]
 fn help_exits_zero() {
     assert_eq!(run(argv(&["help"])), ExitCode::Success as i32);
@@ -32,16 +46,19 @@ fn unknown_command_exits_invalid_args() {
 #[test]
 fn auth_status_exits_zero() {
     // Reads the real local auth store; always succeeds (signed out = Free).
+    let _guard = cli_lock();
     assert_eq!(run(argv(&["auth", "status"])), ExitCode::Success as i32);
 }
 
 #[test]
 fn status_reports_real_counts() {
+    let _guard = cli_lock();
     assert_eq!(run(argv(&["status"])), ExitCode::Success as i32);
 }
 
 #[test]
 fn update_status_exits_zero() {
+    let _guard = cli_lock();
     assert_eq!(run(argv(&["update", "status"])), ExitCode::Success as i32);
 }
 

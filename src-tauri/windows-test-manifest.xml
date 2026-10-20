@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Windows loads Common Controls v6 - and therefore TaskDialogIndirect,
+  which Tauri's dialogs use - only for processes that declare the
+  side-by-side dependency below.
+
+  The app binaries get this manifest from tauri-build. Test binaries do
+  NOT: tauri-build links the manifest into binary targets only. So a
+  test that links the Tauri runtime (the CLI integration test) dies at
+  load time with STATUS_ENTRYPOINT_NOT_FOUND before a single assertion
+  runs.
+
+  build.rs embeds this file into the test targets with a test-scoped
+  linker flag, leaving tauri-build's own manifest on the app binaries.
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity
+        type="win32"
+        name="Microsoft.Windows.Common-Controls"
+        version="6.0.0.0"
+        processorArchitecture="*"
+        publicKeyToken="6595b64144ccf1df"
+        language="*"
+      />
+    </dependentAssembly>
+  </dependency>
+</assembly>
