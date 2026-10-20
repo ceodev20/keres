@@ -85,7 +85,10 @@ export function plan(targetList) {
 
   return {
     targets: ordered,
-    matrix,
+    // `matrix` is the GitHub Actions shape (a mapping with `include`);
+    // `entries` is the plain list, for humans and local tooling.
+    matrix: { include: matrix },
+    entries: matrix,
     required,
     fragments: ordered.map((name) => TARGETS[name].fragment),
   };
