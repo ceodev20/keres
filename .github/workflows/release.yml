@@ -1,16 +1,23 @@
 name: Release
 
-# Builds Keres for Windows, macOS, and Linux on a version tag (vX.Y.Z),
-# merges the per-OS minisign-signed updater fragments into one latest.json
-# (one entry per platform key, so each OS updates to its own artifact),
-# attaches everything to this repo's GitHub Release, and mirrors
-# installers + the signed feed to the PUBLIC releases repo
-# (tunagy/keres-releases) that installed apps check by default.
+# Builds Keres on a version tag (vX.Y.Z), merges the per-OS minisign-signed
+# updater fragments into one latest.json (one entry per platform key, so
+# each OS updates to its own artifact), attaches everything to this repo's
+# GitHub Release, and mirrors installers + the signed feed to the PUBLIC
+# releases repo (tunagy/keres-releases) that installed apps check by default.
 #
 # Unsigned by Authenticode / Apple notarization (ADR-017 D2): update
 # integrity comes from minisign signatures verified before anything
 # executes — SmartScreen/Gatekeeper warnings on first install are
 # documented in docs/RELEASE.md, never hidden.
+#
+# WINDOWS FIRST. The OS matrix comes from the `RELEASE_TARGETS` repository
+# variable (comma separated: windows, macos, linux) and defaults to Windows
+# only. macOS and Linux join when their distribution is ready — the feed
+# merger is told exactly which platform keys a complete feed must carry, so
+# a Windows-only release publishes a Windows-only feed (honest) instead of
+# failing on missing platforms (or, worse, claiming platforms it never
+# built).
 #
 # Requires repository secrets:
 #   KERES_UPDATER_PRIVATE_KEY         (tauri signer secret key)
@@ -25,30 +32,42 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "OS targets to build (windows, macos, linux). Empty = RELEASE_TARGETS."
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      required: ${{ steps.plan.outputs.required }}
+      fragments: ${{ steps.plan.outputs.fragments }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve the OS matrix
+        id: plan
+        run: node .github/scripts/release-plan.mjs "$TARGETS" >> "$GITHUB_OUTPUT"
+        env:
+          TARGETS: ${{ github.event.inputs.targets || vars.RELEASE_TARGETS || 'windows' }}
+
   build:
     name: Build (${{ matrix.name }})
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: windows-x86_64
-            os: windows-latest
-            bundles: msi nsis
-            fragment: fragment-windows.json
-          - name: macos-universal
-            os: macos-latest
-            bundles: dmg app
-            target: universal-apple-darwin
-            fragment: fragment-macos.json
-          - name: linux-x86_64
-            os: ubuntu-22.04
-            bundles: appimage deb
-            fragment: fragment-linux.json
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -59,13 +78,19 @@ jobs:
           cache: npm
 
       - name: Add macOS Intel target (universal build)
-        if: matrix.name == 'macos-universal'
+        if: matrix.target == 'macos'
         run: rustup target add x86_64-apple-darwin
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+        shell: bash
 
       - name: Install Linux system dependencies
-        if: matrix.name == 'linux-x86_64'
+        if: matrix.target == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -81,7 +106,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.KERES_UPDATER_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.KERES_UPDATER_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }} --features custom-protocol
+        run: npm run tauri build -- --bundles ${{ matrix.bundles }} ${{ matrix.target_triple && format('--target {0}', matrix.target_triple) || '' }} --features custom-protocol
 
       # The headless CLI (`src-tauri/src/bin/keres-cli.rs`) builds as a
       # side effect of the app build but Tauri bundles only ship the main
@@ -89,10 +114,10 @@ jobs:
       - name: Stage standalone CLI binary
         shell: bash
         run: |
-          bin="src-tauri/target/${{ matrix.target || 'release' }}/keres-cli"
-          if [ "${{ matrix.name }}" = "windows-x86_64" ]; then bin="$bin.exe"; fi
+          bin="src-tauri/target/${{ matrix.target_triple || 'release' }}/keres-cli"
+          if [ "${{ matrix.target }}" = "windows" ]; then bin="$bin.exe"; fi
           mkdir -p cli-dist
-          cp "$bin" "cli-dist/keres-cli-${{ matrix.name }}${{ matrix.name == 'windows-x86_64' && '.exe' || '' }}"
+          cp "$bin" "cli-dist/keres-cli-${{ matrix.name }}${{ matrix.target == 'windows' && '.exe' || '' }}"
           ls -la cli-dist
 
       # One feed fragment per OS job (node: identical on every runner).
@@ -104,7 +129,7 @@ jobs:
           RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
         run: |
           node .github/scripts/feed-fragment.mjs \
-            --bundle "src-tauri/target/${{ matrix.target || 'release' }}/bundle" \
+            --bundle "src-tauri/target/${{ matrix.target_triple || 'release' }}/bundle" \
             --base "${RELEASE_BASE_URL:-https://github.com/tunagy/keres-releases/releases/download/${{ github.ref_name }}}" \
             --out "${{ matrix.fragment }}"
 
@@ -118,9 +143,9 @@ jobs:
             ${{ matrix.fragment }}
           if-no-files-found: error
 
-  release:
+  publish:
     name: Merge feed + publish + mirror
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -136,17 +161,18 @@ jobs:
 
       - name: Merge feed + checksums
         run: |
+          set -euo pipefail
+          # One fragment per built OS, straight from the downloaded artifacts.
+          # `--require` states which platform keys a COMPLETE feed must
+          # carry, so a target that failed to build fails the release.
           node .github/scripts/merge-feed.mjs \
             --version "${{ github.ref_name }}" \
             --notes "Keres ${{ github.ref_name }}" \
             --artifacts dist \
             --out latest.json \
             --sums SHA256SUMS.txt \
-            dist/windows-x86_64/fragment-windows.json \
-            dist/macos-universal/fragment-macos.json \
-            dist/linux-x86_64/fragment-linux.json
-        env:
-          REF_NAME: ${{ github.ref_name }}
+            --require "${{ needs.plan.outputs.required }}" \
+            dist/*/fragment-*.json
 
       # Tag is "vX.Y.Z"; the feed version is bare semver.
       - name: Normalize feed version
@@ -154,37 +180,104 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
 
-      # Fragments are build bookkeeping, not release content.
+      # Fragments are build bookkeeping, not release content. The merger
+      # already excluded them from SHA256SUMS.txt; drop them from the
+      # upload as well.
       - name: Drop feed fragments from artifacts
         run: rm -f dist/*/fragment-*.json
 
-      - name: Publish to this repo's release (collaborator-visible)
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/**/*
-            latest.json
-            SHA256SUMS.txt
-          generate_release_notes: true
+      # Publish to this repo's release (collaborator-visible).
+      - name: Publish to this repo's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=$(find dist -type f | sort)
+          if [ -z "$files" ]; then echo "no artifacts to publish" >&2; exit 1; fi
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" \
+              --title "Keres $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber $files latest.json SHA256SUMS.txt
 
       # PUBLIC distribution (ADR-017 D1, enabled): installers + the signed
       # feed go to tunagy/keres-releases (public), which DEFAULT_FEED_URL in
       # src-tauri/src/updates/model.rs points at. Requires the RELEASE_PAT
       # secret (classic token, `repo` scope).
       - name: Mirror to public releases repo
-        uses: softprops/action-gh-release@v2
-        with:
-          repository: tunagy/keres-releases
-          token: ${{ secrets.RELEASE_PAT }}
-          files: |
-            dist/**/*.msi
-            dist/**/*.exe
-            dist/**/*.dmg
-            dist/**/*.AppImage
-            dist/**/*.deb
-            dist/**/*.tar.gz
-            dist/**/*.sig
-            dist/**/keres-cli*
-            latest.json
-            SHA256SUMS.txt
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          REPO: tunagy/keres-releases
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          files=$(find dist -type f | sort)
+          if [ -z "$files" ]; then echo "no artifacts to mirror" >&2; exit 1; fi
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" \
+              --title "Keres $TAG" --generate-notes --target main
+          fi
+          gh release upload "$TAG" --repo "$REPO" --clobber $files latest.json SHA256SUMS.txt
+
+      # The point of the mirror is that an installed app can UPDATE. Prove
+      # it: the feed the app actually fetches must resolve, parse, name this
+      # version, and point at artifacts that are really there. A green
+      # workflow that published a broken feed is a failed release.
+      - name: Verify the public update feed
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          versioned="https://github.com/tunagy/keres-releases/releases/download/${TAG}/latest.json"
+          default="https://github.com/tunagy/keres-releases/releases/latest/download/latest.json"
+          for url in "$versioned" "$default"; do
+            echo "checking $url"
+            for attempt in 1 2 3 4 5; do
+              if curl -fsSL --retry 3 --retry-delay 5 "$url" -o public-latest.json; then
+                break
+              fi
+              if [ "$attempt" = "5" ]; then
+                echo "public feed does not resolve: $url" >&2
+                exit 1
+              fi
+              sleep 10
+            done
+            node -e '
+              const fs = require("fs");
+              const feed = JSON.parse(fs.readFileSync("public-latest.json", "utf8"));
+              const want = process.env.REF_NAME.replace(/^v/, "");
+              if (feed.version !== want) {
+                console.error(`feed version ${feed.version} != ${want}`);
+                process.exit(1);
+              }
+              const keys = Object.keys(feed.platforms || {});
+              if (keys.length === 0) {
+                console.error("public feed carries no platform");
+                process.exit(1);
+              }
+              console.log(`public feed ok: version ${feed.version}, platforms ${keys.join(", ")}`);
+            '
+          done
+
+      # Every artifact the feed points at must actually be downloadable -
+      # the check the old pipeline never made, and the reason the mirror
+      # could look published while serving 404s.
+      - name: Verify the public artifacts resolve
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const feed = JSON.parse(fs.readFileSync("latest.json", "utf8"));
+            const urls = Object.values(feed.platforms).map((entry) => entry.url);
+            fs.writeFileSync("artifact-urls.txt", urls.join("\n"));
+          '
+          while read -r url; do
+            [ -n "$url" ] || continue
+            echo "checking $url"
+            curl -fsSL -r 0-0 --retry 3 --retry-delay 5 "$url" -o /dev/null
+          < artifact-urls.txt

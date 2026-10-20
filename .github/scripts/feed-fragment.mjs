@@ -70,7 +70,9 @@ for (const file of files) {
 }
 
 if (Object.keys(platforms).length === 0) {
-  console.error(`no updater artifacts (*.msi.sig / *.app.tar.gz.sig / *.AppImage.tar.gz.sig) under ${bundleDir}`);
+  console.error(
+    `no updater artifacts (*.msi.sig / *.app.tar.gz.sig / *.AppImage.tar.gz.sig) under ${bundleDir}`,
+  );
   const names = [...files].map((f) => f.slice(f.lastIndexOf("/") + 1)).join(", ");
   console.error(`found files: ${names || "(none)"}`);
   process.exit(1);

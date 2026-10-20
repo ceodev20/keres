@@ -1,0 +1,7 @@
+[toolchain]
+# Pinned on purpose. A floating "stable" turns every upstream lint addition
+# into a red CI run and an unrelated release delay; the version is bumped
+# deliberately, together with the code it flags.
+channel = "1.97.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

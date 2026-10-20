@@ -1,13 +1,47 @@
 name: CI
 
+# Windows first. The OS matrix comes from the `CI_TARGETS` repository
+# variable (comma separated: windows, macos, linux) and defaults to Windows
+# only - the other desktops join the plan when their distribution is ready,
+# not before. `workflow_dispatch` can override the list for a one-off run.
+#
+# The Rust toolchain is pinned by `rust-toolchain.toml` at the repository
+# root: a floating "stable" breaks CI whenever upstream ships a new lint,
+# which is exactly how this workflow went red for weeks.
+
 on:
   push:
     branches: [master]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      targets:
+        description: "OS targets to verify (windows, macos, linux). Empty = CI_TARGETS."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
 
 jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Resolve the OS matrix
+        id: plan
+        run: node .github/scripts/release-plan.mjs "$TARGETS" >> "$GITHUB_OUTPUT"
+        env:
+          TARGETS: ${{ github.event.inputs.targets || vars.CI_TARGETS || 'windows' }}
+
   frontend:
     name: Frontend checks
     runs-on: ubuntu-latest
@@ -31,16 +65,16 @@ jobs:
         run: npm run build
 
   backend:
-    name: Rust checks (${{ matrix.os }})
+    name: Rust checks (${{ matrix.name }})
+    needs: plan
     strategy:
       fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux system dependencies
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.target == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -48,9 +82,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install Rust (pinned by rust-toolchain.toml)
+        run: |
+          rustc --version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+        shell: bash
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
