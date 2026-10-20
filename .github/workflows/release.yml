@@ -124,7 +124,12 @@ jobs:
       # Artifacts and the feed live on the PUBLIC releases mirror so
       # unauthenticated update checks work; override with the
       # RELEASE_BASE_URL repo variable if hosting moves.
+      #
+      # `shell: bash` is explicit: the default shell on a Windows runner is
+      # PowerShell, which cannot parse the line continuations or the
+      # ${VAR:-default} expansion below.
       - name: Write feed fragment
+        shell: bash
         env:
           RELEASE_BASE_URL: ${{ vars.RELEASE_BASE_URL }}
         run: |
