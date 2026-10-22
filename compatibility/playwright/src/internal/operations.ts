@@ -125,12 +125,34 @@ export interface UrlPattern {
   contains?: string;
 }
 
-function urlPatternJson(pattern: UrlPattern): Record<string, unknown> {
+/**
+ * What a Playwright developer may pass to `waitForURL`.
+ *
+ * Playwright accepts a string, a RegExp, or a predicate. Keres matches URL
+ * patterns by substring/exact/glob, so a string maps to `exact` and a
+ * RegExp maps to `contains` over its literal source. Anything else is
+ * refused HERE with a clear message — silently sending a malformed pattern
+ * used to surface as a cryptic "missing field `value`" from the gateway.
+ */
+export type UrlPatternInput = UrlPattern | string | RegExp;
+
+function urlPatternJson(pattern: UrlPatternInput): Record<string, unknown> {
+  if (typeof pattern === "string") {
+    return { type: "exact", value: pattern };
+  }
+  if (pattern instanceof RegExp) {
+    // Keres has no regex URL matcher: use the pattern's literal source and
+    // match it as a substring, which is what `/submitted/` means in practice.
+    return { type: "contains", value: pattern.source };
+  }
   if (pattern.exact !== undefined) {
     return { type: "exact", value: pattern.exact };
   }
   if (pattern.glob !== undefined) return { type: "glob", value: pattern.glob };
-  return { type: "contains", value: pattern.contains };
+  if (pattern.contains !== undefined) {
+    return { type: "contains", value: pattern.contains };
+  }
+  throw new TypeError("waitForURL needs a URL string, a RegExp, or { exact | glob | contains }");
 }
 
 // --- cookie/storage models --------------------------------------------------------
@@ -185,6 +207,17 @@ export interface ActionResult {
 }
 
 /**
+ * Extra time the CLIENT waits beyond the operation's own timeout.
+ *
+ * The operation timeout is the SERVER's deadline: the server stops working
+ * and answers with a structured ACTION_TIMEOUT. If the client used the same
+ * number, the transport timeout would fire first and the caller would get a
+ * generic "timed out" instead of the honest "the action timed out" — and,
+ * worse, the operation was still running server-side.
+ */
+const CLIENT_TIMEOUT_GRACE_MS = 2_000;
+
+/**
  * Executes one operation against a page. Action failures arrive as structured
  * results (status FAILED) rather than transport errors — translate both into
  * the typed error surface so callers only ever catch one hierarchy.
@@ -196,12 +229,14 @@ export async function execute(
   operation: Record<string, unknown>,
   timeoutMs?: number,
 ): Promise<ActionResult> {
+  const transportTimeout =
+    timeoutMs === undefined ? undefined : timeoutMs + CLIENT_TIMEOUT_GRACE_MS;
   const result = (await connection.request(
     "automation.execute",
     {
       request: { sessionId, operation: { ...operation, pageId } },
     },
-    timeoutMs,
+    transportTimeout,
   )) as ActionResult;
   if (result.status === "FAILED") {
     throw fromGatewayError(
@@ -312,7 +347,7 @@ export const ops = {
     state: selectorStateJson(state),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   }),
-  waitForUrl: (pattern: UrlPattern, timeoutMs?: number): Record<string, unknown> => ({
+  waitForUrl: (pattern: UrlPatternInput, timeoutMs?: number): Record<string, unknown> => ({
     type: "waitForUrl",
     pattern: urlPatternJson(pattern),
     ...(timeoutMs !== undefined ? { timeoutMs } : {}),

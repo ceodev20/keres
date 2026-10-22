@@ -10,6 +10,7 @@ packages pin the same shapes; any wire-shape change must touch BOTH suites.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import Any, Dict, List, Optional, Sequence, Union
 from urllib.parse import urlparse
 
@@ -147,12 +148,34 @@ def _load_state_json(state: str) -> str:
     }[state]
 
 
-def url_pattern_json(pattern: Dict[str, Any]) -> Dict[str, Any]:
+def url_pattern_json(pattern: Any) -> Dict[str, Any]:
+    """Maps a Playwright-style URL pattern onto Keres' matcher.
+
+    Playwright accepts a string, a compiled regex, or a predicate. Keres
+    matches by exact / glob / substring, so a string maps to ``exact`` and a
+    compiled regex maps to ``contains`` over its literal source. Anything
+    else is refused HERE with a clear message — a malformed pattern used to
+    surface as a cryptic "missing field `value`" from the gateway.
+    """
+    if isinstance(pattern, str):
+        return {"type": "exact", "value": pattern}
+    if isinstance(pattern, re.Pattern):
+        return {"type": "contains", "value": pattern.pattern}
+    if not isinstance(pattern, dict):
+        raise TypeError(
+            "wait_for_url needs a URL string, a compiled regex, or "
+            "{'exact' | 'glob' | 'contains'}"
+        )
     if pattern.get("exact") is not None:
         return {"type": "exact", "value": pattern["exact"]}
     if pattern.get("glob") is not None:
         return {"type": "glob", "value": pattern["glob"]}
-    return {"type": "contains", "value": pattern["contains"]}
+    if pattern.get("contains") is not None:
+        return {"type": "contains", "value": pattern["contains"]}
+    raise TypeError(
+        "wait_for_url needs a URL string, a compiled regex, or "
+        "{'exact' | 'glob' | 'contains'}"
+    )
 
 
 # --- cookie/storage models --------------------------------------------------------
@@ -316,7 +339,7 @@ def wait_for_selector(
     return json
 
 
-def wait_for_url(pattern: Dict[str, Any], timeout_ms: Optional[float] = None) -> Dict[str, Any]:
+def wait_for_url(pattern: Any, timeout_ms: Optional[float] = None) -> Dict[str, Any]:
     json: Dict[str, Any] = {
         "type": "waitForUrl",
         "pattern": url_pattern_json(pattern),

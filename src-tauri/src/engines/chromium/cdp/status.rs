@@ -25,11 +25,24 @@ pub struct HttpVersionInfo {
 
 /// Fetches `/json/version` from an endpoint. A response means the browser
 /// accepts automation connections; anything else is a structured error.
+///
+/// The timeout is generous on purpose: this probe is the FIRST contact
+/// with a browser that may still be starting up, and a browser busy
+/// loading a page can take a moment to answer. A one-second deadline used
+/// to fail with "timed out reading response" on slow machines even though
+/// the browser was perfectly alive.
 pub fn probe_http(endpoint: &RuntimeEndpoint) -> Result<HttpVersionInfo, KeresError> {
+    probe_http_within(endpoint, Duration::from_secs(5))
+}
+
+/// The readiness check used while a browser is starting: a short deadline
+/// keeps the poll loop quick, and a "not ready yet" answer is free.
+pub fn probe_http_within(
+    endpoint: &RuntimeEndpoint,
+    timeout: Duration,
+) -> Result<HttpVersionInfo, KeresError> {
     let url = format!("{}/json/version", endpoint.address);
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_secs(1))
-        .build();
+    let agent = ureq::AgentBuilder::new().timeout(timeout).build();
     let body = agent
         .get(&url)
         .call()
@@ -42,7 +55,7 @@ pub fn probe_http(endpoint: &RuntimeEndpoint) -> Result<HttpVersionInfo, KeresEr
 
 /// True when `/json/version` currently answers. Never raises.
 pub fn is_endpoint_ready(endpoint: &RuntimeEndpoint) -> bool {
-    probe_http(endpoint).is_ok()
+    probe_http_within(endpoint, Duration::from_secs(1)).is_ok()
 }
 
 #[cfg(test)]

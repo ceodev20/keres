@@ -8,6 +8,7 @@ import {
   type LocatorSpec,
   type StorageStateDocument,
   type UrlPattern,
+  type UrlPatternInput,
   type WaitUntil,
   type WaitForSelectorState,
 } from "./internal/operations.js";
@@ -238,11 +239,15 @@ export class Page {
   }
 
   async back(options?: { timeoutMs?: number }): Promise<void> {
-    await this.run(ops.back(), options?.timeoutMs);
+    const result = await this.runData<string>(ops.back(), options?.timeoutMs);
+    // The server reports where the history navigation landed; without it
+    // `page.url()` would keep showing the pre-navigation address.
+    if (result) this.state.url = result;
   }
 
   async forward(options?: { timeoutMs?: number }): Promise<void> {
-    await this.run(ops.forward(), options?.timeoutMs);
+    const result = await this.runData<string>(ops.forward(), options?.timeoutMs);
+    if (result) this.state.url = result;
   }
 
   /** Last known URL (updated by navigation operations and events). */
@@ -314,8 +319,15 @@ export class Page {
     );
   }
 
-  async waitForURL(pattern: UrlPattern, options?: { timeoutMs?: number }): Promise<void> {
-    await this.run(ops.waitForUrl(pattern, options?.timeoutMs), options?.timeoutMs);
+  async waitForURL(pattern: UrlPatternInput, options?: { timeoutMs?: number }): Promise<void> {
+    const result = await this.runData<{ url?: string }>(
+      ops.waitForUrl(pattern, options?.timeoutMs),
+      options?.timeoutMs,
+    );
+    // A click that submits a form navigates without the client seeing it.
+    // The wait reports where the page ended up, so the cached URL stays
+    // truthful — `page.url()` must never show a stale address.
+    if (result?.url) this.state.url = result.url;
   }
 
   async waitForLoadState(state?: LoadState, options?: { timeoutMs?: number }): Promise<void> {

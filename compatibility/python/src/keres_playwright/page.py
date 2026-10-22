@@ -241,7 +241,7 @@ class Page:
             wait_for_selector(spec, state, options.get("timeoutMs")), options.get("timeoutMs")
         )
 
-    async def wait_for_url(self, pattern: Dict[str, Any], options: Optional[dict] = None) -> None:
+    async def wait_for_url(self, pattern: Any, options: Optional[dict] = None) -> None:
         options = options or {}
         await self.run(wait_for_url(pattern, options.get("timeoutMs")), options.get("timeoutMs"))
 

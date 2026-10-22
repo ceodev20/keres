@@ -159,13 +159,54 @@ Waits: `waitForSelector(spec, { state?, timeoutMs? })`,
 `waitForURL(pattern, { timeoutMs? })`, `waitForLoadState(state?)`,
 `waitForTimeout(ms)`.
 
+`waitForURL` accepts what Playwright accepts: a URL string, a `RegExp`
+(matched as a substring — Keres has no regex URL matcher), or
+`{ exact }` / `{ glob }` / `{ contains }`. Anything else is refused
+immediately with a clear message.
+
 Inspection: `snapshot(limits?)` (Keres accessibility tree with element refs),
 `screenshot({ fullPage?, format?, quality? }) → Buffer`, `evaluate<T>(script)`.
+
+Reading a live field value: `getProperty("value")` is the equivalent of
+Playwright's `inputValue()`. `getAttribute("value")` returns the
+ATTRIBUTE (Playwright behaves the same way: after `fill()` the attribute
+is still absent).
 
 Tier 2: `cookies()`, `addCookie(cookie)`, `clearCookies()`, `storage(kind)`,
 `frames()`, `downloads()`, `dialogAccept()`, `dialogDismiss()`,
 events via `on(event, handler)` — `console`, `dialog`, `download`,
 `pageerror`, `request`, `response`.
+
+### Live compatibility test
+
+`compatibility/playwright/test/live-advanced.test.ts` drives a REAL
+browser through the whole surface above — every locator strategy, the
+action set, assertions, evaluation, frames, cookies, storage state,
+network observation, screenshots, and history — against a local fixture
+server (no third-party site involved, so the suite is deterministic).
+
+```bash
+keres gateway serve            # one machine, headless
+KERES_TEST_PLAYWRIGHT_LIVE=1 \
+KERES_TEST_PROFILE_ID=<profile> \
+KERES_GATEWAY_ENDPOINT=ws://127.0.0.1:9379/gateway \
+KERES_GATEWAY_TOKEN=<token> \
+  npx vitest run --project gateway live-advanced
+```
+
+`scripts/probe-playwright.mjs` is the same surface as a standalone
+script — useful when a live run misbehaves and you want one call at a
+time.
+
+### Known differences from vanilla Playwright
+
+| Playwright                    | Keres                                              |
+| ----------------------------- | -------------------------------------------------- |
+| `browser.newContext()`        | one context per session; the profile is the identity |
+| `browser.close()`             | disconnects; the session and profile keep running   |
+| `locator.inputValue()`        | `locator.getProperty("value")`                      |
+| `page.waitForURL(/re/)`       | matched as a substring (no regex URL matcher)        |
+| `page.pdf()`, tracing, video  | not implemented (capability-gated, honest errors)   |
 
 ### Locator
 

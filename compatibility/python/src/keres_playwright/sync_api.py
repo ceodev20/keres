@@ -182,7 +182,7 @@ class SyncPage(_SyncBase):
     def wait_for_selector(self, spec: Any, options: Optional[dict] = None) -> None:
         self._call(lambda: self._core.wait_for_selector(spec, options))
 
-    def wait_for_url(self, pattern: Dict[str, Any], options: Optional[dict] = None) -> None:
+    def wait_for_url(self, pattern: Any, options: Optional[dict] = None) -> None:
         self._call(lambda: self._core.wait_for_url(pattern, options))
 
     def wait_for_load_state(self, state: str = "load", options: Optional[dict] = None) -> None:

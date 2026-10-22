@@ -69,6 +69,18 @@ describe("operation builders", () => {
       pattern: { type: "glob", value: "https://x/*/pricing" },
       timeoutMs: 250,
     });
+    // Playwright accepts a plain string and a RegExp; both must work
+    // (a RegExp used to be sent as an empty pattern and the gateway
+    // answered "missing field `value`").
+    expect(ops.waitForUrl("https://x/pricing")).toEqual({
+      type: "waitForUrl",
+      pattern: { type: "exact", value: "https://x/pricing" },
+    });
+    expect(ops.waitForUrl(/submitted/)).toEqual({
+      type: "waitForUrl",
+      pattern: { type: "contains", value: "submitted" },
+    });
+    expect(() => ops.waitForUrl({} as never)).toThrow(/waitForURL needs/);
     expect(ops.waitForLoadState("load")).toEqual({
       type: "waitForLoadState",
       state: "LOAD",

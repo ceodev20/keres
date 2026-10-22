@@ -1,4 +1,4 @@
-﻿"""Async API â€” the native shape of this client.
+"""Async API â€” the native shape of this client.
 
 ```python
 import asyncio

@@ -317,6 +317,14 @@ impl BidiSession {
         y: f64,
         button: i64,
     ) -> Result<(), KeresError> {
+        // A background window swallows synthesised input, exactly like
+        // Chromium's. `browsingContext.activate` brings the tab forward;
+        // older Firefox builds do not have the command, and then the input
+        // is delivered anyway (the window is already the active one).
+        let _ = self.client.command(
+            "browsingContext.activate",
+            serde_json::json!({ "context": context }),
+        );
         self.client.command(
             "input.performActions",
             serde_json::json!({

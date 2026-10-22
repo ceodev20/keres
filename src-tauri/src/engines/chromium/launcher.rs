@@ -33,6 +33,16 @@ pub const CHROMIUM_LAUNCH_ARGS: &[&str] = &[
     // browser mid-automation. Software compositing (SwiftShader) is reliable
     // everywhere and is what mature automation runners pass by default.
     "--disable-gpu",
+    // `--disable-gpu-compositing` is the second half of the same fix. With
+    // only `--disable-gpu`, Chromium still runs a GPU process for the viz
+    // compositor; on a host where that process cannot start (no adapter,
+    // sandboxed service) it dies with "GPU process exited unexpectedly" and
+    // `Page.captureScreenshot` then HANGS FOREVER — the page is alive, but
+    // every screenshot times out. Found live: a Keres-driven Chromium on a
+    // GPU-less host answered Runtime.evaluate instantly and never answered a
+    // screenshot. Disabling GPU compositing removes the dependency entirely,
+    // so screenshots always come back.
+    "--disable-gpu-compositing",
     // Ad-heavy pages load many iframes, each defaulting to its own renderer
     // process; on memory-constrained hosts that exhausts RAM and the browser's
     // services start crashing mid-run. Capping renderer processes keeps memory

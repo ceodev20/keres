@@ -356,11 +356,13 @@ impl AutomationManager {
             }
             AutomationOperation::Back { .. } => {
                 backend.go_back(page)?;
-                Ok(None)
+                // The URL rides back so a client knows where the history
+                // navigation landed — `page.url()` must never be stale.
+                Ok(Some(Self::current_page_url(backend, page)?))
             }
             AutomationOperation::Forward { .. } => {
                 backend.go_forward(page)?;
-                Ok(None)
+                Ok(Some(Self::current_page_url(backend, page)?))
             }
             AutomationOperation::Click {
                 target,
@@ -859,6 +861,7 @@ impl AutomationManager {
                         .resolve_native_page(session_id, page_id)
                         .map_err(|e| KeresError::element_not_found(e.message))?;
                     self.wait_for_selector(backend, &native, locator, *state, timeout, &interrupt)?;
+                    Ok(serde_json::Value::Null)
                 }
                 AutomationOperation::WaitForUrl {
                     page_id, pattern, ..
@@ -867,7 +870,11 @@ impl AutomationManager {
                         .sessions
                         .resolve_native_page(session_id, page_id)
                         .map_err(|e| KeresError::navigation_failed(e.message))?;
-                    self.wait_for_url(backend, &native, pattern, timeout, &interrupt)?;
+                    // The matched URL rides back so a client that waited for a
+                    // navigation knows where the page ended up (a click that
+                    // submits a form navigates without the client seeing it).
+                    let url = self.wait_for_url(backend, &native, pattern, timeout, &interrupt)?;
+                    Ok(serde_json::json!({ "url": url }))
                 }
                 AutomationOperation::WaitForLoadState { page_id, state, .. } => {
                     let native = self
@@ -881,6 +888,7 @@ impl AutomationManager {
                         timeout,
                         timeouts::WAIT_INTERVAL_MS,
                     )?;
+                    Ok(serde_json::Value::Null)
                 }
                 AutomationOperation::WaitForFunction {
                     page_id, script, ..
@@ -898,17 +906,18 @@ impl AutomationManager {
                         timeout,
                         timeouts::WAIT_INTERVAL_MS,
                     )?;
+                    Ok(serde_json::Value::Null)
                 }
                 AutomationOperation::WaitForTimeout { ms, .. } => {
                     sleep_cancellable(*ms, &interrupt)?;
+                    Ok(serde_json::Value::Null)
                 }
                 _ => unreachable!("try_wait_operation only handles waits"),
             }
-            Ok(())
         });
 
         match run {
-            Ok(()) => Some(Ok(serde_json::Value::Null)),
+            Ok(value) => Some(Ok(value)),
             Err(error) => Some(Err(error)),
         }
     }
@@ -951,6 +960,18 @@ impl AutomationManager {
         )
     }
 
+    /// The page's current URL. Reported back to clients after a navigation
+    /// so their cached URL never goes stale.
+    fn current_page_url(
+        backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
+        page: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        let value = backend.evaluate(page, "location.href")?;
+        Ok(serde_json::Value::String(
+            value.as_str().unwrap_or_default().to_string(),
+        ))
+    }
+
     fn wait_for_url(
         &self,
         backend: &mut Box<dyn crate::engines::protocol::AutomationSession>,
@@ -958,17 +979,23 @@ impl AutomationManager {
         pattern: &UrlPattern,
         timeout_ms: u64,
         interrupt: &dyn Fn() -> Result<(), KeresError>,
-    ) -> Result<(), KeresError> {
+    ) -> Result<String, KeresError> {
+        let mut matched = String::new();
         poll_until(
             || {
                 let state = backend.evaluate(native, "location.href")?;
                 let url = state.as_str().unwrap_or_default();
-                Ok(url_matches(pattern, url))
+                if url_matches(pattern, url) {
+                    matched = url.to_string();
+                    return Ok(true);
+                }
+                Ok(false)
             },
             interrupt,
             timeout_ms,
             timeouts::WAIT_INTERVAL_MS,
-        )
+        )?;
+        Ok(matched)
     }
 
     fn load_state_reached(

@@ -112,7 +112,11 @@ fn locator_finder(arg_json: String) -> String {
     }}
     case "role": {{
       const cands = [];
-      for (const el of all("[role],a,button,input,textarea,select,label")) {{
+      // The candidate list must cover every role `defaultRole` can produce.
+      // Headings were missing: `getByRole("heading", {{ name }})` — one of
+      // the most common Playwright locators — could never match, because
+      // no h1–h6 element was ever considered.
+      for (const el of all("[role],a,button,input,textarea,select,label,h1,h2,h3,h4,h5,h6")) {{
         if ((el.getAttribute("role") || defaultRole(el)) === arg.role) cands.push(el);
       }}
       if (cands.length === 0) return null;
@@ -491,6 +495,37 @@ pub fn get_text_expression() -> &'static str {
     return v === "" ? null : v;
   }
   return (el.innerText || el.textContent || "").trim();
+})"#
+}
+
+/// Arms a one-shot probe that records whether the element received a click.
+///
+/// A synthesised mouse event can be swallowed by the browser (a background
+/// window, a busy compositor) while the automation still reports success.
+/// The probe turns "the click was delivered" into something the runtime can
+/// CHECK instead of assume.
+pub fn arm_click_probe_expression() -> &'static str {
+    r#"(function(sel) {
+  const el = document.querySelector(sel);
+  if (!el) return false;
+  el.__keresClickSeen = false;
+  el.addEventListener('click', function () { el.__keresClickSeen = true; }, { once: true, capture: true });
+  return true;
+})"#
+}
+
+/// Reads the probe armed by [`arm_click_probe_expression`].
+///
+/// - `"landed"` — the element received the click.
+/// - `"gone"` — the element is no longer in the document: the click
+///   navigated away, which is the strongest possible proof it landed.
+/// - `"missed"` — the element is still there and never saw a click: the
+///   input was swallowed and the caller should fall back.
+pub fn click_probe_landed_expression() -> &'static str {
+    r#"(function(sel) {
+  const el = document.querySelector(sel);
+  if (!el) return 'gone';
+  return el.__keresClickSeen ? 'landed' : 'missed';
 })"#
 }
 

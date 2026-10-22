@@ -452,6 +452,25 @@ impl CdpSession {
         Ok(())
     }
 
+    /// Brings the target's window to the front.
+    ///
+    /// Chromium DROPS synthesised input (`Input.dispatchMouseEvent`,
+    /// `Input.insertText`, `Input.dispatchKeyEvent`) for a window that is not
+    /// in the foreground: the event is dispatched, acknowledged, and the page
+    /// never sees it. A Keres browser usually runs in the BACKGROUND (the
+    /// user is looking at the app, or the CLI started it headless), so every
+    /// click was a silent no-op. Found live: the same page, the same
+    /// coordinates, the same payload — dropped with the window behind, and
+    /// delivered after `Page.bringToFront`.
+    ///
+    /// Best-effort: a browser that refuses (or an engine without the
+    /// command) must not fail the action.
+    fn ensure_foreground(&self, target_id: &str) {
+        if let Err(error) = self.command_on(target_id, "Page.bringToFront", serde_json::json!({})) {
+            log::debug!(target: "keres::cdp", "could not bring the window forward: {error}");
+        }
+    }
+
     fn dispatch_mouse(
         &self,
         target_id: &str,
@@ -461,17 +480,13 @@ impl CdpSession {
         button: &str,
         click_count: u32,
     ) -> Result<(), KeresError> {
-        self.command_on(
-            target_id,
-            "Input.dispatchMouseEvent",
-            serde_json::json!({
-                "type": event_type,
-                "x": x,
-                "y": y,
-                "button": button,
-                "clickCount": click_count
-            }),
-        )?;
+        let payload = mouse_event_params(event_type, x, y, button, click_count);
+        log::debug!(
+            target: "keres::cdp",
+            "dispatch_mouse {event_type} at ({x:.1},{y:.1}) {button} count={click_count}"
+        );
+        self.ensure_foreground(target_id);
+        self.command_on(target_id, "Input.dispatchMouseEvent", payload)?;
         Ok(())
     }
 
@@ -489,6 +504,13 @@ impl CdpSession {
         count: u32,
     ) -> Result<(), KeresError> {
         let (x, y, width, height) = self.element_rect(target_id, handle)?;
+        log::debug!(
+            target: "keres::cdp",
+            "coordinate_click handle={handle} at ({x:.1},{y:.1}) size={width:.1}x{height:.1}"
+        );
+        // A background window swallows synthesised input: bring it forward
+        // before the mouse events, or the click lands nowhere.
+        self.ensure_foreground(target_id);
         // A zero-sized target has no hit area to dispatch to: a DOM click is
         // the only reliable path for such elements.
         if width <= 0.0 || height <= 0.0 {
@@ -514,11 +536,50 @@ impl CdpSession {
                 self.dispatch_mouse(target_id, "mousePressed", x, y, "left", click)?;
                 self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", click)?;
             }
-        } else {
-            self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
-            self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
+            return Ok(());
+        }
+        // Arm the probe BEFORE the click, so the outcome can be CHECKED
+        // instead of assumed: a synthesised mouse event can be swallowed
+        // (a background window, a busy compositor) while the automation
+        // still reports success. A click that does nothing is worse than
+        // an error — the caller believes it happened.
+        let probe = self.arm_click_probe(target_id, handle)?;
+        self.dispatch_mouse(target_id, "mousePressed", x, y, "left", count)?;
+        self.dispatch_mouse(target_id, "mouseReleased", x, y, "left", count)?;
+        if probe && self.click_landed(target_id, handle)? == "missed" {
+            log::warn!("the browser swallowed the mouse event; falling back to a DOM click");
+            self.frame_click(target_id, handle, false)?;
         }
         Ok(())
+    }
+
+    /// Arms the click probe on the target element. False when the element
+    /// cannot carry one (then the click cannot be verified).
+    fn arm_click_probe(&self, target_id: &str, handle: &str) -> Result<bool, KeresError> {
+        let armed = self.evaluate_on_selector(
+            target_id,
+            handle,
+            js::arm_click_probe_expression(),
+            serde_json::json!([]),
+        )?;
+        Ok(armed == Value::Bool(true))
+    }
+
+    /// Reads the armed probe: whether the element really received the click.
+    fn click_landed(&self, target_id: &str, handle: &str) -> Result<&'static str, KeresError> {
+        let outcome = self
+            .evaluate_on_selector(
+                target_id,
+                handle,
+                js::click_probe_landed_expression(),
+                serde_json::json!([]),
+            )
+            .unwrap_or(Value::Null);
+        Ok(match outcome.as_str() {
+            Some("landed") => "landed",
+            Some("gone") => "gone",
+            _ => "missed",
+        })
     }
 
     /// True when the topmost painted element at (x, y) is not the target or one
@@ -584,13 +645,51 @@ impl CdpSession {
         }
     }
 
-    fn navigate_to_history_entry(&self, target_id: &str, index: i64) -> Result<(), KeresError> {
-        self.command_on(
+    /// Navigates to a history entry.
+    ///
+    /// `Page.navigateToHistoryEntry` takes the entry's **id**, not its
+    /// index: sending `entryIndex` made every back/forward fail with
+    /// "Invalid parameters". The id comes from the same
+    /// `Page.getNavigationHistory` payload the caller already has.
+    ///
+    /// The parameter was RENAMED in Chromium (older builds want
+    /// `historyEntryId`, newer ones want `entryId`), so the first attempt
+    /// uses the new name and a rejection retries with the old one.
+    fn navigate_to_history_entry(
+        &self,
+        target_id: &str,
+        index: i64,
+        history: &serde_json::Value,
+    ) -> Result<(), KeresError> {
+        let entry_id = history
+            .get("entries")
+            .and_then(|entries| entries.get(index as usize))
+            .and_then(|entry| entry.get("id"))
+            .and_then(|id| id.as_i64());
+        let Some(entry_id) = entry_id else {
+            return Err(KeresError::navigation_failed(
+                "that history entry is not available",
+            ));
+        };
+        let modern = self.command_on(
             target_id,
             "Page.navigateToHistoryEntry",
-            serde_json::json!({ "entryIndex": index }),
-        )?;
-        Ok(())
+            serde_json::json!({ "entryId": entry_id }),
+        );
+        match modern {
+            Ok(_) => Ok(()),
+            Err(error) => {
+                // Older Chromium builds still call it `historyEntryId`.
+                match self.command_on(
+                    target_id,
+                    "Page.navigateToHistoryEntry",
+                    serde_json::json!({ "historyEntryId": entry_id }),
+                ) {
+                    Ok(_) => Ok(()),
+                    Err(_) => Err(error),
+                }
+            }
+        }
     }
 
     fn dispatch_key(
@@ -602,6 +701,7 @@ impl CdpSession {
         vk: i32,
         modifiers: i32,
     ) -> Result<(), KeresError> {
+        self.ensure_foreground(target_id);
         self.command_on(
             target_id,
             "Input.dispatchKeyEvent",
@@ -1036,7 +1136,7 @@ impl AutomationBackend for CdpSession {
             .and_then(|v| v.as_i64())
             .unwrap_or(0);
         if current > 0 {
-            self.navigate_to_history_entry(target_id, current - 1)?;
+            self.navigate_to_history_entry(target_id, current - 1, &history)?;
         }
         Ok(())
     }
@@ -1057,7 +1157,7 @@ impl AutomationBackend for CdpSession {
             .map(|a| a.len() as i64)
             .unwrap_or(0);
         if current < entries.saturating_sub(1) {
-            self.navigate_to_history_entry(target_id, current + 1)?;
+            self.navigate_to_history_entry(target_id, current + 1, &history)?;
         }
         Ok(())
     }
@@ -1211,6 +1311,7 @@ impl AutomationBackend for CdpSession {
     }
 
     fn scroll(&self, target_id: &str, x: i64, y: i64) -> Result<(), KeresError> {
+        self.ensure_foreground(target_id);
         self.command_on(
             target_id,
             "Input.dispatchMouseEvent",
@@ -1236,6 +1337,7 @@ impl AutomationBackend for CdpSession {
     }
 
     fn insert_text(&self, target_id: &str, text: &str) -> Result<(), KeresError> {
+        self.ensure_foreground(target_id);
         self.command_on(
             target_id,
             "Input.insertText",
@@ -1269,6 +1371,7 @@ impl AutomationBackend for CdpSession {
     }
 
     fn wheel(&self, target_id: &str, delta_x: f64, delta_y: f64) -> Result<(), KeresError> {
+        self.ensure_foreground(target_id);
         self.command_on(
             target_id,
             "Input.dispatchMouseEvent",
@@ -1873,6 +1976,31 @@ impl CdpSession {
     }
 }
 
+/// Builds the `Input.dispatchMouseEvent` payload.
+///
+/// `buttons` is the bitmask of buttons held DOWN during the event. Without
+/// it the renderer never registers a press, so the browser synthesises no
+/// `click` event and the click is a SILENT NO-OP that still reports
+/// success. Found live: a CDP-driven Chromium answered the press/release
+/// pair and the page recorded zero clicks.
+fn mouse_event_params(
+    event_type: &str,
+    x: f64,
+    y: f64,
+    button: &str,
+    click_count: u32,
+) -> serde_json::Value {
+    let buttons = if event_type == "mousePressed" { 1 } else { 0 };
+    serde_json::json!({
+        "type": event_type,
+        "x": x,
+        "y": y,
+        "button": button,
+        "buttons": buttons,
+        "clickCount": click_count
+    })
+}
+
 fn parse_snapshot_elements(value: &Value) -> Vec<SnapshotElement> {
     value
         .as_array()
@@ -2097,6 +2225,18 @@ fn named_key(key: &str) -> Result<(String, String, i32), KeresError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mouse_press_carries_the_buttons_bitmask() {
+        // Regression: without `buttons`, Chromium registers no press and
+        // synthesises no `click` event — the click silently did nothing.
+        let pressed = mouse_event_params("mousePressed", 10.0, 20.0, "left", 1);
+        assert_eq!(pressed["buttons"], serde_json::json!(1));
+        assert_eq!(pressed["button"], serde_json::json!("left"));
+        assert_eq!(pressed["clickCount"], serde_json::json!(1));
+        let released = mouse_event_params("mouseReleased", 10.0, 20.0, "left", 1);
+        assert_eq!(released["buttons"], serde_json::json!(0));
+    }
 
     #[test]
     fn named_keys_map_to_cdp_fields() {
