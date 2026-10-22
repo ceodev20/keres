@@ -218,10 +218,26 @@ keres provider test ID / disconnect ID
 ```text
 keres mcp status / rotate-token [--reveal]
 keres gateway status / rotate-token [--reveal]   # Playwright-compatible endpoint
+keres gateway token                               # show the current token (no rotation)
+keres gateway serve                               # run the gateway headless until Ctrl+C
 ```
 
 Point Playwright at the gateway endpoint with the token to drive Keres
-browsers from existing scripts.
+browsers from existing scripts. `keres gateway serve` is the headless
+mode: no window, the endpoint stays up, Ctrl+C stops it — the way a CI
+job or a script drives Keres.
+
+```bash
+keres gateway serve
+# in another shell
+KERES_GATEWAY_ENDPOINT=ws://127.0.0.1:9379/gateway \
+KERES_GATEWAY_TOKEN=$(keres gateway token) \
+  node my-playwright-script.mjs
+```
+
+A short-lived command never binds the MCP or gateway ports, so the CLI
+keeps working while the desktop app (or `keres gateway serve`) is
+running.
 
 ### `keres connectors` — external apps via Composio
 
@@ -245,7 +261,21 @@ keres koofr status
 keres koofr connect you@example.com                         # app password via KOOFR_APP_PASSWORD or prompt
 keres koofr disconnect / test / list
 keres koofr upload FILE / download NAME [--output FILE]
+keres koofr delete NAME                                      # prune the shelf (asks first)
 keres koofr backup-now [--encrypt]                          # straight to Koofr
+```
+
+Moving a workspace between two machines:
+
+```bash
+# machine A
+keres backup workspace --output workspace.kbackup
+keres koofr upload workspace.kbackup
+
+# machine B
+keres koofr list
+keres koofr download workspace.kbackup --output workspace.kbackup
+keres backup restore workspace.kbackup
 ```
 
 ### `keres update` — application updates

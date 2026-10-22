@@ -71,9 +71,30 @@ pub struct CliCore {
 impl CliCore {
     /// Boots the Core exactly like Desktop startup: dirs, sweeps, config,
     /// managers, dispatcher threads. No windows, no prompts, no fakes.
+    ///
+    /// A short-lived command owns NO listeners: the MCP and gateway ports
+    /// belong to the desktop app (or a headless server). Binding them here
+    /// made every `keres` command fail with "address already in use"
+    /// whenever the app was open — the CLI was unusable in the normal case.
     pub fn open() -> Result<Self, KeresError> {
+        Self::open_inner(false)
+    }
+
+    /// Boots the Core for a LONG-RUNNING headless process (the developer
+    /// gateway). The gateway listener is started; the MCP listener stays off
+    /// so the serving process does not own the AI-access port either.
+    pub fn open_for_serving() -> Result<Self, KeresError> {
+        Self::open_inner(true)
+    }
+
+    fn open_inner(serve_gateway: bool) -> Result<Self, KeresError> {
         let storage = StoragePaths::resolve_headless()?;
         storage.ensure_dirs()?;
+        // The headless runtime logs to a file too: without this, every
+        // `log::warn!` from the runtime (a covered click target, a stale
+        // session, a failed launch) vanished, and a headless bug could not
+        // be diagnosed at all.
+        super::logging::init(&storage.log_dir);
 
         // Same startup hygiene as the Desktop: reclaim orphaned browser
         // processes and regenerable caches before spawning anything new.
@@ -142,8 +163,11 @@ impl CliCore {
             )),
             storage.data_dir.clone(),
         ));
-        mcp.apply_settings(&config.mcp)?;
-
+        // The MCP listener belongs to the desktop app; a short-lived CLI
+        // command must not own that port (it would fail with "address
+        // already in use" whenever the app is open). The preset still
+        // applies — it is what the tools would run under.
+        mcp.core.set_preset(config.mcp.default_preset);
         let gateway_core = Arc::new(GatewayCore::new(
             Arc::clone(&backend) as Arc<dyn crate::mcp::backend::ToolBackend>
         ));
@@ -155,7 +179,9 @@ impl CliCore {
             )),
             storage.data_dir.clone(),
         ));
-        gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
+        if serve_gateway {
+            gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
+        }
 
         let updates = build_updates(
             storage.cache_dir.join("updates"),

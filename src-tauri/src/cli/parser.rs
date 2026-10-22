@@ -450,7 +450,16 @@ pub enum McpCmd {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GatewayCmd {
     Status,
-    RotateToken { reveal: bool },
+    RotateToken {
+        reveal: bool,
+    },
+    /// Reveals the CURRENT token without rotating it. Rotating to read the
+    /// token would disconnect every client that already has it.
+    Token,
+    /// Runs the gateway headless until the process is stopped. This is the
+    /// "Keres as a backend for a Playwright script" mode: no window, the
+    /// automation endpoint stays up, Ctrl+C stops it.
+    Serve,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -528,6 +537,9 @@ pub enum KoofrCmd {
     Download {
         name: String,
         output: Option<String>,
+    },
+    Delete {
+        name: String,
     },
     BackupNow {
         encrypt: bool,
@@ -769,6 +781,7 @@ pub fn parse(argv: Vec<String>) -> Result<Parsed, String> {
         "help" => Command::Help {
             topic: lexed.positionals.get(1).cloned(),
         },
+        "menu" => Command::Menu,
         "version" | "--version" => Command::Version,
         "status" => Command::Status,
         "doctor" => Command::Doctor,
@@ -1367,6 +1380,8 @@ fn parse_gateway(lexed: &Lexed) -> Result<Command, String> {
         "rotate-token" => GatewayCmd::RotateToken {
             reveal: lexed.has("reveal"),
         },
+        "token" => GatewayCmd::Token,
+        "serve" => GatewayCmd::Serve,
         other => return Err(format!("unknown `gateway` action `{other}`")),
     }))
 }
@@ -1473,6 +1488,9 @@ fn parse_koofr(lexed: &Lexed) -> Result<Command, String> {
             name: required_positional(lexed, 2, "remote backup name")?,
             output: lexed.get("output").map(str::to_string),
         },
+        "delete" | "remove" | "rm" => KoofrCmd::Delete {
+            name: required_positional(lexed, 2, "remote backup name")?,
+        },
         "backup-now" | "backup_now" => KoofrCmd::BackupNow {
             encrypt: lexed.has("encrypt"),
         },
@@ -1536,13 +1554,13 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("network") => "keres network — per-profile connectivity\n\n  get|validate|test --profile NAME\n".to_string(),
         Some("provider") => "keres provider — AI provider keys (stored in the OS keyring, never shown)\n\n  status / setup ID [--api-key KEY] [--base-url URL] / test ID / disconnect ID\n".to_string(),
         Some("mcp") => "keres mcp — AI access to Keres\n\n  status / rotate-token [--reveal]\n".to_string(),
-        Some("gateway") => "keres gateway — developer (Playwright-compatible) access\n\n  status / rotate-token [--reveal]\n".to_string(),
+        Some("gateway") => "keres gateway — developer (Playwright-compatible) access\n\n  status / rotate-token [--reveal] / token\n  token                           Show the current token (no rotation, no client is disconnected)\n  serve                           Run the gateway headless (no window) until Ctrl+C\n".to_string(),
         Some("connectors") => "keres connectors — external apps via Composio (Slack, Gmail, …)\n\n  status / connect SERVICE [--account A] / tools [--toolkit K]\n  run TOOL --params '{\"to\":\"…\"}' / disconnect ID\n".to_string(),
         Some("backup") => "keres backup — your workspace, in files you own\n\n  create --profile NAME [--output FILE]            Single profile (.kprofile)\n  workspace [--profiles A,B] [--no-agents] [--no-tasks] [--no-config] [--no-enterprise]\n            [--include-recordings] [--output FILE] [--encrypt]\n                                                 Full workspace (.kbackup)\n  restore FILE [--as NAME] [--only kind:id,…] [--exclude kind:id,…] [--replace]\n  inspect FILE / verify FILE                     Look before restoring\n  history                                        Local backup log\n  list [--dir DIR]                               .kprofile + .kbackup files\n".to_string(),
-        Some("koofr") => "keres koofr — your Koofr storage, for .kbackup files (manual sync, no auto-upload)\n\n  status                                         Connection state\n  connect you@example.com                        Save the account (app password via KOOFR_APP_PASSWORD or prompt)\n  disconnect / test / list                       Forget, health-check, or list remote backups\n  upload FILE                                    Push a local .kbackup to Koofr\n  download NAME [--output FILE]                  Pull a remote backup down (restore it via `keres backup restore`)\n  backup-now [--encrypt]                         Fresh full-workspace backup, straight to Koofr\n".to_string(),
+        Some("koofr") => "keres koofr — your Koofr storage, for .kbackup files (manual sync, no auto-upload)\n\n  status                                         Connection state\n  connect you@example.com                        Save the account (app password via KOOFR_APP_PASSWORD or prompt)\n  disconnect / test / list                       Forget, health-check, or list remote backups\n  upload FILE                                    Push a local .kbackup to Koofr\n  download NAME [--output FILE]                  Pull a remote backup down (restore it via `keres backup restore`)\n  delete NAME                                    Remove a remote backup from the shelf (asks first)\n  backup-now [--encrypt]                         Fresh full-workspace backup, straight to Koofr\n".to_string(),
         Some("server") => "keres server — headless Keres health\n\n  status   (start/stop are managed by the Desktop app in this build)\n".to_string(),
         Some("update") => "keres update — application updates\n\n  status / check / install\n".to_string(),
-        _ => "keres — the command line for Keres Browser\n\nMost useful first:\n  keres open \"Client A\"          Launch a profile (creates it if missing)\n  keres run my-task               Run a task by name\n  keres status                    Health + counts\n  keres doctor                    Diagnose problems\n\nEverything Keres can do:\n  auth        Sign in, devices, Pro entitlement      profile     Browser workspaces\n  session     Live browser connections              runtime     Browser processes\n  engine      Browser engine runtimes               env         Browser environment\n  network     Per-profile connectivity              agent       AI browser operators\n  task        Durable work for agents               schedule    When tasks run\n  provider    AI provider keys                      mcp         AI access\n  gateway     Developer access                      connectors  External apps\n  backup      Portable profile backups              server      Headless health\n  koofr       Koofr backup sync                     update      Application updates\n  logs        Recent logs\n\nGlobal flags: --output json|table   --yes (skip confirmations)   --dry-run\n\nRun `keres help <topic>` for details, e.g. `keres help schedule`.\n"
+        _ => "keres — the command line for Keres Browser\n\nMost useful first:\n  keres open \"Client A\"          Launch a profile (creates it if missing)\n  keres run my-task               Run a task by name\n  keres status                    Health + counts\n  keres doctor                    Diagnose problems\n\nEverything Keres can do:\n  auth        Sign in, devices, Pro entitlement      profile     Browser workspaces\n  session     Live browser connections              runtime     Browser processes\n  engine      Browser engine runtimes               env         Browser environment\n  network     Per-profile connectivity              agent       AI browser operators\n  task        Durable work for agents               schedule    When tasks run\n  provider    AI provider keys                      mcp         AI access\n  gateway     Developer access                      connectors  External apps\n  backup      Portable profile backups              server      Headless health\n  koofr       Koofr backup sync                     update      Application updates\n  logs        Recent logs\n  menu        Interactive menu (same as running keres with no arguments)\n\nGlobal flags: --output json|table   --yes (skip confirmations)   --dry-run\n\nRun `keres help <topic>` for details, e.g. `keres help schedule`.\n"
             .to_string(),
     }
 }

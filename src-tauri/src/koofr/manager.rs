@@ -49,9 +49,16 @@ pub trait WebDavTransport: Send + Sync {
     fn propfind(&self, url: &str, depth: &str) -> Result<(u16, String), KeresError>;
     fn mkcol(&self, url: &str) -> Result<u16, KeresError>;
     /// Streams `path` to `url` without buffering it in RAM (backups approach
-    /// the 1 GiB cap — loading them fully would thrash small machines).
+    /// the 1 GiB cap - loading them fully would thrash small machines).
     fn put_file(&self, url: &str, path: &std::path::Path) -> Result<u16, KeresError>;
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, KeresError>;
+    /// Removes a remote file. A shelf you can fill but never prune is not a
+    /// shelf — this is how a user retires an old backup.
+    fn delete(&self, _url: &str) -> Result<u16, KeresError> {
+        Err(KeresError::koofr_transfer_failed(
+            "this storage does not support deleting remote files",
+        ))
+    }
 }
 
 struct AuthedUreq {
@@ -202,6 +209,16 @@ impl WebDavTransport for AuthedUreq {
             ));
         }
         Ok(buffer)
+    }
+
+    fn delete(&self, url: &str) -> Result<u16, KeresError> {
+        let response = self
+            .agent()
+            .delete(url)
+            .set("Authorization", &self.basic_auth())
+            .call()
+            .map_err(Self::transport_error)?;
+        Ok(response.status())
     }
 }
 
@@ -418,15 +435,15 @@ impl KoofrManager {
         local_path: &std::path::Path,
     ) -> Result<KoofrUploadResult, KeresError> {
         let (email, app_password) = self.require_stored()?;
-        let name = local_path
+        let local_name = local_path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("");
-        if !valid_remote_name(name) {
-            return Err(KeresError::invalid_argument(
+        let name = remote_name_for(local_name).ok_or_else(|| {
+            KeresError::invalid_argument(
                 "only Keres workspace backups (.kbackup) can be uploaded to Koofr",
-            ));
-        }
+            )
+        })?;
         // Metadata, not a full read: the size gate must not cost a RAM-sized
         // buffer — the transport streams the file off disk below.
         let size = std::fs::metadata(local_path)
@@ -450,14 +467,40 @@ impl KoofrManager {
             }
             Err(error) => return Err(error),
         }
-        match transport.put_file(&Self::file_url(name), local_path) {
+        match transport.put_file(&Self::file_url(&name), local_path) {
             Ok(status) if success(status) => Ok(KoofrUploadResult {
-                name: name.to_string(),
+                name: name.clone(),
                 bytes: size,
             }),
             Ok(401) | Ok(403) => Err(KeresError::koofr_auth_failed()),
             Ok(status) => Err(KeresError::koofr_transfer_failed(format!(
                 "upload refused: HTTP {status}"
+            ))),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Removes a remote backup from the shelf. The user owns the shelf, so
+    /// retiring an old backup is theirs to do — but only a name that is
+    /// actually a backup on the shelf can be removed, and the name is
+    /// validated before it ever reaches a URL.
+    pub fn delete_backup(&self, name: &str) -> Result<bool, KeresError> {
+        if !valid_remote_name(name) {
+            return Err(KeresError::invalid_argument("invalid remote backup name"));
+        }
+        let (email, app_password) = self.require_stored()?;
+        let transport = self.transport_for(&email, &app_password, transfer_timeout());
+        // Confirm against the live listing first: a typo must not become a
+        // silent "not found" after a DELETE.
+        let known = self.list_backups_inner(&transport)?;
+        if !known.iter().any(|file| file.name == name) {
+            return Err(KeresError::koofr_file_not_found(name));
+        }
+        match transport.delete(&Self::file_url(name)) {
+            Ok(status) if success(status) || status == 404 => Ok(true),
+            Ok(401) | Ok(403) => Err(KeresError::koofr_auth_failed()),
+            Ok(status) => Err(KeresError::koofr_transfer_failed(format!(
+                "delete refused: HTTP {status}"
             ))),
             Err(error) => Err(error),
         }
@@ -552,6 +595,49 @@ fn valid_remote_name(name: &str) -> bool {
         && stem
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// The remote name for a local backup.
+///
+/// The WebDAV shelf only accepts lowercase, URL-safe names, but a local
+/// file may be named anything ("My Backup.kbackup", "A.kbackup"). Refusing
+/// those uploads was a trap: the user had done exactly what the docs said
+/// (make a backup, upload it) and got "only .kbackup files can be
+/// uploaded" for a file that WAS a .kbackup. So Keres picks a safe remote
+/// name instead and reports it; the local file is never renamed.
+fn remote_name_for(local_name: &str) -> Option<String> {
+    if valid_remote_name(local_name) {
+        return Some(local_name.to_string());
+    }
+    if !local_name.to_ascii_lowercase().ends_with(".kbackup") {
+        return None;
+    }
+    let stem = &local_name[..local_name.len() - ".kbackup".len()];
+    let mut sanitized: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    while sanitized.starts_with('_') {
+        sanitized.remove(0);
+    }
+    while sanitized.ends_with('_') {
+        sanitized.pop();
+    }
+    if sanitized.is_empty() {
+        sanitized = "keres-backup".to_string();
+    }
+    // The remote name is capped at 128 characters including the suffix.
+    let max_stem = 128 - ".kbackup".len();
+    if sanitized.len() > max_stem {
+        sanitized = sanitized.chars().take(max_stem).collect();
+    }
+    Some(format!("{sanitized}.kbackup"))
 }
 
 /// Minimal percent-encoder for single URL path segments (RFC 3986
@@ -740,6 +826,7 @@ mod tests {
         propfind: Mutex<HashMap<String, (u16, String)>>,
         puts: Mutex<Vec<(String, usize)>>,
         gets: Mutex<HashMap<String, Vec<u8>>>,
+        deletes: Arc<Mutex<Vec<String>>>,
         put_status: u16,
         mkcol_status: u16,
     }
@@ -755,6 +842,7 @@ mod tests {
                 propfind: Mutex::new(propfind),
                 puts: Mutex::new(Vec::new()),
                 gets: Mutex::new(HashMap::new()),
+                deletes: Arc::new(Mutex::new(Vec::new())),
                 put_status: 201,
                 mkcol_status: 201,
             }
@@ -793,6 +881,14 @@ mod tests {
                 .get(url)
                 .cloned()
                 .ok_or_else(|| KeresError::koofr_transfer_failed("unexpected response: HTTP 404"))
+        }
+
+        fn delete(&self, url: &str) -> Result<u16, KeresError> {
+            self.deletes
+                .lock()
+                .expect("lock poisoned")
+                .push(url.to_string());
+            Ok(204)
         }
     }
 
@@ -943,6 +1039,23 @@ mod tests {
     }
 
     #[test]
+    fn a_local_name_that_is_not_remote_safe_gets_a_safe_remote_name() {
+        // The trap this fixes: `backup workspace --output "My Backup.kbackup"`
+        // then `koofr upload` used to fail with "only .kbackup files can be
+        // uploaded" for a file that WAS a .kbackup.
+        assert_eq!(
+            remote_name_for("keres-backup-1700000000000_ab12cd.kbackup"),
+            Some("keres-backup-1700000000000_ab12cd.kbackup".to_string())
+        );
+        assert_eq!(remote_name_for("A.kbackup"), Some("a.kbackup".to_string()));
+        assert_eq!(
+            remote_name_for("My Backup.kbackup"),
+            Some("my_backup.kbackup".to_string())
+        );
+        assert_eq!(remote_name_for("notes.txt"), None);
+    }
+
+    #[test]
     fn download_validates_names_and_writes_atomically() {
         let (_tmp, storage) = test_storage();
         let transport = FakeTransport::ok_root();
@@ -975,6 +1088,31 @@ mod tests {
             .download_file("bk_1700000000000_a1b2c3.kbackup", &dest)
             .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"remote-bytes");
+    }
+
+    #[test]
+    fn a_remote_backup_can_be_removed_from_the_shelf() {
+        let (_tmp, storage) = test_storage();
+        let transport = FakeTransport::ok_root();
+        transport
+            .propfind
+            .lock()
+            .expect("lock poisoned")
+            .insert(KoofrManager::folder_url(), (207, LISTING.to_string()));
+        let deletes = Arc::clone(&transport.deletes);
+        let (manager, _) = manager_with(storage, transport);
+        manager.connect("user@example.com", "pw").unwrap();
+        // Only a name that is really on the shelf can be removed.
+        assert!(manager.delete_backup("bk_9.kbackup").is_err());
+        assert!(manager.delete_backup("../evil.kbackup").is_err());
+        assert!(manager
+            .delete_backup("bk_1700000000000_a1b2c3.kbackup")
+            .unwrap());
+        assert_eq!(
+            deletes.lock().expect("lock poisoned").len(),
+            1,
+            "exactly one DELETE must reach the transport"
+        );
     }
 
     #[test]

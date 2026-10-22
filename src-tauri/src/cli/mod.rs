@@ -23,6 +23,7 @@ mod exec_agent_task;
 mod exec_system;
 mod exec_vault;
 mod exec_workspace;
+mod logging;
 mod output;
 mod parser;
 mod resolve;

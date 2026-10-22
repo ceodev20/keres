@@ -831,6 +831,32 @@ pub fn koofr(ctx: &Ctx, action: &KoofrCmd) -> Result<(), CliError> {
             );
             Ok(())
         }
+        KoofrCmd::Delete { name } => {
+            require_koofr_sync(ctx, &manager)?;
+            if ctx.global.dry_run {
+                print_success(
+                    format,
+                    &format!("Would delete {name} from Koofr."),
+                    serde_json::json!({ "dryRun": true, "name": name }),
+                );
+                return Ok(());
+            }
+            // Deleting is the one irreversible thing on the shelf: ask.
+            if !confirm(
+                &format!("Delete {name} from your Koofr backup folder?"),
+                ctx.global.yes,
+            )? {
+                println!("Delete cancelled.");
+                return Ok(());
+            }
+            let removed = manager.delete_backup(name).map_err(CliError::from)?;
+            print_success(
+                format,
+                &format!("Deleted {name} from Koofr."),
+                serde_json::json!({ "name": name, "deleted": removed }),
+            );
+            Ok(())
+        }
         KoofrCmd::BackupNow { encrypt } => {
             require_koofr_sync(ctx, &manager)?;
             if ctx.global.dry_run {
@@ -1379,6 +1405,37 @@ pub fn gateway(ctx: &Ctx, action: &GatewayCmd) -> Result<(), CliError> {
                 println!("Kept the current token.");
             }
             Ok(())
+        }
+        GatewayCmd::Token => {
+            // Reveal WITHOUT rotating: reading the token must not
+            // disconnect a client that already has it.
+            guard_security(ctx, "cli.gateway_reveal_token")?;
+            let token = ctx.core.gateway.tokens.token().map_err(CliError::from)?;
+            ctx.core.enterprise.record_event(
+                "cli.gateway_reveal_token",
+                None,
+                None,
+                AuditResult::Allowed,
+                None,
+            );
+            println!("{token}");
+            Ok(())
+        }
+        GatewayCmd::Serve => {
+            // Headless Keres as a backend for automation: the gateway stays
+            // up, the desktop app does not have to be open. This is what
+            // makes a Playwright script work from CI or a shell, with
+            // Keres still owning the profile, the session, and the audit
+            // trail.
+            let url = ctx.core.gateway.url().unwrap_or_default();
+            println!("Keres gateway listening on {url}");
+            println!("Connect with: KERES_GATEWAY_ENDPOINT={url} KERES_GATEWAY_TOKEN=<token>");
+            println!("Press Ctrl+C to stop.");
+            // Stay up until the process is interrupted; the Core owns the
+            // listeners, so dropping it stops the gateway cleanly.
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
         }
     }
 }

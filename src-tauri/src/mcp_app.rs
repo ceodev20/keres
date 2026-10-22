@@ -31,6 +31,7 @@ impl McpState {
     }
 
     /// Whether the loopback server is currently accepting connections.
+    #[allow(dead_code)]
     pub fn running(&self) -> bool {
         self.listener
             .lock()
@@ -96,8 +97,10 @@ impl McpState {
         if let Some(transport) = transport {
             transport.stop();
             log::info!("mcp.server_stopped");
+            // Only the owner of the listener removes the discovery file — a
+            // short-lived CLI command must not delete the running server's.
+            let _ = std::fs::remove_file(self.endpoint_file());
         }
-        let _ = std::fs::remove_file(self.endpoint_file());
     }
 
     fn endpoint_file(&self) -> PathBuf {
@@ -121,21 +124,42 @@ impl McpState {
     }
 
     /// The public URL agents connect to (loopback only).
+    #[allow(dead_code)]
     pub fn url(&self) -> Option<String> {
         self.port()
             .map(|port| format!("http://127.0.0.1:{port}/mcp"))
     }
 
     /// Snapshot for IPC/status surfaces. Never includes the token.
+    ///
+    /// Reports the MACHINE's MCP surface, not this process's listener: a
+    /// short-lived CLI command does not own the port (the desktop app
+    /// does), so "is it running?" is answered by probing the port.
     pub fn status(&self, config: &AppConfig) -> McpStatusDto {
+        let port = self.port().or_else(|| self.discovered_port());
+        let running = port.is_some_and(crate::platform::port_is_live);
         McpStatusDto {
             enabled: config.mcp.enabled,
-            running: self.running(),
-            port: self.port(),
-            url: self.url(),
+            running,
+            port: if running { port } else { None },
+            url: if running {
+                port.map(|port| format!("http://127.0.0.1:{port}/mcp"))
+            } else {
+                None
+            },
             default_preset: config.mcp.default_preset,
             connections: self.core.connection_count(),
         }
+    }
+
+    /// The port published by a running MCP server.
+    fn discovered_port(&self) -> Option<u16> {
+        let payload = std::fs::read_to_string(self.endpoint_file()).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&payload).ok()?;
+        parsed
+            .get("port")
+            .and_then(|port| port.as_u64())
+            .map(|port| port as u16)
     }
 }
 

@@ -7,7 +7,7 @@
 
 use super::core::CliCore;
 use super::output::{print_json, print_success, print_table, CliError, OutputFormat};
-use super::parser::{AuthCmd, Command, GlobalFlags, Parsed};
+use super::parser::{AuthCmd, Command, GatewayCmd, GlobalFlags, Parsed};
 
 pub struct Ctx {
     pub core: CliCore,
@@ -43,6 +43,19 @@ fn pro_hint() -> &'static str {
 pub fn execute(parsed: Parsed) -> Result<(), CliError> {
     if matches!(parsed.command, Command::Menu) {
         return super::exec_system::interactive_menu(parsed.global);
+    }
+    // The headless gateway is a long-running process, not a one-shot
+    // command: it opens its OWN core (without the MCP listener, so other
+    // `keres` commands keep working while it serves) and stays up.
+    if matches!(parsed.command, Command::Gateway(GatewayCmd::Serve)) {
+        let core = CliCore::open_for_serving().map_err(CliError::from)?;
+        let ctx = Ctx {
+            core,
+            global: parsed.global,
+        };
+        let result = super::exec_system::gateway(&ctx, &GatewayCmd::Serve);
+        ctx.core.shutdown();
+        return result;
     }
     let core = CliCore::open().map_err(CliError::from)?;
     if !is_ungated(&parsed.command) {

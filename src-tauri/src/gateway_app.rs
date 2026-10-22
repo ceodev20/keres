@@ -32,6 +32,7 @@ impl GatewayState {
     }
 
     /// Whether the loopback server is currently accepting connections.
+    #[allow(dead_code)]
     pub fn running(&self) -> bool {
         self.listener
             .lock()
@@ -106,13 +107,17 @@ impl GatewayState {
 
     /// Stops the listener and clears the discovery file. Sessions stay alive
     /// — only the transport goes away.
+    ///
+    /// Only the process that OWNS the listener removes the discovery file.
+    /// A short-lived CLI command must not delete the running server's file
+    /// (that broke every Playwright client's discovery).
     pub fn stop(&self) {
         let transport = self.listener.lock().expect("listener lock poisoned").take();
         if let Some(transport) = transport {
             transport.stop();
             log::info!("gateway.server_stopped_by_app");
+            let _ = std::fs::remove_file(self.endpoint_file());
         }
-        let _ = std::fs::remove_file(self.endpoint_file());
     }
 
     fn endpoint_file(&self) -> PathBuf {
@@ -143,14 +148,41 @@ impl GatewayState {
     }
 
     /// Snapshot for IPC/status surfaces. Never includes the token.
+    ///
+    /// Reports the MACHINE's gateway, not this process's listener: the
+    /// endpoint file is written by whichever process is serving, and the
+    /// port is probed so a stale file cannot claim a gateway that is gone.
     pub fn status(&self, config: &AppConfig) -> GatewayStatusDto {
+        let (port, url) = match self.port() {
+            Some(port) => (Some(port), Some(Self::url_for(port))),
+            None => match self.discovered_port() {
+                Some(port) => (Some(port), Some(Self::url_for(port))),
+                None => (None, None),
+            },
+        };
+        let running = port.is_some_and(crate::platform::port_is_live);
         GatewayStatusDto {
             enabled: config.gateway.enabled,
-            running: self.running(),
-            port: self.port(),
-            url: self.url(),
+            running,
+            port: if running { port } else { None },
+            url: if running { url } else { None },
             connections: self.core.connection_count(),
         }
+    }
+
+    fn url_for(port: u16) -> String {
+        format!("ws://127.0.0.1:{port}/gateway")
+    }
+
+    /// The port published by a running gateway (the desktop app or a
+    /// headless `keres gateway serve`).
+    fn discovered_port(&self) -> Option<u16> {
+        let payload = std::fs::read_to_string(self.endpoint_file()).ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&payload).ok()?;
+        parsed
+            .get("port")
+            .and_then(|port| port.as_u64())
+            .map(|port| port as u16)
     }
 }
 

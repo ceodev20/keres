@@ -5,7 +5,8 @@
 use super::exec_agent_task::{days_from_civil, parse_days, parse_hhmm, parse_once_at};
 use super::output::{CliError, ExitCode};
 use super::parser::{
-    parse, AgentCmd, AuthCmd, BackupCmd, Command, KoofrCmd, ProfileCmd, ScheduleCmd, TaskCmd,
+    parse, AgentCmd, AuthCmd, BackupCmd, Command, GatewayCmd, KoofrCmd, ProfileCmd, ScheduleCmd,
+    TaskCmd,
 };
 use super::resolve::resolve_id;
 use crate::errors::{ErrorCategory, KeresError};
@@ -38,6 +39,14 @@ fn device_approve_parses_with_optional_deny() {
 #[test]
 fn bare_invocation_opens_the_menu() {
     let parsed = parse(argv(&[])).unwrap();
+    assert!(matches!(parsed.command, Command::Menu));
+}
+
+#[test]
+fn menu_word_opens_the_menu_too() {
+    // The docs advertise `keres menu`; the parser must accept it (it used
+    // to fall through to "unknown command" and exit 2).
+    let parsed = parse(argv(&["menu"])).unwrap();
     assert!(matches!(parsed.command, Command::Menu));
 }
 
@@ -532,6 +541,15 @@ fn koofr_actions_parse_with_paths() {
             .command,
         Command::Koofr(KoofrCmd::BackupNow { encrypt: true })
     ));
+    // The shelf can be pruned: a remote backup can be removed.
+    match parse(argv(&["koofr", "delete", "old.kbackup"]))
+        .unwrap()
+        .command
+    {
+        Command::Koofr(KoofrCmd::Delete { name }) => assert_eq!(name, "old.kbackup"),
+        other => panic!("unexpected command: {other:?}"),
+    }
+    assert!(parse(argv(&["koofr", "delete"])).is_err());
     for action in ["status", "disconnect", "test", "list"] {
         assert!(
             parse(argv(&["koofr", action])).is_ok(),
@@ -539,6 +557,22 @@ fn koofr_actions_parse_with_paths() {
         );
     }
     assert!(parse(argv(&["koofr", "frobnicate"])).is_err());
+}
+
+#[test]
+fn the_gateway_can_run_headless() {
+    // `keres gateway serve` is how a Playwright script gets a live Keres
+    // without the desktop app: the endpoint stays up until Ctrl+C.
+    assert!(matches!(
+        parse(argv(&["gateway", "serve"])).unwrap().command,
+        Command::Gateway(GatewayCmd::Serve)
+    ));
+    // The token can be read without rotating it (rotation would disconnect
+    // every client that already has it).
+    assert!(matches!(
+        parse(argv(&["gateway", "token"])).unwrap().command,
+        Command::Gateway(GatewayCmd::Token)
+    ));
 }
 
 // --- resolution ------------------------------------------------------------------

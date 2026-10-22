@@ -197,10 +197,18 @@ keres provider test ID | disconnect ID (confirm-guarded)
 ```text
 keres mcp status | rotate-token [--reveal]
 keres gateway status | rotate-token [--reveal]
+keres gateway token                              (current token, no rotation)
+keres gateway serve                              (headless gateway until Ctrl+C)
 ```
 
 Rotation invalidates connected clients immediately, by design. The token
-prints only with `--reveal`, once.
+prints only with `--reveal`, once — or with `keres gateway token`, which
+reveals the CURRENT token without invalidating anyone's connection.
+
+`keres gateway serve` runs the automation gateway with no window until the
+process is stopped: the way a script or a CI job drives Keres. A
+short-lived command never binds the MCP or gateway ports, so the CLI keeps
+working while the desktop app (or a serving gateway) is running.
 
 ### connectors — external apps via Composio (Pro)
 
@@ -247,6 +255,7 @@ keres koofr connect you@example.com            (app password via KOOFR_APP_PASSW
 keres koofr disconnect | test | list
 keres koofr upload FILE                        (local .kbackup → Koofr)
 keres koofr download NAME [--output FILE]      (remote backup → local path; restore with `keres backup restore`)
+keres koofr delete NAME                        (prune the shelf; confirm-guarded, or --yes)
 keres koofr backup-now [--encrypt]             (fresh full-workspace backup, straight to Koofr)
 ```
 
@@ -254,6 +263,9 @@ Same `KoofrManager` (keyring account, WebDAV backend, 1 GiB caps) as the
 Desktop Settings card and the `koofr_*` IPC — manual sync only, no
 auto-upload. `backup-now` reuses engine-internal temp staging, so the
 user-facing "inside the workspace" destination guard does not apply.
+`upload` accepts any local file name: the REMOTE name is sanitised
+(lowercase, URL-safe) rather than refused, and the local file is never
+renamed.
 Full contract: `api/KOOFR_API.md`.
 
 ### server — headless health (status ungated)

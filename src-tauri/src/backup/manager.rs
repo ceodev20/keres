@@ -1279,6 +1279,23 @@ impl BackupManager {
                     let _ = std::fs::remove_file(&staged);
                 }
             }
+            if *kind == BackupItemKind::Profile {
+                // A backup carries FILES, so a profile that was created but
+                // never launched (its `browser-data/` is empty) comes back
+                // without that directory — and the profile manager reads
+                // that as "the data directory is missing", i.e. a corrupt
+                // restore. Materialize the canonical profile shape so an
+                // empty-but-valid profile restores as empty-but-valid.
+                let profile_dir = self.storage.profiles_dir.join(id);
+                for sub in ["metadata", "browser-data", "extensions", "state"] {
+                    if std::fs::create_dir_all(profile_dir.join(sub)).is_err() {
+                        rollback(&placed);
+                        return Err(KeresError::storage(format!(
+                            "restore failed: unable to prepare the profile directory for {id}"
+                        )));
+                    }
+                }
+            }
             match kind {
                 BackupItemKind::Profile => report.restored_profiles.push(id.clone()),
                 BackupItemKind::Agent => report.restored_agents.push(id.clone()),
@@ -1585,6 +1602,57 @@ mod tests {
             .join("metadata")
             .join("profile.json")
             .is_file());
+    }
+
+    #[test]
+    fn a_profile_that_was_never_launched_still_restores() {
+        // A backup carries FILES. A profile created but never launched has an
+        // EMPTY browser-data directory, so nothing of it is collected and
+        // the restored profile would come back without its data directory —
+        // which the profile manager reads as a corrupt restore (and the CLI
+        // then deletes every restored profile). Found live: a two-machine
+        // Koofr restore failed with "profile … has metadata but its browser
+        // data directory is missing".
+        let (_tmp, storage) = test_storage();
+        // A profile with metadata but NO browser data (never launched).
+        let dir = storage.profiles_dir.join("fresh").join("metadata");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("profile.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "schemaVersion": 1, "id": "fresh", "name": "Fresh",
+                "network": {"proxy": {"auth": {"type": "none"}}},
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(storage.profiles_dir.join("fresh").join("browser-data")).unwrap();
+
+        let manager = BackupManager::new(storage);
+        let dest = dest_outside(&manager.storage, "fresh.kbackup");
+        manager
+            .create_workspace(&dest, &CreateOptions::all(), &[], None)
+            .unwrap();
+
+        let (_tmp2, fresh) = test_storage();
+        let restorer = BackupManager::new(fresh);
+        let report = restorer
+            .restore(&dest, &RestoreOptions::default(), None)
+            .unwrap();
+        assert_eq!(report.restored_profiles, vec!["fresh".to_string()]);
+        // The canonical profile shape is back, so the profile manager no
+        // longer reads it as a missing data directory.
+        for sub in ["metadata", "browser-data", "extensions", "state"] {
+            assert!(
+                restorer
+                    .storage
+                    .profiles_dir
+                    .join("fresh")
+                    .join(sub)
+                    .is_dir(),
+                "{sub} must exist after the restore"
+            );
+        }
     }
 
     #[test]
