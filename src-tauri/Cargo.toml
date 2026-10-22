@@ -56,6 +56,10 @@ zeroize = "1"
 base64 = "0.22"
 rhai = "1.26.1"
 scraper = "0.27.0"
+# Document data: PDFs (page-aware text extraction) and Markdown (headings,
+# links, tables). Both pure Rust, both actively maintained.
+pdf-extract = "0.12"
+pulldown-cmark = "0.13"
 # Already in the graph via scraper (same locked version, no extra build
 # cost): `clean_html` walks the parsed tree to drop script/style/head
 # subtrees, which scraper 0.27 cannot do through its own API.

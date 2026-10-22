@@ -6747,8 +6747,10 @@ pub fn execute_step(
                     spec_version
                 )));
             }
+            // The saved-files sandbox — the same root authoring proved the
+            // recipe against, so a replay writes where the user looks.
             let files_root = storage
-                .map(|paths| paths.human_recordings_dir.join("script_files"))
+                .map(|paths| paths.ai_files_dir.clone())
                 .unwrap_or_else(std::env::temp_dir);
             // Stable per step position (salt + seq): identical across
             // replays for determinism, distinct across steps so two

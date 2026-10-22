@@ -12,9 +12,11 @@ use tauri::State;
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::state::AppState;
 
-/// AI workspace root: every file the recorder, the AI, and uploads manage.
+/// AI workspace root: every file the recorder, the AI, uploads, and Script
+/// steps manage. One authoritative root (`StoragePaths::ai_files_dir`) so a
+/// file a script writes is the same file the user sees on the Files page.
 fn workspace_root(state: &State<'_, AppState>) -> Result<PathBuf, KeresErrorDto> {
-    let root = state.storage.data_dir.join("ai_files");
+    let root = state.storage.ai_files_dir.clone();
     std::fs::create_dir_all(&root).map_err(|e| {
         KeresErrorDto::from(KeresError::storage(format!(
             "unable to open the saved-files workspace: {e}"

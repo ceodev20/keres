@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ScriptStepEditor, type ScriptFragment } from "./ScriptStepEditor";
+import {
+  ScriptStepEditor,
+  type ScriptFragment,
+  type ScriptStepEditorHandle,
+} from "./ScriptStepEditor";
 import type { ScriptGenerateResult, ScriptVerifyResult } from "../types";
 
 const service = vi.hoisted(() => ({
@@ -51,33 +56,51 @@ describe("ScriptStepEditor", () => {
     expect(latest!.verifiedFor).toBeNull();
   });
 
-  it("verify success marks the exact source verified, with live values in scope", async () => {
-    let latest: ScriptFragment | null = null;
-    render(
-      <ScriptStepEditor
-        variables={[]}
-        varValues={LIVE_VARS}
-        onChange={(frag) => {
-          latest = frag;
-        }}
-      />,
-    );
+  it("has no separate verify button — the proof rides the parent's save", () => {
+    render(<ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />);
+    expect(screen.queryByRole("button", { name: /verify/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /verifying/i })).toBeNull();
+    // Generate is the only action in the panel.
+    expect(screen.getByRole("button", { name: /generate/i })).toBeInTheDocument();
+  });
+
+  it("the parent can prove the script through the ref", async () => {
+    const ref = createRef<ScriptStepEditorHandle>();
+    render(<ScriptStepEditor ref={ref} variables={[]} varValues={LIVE_VARS} onChange={() => {}} />);
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi"' },
     });
-    fireEvent.click(screen.getByRole("button", { name: /verify now/i }));
-    await waitFor(() => expect(service.verifyScriptSource).toHaveBeenCalled());
-    // The variable bridge: earlier steps' live values ride the verify call.
+    const proof = await ref.current!.verify();
+    expect(proof.ok).toBe(true);
+    expect(proof.hash).toBe("abc123");
+    // The variable bridge: earlier steps' live values ride the proof call.
     expect(service.verifyScriptSource).toHaveBeenCalledWith('"hi"', LIVE_VARS);
-    expect(latest!.verifiedFor).toBe('"hi"');
-    expect(latest!.hash).toBe("abc123");
     expect(await screen.findByText(/Verified —/)).toBeInTheDocument();
   });
 
-  it("editing after verify invalidates the proof", async () => {
+  it("a failed proof names the honest reason", async () => {
+    service.verifyScriptSource.mockResolvedValueOnce({
+      ok: false,
+      error: "Function not found: frobnicate",
+      errorCode: "SCRIPT_RUNTIME",
+    });
+    const ref = createRef<ScriptStepEditorHandle>();
+    render(<ScriptStepEditor ref={ref} variables={[]} varValues={{}} onChange={() => {}} />);
+    fireEvent.change(screen.getByPlaceholderText(/script over/i), {
+      target: { value: "frobnicate()" },
+    });
+    const proof = await ref.current!.verify();
+    expect(proof.ok).toBe(false);
+    expect(proof.error).toMatch(/frobnicate/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/frobnicate/);
+  });
+
+  it("editing after a proof invalidates it", async () => {
     let latest: ScriptFragment | null = null;
+    const ref = createRef<ScriptStepEditorHandle>();
     render(
       <ScriptStepEditor
+        ref={ref}
         variables={[]}
         varValues={{}}
         onChange={(frag) => {
@@ -88,27 +111,13 @@ describe("ScriptStepEditor", () => {
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi"' },
     });
-    fireEvent.click(screen.getByRole("button", { name: /verify now/i }));
+    await ref.current!.verify();
     await waitFor(() => expect(latest!.verifiedFor).toBe('"hi"'));
     fireEvent.change(screen.getByPlaceholderText(/script over/i), {
       target: { value: '"hi" + "!"' },
     });
     expect(latest!.verifiedFor).toBeNull();
-    expect(await screen.findByText(/verify again/i)).toBeInTheDocument();
-  });
-
-  it("verify failure surfaces the honest reason", async () => {
-    service.verifyScriptSource.mockResolvedValueOnce({
-      ok: false,
-      error: "Function not found: frobnicate",
-      errorCode: "SCRIPT_RUNTIME",
-    });
-    render(<ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />);
-    fireEvent.change(screen.getByPlaceholderText(/script over/i), {
-      target: { value: "frobnicate()" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /verify now/i }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/frobnicate/);
+    expect(await screen.findByText(/edited since it was proved/i)).toBeInTheDocument();
   });
 
   it("generating loads the AI draft unverified, with the variable catalog", async () => {

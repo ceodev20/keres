@@ -45,7 +45,14 @@ use crate::errors::{ErrorCategory, KeresError};
 /// `find_within`, `find_containing`, `clean_html`, `normalize_text`,
 /// `unescape_html`, `join_url`, `dedupe`, plus `:contains()` support in
 /// `parse_html`. Additive only: v1 scripts keep their exact meaning.
-pub const SCRIPT_PRIMITIVES_VERSION: u32 = 2;
+///
+/// v3 (Oct-20): document data and folder operations added — `read_document`,
+/// `read_spreadsheet`, `read_json_file`, `write_markdown`,
+/// `write_spreadsheet` (csv or xlsx), plus `create_dir`, `delete_file`,
+/// `delete_dir`, `rename_file`, `copy_file`, `move_file`, `list_dir`,
+/// `file_size`, `path_exists`. Additive only: v1/v2 scripts keep their exact
+/// meaning.
+pub const SCRIPT_PRIMITIVES_VERSION: u32 = 3;
 
 /// Oldest recipe version this runtime still executes. v2 only ADDED
 /// primitives, so v1 recipes keep their exact meaning and must not be
@@ -477,6 +484,64 @@ fn csv_rows_from_dynamic(rows: Dynamic) -> Result<Vec<Vec<String>>, Box<EvalAltR
     Ok(out)
 }
 
+/// One flat row of cells (a header line) — accepts an array of strings.
+fn csv_row_from_dynamic(cells: Dynamic) -> Result<Vec<String>, Box<EvalAltResult>> {
+    let array = cells
+        .try_cast::<rhai::Array>()
+        .ok_or_else(|| runtime_error("a header row must be an array of cells".to_string()))?;
+    let mut line = Vec::with_capacity(array.len());
+    for cell in array {
+        let text = match dyn_str(&cell) {
+            Some(text) => text,
+            None => render_result(cell).map_err(runtime_error)?,
+        };
+        line.push(text);
+    }
+    Ok(line)
+}
+
+/// Writes rows to a CSV or an XLSX, chosen by the file extension.
+fn write_table_file(
+    target: &Path,
+    display: &str,
+    header: &[String],
+    rows: &[Vec<String>],
+) -> Result<usize, Box<EvalAltResult>> {
+    let extension = target
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "xlsx" {
+        let mut workbook = rust_xlsxwriter::Workbook::new();
+        let sheet = workbook.add_worksheet();
+        for (column, title) in header.iter().enumerate() {
+            sheet
+                .write(0, column as u16, title)
+                .map_err(|error| runtime_error(format!("unable to write header: {error}")))?;
+        }
+        for (row_index, row) in rows.iter().enumerate() {
+            for (column, cell) in row.iter().enumerate() {
+                sheet
+                    .write_string(row_index as u32 + 1, column as u16, cell)
+                    .map_err(|error| runtime_error(format!("unable to write cell: {error}")))?;
+            }
+        }
+        workbook
+            .save(target)
+            .map_err(|error| runtime_error(format!("unable to save the workbook: {error}")))?;
+        return Ok(rows.len());
+    }
+    // The CSV writer takes plain rows — the header is just the first one.
+    let mut all: Vec<Vec<String>> = Vec::with_capacity(rows.len() + 1);
+    if !header.is_empty() {
+        all.push(header.to_vec());
+    }
+    all.extend_from_slice(rows);
+    write_csv_rows(target, display, &all, false)?;
+    Ok(rows.len())
+}
+
 fn write_csv_rows(
     target: &Path,
     display: &str,
@@ -529,6 +594,7 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
 
     register_files(&mut engine, &ctx);
     register_data(&mut engine);
+    register_documents(&mut engine, &ctx);
     register_html(&mut engine);
     register_regex(&mut engine);
     register_random(&mut engine, &ctx);
@@ -634,6 +700,399 @@ fn register_files(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
             Ok(Dynamic::from(names))
         },
     );
+    register_paths(engine, ctx);
+}
+
+/// Path and folder primitives: the saved-files sandbox behaves like a small
+/// filesystem — make folders, move, copy, rename, delete. Every path goes
+/// through the same resolver, so nothing escapes the sandbox.
+fn register_paths(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "path_exists",
+        move |path: &str| -> Result<bool, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            Ok(target.exists())
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "file_size",
+        move |path: &str| -> Result<rhai::INT, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let metadata = std::fs::metadata(&target)
+                .map_err(|_| runtime_error(format!("'{path}' does not exist")))?;
+            Ok(metadata.len() as rhai::INT)
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "create_dir",
+        move |path: &str| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            std::fs::create_dir_all(&target)
+                .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            Ok(format!("created folder {path}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "delete_file",
+        move |path: &str| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            std::fs::remove_file(&target)
+                .map_err(|error| runtime_error(format!("unable to delete '{path}': {error}")))?;
+            Ok(format!("deleted {path}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "delete_dir",
+        move |path: &str| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            std::fs::remove_dir_all(&target).map_err(|error| {
+                runtime_error(format!("unable to delete folder '{path}': {error}"))
+            })?;
+            Ok(format!("deleted folder {path}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "rename_file",
+        move |from: &str, to: &str| -> Result<String, Box<EvalAltResult>> {
+            let source = resolve_sandboxed(&files.files_root, from)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let destination = resolve_sandboxed(&files.files_root, to)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            }
+            std::fs::rename(&source, &destination).map_err(|error| {
+                runtime_error(format!("unable to rename '{from}' to '{to}': {error}"))
+            })?;
+            Ok(format!("renamed {from} to {to}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "copy_file",
+        move |from: &str, to: &str| -> Result<String, Box<EvalAltResult>> {
+            let source = resolve_sandboxed(&files.files_root, from)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let destination = resolve_sandboxed(&files.files_root, to)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            }
+            std::fs::copy(&source, &destination).map_err(|error| {
+                runtime_error(format!("unable to copy '{from}' to '{to}': {error}"))
+            })?;
+            Ok(format!("copied {from} to {to}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "move_file",
+        move |from: &str, to: &str| -> Result<String, Box<EvalAltResult>> {
+            let source = resolve_sandboxed(&files.files_root, from)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let destination = resolve_sandboxed(&files.files_root, to)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            if let Some(parent) = destination.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            }
+            std::fs::rename(&source, &destination).map_err(|error| {
+                runtime_error(format!("unable to move '{from}' to '{to}': {error}"))
+            })?;
+            Ok(format!("moved {from} to {to}"))
+        },
+    );
+    // A folder listing WITH sizes — `list_files` gives names only.
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "list_dir",
+        move |dir: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, dir)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let entries = std::fs::read_dir(&target)
+                .map_err(|_| runtime_error(format!("'{dir}' is not a readable folder")))?;
+            let mut rows: Vec<Dynamic> = Vec::new();
+            for entry in entries.flatten().take(500) {
+                let name = entry.file_name().to_string_lossy().to_string();
+                let metadata = entry.metadata().ok();
+                let is_dir = metadata.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                let size = metadata.as_ref().map(|m| m.len()).unwrap_or(0);
+                let mut map = Map::new();
+                map.insert(ident("name"), Dynamic::from(name));
+                map.insert(ident("is_dir"), Dynamic::from(is_dir));
+                map.insert(ident("size"), Dynamic::from(size as rhai::INT));
+                rows.push(Dynamic::from(map));
+            }
+            rows.sort_by(|a, b| {
+                let key = |value: &Dynamic| {
+                    value
+                        .clone()
+                        .try_cast::<Map>()
+                        .and_then(|map| map_get(&map, "name").and_then(dyn_str))
+                        .unwrap_or_default()
+                };
+                key(a).cmp(&key(b))
+            });
+            Ok(Dynamic::from(rows))
+        },
+    );
+}
+
+/// Document primitives: read the DATA out of a file, whatever it is.
+/// `read_document` is the generic door (it sniffs the format); the named
+/// helpers exist so a recipe can be explicit.
+fn register_documents(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "read_document",
+        move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let data = crate::documents::read_document(&target, None).map_err(|error| {
+                runtime_error(format!("unable to read '{path}': {}", error.message))
+            })?;
+            Ok(json_to_dynamic(&data.to_json()))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "read_spreadsheet",
+        move |path: &str, sheet: Option<String>| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let data =
+                crate::documents::read_document(&target, sheet.as_deref()).map_err(|error| {
+                    runtime_error(format!("unable to read '{path}': {}", error.message))
+                })?;
+            Ok(json_to_dynamic(&data.to_json()))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "read_json_file",
+        move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let value = crate::documents::read_json(&target).map_err(|error| {
+                runtime_error(format!("unable to read '{path}': {}", error.message))
+            })?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "write_markdown",
+        move |path: &str, content: &str| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            }
+            std::fs::write(&target, content)
+                .map_err(|error| runtime_error(format!("unable to write file: {error}")))?;
+            Ok(format!(
+                "wrote {} bytes of Markdown to {path}",
+                content.len()
+            ))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "write_spreadsheet",
+        move |path: &str, columns: Dynamic, rows: Dynamic| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let header = csv_row_from_dynamic(columns)?;
+            let body = csv_rows_from_dynamic(rows)?;
+            let count = write_table_file(&target, path, &header, &body)?;
+            Ok(format!("wrote {count} rows to {path}"))
+        },
+    );
+    register_table_edits(engine, ctx);
+}
+
+/// Editing an existing table: the "update a certain file" primitives.
+/// Every one of them reads the table, changes it, and writes it back — so
+/// a spreadsheet becomes editable without the recipe hand-rolling CSV
+/// quoting or losing the header row.
+///
+/// Note: an edited `.xlsx` is REWRITTEN, so cell formatting is not
+/// preserved. A `.csv` keeps everything it had.
+fn register_table_edits(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "update_cell",
+        move |path: &str,
+              row: rhai::INT,
+              column: Dynamic,
+              value: Dynamic|
+              -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let (header, mut rows) = read_table_for_edit(&target, path)?;
+            if row < 0 || row as usize >= rows.len() {
+                return Err(runtime_error(format!(
+                    "'{path}' has no row {row} (it has {} data rows)",
+                    rows.len()
+                )));
+            }
+            let index = resolve_column(&header, &column)?;
+            let cell = cell_text(&value)?;
+            rows[row as usize][index] = cell.clone();
+            write_table_file(&target, path, &header, &rows)?;
+            Ok(format!(
+                "set {path} row {row} column {} to {cell}",
+                column_label(&header, index)
+            ))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "set_cell",
+        move |path: &str,
+              column: Dynamic,
+              value: Dynamic,
+              match_column: Dynamic,
+              match_value: Dynamic|
+              -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let (header, mut rows) = read_table_for_edit(&target, path)?;
+            let index = resolve_column(&header, &column)?;
+            let matcher = resolve_column(&header, &match_column)?;
+            let wanted = cell_text(&match_value)?;
+            let replacement = cell_text(&value)?;
+            let hit = rows.iter_mut().find(|row| {
+                row.get(matcher)
+                    .map(|cell| cell == &wanted)
+                    .unwrap_or(false)
+            });
+            let Some(row) = hit else {
+                return Err(runtime_error(format!(
+                    "'{path}' has no row where {} is '{wanted}'",
+                    column_label(&header, matcher)
+                )));
+            };
+            if index >= row.len() {
+                row.resize(index + 1, String::new());
+            }
+            row[index] = replacement.clone();
+            write_table_file(&target, path, &header, &rows)?;
+            Ok(format!(
+                "set {path} {} to {replacement} where {} is '{wanted}'",
+                column_label(&header, index),
+                column_label(&header, matcher)
+            ))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "append_row",
+        move |path: &str, cells: Dynamic| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let (header, mut rows) = read_table_for_edit(&target, path)?;
+            let mut line = csv_row_from_dynamic(cells)?;
+            while line.len() < header.len() {
+                line.push(String::new());
+            }
+            line.truncate(header.len().max(line.len().min(MAX_COLUMNS)));
+            rows.push(line);
+            write_table_file(&target, path, &header, &rows)?;
+            Ok(format!("appended 1 row to {path}"))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
+        "write_json",
+        move |path: &str, value: Dynamic| -> Result<String, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unwritable path: {error}")))?;
+            let json = dynamic_to_json(value).map_err(runtime_error)?;
+            let text = serde_json::to_string_pretty(&json)
+                .map_err(|error| runtime_error(format!("not serializable: {error}")))?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| runtime_error(format!("unable to create folder: {error}")))?;
+            }
+            std::fs::write(&target, text)
+                .map_err(|error| runtime_error(format!("unable to write file: {error}")))?;
+            Ok(format!("wrote JSON to {path}"))
+        },
+    );
+}
+
+/// A table read off disk: the header row and the data rows.
+type TableData = (Vec<String>, Vec<Vec<String>>);
+
+/// Reads a csv/xlsx table as (header, rows) of plain strings.
+fn read_table_for_edit(target: &Path, display: &str) -> Result<TableData, Box<EvalAltResult>> {
+    let data = crate::documents::read_document(target, None)
+        .map_err(|error| runtime_error(format!("unable to read '{display}': {}", error.message)))?;
+    Ok((data.columns, data.rows))
+}
+
+/// Resolves a column reference: a 0-based index, or the column's name.
+fn resolve_column(header: &[String], column: &Dynamic) -> Result<usize, Box<EvalAltResult>> {
+    if let Some(text) = dyn_str(column) {
+        let wanted = text.trim().to_ascii_lowercase();
+        if let Some(index) = header
+            .iter()
+            .position(|name| name.trim().to_ascii_lowercase() == wanted)
+        {
+            return Ok(index);
+        }
+        // A numeric name still means "that column".
+        if let Ok(index) = wanted.parse::<usize>() {
+            if index < header.len() {
+                return Ok(index);
+            }
+        }
+        return Err(runtime_error(format!(
+            "'{wanted}' is not a column — available: {}",
+            header.join(", ")
+        )));
+    }
+    let index = column
+        .clone()
+        .try_cast::<rhai::INT>()
+        .ok_or_else(|| runtime_error("a column must be an index or a column name".to_string()))?;
+    if index < 0 || index as usize >= header.len() {
+        return Err(runtime_error(format!(
+            "column {index} is out of range (0..{})",
+            header.len()
+        )));
+    }
+    Ok(index as usize)
+}
+
+fn column_label(header: &[String], index: usize) -> String {
+    match header.get(index) {
+        Some(name) if !name.trim().is_empty() => name.clone(),
+        _ => format!("column {index}"),
+    }
+}
+
+/// A cell value as text: strings stay raw, everything else serializes.
+fn cell_text(value: &Dynamic) -> Result<String, Box<EvalAltResult>> {
+    match dyn_str(value) {
+        Some(text) => Ok(text),
+        None => render_result(value.clone()).map_err(runtime_error),
+    }
 }
 
 /// Data-parsing primitives: JSON round-trips plus HTML select/extract.
@@ -2258,10 +2717,27 @@ CRITICAL — Rhai string calls MUTATE in place and return nothing. There is NO s
   let upper = name; upper.make_upper();
 
 PRIMITIVES (exact names and signatures — call nothing else):
-Files (sandboxed script workspace; paths are bare names like "out.csv"):
+Files (sandboxed saved-files workspace; paths are bare names like "out.csv"):
   read_file(path) -> string | write_file(path, content) -> string
   append_file(path, content) -> string | file_exists(path) -> bool
   list_files(dir) -> array of names
+  list_dir(dir) -> array of maps {name, is_dir, size}
+  path_exists(path) -> bool | file_size(path) -> bytes
+  create_dir(path) | delete_file(path) | delete_dir(path)
+  rename_file(from, to) | copy_file(from, to) | move_file(from, to)
+Documents (read the DATA out of any file — the format is detected for you):
+  read_document(path) -> map {kind, text, pages, sheets, columns, rows, headings, links, title}
+    kind is one of: pdf, word, spreadsheet, csv, markdown, json, html, xml, yaml, toml, text, presentation, epub, rtf.
+    pdf also carries `pages`; spreadsheets/csv carry `columns` + `rows`; markdown carries `headings` + `links`; html carries `title` + `links`.
+  read_spreadsheet(path[, sheet_name]) -> map (xlsx/xlsm/xls/ods/csv — header in `columns`, data in `rows`)
+  read_json_file(path) -> value (the parsed JSON, not text)
+  write_markdown(path, content) -> string
+  write_spreadsheet(path, columns_array, rows_array_of_arrays) -> string (writes .xlsx when the path ends in .xlsx, else .csv)
+  write_json(path, value) -> string
+Editing a table (read → change → write; an edited .xlsx is rewritten, so cell formatting is not kept — a .csv keeps everything):
+  update_cell(path, row_index, column, value) -> string (row_index counts DATA rows, 0-based; column is an index OR the column name)
+  set_cell(path, column, value, match_column, match_value) -> string (the first row where match_column equals match_value gets the new value)
+  append_row(path, cells_array) -> string
 Data:
   parse_json(text) -> value | stringify_json(value) -> string
   parse_html(html, selector) -> array of element maps {tag, html, text, attrs{...}} ("" selector = one whole-document handle; :contains("word") filters by text, BeautifulSoup style)
@@ -2306,6 +2782,8 @@ RULES:
 6. CSV outputs always start with a header row. File paths are bare names.
 7. Never invent data: empty extraction yields "" or [] and the script still succeeds; use fail() only when the request itself cannot be satisfied.
 8. This is Rhai, NOT JavaScript: there is NO C-style for(;;) loop, NO let inside loop headers, NO arrow functions. Iterate with `for item in list` (or `for i in 0..n` over ranges) or `while` only.
+9. Documents: use read_document(path) for ANY file (pdf, xlsx, docx, md, csv, json, html...) — it detects the format. It returns a MAP: read doc.text, doc.rows, doc.columns, doc.headings, doc.links. Loop over doc.rows with `for row in doc.rows { row[0] }` (each row is an array of cells).
+10. Editing an existing file: use update_cell / set_cell / append_row for tables (they keep the header row), write_json for JSON, write_markdown for Markdown, write_spreadsheet for a fresh sheet. Never rebuild a CSV by hand — append_csv and the table editors handle the quoting.
 
 EXAMPLE (topic names + urls — the canonical list scrape; `source_html` below is a PLACEHOLDER — replace it with the exact variable name the request lists, e.g. `page_source`):
   let links = content_links(source_html);
@@ -2412,6 +2890,103 @@ mod tests {
         let second = run_script("random_uuid()", &BTreeMap::new(), ctx()).unwrap();
         assert_eq!(first, second);
         assert_eq!(first.len(), 36);
+    }
+
+    #[test]
+    fn folders_are_created_and_files_moved_inside_the_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        let rendered = run_script(
+            r#"
+            create_dir("reports");
+            write_file("reports/one.txt", "hello");
+            move_file("reports/one.txt", "reports/two.txt");
+            list_files("reports")[0]
+            "#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap();
+        assert_eq!(rendered, "two.txt");
+        assert!(dir.path().join("reports").join("two.txt").exists());
+    }
+
+    #[test]
+    fn a_table_can_be_read_updated_and_written_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        run_script(
+            r#"write_csv("prices.csv", [["item", "price"], ["widget", "10"], ["gadget", "20"]]);"#,
+            &BTreeMap::new(),
+            ctx.clone(),
+        )
+        .unwrap();
+        let rendered = run_script(
+            r#"
+            set_cell("prices.csv", "price", "25", "item", "gadget");
+            let table = read_document("prices.csv");
+            table.rows[1][1]
+            "#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap();
+        assert_eq!(rendered, "25");
+    }
+
+    #[test]
+    fn update_cell_takes_a_column_name_or_an_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        run_script(
+            r#"write_csv("t.csv", [["a", "b"], ["1", "2"], ["3", "4"]]);"#,
+            &BTreeMap::new(),
+            ctx.clone(),
+        )
+        .unwrap();
+        run_script(
+            r#"update_cell("t.csv", 0, "b", "ninety");"#,
+            &BTreeMap::new(),
+            ctx.clone(),
+        )
+        .unwrap();
+        let rendered = run_script(
+            r#"read_document("t.csv").rows[0][1]"#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap();
+        assert_eq!(rendered, "ninety");
+    }
+
+    #[test]
+    fn markdown_documents_expose_their_headings_and_links() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("note.md"),
+            "# Title\n\nSee [docs](https://example.test/docs).\n\n## Next\n\nBody.\n",
+        )
+        .unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        let rendered =
+            run_script(r#"read_document("note.md").title"#, &BTreeMap::new(), ctx).unwrap();
+        assert_eq!(rendered, "Title");
+    }
+
+    #[test]
+    fn json_files_round_trip_through_the_primitives() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        let rendered = run_script(
+            r#"
+            write_json("data.json", #{"name": "widget", "count": 2});
+            read_json_file("data.json").count
+            "#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap();
+        assert_eq!(rendered, "2");
     }
 
     #[test]

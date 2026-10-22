@@ -245,7 +245,9 @@ pub async fn human_script_verify(
     let composio = Arc::clone(&state.composio);
     let scope_vars: BTreeMap<String, String> = vars.unwrap_or_default().into_iter().collect();
     tauri::async_runtime::spawn_blocking(move || {
-        let files_root = storage.human_recordings_dir.join("script_files");
+        // The saved-files sandbox — the same tree the Files page browses, so
+        // a file a script writes is a file the user can open.
+        let files_root = storage.ai_files_dir.clone();
         let sender = script_composio_sender(&composio);
         let ctx = Arc::new(
             crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0))
@@ -435,7 +437,7 @@ pub async fn human_script_generate(
         let first_user = format!(
             "Request (plain English): {prompt}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nReply with ONLY the Rhai script."
         );
-        let files_root = storage.human_recordings_dir.join("script_files");
+        let files_root = storage.ai_files_dir.clone();
         let mut attempts_total = 0u32;
         let mut failures: Vec<String> = Vec::new();
         for (kind, model) in &candidates {

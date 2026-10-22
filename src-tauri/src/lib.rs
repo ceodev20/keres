@@ -5,6 +5,7 @@ mod backup;
 pub mod cli;
 mod commands;
 mod config;
+mod documents;
 mod engines;
 mod enterprise;
 mod errors;

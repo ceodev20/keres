@@ -50,7 +50,11 @@ import {
 import type { LiveTab } from "../services/humanRecording";
 import type { MappedPreview } from "../services/humanRecording";
 import { FileKindIcon } from "./FileKindIcon";
-import { ScriptStepEditor, type ScriptFragment } from "./ScriptStepEditor";
+import {
+  ScriptStepEditor,
+  type ScriptFragment,
+  type ScriptStepEditorHandle,
+} from "./ScriptStepEditor";
 import { ReplayProgressLog } from "./ReplayProgressLog";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
@@ -2247,6 +2251,9 @@ function AddStepSheet({
         }
       : null,
   );
+  // The script editor owns the proof; the parent asks for it when the step
+  // is stored (there is no separate "Verify" button).
+  const scriptEditorRef = useRef<ScriptStepEditorHandle>(null);
   const [subFlow, setSubFlow] = useState<SubFlowSelection | null>(
     initial?.kind === "runRecording"
       ? initial?.runRecording
@@ -3353,6 +3360,7 @@ function AddStepSheet({
         ) : null}
         {kind === "script" ? (
           <ScriptStepEditor
+            ref={scriptEditorRef}
             initialSource={scriptFrag?.source}
             initialVariable={scriptFrag?.variable}
             initialHash={scriptFrag?.hash}
@@ -3647,10 +3655,7 @@ function AddStepSheet({
               (kind === "upload" && !value.trim()) ||
               (kind === "setVariable" && !selectedVar) ||
               (kind === "script" &&
-                (!scriptFrag ||
-                  !scriptFrag.source.trim() ||
-                  !scriptFrag.variable.trim() ||
-                  scriptFrag.verifiedFor !== scriptFrag.source)) ||
+                (!scriptFrag || !scriptFrag.source.trim() || !scriptFrag.variable.trim())) ||
               (kind === "runRecording" && !subFlow) ||
               (kind === "clipboardPaste" && pasteDest === "variable" && !pasteVar.trim()) ||
               (needsPick && !pick && !(isEdit && initial?.selector))
@@ -3658,6 +3663,25 @@ function AddStepSheet({
             onClick={async () => {
               setBusy(true);
               try {
+                // A script step is only stored when it PROVES: the editor
+                // runs it against the live values right here (there is no
+                // separate Verify button to forget).
+                let scriptHash = scriptFrag?.hash ?? null;
+                if (kind === "script" && scriptFrag) {
+                  if (scriptFrag.verifiedFor !== scriptFrag.source) {
+                    const proof = await scriptEditorRef.current?.verify();
+                    if (!proof?.ok) {
+                      toast(
+                        "error",
+                        proof?.error
+                          ? `The script did not verify — ${proof.error}`
+                          : "The script did not verify — fix the reported problem and add it again.",
+                      );
+                      return;
+                    }
+                    scriptHash = proof.hash ?? scriptHash;
+                  }
+                }
                 // Edit mode never touches the live browser — it only rewrites
                 // the step. Add mode mirrors into the page so the step is
                 // immediately visible.
@@ -3903,7 +3927,7 @@ function AddStepSheet({
                       ? {
                           source: scriptFrag.source,
                           version: 1,
-                          verifiedOutputHash: scriptFrag.hash,
+                          verifiedOutputHash: scriptHash,
                         }
                       : null,
                   runRecording:
@@ -4384,6 +4408,7 @@ function LogicSheet({
   const [actPick, setActPick] = useState<PickResult | null>(null);
   const [actPicking, setActPicking] = useState(false);
   const [actScriptFrag, setActScriptFrag] = useState<ScriptFragment | null>(null);
+  const actScriptEditorRef = useRef<ScriptStepEditorHandle>(null);
   const [actSubFlow, setActSubFlow] = useState<SubFlowSelection | null>(null);
   const actNeedsPick = ["click", "doubleClick", "hover", "fill", "type", "select"].includes(
     actKind,
@@ -4489,7 +4514,27 @@ function LogicSheet({
     setActPicking(false);
     if (r) setActPick(r);
   };
-  const addThenAction = () => {
+  const addThenAction = async () => {
+    // Same rule as the top-level step: a script action is stored only when
+    // it proves against the live values.
+    let actScriptHash = actScriptFrag?.hash ?? null;
+    if (
+      actKind === "script" &&
+      actScriptFrag &&
+      actScriptFrag.verifiedFor !== actScriptFrag.source
+    ) {
+      const proof = await actScriptEditorRef.current?.verify();
+      if (!proof?.ok) {
+        toast(
+          "error",
+          proof?.error
+            ? `The script did not verify — ${proof.error}`
+            : "The script did not verify — fix the reported problem and add it again.",
+        );
+        return;
+      }
+      actScriptHash = proof.hash ?? actScriptHash;
+    }
     const actValueResolved = actNeedsValueVar && actVar ? `{{${actVar}}}` : actValue;
     const meta: Record<string, string> = {};
     if (actKind === "runRecording" && actSubFlow) {
@@ -4543,7 +4588,7 @@ function LogicSheet({
           ? {
               source: actScriptFrag.source,
               version: 1,
-              verifiedOutputHash: actScriptFrag.hash,
+              verifiedOutputHash: actScriptHash,
             }
           : null,
       runRecording:
@@ -4699,10 +4744,7 @@ function LogicSheet({
     (actKind === "extract" && !actVar) ||
     (actKind === "upload" && !actValue.trim()) ||
     (actKind === "script" &&
-      (!actScriptFrag ||
-        !actScriptFrag.source.trim() ||
-        !actScriptFrag.variable.trim() ||
-        actScriptFrag.verifiedFor !== actScriptFrag.source)) ||
+      (!actScriptFrag || !actScriptFrag.source.trim() || !actScriptFrag.variable.trim())) ||
     (actKind === "runRecording" && !actSubFlow) ||
     (actNeedsValueVar && !actVar && !actValue.trim())
   );
@@ -5126,6 +5168,7 @@ function LogicSheet({
           ) : null}
           {actKind === "script" ? (
             <ScriptStepEditor
+              ref={actScriptEditorRef}
               initialSource={actScriptFrag?.source}
               initialVariable={actScriptFrag?.variable}
               initialHash={actScriptFrag?.hash}

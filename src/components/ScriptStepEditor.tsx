@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { FlaskConical, Loader2, Sparkles } from "lucide-react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Loader2, Sparkles } from "lucide-react";
 
 import { verifyScriptSource, generateScriptSource } from "../services/humanRecording";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
@@ -12,6 +12,11 @@ import { Button } from "./ui";
  * trusts it and costs zero model calls. Editing the source after a verify
  * invalidates the proof — the parent gates adding on `verifiedFor === source`.
  *
+ * There is deliberately NO separate "Verify" button: Generate already proves
+ * the script it writes, and a hand-edited script is proved by the Add button
+ * itself (the parent calls `verify()` through the ref before storing the
+ * step). One button, one proof, no redundant way to do the same thing.
+ *
  * Variable bridge (script ↔ browser): earlier steps' live values arrive via
  * `varValues` and ride both directions — verify executes with them in scope
  * and generate sends a name+preview catalog so the AI uses real variable
@@ -22,6 +27,21 @@ export interface ScriptFragment {
   variable: string;
   hash: string | null;
   verifiedFor: string | null;
+}
+
+/** The outcome of a proof run. */
+export interface ScriptProof {
+  ok: boolean;
+  /** SHA-256 of the rendered output when the proof held. */
+  hash: string | null;
+  /** Honest reason when the proof failed. */
+  error: string | null;
+}
+
+/** Imperative surface the parent uses to prove a script before storing it. */
+export interface ScriptStepEditorHandle {
+  /** Proves the current source. Resolves with the proof outcome. */
+  verify: () => Promise<ScriptProof>;
 }
 
 const STARTER = `// Script: parse once, read fields. Runs at replay with zero model calls.
@@ -38,6 +58,9 @@ const STARTER = `// Script: parse once, read fields. Runs at replay with zero mo
 // Primitives: parse_html, extract_text, extract_table, parse_json,
 // stringify_json, regex_*, random_*, write_csv, append_csv, parse_csv,
 // read_file, write_file, append_file, file_exists, list_files,
+// read_document, read_spreadsheet, read_json_file, write_markdown,
+// write_spreadsheet, write_json, update_cell, set_cell, append_row,
+// create_dir, list_dir, rename_file, copy_file, move_file, delete_file,
 // http_get, http_post, current_time, format_date, log, fail.
 
 let links = parse_html(page_source, "a[href]");
@@ -55,22 +78,21 @@ rows
  * structurally (tag counts, real hrefs, JSON keys) so the model chooses real
  * selectors instead of guessing. A 120-char slice here is what made models
  * conclude the page was "truncated" and invent class names. */
-export function ScriptStepEditor({
-  initialSource,
-  initialVariable,
-  initialHash,
-  variables,
-  varValues,
-  onChange,
-}: {
-  initialSource?: string;
-  initialVariable?: string;
-  initialHash?: string | null;
-  variables: string[];
-  /** Live values of earlier steps — verify runs with these in scope. */
-  varValues: Record<string, string>;
-  onChange: (fragment: ScriptFragment) => void;
-}) {
+export const ScriptStepEditor = forwardRef<
+  ScriptStepEditorHandle,
+  {
+    initialSource?: string;
+    initialVariable?: string;
+    initialHash?: string | null;
+    variables: string[];
+    /** Live values of earlier steps — verify runs with these in scope. */
+    varValues: Record<string, string>;
+    onChange: (fragment: ScriptFragment) => void;
+  }
+>(function ScriptStepEditor(
+  { initialSource, initialVariable, initialHash, variables, varValues, onChange },
+  ref,
+) {
   const [source, setSource] = useState(initialSource ?? STARTER);
   const [variable, setVariable] = useState(initialVariable ?? "");
   const [verifying, setVerifying] = useState(false);
@@ -82,8 +104,12 @@ export function ScriptStepEditor({
     initialHash && initialSource ? initialSource : null,
   );
   const [error, setError] = useState<string | null>(null);
+  // The source the imperative `verify` must prove: the latest keystroke,
+  // never a stale closure.
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   // AI disclosure: Generate calls a connected provider (and may take a
-  // minute across self-repair attempts); Verify runs on this machine and
+  // minute across self-repair attempts); the proof runs on this machine and
   // is always free. Users with no provider see why Generate can't run.
   const [aiNames, setAiNames] = useState<string[] | null>(null);
   useEffect(() => {
@@ -103,13 +129,17 @@ export function ScriptStepEditor({
   }, []);
   const aiReady = aiNames === null ? null : aiNames.length > 0;
 
-  const emit = (
-    next: Partial<ScriptFragment>,
-    base?: { source: string; variable: string; hash: string | null; verifiedFor: string | null },
-  ) => {
-    const current = base ?? { source, variable, hash, verifiedFor };
-    onChange({ ...current, ...next });
-  };
+  // The fragment the parent currently holds. Refs keep `emit` stable so the
+  // imperative `verify` never closes over a stale hash/source.
+  const fragRef = useRef<ScriptFragment>({ source, variable, hash, verifiedFor });
+  fragRef.current = { source, variable, hash, verifiedFor };
+
+  const emit = useCallback(
+    (next: Partial<ScriptFragment>) => {
+      onChange({ ...fragRef.current, ...next });
+    },
+    [onChange],
+  );
 
   const changeSource = (next: string) => {
     setSource(next);
@@ -124,31 +154,41 @@ export function ScriptStepEditor({
     emit({ variable: next });
   };
 
-  const verify = async () => {
-    if (!source.trim() || verifying) return;
+  const verify = useCallback(async (): Promise<ScriptProof> => {
+    const current = sourceRef.current;
+    if (!current.trim() || verifying) {
+      return { ok: false, hash: null, error: "there is no script to prove yet" };
+    }
     setVerifying(true);
     setError(null);
     setOutput(null);
     try {
-      const result = await verifyScriptSource(source, varValues);
+      const result = await verifyScriptSource(current, varValues);
       if (result.ok) {
         setOutput(result.output ?? "");
         setHash(result.hash ?? null);
-        setVerifiedFor(source);
-        emit({ hash: result.hash ?? null, verifiedFor: source });
-      } else {
-        setError(result.error ?? "Verification failed.");
-        setVerifiedFor(null);
-        emit({ verifiedFor: null });
+        setVerifiedFor(current);
+        emit({ hash: result.hash ?? null, verifiedFor: current });
+        return { ok: true, hash: result.hash ?? null, error: null };
       }
-    } catch (e) {
-      setError(String((e as Error)?.message ?? e).slice(0, 300));
+      const reason = result.error ?? "Verification failed.";
+      setError(reason);
       setVerifiedFor(null);
       emit({ verifiedFor: null });
+      return { ok: false, hash: null, error: reason };
+    } catch (e) {
+      const reason = String((e as Error)?.message ?? e).slice(0, 300);
+      setError(reason);
+      setVerifiedFor(null);
+      emit({ verifiedFor: null });
+      return { ok: false, hash: null, error: reason };
     } finally {
       setVerifying(false);
     }
-  };
+  }, [verifying, varValues, emit]);
+
+  // The parent proves the script when the step is stored — no second button.
+  useImperativeHandle(ref, () => ({ verify }), [verify]);
 
   const verified = verifiedFor !== null && verifiedFor === source;
   const generate = async () => {
@@ -172,9 +212,7 @@ export function ScriptStepEditor({
             `Draft loaded, but it does not parse yet (${result.syntaxError ?? "syntax error"}) — describe the fix and generate again, or edit by hand.`,
           );
         } else {
-          setError(
-            "Draft loaded but did not verify — press Verify now to see why, or generate again.",
-          );
+          setError("Draft loaded but did not verify — it is proved again when you add the step.");
         }
       }
     } catch (e) {
@@ -194,8 +232,8 @@ export function ScriptStepEditor({
         {aiReady === null
           ? "Checking AI providers…"
           : aiReady
-            ? `Generate uses AI (${aiNames!.join(", ")}). Verify runs on this machine and is always free.`
-            : "Generate needs AI — no provider connected. Connect one under Workflows → AI providers. Verify runs on this machine and is always free."}
+            ? `Generate uses AI (${aiNames!.join(", ")}). The proof runs on this machine and is always free.`
+            : "Generate needs AI — no provider connected. Connect one under Workflows → AI providers. The proof runs on this machine and is always free."}
       </p>
       {variables.length ? (
         <p className="text-[11px] text-faint" data-testid="script-scope">
@@ -270,25 +308,18 @@ export function ScriptStepEditor({
           className="w-32 rounded-xl border border-line bg-surface px-3 py-2 text-sm"
         />
       </div>
-      <div className="flex items-center gap-2">
-        <Button size="sm" onClick={() => void verify()} disabled={!source.trim() || verifying}>
-          {verifying ? (
-            <>
-              <Loader2 size={13} className="animate-spin" /> Verifying…
-            </>
-          ) : (
-            <>
-              <FlaskConical size={13} /> Verify now
-            </>
-          )}
-        </Button>
+      <div className="flex items-center gap-2" data-testid="script-proof">
         {verified ? (
           <span className="text-[11px] font-medium text-green-700 dark:text-green-400">
             Verified — output hash {hash?.slice(0, 12)}…
           </span>
+        ) : verifying ? (
+          <span className="text-[11px] text-faint">Proving the script…</span>
         ) : (
           <span className="text-[11px] text-faint">
-            {hash ? "Edited since verify — verify again." : "Not verified yet."}
+            {hash
+              ? "Edited since it was proved — it is proved again when you add the step."
+              : "Not proved yet — it is proved when you add the step."}
           </span>
         )}
       </div>
@@ -307,4 +338,4 @@ export function ScriptStepEditor({
       ) : null}
     </div>
   );
-}
+});
