@@ -12,6 +12,28 @@ void initFrontendLogging();
 bootstrapTheme();
 initThemeFollow();
 
+/**
+ * Takes the inline boot splash down once the app is actually on screen.
+ * The splash is what makes Keres appear instantly on a slow machine (it
+ * paints before this bundle is even parsed), so it must disappear the
+ * moment React has rendered — not a second later, and never later than the
+ * first paint.
+ */
+function dismissBootSplash(): void {
+  const splash = document.getElementById("keres-boot");
+  if (!splash) return;
+  splash.style.opacity = "0";
+  splash.style.transition = "opacity 180ms ease-out";
+  window.setTimeout(() => splash.remove(), 220);
+}
+
+/**
+ * Safety net for the inline boot splash. The app dismisses it from its
+ * first commit (see App.tsx); this only matters if React never mounts at
+ * all, so the user is not left staring at a logo forever.
+ */
+window.setTimeout(dismissBootSplash, 15_000);
+
 const BrowserRouterWithFuture = BrowserRouter as unknown as React.ComponentType<
   React.PropsWithChildren<{ future?: Record<string, boolean> }>
 >;

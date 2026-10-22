@@ -343,7 +343,9 @@ impl AuthManager {
                 .lock()
                 .expect("auth pending lock poisoned")
                 .remove(link_id);
-            return Err(KeresError::auth_session_invalid());
+            // The LINK expired, not the session — say so, without telling
+            // the user to sign in again (they never signed out).
+            return Err(KeresError::auth_link_expired());
         }
         let Some(mut complete) = self.provider.poll_link(link_id, now)? else {
             return Ok(false);
@@ -799,6 +801,38 @@ impl AuthManager {
         }
     }
 
+    /// Rolls the local session window forward.
+    ///
+    /// The refresh window used to be a fixed 30 days from the ORIGINAL
+    /// sign-in, so a user who kept using Keres for a month was suddenly
+    /// "signed out" and had to magic-link again — the app punished them
+    /// for being a regular. A session that is still alive should stay
+    /// alive: every successful exchange with the account server proves the
+    /// refresh token works, so the window moves forward by another 30
+    /// days. A machine that genuinely has not been used for 30 days still
+    /// expires — that is the point of the window.
+    ///
+    /// Only ever EXTENDS: a revoked session is never resurrected.
+    fn extend_session(&self, now: u64) {
+        let Some((account, mut session)) = self.store.load_account().ok().flatten() else {
+            return;
+        };
+        if session.revoked || !session.is_refresh_valid(now) {
+            return;
+        }
+        let extended = now.saturating_add(REFRESH_TTL_MS);
+        if extended <= session.refresh_expires_at_ms {
+            return;
+        }
+        session.refresh_expires_at_ms = extended;
+        session.last_activity_ms = now;
+        if let Err(error) = self.store.save_account(&account, &session) {
+            log::info!("auth could not roll the session window forward: {error}");
+            return;
+        }
+        log::info!("auth session window rolled forward");
+    }
+
     pub fn status(&self) -> AuthStatusDto {
         let now = self.now();
         let stored = self.store.load_account().ok().flatten();
@@ -990,6 +1024,10 @@ impl AuthManager {
                 self.store.save_sealed_entitlement(&sealed)?;
                 self.mark_device_standing(&device_id, DeviceStatus::Active)?;
                 let _ = self.store.save_suspended(false, "", "");
+                // The account server just accepted this session: keep the
+                // local window rolling so an active user is never asked to
+                // sign in again just because time passed.
+                self.extend_session(now);
                 // Heartbeat side-effect: the registry sees this machine on
                 // every revalidation (backfill + freshness, best-effort).
                 self.sync_device();
@@ -1302,6 +1340,84 @@ mod tests {
             .begin_sign_in(Some("user@example.test".to_string()))
             .unwrap();
         assert!(manager.poll_sign_in(&link.link_id).unwrap());
+    }
+
+    #[test]
+    fn an_active_session_never_expires_under_the_user() {
+        // The friction this fixes: a long-time user came back to a "sign in
+        // again" wall 30 days after their FIRST sign-in, even though they
+        // had used Keres every day. A successful revalidation must roll the
+        // window forward.
+        let dir = tempfile::tempdir().unwrap();
+        let credentials = Arc::new(InMemoryCredentialStore::new());
+        let provider = Arc::new(MockAuthProvider::with_plan(Plan::Pro));
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+        let now = {
+            let clock = Arc::clone(&clock);
+            move || clock.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        let manager = AuthManager::with_clock(
+            dir.path().to_path_buf(),
+            credentials,
+            provider,
+            Arc::new(now),
+        );
+        sign_in(&manager);
+        let first = manager
+            .store
+            .load_account()
+            .unwrap()
+            .unwrap()
+            .1
+            .refresh_expires_at_ms;
+
+        // Ten days later the user comes back and the app revalidates.
+        clock.store(
+            1_000_000 + 10 * 24 * 60 * 60 * 1000,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        manager
+            .refresh_entitlements()
+            .expect("entitlements refresh");
+        let rolled = manager
+            .store
+            .load_account()
+            .unwrap()
+            .unwrap()
+            .1
+            .refresh_expires_at_ms;
+        assert!(
+            rolled > first,
+            "the session window must move forward (was {first}, now {rolled})"
+        );
+    }
+
+    #[test]
+    fn an_expired_session_is_never_resurrected() {
+        let dir = tempfile::tempdir().unwrap();
+        let credentials = Arc::new(InMemoryCredentialStore::new());
+        let provider = Arc::new(MockAuthProvider::with_plan(Plan::Pro));
+        let clock = Arc::new(std::sync::atomic::AtomicU64::new(1_000_000));
+        let now = {
+            let clock = Arc::clone(&clock);
+            move || clock.load(std::sync::atomic::Ordering::SeqCst)
+        };
+        let manager = AuthManager::with_clock(
+            dir.path().to_path_buf(),
+            credentials,
+            provider,
+            Arc::new(now),
+        );
+        sign_in(&manager);
+        // Forty days later: the window is gone.
+        let much_later = 1_000_000 + 40 * 24 * 60 * 60 * 1000;
+        clock.store(much_later, std::sync::atomic::Ordering::SeqCst);
+        manager.extend_session(much_later);
+        let session = manager.store.load_account().unwrap().unwrap().1;
+        assert!(
+            !session.is_refresh_valid(much_later),
+            "an expired session must stay expired"
+        );
     }
 
     /// Spy provider: behaves like the mock but records session handoffs.

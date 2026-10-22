@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Bell, BellRing, CheckCheck } from "lucide-react";
+import { ArrowUpRight, Bell, BellRing, CheckCheck, X } from "lucide-react";
 
 import { tryOpenExternalUrl } from "../services/opener";
 import { useNotificationStore } from "../stores/notificationStore";
@@ -24,7 +24,9 @@ function priorityDot(priority: string): string {
 
 /**
  * The announcements bell for the app header: badge with the unread count,
- * dropdown with the feed (newest first), per-item read marking, mark-all.
+ * dropdown with the feed (newest first), per-item read marking, mark-all,
+ * and a per-item delete. Deleting is LOCAL only — the id is remembered on
+ * this machine, the operator's broadcast is untouched.
  * Silent by design — polling failures never surface here.
  */
 export function NotificationBell() {
@@ -33,8 +35,12 @@ export function NotificationBell() {
   const lastRefreshMs = useNotificationStore((state) => state.lastRefreshMs);
   const markSeen = useNotificationStore((state) => state.markSeen);
   const markAllSeen = useNotificationStore((state) => state.markAllSeen);
+  const dismiss = useNotificationStore((state) => state.dismiss);
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Deleted announcements stay on the server; they are only hidden here.
+  const visible = items.filter((item) => !item.dismissed);
 
   useEffect(() => {
     if (!open) return;
@@ -109,19 +115,19 @@ export function NotificationBell() {
               </button>
             ) : null}
           </div>
-          {items.length === 0 ? (
+          {visible.length === 0 ? (
             <p className="px-4 py-6 text-center text-xs text-muted">
               You&apos;re all caught up — news from Keres lands here.
             </p>
           ) : (
             <ul className="max-h-80 overflow-y-auto py-1">
-              {items.map((item) => (
-                <li key={item.id}>
+              {visible.map((item) => (
+                <li key={item.id} className="group flex items-start gap-1 px-2 hover:bg-surface2">
                   <button
                     type="button"
                     onClick={() => openLink(item)}
                     data-testid={`notification-item-${item.id}`}
-                    className={`flex w-full items-start gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-surface2 ${
+                    className={`flex min-w-0 flex-1 items-start gap-2.5 rounded-lg px-2 py-2.5 text-left transition-colors ${
                       item.seen ? "opacity-70" : ""
                     }`}
                   >
@@ -147,6 +153,16 @@ export function NotificationBell() {
                         </span>
                       ) : null}
                     </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void dismiss(item.id)}
+                    data-testid={`notification-delete-${item.id}`}
+                    title="Delete this announcement (on this machine only)"
+                    aria-label={`Delete announcement: ${item.title}`}
+                    className="mt-2 flex-none rounded-lg p-1 text-faint opacity-0 transition-opacity hover:text-danger focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-brand-500 group-hover:opacity-100"
+                  >
+                    <X size={13} aria-hidden="true" />
                   </button>
                 </li>
               ))}

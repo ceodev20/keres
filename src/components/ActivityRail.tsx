@@ -1,15 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  Bell,
-  Check,
-  ChevronRight,
-  CircleDot,
-  Inbox,
-  PanelRightClose,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, ChevronRight, CircleDot, Inbox, PanelRightClose, Trash2, X } from "lucide-react";
 
 import { useActivityStore, type ActivityKind } from "../stores/activityStore";
 import { useAgentStore } from "../stores/agentStore";
@@ -85,7 +76,9 @@ export function ActivityRail({ onCollapse }: { onCollapse: () => void }) {
       className="hidden w-72 shrink-0 flex-col border-l border-line bg-surface/70 backdrop-blur lg:flex"
     >
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-4">
-        <Bell size={14} aria-hidden="true" className="text-muted" />
+        {/* No bell here on purpose: the bell in the header means
+            "Announcements" (from Keres). Activity is what THIS machine did,
+            and two bells side by side read as the same thing. */}
         <span className="flex-1 text-sm font-semibold text-text">Activity</span>
         {liveCount > 0 ? (
           <span

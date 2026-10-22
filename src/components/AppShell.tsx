@@ -16,7 +16,7 @@ import {
   Workflow as WorkflowIcon,
 } from "lucide-react";
 
-import { useAppBootstrap } from "../hooks/useAppBootstrap";
+import { useAccountKeepAlive, useAppBootstrap } from "../hooks/useAppBootstrap";
 import { useAppStore } from "../stores/appStore";
 import { initActivityFeed } from "../stores/activityStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
@@ -50,6 +50,7 @@ const DEVELOPER_NAV = [
 
 export function AppShell() {
   useAppBootstrap();
+  useAccountKeepAlive();
   const navigate = useNavigate();
   const error = useAppStore((state) => state.error);
   const runningCount = useRuntimeStore(

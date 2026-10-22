@@ -655,11 +655,28 @@ impl KeresError {
     }
 
     /// The Keres session expired or was revoked elsewhere.
+    ///
+    /// Copy matters here: this is the message a long-time user sees, and
+    /// "sign in again to continue" reads as "the app stopped working". It
+    /// did not — local browsing, automation, and every free feature keep
+    /// running; only the account-backed extras (Pro, sync) need a fresh
+    /// sign-in.
     pub fn auth_session_invalid() -> Self {
         Self::new(
             "AUTH_SESSION_INVALID",
             ErrorCategory::Security,
-            "your Keres session is no longer valid; sign in again to continue",
+            "your Keres sign-in expired — everything local keeps working; sign in again when you want Pro features",
+        )
+    }
+
+    /// A sign-in link was not completed in time. Not a session problem: the
+    /// user just needs a fresh link, and saying "sign in again" here reads
+    /// like a scolding.
+    pub fn auth_link_expired() -> Self {
+        Self::new(
+            "AUTH_LINK_EXPIRED",
+            ErrorCategory::Security,
+            "that sign-in link expired — ask for a new one",
         )
     }
 
@@ -723,7 +740,7 @@ impl KeresError {
         Self::new(
             "ENTITLEMENT_EXPIRED",
             ErrorCategory::Security,
-            "your Pro entitlement needs revalidation; connect to the internet and sign in again — free features keep working",
+            "we couldn't verify your Pro status right now — check your connection and try again; free features keep working",
         )
     }
 

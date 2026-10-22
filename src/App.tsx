@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
@@ -13,6 +14,17 @@ import { Profiles } from "./pages/Profiles";
 import { Settings } from "./pages/Settings";
 
 export default function App() {
+  // The app is on screen now — the inline boot splash has done its job.
+  // It paints before the bundle is parsed, which is what makes Keres appear
+  // instantly on a slow machine; it must go the moment React has committed.
+  useEffect(() => {
+    const splash = document.getElementById("keres-boot");
+    if (!splash) return;
+    splash.style.opacity = "0";
+    splash.style.transition = "opacity 180ms ease-out";
+    window.setTimeout(() => splash.remove(), 220);
+  }, []);
+
   return (
     <Routes>
       <Route element={<AppShell />}>

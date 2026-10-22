@@ -44,6 +44,8 @@ interface AuthStore {
   /** Owner approval: approves (or denies) a pending device from this machine. */
   approveDevice: (deviceId: string, approved: boolean) => Promise<boolean>;
   refreshEntitlements: () => Promise<boolean>;
+  /** Background revalidation: silent, never nags, keeps the session alive. */
+  refreshEntitlementsQuiet: () => Promise<boolean>;
   openPendingLink: () => Promise<boolean>;
   copyPendingLink: () => Promise<boolean>;
   clearError: () => void;
@@ -232,6 +234,24 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });
+      return false;
+    }
+  },
+
+  /**
+   * Background revalidation. Never busy, never an error banner: this runs
+   * on every app start, and a machine that is offline must not be nagged
+   * about it. The cached entitlement stays until a refresh actually
+   * succeeds — and a successful refresh is what keeps the session window
+   * rolling, so an active user is never asked to sign in again.
+   */
+  refreshEntitlementsQuiet: async () => {
+    try {
+      const [entitlement, status] = await Promise.all([api.authEntitlements(), api.authStatus()]);
+      set({ entitlement, status });
+      return true;
+    } catch {
+      // Offline or backend hiccup — keep the cached snapshot, say nothing.
       return false;
     }
   },
