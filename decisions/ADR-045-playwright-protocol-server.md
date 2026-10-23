@@ -12,7 +12,7 @@
 Stage 12 shipped a **Keres-owned compatibility layer**: the Automation Gateway
 (`src-tauri/src/gateway/`) speaking `KERES_GATEWAY_V1`, plus two hand-written
 clients (`@keres/playwright`, `keres-playwright`) that mirror Playwright's
-*method names*.
+_method names_.
 
 That design was the right first move, and it worked. But it cannot reach 100%
 Playwright compatibility, for a structural reason that only became clear when
@@ -23,13 +23,13 @@ the two implementations were compared method by method:
 
 Concretely (verified against `playwright-core` v1.64.1):
 
-| Behaviour | Where it lives |
-| --- | --- |
-| The selector language (`>>` chains, `internal:*` engines, `nth=`) | `server/frameSelectors.ts` + the injected script |
-| Strict mode (ambiguous selector ⇒ error) | server-side selector resolution |
-| Actionability (visible/enabled/stable/editable), auto-wait, retries | `server/frames.ts` + `packages/injected` |
-| `expect(locator).toBeVisible()` and every other DOM assertion | `Frame.expect` RPC + the injected expect evaluator |
-| Screenshot comparison (`toHaveScreenshot`) | `Page.expectScreenshot` RPC |
+| Behaviour                                                           | Where it lives                                     |
+| ------------------------------------------------------------------- | -------------------------------------------------- |
+| The selector language (`>>` chains, `internal:*` engines, `nth=`)   | `server/frameSelectors.ts` + the injected script   |
+| Strict mode (ambiguous selector ⇒ error)                            | server-side selector resolution                    |
+| Actionability (visible/enabled/stable/editable), auto-wait, retries | `server/frames.ts` + `packages/injected`           |
+| `expect(locator).toBeVisible()` and every other DOM assertion       | `Frame.expect` RPC + the injected expect evaluator |
+| Screenshot comparison (`toHaveScreenshot`)                          | `Page.expectScreenshot` RPC                        |
 
 `Locator` on the client is only a selector-string builder; `locator.click()` is
 one RPC (`Frame.click({ selector, strict: true })`).
@@ -76,13 +76,12 @@ Keres-shaped API:
 ```ts
 import { chromium } from "playwright";
 
-const browser = await chromium.connect(
-  "ws://127.0.0.1:9379/playwright?profile=my-profile",
-  { headers: { Authorization: `Bearer ${token}` } },
-);
+const browser = await chromium.connect("ws://127.0.0.1:9379/playwright?profile=my-profile", {
+  headers: { Authorization: `Bearer ${token}` },
+});
 ```
 
-ADR-012 §1's *envelope* is replaced. Everything else in ADR-012 stands:
+ADR-012 §1's _envelope_ is replaced. Everything else in ADR-012 stands:
 
 - §2 — raw CDP/BiDi remain a documented, default-off Developer-access
   disclosure, never the compatibility layer.
@@ -112,7 +111,7 @@ browser-control implementation, and it is not Playwright-aware.
 ### 3. The Keres-native client stays
 
 `@keres/playwright` and `keres-playwright` remain supported. They are the
-convenient, Keres-flavoured surface; the protocol server is the *compatibility*
+convenient, Keres-flavoured surface; the protocol server is the _compatibility_
 surface. Neither is a dependency of the other.
 
 ### 4. The profile travels in the connection URL
@@ -135,14 +134,14 @@ together and nothing else changes.
 The protocol server **refuses** what Keres will not do, with a message that
 says why:
 
-| Command | Behaviour |
-| --- | --- |
-| `browserType.launch*` | refused — Keres owns the runtime lifecycle |
-| `browserType.connectOverCDP` | refused — raw CDP bypasses governance |
-| `browser.newContext()` | refused — the profile IS the context |
-| `browser.close()` | refused — the profile keeps running |
-| `browserContext.close()` | refused — the session keeps running |
-| `playwright.request` | refused — Keres is a browser runtime, not an HTTP client |
+| Command                      | Behaviour                                                |
+| ---------------------------- | -------------------------------------------------------- |
+| `browserType.launch*`        | refused — Keres owns the runtime lifecycle               |
+| `browserType.connectOverCDP` | refused — raw CDP bypasses governance                    |
+| `browser.newContext()`       | refused — the profile IS the context                     |
+| `browser.close()`            | refused — the profile keeps running                      |
+| `browserContext.close()`     | refused — the session keeps running                      |
+| `playwright.request`         | refused — Keres is a browser runtime, not an HTTP client |
 
 The Playwright access preset must grant the tier the command needs. Because
 Playwright's API includes script evaluation and file uploads, the protocol

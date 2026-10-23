@@ -120,10 +120,9 @@ Keres profile with no Keres SDK and no Keres-shaped API. Decision record:
 ```ts
 import { chromium } from "playwright";
 
-const browser = await chromium.connect(
-  "ws://127.0.0.1:9379/playwright?profile=my-profile",
-  { headers: { Authorization: `Bearer ${token}` } },
-);
+const browser = await chromium.connect("ws://127.0.0.1:9379/playwright?profile=my-profile", {
+  headers: { Authorization: `Bearer ${token}` },
+});
 
 const page = await browser.contexts()[0].newPage();
 await page.goto("https://example.com");
@@ -140,12 +139,12 @@ await page.getByRole("button", { name: "Sign in" }).click();
   send a frame before `Root.initialize`, so the gateway's first-frame
   fallback does not apply here.
 - The **access preset** applies unchanged. Commands that need script
-  evaluation or file uploads require the *fully automate* preset, and the
+  evaluation or file uploads require the _fully automate_ preset, and the
   error says so.
 - `browserType.launch*`, `browserType.connectOverCDP`, `browser.newContext()`,
   `browser.close()`, `browserContext.close()` and `playwright.request` are
   **refused with a message that says why** — Keres owns the runtime
-  lifecycle, and the profile *is* the context.
+  lifecycle, and the profile _is_ the context.
 
 The implemented Playwright version is reported by the gateway status
 (`playwrightProtocol`) and pinned in
@@ -263,13 +262,13 @@ time.
 
 ### Known differences from vanilla Playwright
 
-| Playwright                    | Keres                                              |
-| ----------------------------- | -------------------------------------------------- |
-| `browser.newContext()`        | one context per session; the profile is the identity |
-| `browser.close()`             | disconnects; the session and profile keep running   |
-| `locator.inputValue()`        | `locator.getProperty("value")`                      |
-| `page.waitForURL(/re/)`       | matched as a substring (no regex URL matcher)        |
-| `page.pdf()`, tracing, video  | not implemented (capability-gated, honest errors)   |
+| Playwright                   | Keres                                                |
+| ---------------------------- | ---------------------------------------------------- |
+| `browser.newContext()`       | one context per session; the profile is the identity |
+| `browser.close()`            | disconnects; the session and profile keep running    |
+| `locator.inputValue()`       | `locator.getProperty("value")`                       |
+| `page.waitForURL(/re/)`      | matched as a substring (no regex URL matcher)        |
+| `page.pdf()`, tracing, video | not implemented (capability-gated, honest errors)    |
 
 ### Locator
 

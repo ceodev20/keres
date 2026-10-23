@@ -46,14 +46,14 @@ just drop one file.
 `src-tauri/src/documents/mod.rs` owns "what is in this file" for every
 format Keres reads:
 
-| family | formats | result |
-|---|---|---|
-| documents | pdf, docx, odt, pptx, epub, rtf | text (+ page count for pdf) |
-| spreadsheets | xlsx, xlsm, xls, ods, csv, tsv | header + rows (+ sheet names) |
-| prose | markdown | text + headings + links + tables |
-| structured | json, xml, yaml, toml | raw text (+ parsed json) |
-| markup | html | visible text + title + links |
-| plain | txt, log, anything else | the text itself |
+| family       | formats                         | result                           |
+| ------------ | ------------------------------- | -------------------------------- |
+| documents    | pdf, docx, odt, pptx, epub, rtf | text (+ page count for pdf)      |
+| spreadsheets | xlsx, xlsm, xls, ods, csv, tsv  | header + rows (+ sheet names)    |
+| prose        | markdown                        | text + headings + links + tables |
+| structured   | json, xml, yaml, toml           | raw text (+ parsed json)         |
+| markup       | html                            | visible text + title + links     |
+| plain        | txt, log, anything else         | the text itself                  |
 
 `read_document(path)` is the generic door — it detects the format and
 returns a map with only the fields that carry data. The Files page, the

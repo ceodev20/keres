@@ -416,7 +416,9 @@ function protocolCommands() {
     const end = rest.search(/\n    fn |\n    #\[/);
     const body = source.slice(start, end < 0 ? source.length : start + fn.length + end);
     const commands = new Set();
-    for (const match of body.matchAll(/"([A-Za-z][A-Za-z0-9]*)"(?:\s*\|\s*"([A-Za-z][A-Za-z0-9]*)")*\s*=>/g)) {
+    for (const match of body.matchAll(
+      /"([A-Za-z][A-Za-z0-9]*)"(?:\s*\|\s*"([A-Za-z][A-Za-z0-9]*)")*\s*=>/g,
+    )) {
       for (const literal of match[0].matchAll(/"([A-Za-z][A-Za-z0-9]*)"/g)) {
         commands.add(literal[1]);
       }
@@ -537,9 +539,7 @@ function main() {
         state = override.state;
         reason = override.reason ?? null;
         if (override.state === "implemented" && !present && !viaProtocol) {
-          throw new Error(
-            `override for ${key} claims "implemented" but no Keres member was found`,
-          );
+          throw new Error(`override for ${key} claims "implemented" but no Keres member was found`);
         }
       } else if (protocolReachable) {
         state = "implemented";
@@ -560,7 +560,7 @@ function main() {
         options: method.options,
         viaProtocol: protocolReachable,
         viaNativeClient: present,
-        renamedTo: present && !keresMembers.has(method.name) ? rename ?? null : null,
+        renamedTo: present && !keresMembers.has(method.name) ? (rename ?? null) : null,
       };
     });
 
@@ -608,7 +608,9 @@ function main() {
       !existsSync(OUT_JSON) ||
       readFileSync(OUT_JSON, "utf8") !== JSON.stringify(matrix, null, 2) + "\n";
     if (stale) {
-      console.error("playwright API matrix is stale. Run: node scripts/playwright-api-inventory.mjs");
+      console.error(
+        "playwright API matrix is stale. Run: node scripts/playwright-api-inventory.mjs",
+      );
       process.exit(1);
     }
     console.log("playwright API matrix is up to date");
@@ -637,7 +639,9 @@ function renderMarkdown(matrix) {
   lines.push(
     `| Stock Playwright client (protocol server) | ${matrix.summary.surfaces.stockPlaywrightClient.implemented} |`,
   );
-  lines.push(`| Keres-native client (@keres/playwright) | ${matrix.summary.surfaces.keresNativeClient.implemented} |`);
+  lines.push(
+    `| Keres-native client (@keres/playwright) | ${matrix.summary.surfaces.keresNativeClient.implemented} |`,
+  );
   lines.push("");
   lines.push(
     "The oracle is Playwright's own type definitions; the Keres side is scanned from the",
@@ -673,9 +677,7 @@ function renderMarkdown(matrix) {
       const notes = [];
       if (method.reason) notes.push(method.reason);
       if (method.renamedTo) notes.push(`Keres: \`${method.renamedTo}\``);
-      lines.push(
-        `| \`${method.name}\` | ${method.state} | ${notes.join(" ")} |`,
-      );
+      lines.push(`| \`${method.name}\` | ${method.state} | ${notes.join(" ")} |`);
     }
     lines.push("");
   }

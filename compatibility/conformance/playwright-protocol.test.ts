@@ -24,8 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
 
 const ENABLED = process.env.KERES_TEST_PLAYWRIGHT_PROTOCOL === "1";
-const ENDPOINT =
-  process.env.KERES_PLAYWRIGHT_ENDPOINT ?? "ws://127.0.0.1:9379/playwright";
+const ENDPOINT = process.env.KERES_PLAYWRIGHT_ENDPOINT ?? "ws://127.0.0.1:9379/playwright";
 const TOKEN = process.env.KERES_GATEWAY_TOKEN ?? "";
 const PROFILE = process.env.KERES_TEST_PROFILE_ID ?? "";
 

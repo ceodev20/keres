@@ -26,11 +26,7 @@ function playwrightEndpoint(
   return value.replace("YOUR_PROFILE_ID", "YOUR_PROFILE_ID");
 }
 
-function exampleFor(
-  language: ExampleLanguage,
-  endpoint: string,
-  playwright: string,
-): string {
+function exampleFor(language: ExampleLanguage, endpoint: string, playwright: string): string {
   if (language === "playwright") {
     return `// 1) npm install playwright
 import { chromium } from "playwright";
