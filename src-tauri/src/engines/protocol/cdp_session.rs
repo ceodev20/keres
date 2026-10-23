@@ -1170,6 +1170,16 @@ impl AutomationBackend for CdpSession {
         self.resolve_element_selector(target_id, locator)
     }
 
+    fn count_matches(
+        &self,
+        target_id: &str,
+        locator: &crate::automation::model::Locator,
+    ) -> Result<u32, KeresError> {
+        let expression = crate::engines::protocol::js::locator_count_expression(locator);
+        let value = self.evaluate_value(target_id, &expression)?;
+        Ok(value.as_u64().unwrap_or(0) as u32)
+    }
+
     fn click(&self, target_id: &str, handle: &str, click_count: u32) -> Result<(), KeresError> {
         if parse_element_handle(handle).0.is_some() {
             return self.frame_click(target_id, handle, false);

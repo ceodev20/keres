@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { rotateGatewayToken } from "../services/gateway";
 import { useGatewayStore } from "../stores/gatewayStore";
 
-type ExampleLanguage = "javascript" | "python";
+type ExampleLanguage = "javascript" | "python" | "playwright";
 
 function wsEndpoint(url: string | null | undefined, port: number | null | undefined): string {
   const value = url ?? `ws://127.0.0.1:${port ?? 9379}/gateway`;
@@ -17,7 +17,37 @@ function wsEndpoint(url: string | null | undefined, port: number | null | undefi
   return value;
 }
 
-function exampleFor(language: ExampleLanguage, endpoint: string): string {
+/** The endpoint a STOCK Playwright client connects to. */
+function playwrightEndpoint(
+  url: string | null | undefined,
+  port: number | null | undefined,
+): string {
+  const value = url ?? `ws://127.0.0.1:${port ?? 9379}/playwright?profile=YOUR_PROFILE_ID`;
+  return value.replace("YOUR_PROFILE_ID", "YOUR_PROFILE_ID");
+}
+
+function exampleFor(
+  language: ExampleLanguage,
+  endpoint: string,
+  playwright: string,
+): string {
+  if (language === "playwright") {
+    return `// 1) npm install playwright
+import { chromium } from "playwright";
+
+// 2) Connect a STOCK Playwright client to a Keres profile
+const browser = await chromium.connect("${playwright}", {
+  headers: { Authorization: \`Bearer YOUR_TOKEN\` }, // Settings → Developer automation → Show token
+});
+
+// 3) Drive it with plain Playwright
+const page = await browser.contexts()[0].newPage();
+await page.goto("https://example.com");
+console.log(await page.title());
+await page.getByRole("button", { name: "Sign in" }).click();
+
+await browser.close(); // disconnects; the profile stays alive in Keres`;
+  }
   if (language === "javascript") {
     return `// 1) npm install @keres/playwright
 import { keres } from "@keres/playwright";
@@ -80,9 +110,13 @@ export function GatewayCard() {
   const [exampleLanguage, setExampleLanguage] = useState<ExampleLanguage>("javascript");
 
   const endpoint = wsEndpoint(status?.url ?? null, status?.port ?? null);
+  const stockPlaywrightEndpoint = playwrightEndpoint(
+    status?.playwrightUrl ?? null,
+    status?.port ?? null,
+  );
   const packageExample = useMemo(
-    () => exampleFor(exampleLanguage, endpoint),
-    [exampleLanguage, endpoint],
+    () => exampleFor(exampleLanguage, endpoint, stockPlaywrightEndpoint),
+    [exampleLanguage, endpoint, stockPlaywrightEndpoint],
   );
 
   useEffect(() => {
@@ -257,6 +291,7 @@ export function GatewayCard() {
                 [
                   ["javascript", "JavaScript"],
                   ["python", "Python"],
+                  ["playwright", "Stock Playwright"],
                 ] as [ExampleLanguage, string][]
               ).map(([value, label]) => (
                 <button

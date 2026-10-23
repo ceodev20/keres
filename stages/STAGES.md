@@ -547,6 +547,30 @@ Keres remains independent from Playwright internally.
 
 ---
 
+Stage 12B — Playwright Protocol Server
+
+Make **stock** Playwright clients work against Keres, with no Keres SDK and no
+Keres-shaped API.
+
+Includes:
+
+- Playwright's own client/server wire protocol (Apache-2.0) on a loopback
+  `/playwright` endpoint
+- `Root.initialize` handshake exposing the session's browser as
+  `preLaunchedBrowser`; launching stays refused
+- Playwright selector language compiled onto the engine-neutral Automation API
+  locators
+- Strict mode (an ambiguous selector is an error, not a silent first match)
+- A generated API coverage matrix and a conformance suite driven by the stock
+  `playwright-core` client
+- ADR-045, which amends ADR-012 §1's envelope and keeps §2 (the Developer
+  access escape hatch), §3 (Camoufox on BiDi), and §6 (Profile ≠ Context)
+
+Keres remains independent from Playwright internally: the protocol server
+issues Automation Operations and never talks to an engine directly.
+
+---
+
 Stage 13 — Compatibility & Detection Lab
 
 Implemented browser compatibility and validation tooling.
@@ -1455,6 +1479,7 @@ Stage 9   Session System
 Stage 10  Automation API
 Stage 11  Native MCP
 Stage 12  Playwright Compatibility
+Stage 12B Playwright Protocol Server
 Stage 13  Compatibility & Detection Lab
 Stage 14  Keres Experience System
 Stage 15  Reliability & Performance

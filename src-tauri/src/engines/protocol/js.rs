@@ -18,30 +18,188 @@ use crate::automation::model::{Locator, SnapshotLimits, StorageType};
 /// provides exactly the fields the finder consumes (`value`/`exact`, `role`/
 /// `name`, ...) so no strategy can read a missing field.
 pub fn locator_find_expression(locator: &Locator) -> String {
-    let arg = match locator {
-        Locator::Css { selector } => {
-            json!({ "strategy": "css", "value": selector })
+    match locator {
+        // A chain resolves through the all-matches matcher (see
+        // [`locator_matches_expression`]); the single best match is the
+        // first element it returns.
+        Locator::Chained { .. } => {
+            let matches = locator_matches_expression(locator);
+            format!("{matches}[0] || null")
         }
-        Locator::XPath { expression } => {
-            json!({ "strategy": "xpath", "value": expression })
+        other => {
+            let arg = locator_arg(other);
+            format!("({})", locator_finder(arg.to_string()))
         }
+    }
+}
+
+/// Maps a locator onto the argument object the injected finders consume.
+fn locator_arg(locator: &Locator) -> serde_json::Value {
+    match locator {
+        Locator::Css { selector } => json!({ "strategy": "css", "value": selector }),
+        Locator::XPath { expression } => json!({ "strategy": "xpath", "value": expression }),
         Locator::Text { text, exact } => {
             json!({ "strategy": "text", "value": text, "exact": exact })
         }
-        Locator::Role { role, name } => {
-            json!({ "strategy": "role", "role": role, "name": name })
-        }
-        Locator::Label { text } => {
-            json!({ "strategy": "label", "value": text, "exact": false })
-        }
-        Locator::Placeholder { text } => {
-            json!({ "strategy": "placeholder", "value": text })
-        }
-        Locator::TestId { id } => {
-            json!({ "strategy": "testid", "value": id })
-        }
-    };
-    format!("({})", locator_finder(arg.to_string()))
+        Locator::Role { role, name } => json!({ "strategy": "role", "role": role, "name": name }),
+        Locator::Label { text } => json!({ "strategy": "label", "value": text, "exact": false }),
+        Locator::Placeholder { text } => json!({ "strategy": "placeholder", "value": text }),
+        Locator::TestId { id } => json!({ "strategy": "testid", "value": id }),
+        Locator::Chained { parts } => json!({
+            "chain": parts.iter().map(locator_arg).collect::<Vec<_>>(),
+        }),
+    }
+}
+
+/// Builds a JS expression that resolves a locator to **every** matching
+/// element, as an array.
+///
+/// This is the matcher the Playwright protocol needs: Playwright resolves
+/// selectors server-side and enforces *strict mode* — an ambiguous selector
+/// is an error, not a silent "first match wins". Counting matches requires
+/// the full set, and resolving a `>>` chain requires resolving each part
+/// inside the previous part's match.
+///
+/// The single-part strategies intentionally differ from
+/// [`locator_finder`]: that finder RANKS candidates (visible beats hidden,
+/// exact beats substring) and returns the best one, which is right for the
+/// Keres-native client. This matcher returns every candidate so the caller
+/// can decide what ambiguity means.
+pub fn locator_matches_expression(locator: &Locator) -> String {
+    format!("({})", matches_finder(locator_arg(locator).to_string()))
+}
+
+/// Builds a JS expression that counts the elements matching a locator.
+pub fn locator_count_expression(locator: &Locator) -> String {
+    let matches = locator_matches_expression(locator);
+    format!("({matches} || []).length")
+}
+
+/// The all-matches finder. Mirrors [`locator_finder`]'s strategies but returns
+/// the full candidate set, and can resolve a chain part by part.
+fn matches_finder(spec_json: String) -> String {
+    format!(
+        r#"(function() {{
+  const spec = {spec_json};
+  const normalize = (value) => (value === null || value === undefined)
+    ? ""
+    : String(value).replace(/\s+/g, " ").trim().toLowerCase();
+  const textOf = (el) => (el.innerText || el.textContent || "").trim();
+  const defaultRole = (el) => {{
+    const t = el.tagName.toLowerCase();
+    if (t === "button") return "button";
+    if (t === "a") return "link";
+    if (t === "input") {{
+      const ty = (el.type || "").toLowerCase();
+      if (ty === "checkbox") return "checkbox";
+      if (ty === "radio") return "radio";
+      if (ty === "submit" || ty === "button" || ty === "image" || ty === "reset") return "button";
+      return "textbox";
+    }}
+    if (t === "textarea") return "textbox";
+    if (t === "select") return "combobox";
+    if (t === "label") return "label";
+    if (t === "h1" || t === "h2" || t === "h3" || t === "h4" || t === "h5" || t === "h6") return "heading";
+    return null;
+  }};
+  const roleOf = (el) => el.getAttribute("role") || defaultRole(el);
+  const nameOf = (el) => {{
+    const tag = el.tagName.toLowerCase();
+    const ty = (el.getAttribute("type") || "").toLowerCase();
+    const buttonish = (tag === "input" && (ty === "submit" || ty === "button" || ty === "reset"))
+      || (tag === "button" && !textOf(el));
+    return el.getAttribute("aria-label") || textOf(el) || el.getAttribute("name")
+      || el.getAttribute("placeholder") || el.getAttribute("alt")
+      || el.getAttribute("title") || (buttonish ? (el.value || "") : "") || "";
+  }};
+  const inScope = (scope, selector) => {{
+    try {{
+      return Array.from(scope.querySelectorAll(selector));
+    }} catch (_) {{
+      return [];
+    }}
+  }};
+  const matches = (part, scope) => {{
+    switch (part.strategy) {{
+      case "css":
+        return inScope(scope, part.value);
+      case "xpath": {{
+        try {{
+          const result = document.evaluate(
+            part.value,
+            scope === document ? document : scope,
+            null,
+            XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+            null);
+          return Array.from(result.snapshotNodes);
+        }} catch (_) {{
+          return [];
+        }}
+      }}
+      case "text": {{
+        const needle = normalize(part.value);
+        const raw = inScope(scope, "a,button,span,p,div,label,h1,h2,h3,h4,h5,h6,input,textarea,select,[role],td,li");
+        const hits = raw.filter((el) => {{
+          const text = normalize(textOf(el));
+          return part.exact ? text === needle : text.indexOf(needle) !== -1;
+        }});
+        // Playwright matches the SMALLEST element containing the text: an
+        // ancestor that merely wraps a hit is not itself a match.
+        return hits.filter((el) => !hits.some((other) => other !== el && el.contains(other)));
+      }}
+      case "role": {{
+        const raw = inScope(scope, "[role],a,button,input,textarea,select,label,h1,h2,h3,h4,h5,h6");
+        return raw.filter((el) => roleOf(el) === part.role).filter((el) => {{
+          if (!part.name) return true;
+          const name = nameOf(el);
+          return name === part.name || name.indexOf(part.name) !== -1;
+        }});
+      }}
+      case "label": {{
+        const needle = normalize(part.value);
+        const out = [];
+        for (const label of inScope(scope, "label")) {{
+          const text = normalize(textOf(label));
+          if (part.exact ? text === needle : text.indexOf(needle) !== -1) {{
+            const forId = label.getAttribute("for");
+            if (forId) {{
+              const control = document.getElementById(forId);
+              if (control) {{ out.push(control); continue; }}
+            }}
+            const embedded = label.querySelector("input,textarea,select,button");
+            out.push(embedded || label);
+          }}
+        }}
+        return out;
+      }}
+      case "placeholder":
+        return inScope(scope, "input,textarea").filter(
+          (el) => (el.getAttribute("placeholder") || "") === part.value);
+      case "testid":
+        return inScope(scope, "[data-testid],[data-test-id]").filter(
+          (el) => el.getAttribute("data-testid") === part.value
+            || el.getAttribute("data-test-id") === part.value);
+    }}
+    return [];
+  }};
+  const resolve = (node) => {{
+    if (node.chain) {{
+      let scopes = [document];
+      for (const part of node.chain) {{
+        const next = [];
+        for (const scope of scopes) {{
+          for (const el of matches(part, scope)) next.push(el);
+        }}
+        scopes = next;
+      }}
+      return scopes;
+    }}
+    return matches(node, document);
+  }};
+  return resolve(spec);
+}})()"#,
+        spec_json = spec_json
+    )
 }
 
 /// The locator-finder function body. Takes a `{strategy,value,name,exact}`

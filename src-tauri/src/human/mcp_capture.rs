@@ -566,6 +566,7 @@ fn op_label(op: &AutomationOperation) -> &'static str {
         AutomationOperation::IsEnabled { .. } => "isEnabled",
         AutomationOperation::IsChecked { .. } => "isChecked",
         AutomationOperation::IsEditable { .. } => "isEditable",
+        AutomationOperation::CountMatches { .. } => "countMatches",
         AutomationOperation::GetCookies { .. } => "getCookies",
         AutomationOperation::SetCookie { .. } => "setCookie",
         AutomationOperation::DeleteCookie { .. } => "deleteCookie",

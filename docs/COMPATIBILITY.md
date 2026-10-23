@@ -63,6 +63,33 @@ Keres should support:
 
 Automation behavior should remain as consistent as possible across supported engines.
 
+### 4.1 Playwright
+
+Keres supports Playwright two ways (see ADR-012 and ADR-045):
+
+1. **Protocol server** — Keres speaks Playwright's own client/server protocol,
+   so a stock `playwright`, `playwright-python`, `playwright-java`,
+   `playwright-dotnet`, or `@playwright/test` client connects to a Keres
+   profile directly:
+
+   ```ts
+   const browser = await chromium.connect(
+     "ws://127.0.0.1:9379/playwright?profile=my-profile",
+     { headers: { Authorization: `Bearer ${token}` } },
+   );
+   ```
+
+2. **Keres-native clients** — `@keres/playwright` (npm) and
+   `keres-playwright` (PyPI) provide a Keres-flavoured surface over the
+   Automation Gateway.
+
+Compatibility is **measured, not claimed**. The generated matrix
+(`docs/compatibility/PLAYWRIGHT_API_MATRIX.md`) lists every public Playwright
+method with its support state, derived from Playwright's own type definitions
+and from the code that serves each method. Deliberate divergences (for
+example `browser.newContext()`, which Keres refuses because the profile *is*
+the context) are recorded with a reason rather than emulated.
+
 ---
 
 ## 5. MCP Compatibility

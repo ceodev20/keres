@@ -44,13 +44,40 @@ pub enum ElementTarget {
     rename_all_fields = "camelCase"
 )]
 pub enum Locator {
-    Css { selector: String },
-    XPath { expression: String },
-    Text { text: String, exact: bool },
-    Role { role: String, name: Option<String> },
-    Label { text: String },
-    Placeholder { text: String },
-    TestId { id: String },
+    Css {
+        selector: String,
+    },
+    XPath {
+        expression: String,
+    },
+    Text {
+        text: String,
+        exact: bool,
+    },
+    Role {
+        role: String,
+        name: Option<String>,
+    },
+    Label {
+        text: String,
+    },
+    Placeholder {
+        text: String,
+    },
+    TestId {
+        id: String,
+    },
+    /// A descendant chain: every part after the first must match INSIDE the
+    /// match of the part before it (Playwright's `>>` separator).
+    ///
+    /// Chains exist because the Playwright selector language is a server-side
+    /// contract — the client sends a selector string, and the server resolves
+    /// it. Keeping the chain engine-neutral means both protocol adapters
+    /// resolve it identically, and the Keres-native client can use the same
+    /// construct.
+    Chained {
+        parts: Vec<Locator>,
+    },
 }
 
 /// Navigation completion policy. `network_idle` is a reserved forward contract;
@@ -569,6 +596,16 @@ pub enum AutomationOperation {
         target: ElementTarget,
     },
     IsEditable {
+        page_id: String,
+        target: ElementTarget,
+    },
+    /// Counts the elements a target matches. Read-only inspection.
+    ///
+    /// This exists because Playwright resolves selectors server-side and
+    /// enforces *strict mode*: an ambiguous selector is an error, not a
+    /// silent "first match wins". The count is what makes that check
+    /// possible without changing the meaning of every other operation.
+    CountMatches {
         page_id: String,
         target: ElementTarget,
     },

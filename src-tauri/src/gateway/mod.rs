@@ -19,6 +19,7 @@
 //! escape hatch, never the compatibility layer.
 
 pub mod auth;
+pub mod connect;
 pub mod core;
 pub mod protocol;
 #[cfg(test)]

@@ -631,6 +631,22 @@ impl AutomationManager {
                 )?;
                 Ok(Some(serde_json::json!(backend.get_html(page, &handle)?)))
             }
+            AutomationOperation::CountMatches { target, .. } => {
+                // Counting resolves the LOCATOR (not a single element), which
+                // is what makes strict mode possible: the caller needs to
+                // know whether a selector is ambiguous before acting on it.
+                let count = match target {
+                    ElementTarget::Locator { locator } => backend.count_matches(page, locator)?,
+                    // A ref addresses exactly one element by construction.
+                    ElementTarget::Ref { .. } => 1,
+                    ElementTarget::Frame { .. } => {
+                        return Err(KeresError::invalid_locator(
+                            "counting matches inside a frame is not supported yet",
+                        ))
+                    }
+                };
+                Ok(Some(serde_json::json!(count)))
+            }
             AutomationOperation::IsVisible { target, .. } => {
                 let handle = self.resolve_target(
                     backend,
@@ -1285,6 +1301,7 @@ fn operation_name(operation: &AutomationOperation) -> &'static str {
         AutomationOperation::IsEnabled { .. } => "is_enabled",
         AutomationOperation::IsChecked { .. } => "is_checked",
         AutomationOperation::IsEditable { .. } => "is_editable",
+        AutomationOperation::CountMatches { .. } => "count_matches",
         AutomationOperation::GetCookies { .. } => "get_cookies",
         AutomationOperation::SetCookie { .. } => "set_cookie",
         AutomationOperation::DeleteCookie { .. } => "delete_cookie",
@@ -1371,6 +1388,7 @@ impl AutomationOperation {
             | AutomationOperation::ImportStorageState { page_id, .. }
             | AutomationOperation::AddRoute { page_id, .. }
             | AutomationOperation::ClearRoutes { page_id, .. } => Some(page_id),
+            AutomationOperation::CountMatches { page_id, .. } => Some(page_id),
             AutomationOperation::ListDownloads | AutomationOperation::Batch { .. } => None,
         }
     }
@@ -1421,6 +1439,7 @@ impl AutomationOperation {
             | AutomationOperation::IsEnabled { .. }
             | AutomationOperation::IsChecked { .. }
             | AutomationOperation::IsEditable { .. }
+            | AutomationOperation::CountMatches { .. }
             | AutomationOperation::WaitForSelector { .. }
             | AutomationOperation::WaitForFunction { .. }
             | AutomationOperation::ListFrames { .. } => SessionPermission::AutomationSnapshot,
@@ -1496,6 +1515,7 @@ impl AutomationOperation {
             | AutomationOperation::IsEnabled { .. }
             | AutomationOperation::IsChecked { .. }
             | AutomationOperation::IsEditable { .. }
+            | AutomationOperation::CountMatches { .. }
             | AutomationOperation::ListFrames { .. } => caps::AUT_CAP_SNAPSHOTS,
             AutomationOperation::GetCookies { .. }
             | AutomationOperation::SetCookie { .. }

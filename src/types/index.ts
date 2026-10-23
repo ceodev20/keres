@@ -104,6 +104,10 @@ export interface GatewayStatus {
   running: boolean;
   port: number | null;
   url: string | null;
+  /** The endpoint a STOCK Playwright client connects to. */
+  playwrightUrl: string | null;
+  /** The Playwright version whose protocol Keres speaks. */
+  playwrightProtocol: string;
   connections: number;
 }
 

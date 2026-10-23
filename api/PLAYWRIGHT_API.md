@@ -110,6 +110,69 @@ variables and discovery-file behavior match §2 exactly.
 
 ---
 
+## 2.5 The Playwright protocol endpoint (stock clients)
+
+Keres also speaks **Playwright's own client/server protocol** (Apache-2.0,
+`packages/protocol/spec/*.yml`), so a stock Playwright client can drive a
+Keres profile with no Keres SDK and no Keres-shaped API. Decision record:
+`decisions/ADR-045-playwright-protocol-server.md`.
+
+```ts
+import { chromium } from "playwright";
+
+const browser = await chromium.connect(
+  "ws://127.0.0.1:9379/playwright?profile=my-profile",
+  { headers: { Authorization: `Bearer ${token}` } },
+);
+
+const page = await browser.contexts()[0].newPage();
+await page.goto("https://example.com");
+await page.getByRole("button", { name: "Sign in" }).click();
+```
+
+- The endpoint is `/playwright` on the **same loopback port** as the Keres
+  gateway (default `9379`).
+- The **profile is explicit** and travels in the query string: Playwright's
+  protocol has no field for it. A missing profile is refused with the exact
+  URL to use.
+- Authentication is the **existing gateway bearer token**, sent as an
+  `Authorization` header. Header-only on this route: a stock client cannot
+  send a frame before `Root.initialize`, so the gateway's first-frame
+  fallback does not apply here.
+- The **access preset** applies unchanged. Commands that need script
+  evaluation or file uploads require the *fully automate* preset, and the
+  error says so.
+- `browserType.launch*`, `browserType.connectOverCDP`, `browser.newContext()`,
+  `browser.close()`, `browserContext.close()` and `playwright.request` are
+  **refused with a message that says why** — Keres owns the runtime
+  lifecycle, and the profile *is* the context.
+
+The implemented Playwright version is reported by the gateway status
+(`playwrightProtocol`) and pinned in
+`src-tauri/src/playwright_protocol/mod.rs`.
+
+### Measured coverage
+
+`docs/compatibility/PLAYWRIGHT_API_MATRIX.md` is generated from Playwright's
+own type definitions and from the code that serves each method:
+
+```bash
+node scripts/playwright-api-inventory.mjs
+```
+
+The conformance suite drives Keres with the **stock `playwright-core`
+client**:
+
+```bash
+KERES_TEST_PLAYWRIGHT_PROTOCOL=1 \
+KERES_TEST_PROFILE_ID=<profile> \
+KERES_PLAYWRIGHT_ENDPOINT=ws://127.0.0.1:9379/playwright \
+KERES_GATEWAY_TOKEN=<token> \
+  npx vitest run --project gateway playwright-protocol
+```
+
+---
+
 ## 3. Security model
 
 - The gateway binds to `127.0.0.1` only; remote exposure does not exist.

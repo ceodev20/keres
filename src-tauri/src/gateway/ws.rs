@@ -200,11 +200,16 @@ async fn handle_connection(
     let verify_tokens = Arc::clone(&tokens);
     let header_authenticated = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&header_authenticated);
+    // The request target decides the route: `/playwright` speaks Playwright's
+    // own protocol, everything else speaks the Keres gateway protocol.
+    let request_target = Arc::new(Mutex::new(String::new()));
+    let target_slot = Arc::clone(&request_target);
     // The tungstenite handshake callback's error type (ErrorResponse) is
     // fixed by the crate and larger than clippy's default threshold; the
     // rejection path only ever fires once per connection.
     #[allow(clippy::result_large_err)]
     let callback = move |request: &Request, response: Response| {
+        *target_slot.lock().expect("target lock poisoned") = request.uri().to_string();
         let presented = request
             .headers()
             .get("Authorization")
@@ -233,6 +238,39 @@ async fn handle_connection(
         Ok(socket) => socket,
         Err(_) => return, // rejected at the handshake; nothing to clean up
     };
+
+    let target = request_target.lock().expect("target lock poisoned").clone();
+    let (path, query) = split_request_target(&target);
+
+    // The Playwright protocol route. Stock Playwright clients authenticate
+    // with an `Authorization` header (they cannot send a first frame before
+    // `Root.initialize`), so the header is REQUIRED here — there is no
+    // first-frame fallback on this route.
+    if path == crate::playwright_protocol::PLAYWRIGHT_PROTOCOL_PATH {
+        if !header_authenticated.load(Ordering::SeqCst) {
+            log::warn!("playwright_protocol.auth_rejected");
+            crate::runtime::metrics::global().record_gateway_auth_failure();
+            let mut socket = socket;
+            let _ = socket.close(None).await;
+            return;
+        }
+        let connection_id = shared.core.register_connection();
+        let profile_id = profile_from_query(&query);
+        log::info!(
+            "playwright_protocol.connection_opened (connection={connection_id}, profile={})",
+            profile_id.as_deref().unwrap_or("<none>")
+        );
+        crate::playwright_protocol::server::serve_connection(
+            socket,
+            shared.core.backend(),
+            shared.core.preset(),
+            connection_id.clone(),
+            profile_id,
+        )
+        .await;
+        shared.core.remove_connection(&connection_id);
+        return;
+    }
 
     let connection_id = shared.core.register_connection();
     let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<Message>();
@@ -351,6 +389,55 @@ async fn handle_connection(
     shared.unregister(&connection_id);
     writer.abort();
     log::info!("gateway.connection_closed_by_transport (connection={connection_id})");
+}
+
+// --- request target helpers --------------------------------------------------
+
+/// Splits a request target into its path and query string.
+fn split_request_target(target: &str) -> (String, String) {
+    match target.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (target.to_string(), String::new()),
+    }
+}
+
+/// Reads the `profile` query parameter from a request target.
+///
+/// The Playwright protocol has no field for the profile, so it travels in
+/// the connection URL. It MUST be explicit: Keres never attaches a client to
+/// an arbitrary profile.
+fn profile_from_query(query: &str) -> Option<String> {
+    for pair in query.split('&') {
+        if let Some(value) = pair.strip_prefix("profile=") {
+            let decoded = percent_decode(value);
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+/// Decodes `%XX` escapes in a query value.
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0usize;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            if let Some(byte) = hex {
+                out.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 // --- event fan-out --------------------------------------------------------------

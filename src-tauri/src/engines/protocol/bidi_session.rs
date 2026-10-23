@@ -793,6 +793,16 @@ impl AutomationBackend for BidiSession {
         self.resolve_element_selector(context, locator)
     }
 
+    fn count_matches(
+        &self,
+        context: &str,
+        locator: &crate::automation::model::Locator,
+    ) -> Result<u32, KeresError> {
+        let expression = crate::engines::protocol::js::locator_count_expression(locator);
+        let value = self.evaluate_value(context, &expression)?;
+        Ok(value.as_u64().unwrap_or(0) as u32)
+    }
+
     fn click(&self, context: &str, shared_id: &str, _click_count: u32) -> Result<(), KeresError> {
         // Firefox's BiDi pointer synthesis does not reliably emit `click`
         // events; a DOM click is the reliable, honest element-click path here.

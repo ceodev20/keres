@@ -1,0 +1,7128 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "playwright-core/types/types.d.ts",
+  "playwrightVersion": "1.64.1",
+  "keresClients": {
+    "typescript": "@keres/playwright (compatibility/playwright)",
+    "python": "keres-playwright (compatibility/python)"
+  },
+  "summary": {
+    "totalMethods": 648,
+    "implemented": 64,
+    "coveragePercent": 9.9,
+    "byState": {
+      "implemented": 64,
+      "partial": 0,
+      "divergent": 8,
+      "engine-limited": 5,
+      "missing": 462,
+      "out-of-scope": 109
+    },
+    "surfaces": {
+      "stockPlaywrightClient": {
+        "implemented": 20,
+        "note": "Reachable by a STOCK playwright client over the Playwright protocol server."
+      },
+      "keresNativeClient": {
+        "implemented": 51,
+        "note": "Reachable through @keres/playwright and keres-playwright."
+      }
+    }
+  },
+  "classes": [
+    {
+      "name": "Android",
+      "state": "out-of-scope",
+      "reason": "Android device automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "connect",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "headers"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "devices",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "host"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "launchServer",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "adbHost"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultTimeout",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "AndroidDevice",
+      "state": "out-of-scope",
+      "reason": "Android device automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "drag",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fill",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fling",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "info",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "installApk",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "args"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "launchBrowser",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "acceptDownloads",
+            "accuracy",
+            "bypass",
+            "content",
+            "fps",
+            "height",
+            "longitude",
+            "mode",
+            "origin",
+            "password",
+            "path",
+            "send",
+            "showActions",
+            "size",
+            "urlFilter",
+            "username"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "longTap",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "model",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "open",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pinchClose",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pinchOpen",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "push",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "mode"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "screenshot",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "path"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "scroll",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "serial",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultTimeout",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "shell",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "swipe",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "speed"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "duration"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "wait",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "state"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "webView",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "webViews",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "input"
+      ]
+    },
+    {
+      "name": "AndroidInput",
+      "state": "out-of-scope",
+      "reason": "Android device automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "drag",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "swipe",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "AndroidSocket",
+      "state": "out-of-scope",
+      "reason": "Android device automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "write",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "AndroidWebView",
+      "state": "out-of-scope",
+      "reason": "Android device automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pid",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pkg",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Android device automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "APIRequest",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "newContext",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "baseURL",
+            "bypass",
+            "origin",
+            "origins",
+            "password",
+            "send",
+            "username"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "APIRequestContext",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "addCookies",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "clearCookies",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "domain"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "cookies",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "delete",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispose",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "reason"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fetch",
+          "state": "divergent",
+          "reason": "Keres does not expose a standalone HTTP client.",
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "get",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "head",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "patch",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "post",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "put",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "data"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "storageState",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "indexedDB"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "tracing"
+      ]
+    },
+    {
+      "name": "APIResponse",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "body",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispose",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headers",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headersArray",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "json",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ok",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "securityDetails",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "serverAddr",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "status",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "statusText",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "text",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "timing",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Browser",
+      "state": "implemented",
+      "reason": "The browser is the session's engine. `close()` is refused (Keres owns the lifecycle) and `newContext()` is refused (the profile IS the context).",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "bind",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "host"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "browserType",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "divergent",
+          "reason": "Closing the browser is Keres' decision. The protocol server refuses it and the session/profile keep running.",
+          "options": [
+            "reason"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "contexts",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "isConnected",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "newBrowserCDPSession",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "newContext",
+          "state": "divergent",
+          "reason": "A Keres profile IS the browser context (ADR-012 §6). `browser.newContext()` is refused with an explicit message; Keres never merges two profiles into one context.",
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "newPage",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "acceptDownloads",
+            "accuracy",
+            "bypass",
+            "content",
+            "fps",
+            "height",
+            "longitude",
+            "mode",
+            "origin",
+            "origins",
+            "password",
+            "path",
+            "send",
+            "showActions",
+            "size",
+            "urlFilter",
+            "username"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeAllListeners",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "behavior"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "startTracing",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "categories"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stopTracing",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "unbind",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "version",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "BrowserContext",
+      "state": "implemented",
+      "reason": "One Keres session per context.",
+      "methods": [
+        {
+          "name": "addCookies",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addInitScript",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "backgroundPages",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "browser",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "clearCookies",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "domain"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "clearPermissions",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "divergent",
+          "reason": "The session and profile keep running; Keres closes them through its own surfaces.",
+          "options": [
+            "reason"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "cookies",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "exposeBinding",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "exposeFunction",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "grantPermissions",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "origin"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isClosed",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "newCDPSession",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "newPage",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pages",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeAllListeners",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "behavior"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "route",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "times"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "routeFromHAR",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "notFound"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "routeWebSocket",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "serviceWorkers",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultNavigationTimeout",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultTimeout",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setExtraHTTPHeaders",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setGeolocation",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setHTTPCredentials",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setOffline",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setStorageState",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "storageState",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "credentials"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "unroute",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "unrouteAll",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "behavior"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "clock",
+        "credentials",
+        "debugger",
+        "request",
+        "tracing"
+      ]
+    },
+    {
+      "name": "BrowserContextOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "acceptDownloads",
+        "baseURL",
+        "bypassCSP",
+        "clientCertificates",
+        "colorScheme",
+        "contrast",
+        "deviceScaleFactor",
+        "extraHTTPHeaders",
+        "forcedColors",
+        "geolocation",
+        "hasTouch",
+        "httpCredentials",
+        "ignoreHTTPSErrors",
+        "isMobile",
+        "javaScriptEnabled",
+        "locale",
+        "logger",
+        "offline",
+        "permissions",
+        "proxy",
+        "recordHar",
+        "recordVideo",
+        "reducedMotion",
+        "screen",
+        "serviceWorkers",
+        "storageState",
+        "strictSelectors",
+        "timezoneId",
+        "userAgent",
+        "viewport"
+      ]
+    },
+    {
+      "name": "BrowserServer",
+      "state": "out-of-scope",
+      "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "kill",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "process",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "wsEndpoint",
+          "state": "out-of-scope",
+          "reason": "Playwright server bootstrap; Keres owns the runtime lifecycle.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "BrowserType",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "connect",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "connectOverCDP",
+          "state": "divergent",
+          "reason": "Raw CDP would bypass Keres' sessions, permissions, and audit. It stays a separate, default-off Developer-access disclosure (ADR-012 §2).",
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "executablePath",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "launch",
+          "state": "divergent",
+          "reason": "Keres owns process creation, fingerprint coherence, and profile isolation. The profile you connect with IS the browser you get.",
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "launchPersistentContext",
+          "state": "divergent",
+          "reason": "Same as `launch`: a Keres profile is already a persistent context.",
+          "options": [
+            "acceptDownloads",
+            "accuracy",
+            "bypass",
+            "content",
+            "fps",
+            "height",
+            "longitude",
+            "mode",
+            "origin",
+            "password",
+            "path",
+            "send",
+            "showActions",
+            "size",
+            "urlFilter",
+            "username"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "launchServer",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "args",
+            "bypass",
+            "password",
+            "username"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "name",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "CDPSession",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "detach",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "send",
+          "state": "divergent",
+          "reason": "Raw CDP access bypasses Keres' governance. It is only available through the default-off Developer-access disclosure.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "ChromiumBrowser",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": []
+    },
+    {
+      "name": "ChromiumBrowserContext",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": []
+    },
+    {
+      "name": "ChromiumCoverage",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": []
+    },
+    {
+      "name": "Clock",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "fastForward",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "install",
+          "state": "engine-limited",
+          "reason": "Virtual time is Chromium-only (`Emulation.setVirtualTimePolicy`); BiDi has no equivalent.",
+          "options": [
+            "time"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pauseAt",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "resume",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "runFor",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setFixedTime",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setSystemTime",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "ConnectOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "exposeNetwork",
+        "headers",
+        "slowMo",
+        "timeout"
+      ]
+    },
+    {
+      "name": "ConnectOverCDPOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "artifactsDir",
+        "endpointURL",
+        "headers",
+        "isLocal",
+        "noDefaults",
+        "slowMo",
+        "timeout"
+      ]
+    },
+    {
+      "name": "ConnectOverCDPTransport",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "close",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "send",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "onclose",
+        "onmessage"
+      ]
+    },
+    {
+      "name": "ConsoleMessage",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "args",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "location",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "text",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "timestamp",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "worker",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Cookie",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "domain",
+        "expires",
+        "httpOnly",
+        "name",
+        "partitionKey",
+        "path",
+        "sameSite",
+        "secure",
+        "value"
+      ]
+    },
+    {
+      "name": "Coverage",
+      "state": "out-of-scope",
+      "reason": "Chromium-only coverage collection; not part of the Keres automation contract.",
+      "methods": [
+        {
+          "name": "startCSSCoverage",
+          "state": "out-of-scope",
+          "reason": "Chromium-only coverage collection; not part of the Keres automation contract.",
+          "options": [
+            "resetOnNavigation"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "startJSCoverage",
+          "state": "out-of-scope",
+          "reason": "Chromium-only coverage collection; not part of the Keres automation contract.",
+          "options": [
+            "reportAnonymousScripts"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stopCSSCoverage",
+          "state": "out-of-scope",
+          "reason": "Chromium-only coverage collection; not part of the Keres automation contract.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stopJSCoverage",
+          "state": "out-of-scope",
+          "reason": "Chromium-only coverage collection; not part of the Keres automation contract.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Credentials",
+      "state": "out-of-scope",
+      "reason": "Chromium-only credential state; out of scope for Keres.",
+      "methods": [
+        {
+          "name": "create",
+          "state": "out-of-scope",
+          "reason": "Chromium-only credential state; out of scope for Keres.",
+          "options": [
+            "id"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "delete",
+          "state": "out-of-scope",
+          "reason": "Chromium-only credential state; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "get",
+          "state": "out-of-scope",
+          "reason": "Chromium-only credential state; out of scope for Keres.",
+          "options": [
+            "id"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "install",
+          "state": "out-of-scope",
+          "reason": "Chromium-only credential state; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Debugger",
+      "state": "out-of-scope",
+      "reason": "Playwright debugger extension API; out of scope for Keres.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "next",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pausedDetails",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "requestPause",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "resume",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "runTo",
+          "state": "out-of-scope",
+          "reason": "Playwright debugger extension API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Dialog",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "accept",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "defaultValue",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dismiss",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "message",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Disposable",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "dispose",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Download",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "cancel",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "createReadStream",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "delete",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "failure",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "path",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "saveAs",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "suggestedFilename",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Electron",
+      "state": "out-of-scope",
+      "reason": "Electron application automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "launch",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [
+            "acceptDownloads",
+            "accuracy",
+            "content",
+            "fps",
+            "longitude",
+            "mode",
+            "origin",
+            "password",
+            "path",
+            "send",
+            "showActions",
+            "size",
+            "urlFilter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "ElectronApplication",
+      "state": "out-of-scope",
+      "reason": "Electron application automation is not a browser-runtime concern.",
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "browserWindow",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "context",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "firstWindow",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "process",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "windows",
+          "state": "out-of-scope",
+          "reason": "Electron application automation is not a browser-runtime concern.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "ElementHandle",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "$",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$$",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "boundingBox",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "check",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "click",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "contentFrame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dblclick",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispatchEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fill",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "focus",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getAttribute",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hover",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerHTML",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerText",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "inputValue",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isDisabled",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEditable",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEnabled",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isHidden",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isVisible",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ownerFrame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "screenshot",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "animations"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "scrollIntoViewIfNeeded",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "selectOption",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "selectText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setInputFiles",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "textContent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "uncheck",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForElementState",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForSelector",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "FileChooser",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "element",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isMultiple",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setFiles",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "FirefoxBrowser",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": []
+    },
+    {
+      "name": "Frame",
+      "state": "implemented",
+      "reason": "The page's main frame.",
+      "methods": [
+        {
+          "name": "$",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$$",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addScriptTag",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "content"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addStyleTag",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "content"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "check",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "childFrames",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "click",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "content",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "includeShadow"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dblclick",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispatchEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dragAndDrop",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fill",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "focus",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frameElement",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frameLocator",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getAttribute",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByAltText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByLabel",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByPlaceholder",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByRole",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "checked"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTestId",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTitle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "goto",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "referer"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hover",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerHTML",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "inputValue",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isDetached",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isDisabled",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEditable",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEnabled",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isHidden",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isVisible",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "locator",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "has"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "name",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "parentFrame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "selectOption",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setContent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setInputFiles",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "textContent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "title",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "uncheck",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForFunction",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForLoadState",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForNavigation",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForSelector",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForTimeout",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForURL",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "webmcp"
+      ]
+    },
+    {
+      "name": "FrameLocator",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "first",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frameLocator",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByAltText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByLabel",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByPlaceholder",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByRole",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "checked"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTestId",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByText",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTitle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "last",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "locator",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "has"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "nth",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "owner",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Geolocation",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "accuracy",
+        "latitude",
+        "longitude"
+      ]
+    },
+    {
+      "name": "HTTPCredentials",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "origin",
+        "password",
+        "send",
+        "username"
+      ]
+    },
+    {
+      "name": "JSHandle",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "asElement",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispose",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getProperties",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getProperty",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "jsonValue",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Keyboard",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "down",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "insertText",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "up",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "LaunchOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "args",
+        "artifactsDir",
+        "channel",
+        "chromiumSandbox",
+        "downloadsPath",
+        "env",
+        "executablePath",
+        "firefoxUserPrefs",
+        "handleSIGHUP",
+        "handleSIGINT",
+        "handleSIGTERM",
+        "headless",
+        "ignoreDefaultArgs",
+        "logger",
+        "proxy",
+        "slowMo",
+        "timeout",
+        "tracesDir"
+      ]
+    },
+    {
+      "name": "Locator",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "all",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "allInnerTexts",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "allTextContents",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "and",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ariaSnapshot",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "boxes"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ariaSnapshotJSON",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "boxes"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "blur",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "boundingBox",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "check",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "clear",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "click",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "contentFrame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "count",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dblclick",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "describe",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "description",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispatchEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dragTo",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "drop",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "position",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "elementHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "elementHandles",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateAll",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fill",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "filter",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "has"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "first",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "focus",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "frameLocator",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getAttribute",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByAltText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByLabel",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByPlaceholder",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByRole",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "checked"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTestId",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTitle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hideHighlight",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "highlight",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "style"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hover",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "innerHTML",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "innerText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "inputValue",
+          "state": "implemented",
+          "reason": "Keres exposes it as `getProperty(\"value\")`; the Playwright protocol server maps `inputValue` onto it.",
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": "getProperty"
+        },
+        {
+          "name": "isChecked",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "isDisabled",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEditable",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "isEnabled",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "isHidden",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isVisible",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "last",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "locator",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "has"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "normalize",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "nth",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "or",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "pressSequentially",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "screenshot",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "scrollIntoViewIfNeeded",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "selectOption",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "selectText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setInputFiles",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "textContent",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "toString",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "uncheck",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "visible",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitFor",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForFunction",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "within",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "LocatorScreenshotOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "animations",
+        "caret",
+        "mask",
+        "maskColor",
+        "omitBackground",
+        "path",
+        "quality",
+        "scale",
+        "signal",
+        "style",
+        "timeout",
+        "type"
+      ]
+    },
+    {
+      "name": "Logger",
+      "state": "out-of-scope",
+      "reason": "Playwright client logging sink; out of scope for Keres.",
+      "methods": [
+        {
+          "name": "isEnabled",
+          "state": "out-of-scope",
+          "reason": "Playwright client logging sink; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "log",
+          "state": "out-of-scope",
+          "reason": "Playwright client logging sink; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Mouse",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "click",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dblclick",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "down",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "move",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "steps"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "up",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "wheel",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Page",
+      "state": "implemented",
+      "reason": "One Keres page per Playwright page.",
+      "methods": [
+        {
+          "name": "$",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "$$",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "$eval",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addInitScript",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addLocatorHandler",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addScriptTag",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "content"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "addStyleTag",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "content"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ariaSnapshot",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "boxes"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ariaSnapshotJSON",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "boxes"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "bringToFront",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "cancelPickLocator",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "check",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "clearConsoleMessages",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "clearPageErrors",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "click",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "close",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "reason"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "consoleMessages",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "filter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "content",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "includeShadow"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "context",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dblclick",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "button",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dispatchEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "dragAndDrop",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "emulateMedia",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "colorScheme"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exposeFunctions"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "exposeBinding",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "exposeFunction",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fill",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "focus",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frameLocator",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "frames",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getAttribute",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByAltText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByLabel",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByPlaceholder",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByRef",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getByRole",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "checked"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTestId",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByText",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "getByTitle",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "exact"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "goBack",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": "back"
+        },
+        {
+          "name": "goForward",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": "forward"
+        },
+        {
+          "name": "goto",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "referer"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "hideHighlight",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hover",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerHTML",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "innerText",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "inputValue",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isClosed",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isDisabled",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEditable",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isEnabled",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isHidden",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isVisible",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "strict"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "locator",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "has"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "mainFrame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "opener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pageErrors",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "filter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pause",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pdf",
+          "state": "engine-limited",
+          "reason": "Chromium-only (CDP `Page.printToPDF`) and not implemented yet. Gecko and Camoufox have no equivalent.",
+          "options": [
+            "bottom",
+            "displayHeaderFooter",
+            "left",
+            "right"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "pickLocator",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "press",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "reload",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "removeAllListeners",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "behavior"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeLocatorHandler",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "requestGC",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "requests",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "route",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "times"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "routeFromHAR",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "notFound"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "routeWebSocket",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "screenshot",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": true,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "selectOption",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setChecked",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setContent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultNavigationTimeout",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setDefaultTimeout",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setExtraHTTPHeaders",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setInputFiles",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "noWaitAfter"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setViewportSize",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tap",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "textContent",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "title",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "type",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "delay"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "uncheck",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "force",
+            "y"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "unroute",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "unrouteAll",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "behavior"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "video",
+          "state": "engine-limited",
+          "reason": "Chromium-only video recording; Gecko and Camoufox have no equivalent.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "viewportSize",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForFunction",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForLoadState",
+          "state": "implemented",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForNavigation",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForRequest",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForResponse",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForSelector",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForTimeout",
+          "state": "implemented",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForURL",
+          "state": "missing",
+          "reason": "The protocol server does not implement `waitForURL` yet; Keres' Automation API has the operation, the protocol mapping is pending.",
+          "options": [
+            "signal"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": true,
+          "renamedTo": null
+        },
+        {
+          "name": "workers",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": [
+        "clock",
+        "coverage",
+        "keyboard",
+        "localStorage",
+        "mouse",
+        "request",
+        "screencast",
+        "sessionStorage",
+        "touchscreen",
+        "webmcp"
+      ]
+    },
+    {
+      "name": "PageScreenshotOptions",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "animations",
+        "caret",
+        "clip",
+        "fullPage",
+        "mask",
+        "maskColor",
+        "omitBackground",
+        "path",
+        "quality",
+        "scale",
+        "signal",
+        "style",
+        "timeout",
+        "type"
+      ]
+    },
+    {
+      "name": "Request",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "allHeaders",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "existingResponse",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "failure",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headers",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headersArray",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headerValue",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isNavigationRequest",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "method",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "postData",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "postDataBuffer",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "postDataJSON",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "redirectedFrom",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "redirectedTo",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "resourceType",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "response",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "serviceWorker",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "sizes",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "timing",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Response",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "allHeaders",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "body",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "finished",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "frame",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fromServiceWorker",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headers",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headersArray",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headerValue",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "headerValues",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "httpVersion",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "json",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "ok",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "request",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "securityDetails",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "serverAddr",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "status",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "statusText",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "text",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Route",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "abort",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "continue",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "headers"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fallback",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "headers"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fetch",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "headers"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "fulfill",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "body"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "request",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Screencast",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "hideActions",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "hideOverlays",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "showActions",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "cursor",
+            "highlight",
+            "title"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "showChapter",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "description"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "showOverlay",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "duration"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "showOverlays",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "start",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "height",
+            "onFrame",
+            "timestamp",
+            "viewportHeight",
+            "viewportWidth"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stop",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Selectors",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "register",
+          "state": "missing",
+          "reason": "Custom selector engines are not implemented; the built-in engines are.",
+          "options": [
+            "contentScript"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setTestIdAttribute",
+          "state": "missing",
+          "reason": "The test-id attribute is fixed to `data-testid`/`data-test-id` in Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Touchscreen",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "tap",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Tracing",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "group",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "column",
+            "line",
+            "location"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "groupEnd",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "start",
+          "state": "engine-limited",
+          "reason": "Chromium-only tracing.",
+          "options": [
+            "aria",
+            "live",
+            "screen"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "startChunk",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "name"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "startHar",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "content"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stop",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "path"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stopChunk",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "path"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "stopHar",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Video",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "delete",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "path",
+          "state": "engine-limited",
+          "reason": "Chromium-only video recording.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "saveAs",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "ViewportSize",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": [
+        "height",
+        "width"
+      ]
+    },
+    {
+      "name": "WebError",
+      "state": "out-of-scope",
+      "reason": "Experimental WebError API; out of scope for Keres.",
+      "methods": [
+        {
+          "name": "error",
+          "state": "out-of-scope",
+          "reason": "Experimental WebError API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "location",
+          "state": "out-of-scope",
+          "reason": "Experimental WebError API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "page",
+          "state": "out-of-scope",
+          "reason": "Experimental WebError API; out of scope for Keres.",
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "WebKitBrowser",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [],
+      "properties": []
+    },
+    {
+      "name": "WebMCP",
+      "state": "out-of-scope",
+      "reason": "Experimental WebMCP API; out of scope for Keres.",
+      "methods": [
+        {
+          "name": "callTool",
+          "state": "out-of-scope",
+          "reason": "Experimental WebMCP API; out of scope for Keres.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "tools",
+          "state": "out-of-scope",
+          "reason": "Experimental WebMCP API; out of scope for Keres.",
+          "options": [
+            "timeout"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "WebSocket",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "isClosed",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "WebSocketRoute",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "close",
+          "state": "missing",
+          "reason": null,
+          "options": [
+            "code"
+          ],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "connectToServer",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "onClose",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "onMessage",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "protocols",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "send",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "WebStorage",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "clear",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "getItem",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "items",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeItem",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "setItem",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    },
+    {
+      "name": "Worker",
+      "state": "in-scope",
+      "reason": null,
+      "methods": [
+        {
+          "name": "addListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluate",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "evaluateHandle",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "off",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "on",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "once",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "prependListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "removeListener",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "url",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        },
+        {
+          "name": "waitForEvent",
+          "state": "missing",
+          "reason": null,
+          "options": [],
+          "viaProtocol": false,
+          "viaNativeClient": false,
+          "renamedTo": null
+        }
+      ],
+      "properties": []
+    }
+  ]
+}

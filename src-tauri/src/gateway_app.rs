@@ -147,6 +147,20 @@ impl GatewayState {
             .map(|port| format!("ws://127.0.0.1:{port}/gateway"))
     }
 
+    /// The URL a **stock Playwright client** connects to.
+    ///
+    /// The profile must be explicit: the Playwright protocol has no field
+    /// for it, so it travels in the query string. `<profile-id>` is a
+    /// placeholder the user replaces with a real profile id.
+    pub fn playwright_url(&self) -> Option<String> {
+        self.port().map(|port| {
+            format!(
+                "ws://127.0.0.1:{port}{}?profile=<profile-id>",
+                crate::playwright_protocol::PLAYWRIGHT_PROTOCOL_PATH
+            )
+        })
+    }
+
     /// Snapshot for IPC/status surfaces. Never includes the token.
     ///
     /// Reports the MACHINE's gateway, not this process's listener: the
@@ -166,6 +180,9 @@ impl GatewayState {
             running,
             port: if running { port } else { None },
             url: if running { url } else { None },
+            playwright_url: if running { self.playwright_url() } else { None },
+            playwright_protocol: crate::playwright_protocol::PLAYWRIGHT_PROTOCOL_VERSION
+                .to_string(),
             connections: self.core.connection_count(),
         }
     }
@@ -194,5 +211,9 @@ pub struct GatewayStatusDto {
     pub running: bool,
     pub port: Option<u16>,
     pub url: Option<String>,
+    /// The endpoint a stock Playwright client connects to.
+    pub playwright_url: Option<String>,
+    /// The Playwright version whose protocol Keres speaks.
+    pub playwright_protocol: String,
     pub connections: usize,
 }

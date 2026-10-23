@@ -25,7 +25,6 @@ use crate::gateway::protocol::{
 use crate::gateway::{GATEWAY_PROTOCOL_VERSION, GATEWAY_SERVER_NAME, MAX_CONCURRENT_OPERATIONS};
 use crate::mcp::backend::ToolBackend;
 use crate::mcp::preset::{self, ToolTier};
-use crate::profile::model::ProfileState;
 use crate::session::model::{PageModel, SessionDescriptor, SessionOwner};
 
 /// One connected client. `sessions` lists the session ids the connection may
@@ -59,6 +58,14 @@ impl GatewayCore {
     /// The user-chosen automation access preset applied to every connection.
     pub fn preset(&self) -> McpAccessPreset {
         *self.preset.read().expect("preset lock poisoned")
+    }
+
+    /// The runtime seam every client surface drives.
+    ///
+    /// The Playwright protocol server uses the SAME seam as the gateway and
+    /// MCP, so permissions, capability honesty, and audit apply unchanged.
+    pub fn backend(&self) -> Arc<dyn ToolBackend> {
+        Arc::clone(&self.backend)
     }
 
     pub fn set_preset(&self, preset: McpAccessPreset) {
@@ -274,63 +281,18 @@ impl GatewayCore {
                 "unknown gateway connection",
             ));
         }
-        let profile = self.backend.profile(&params.profile_id)?;
-
-        // Attach semantics: an existing API-client-owned session on this
-        // runtime is reused. Desktop-user sessions are never adopted — their
-        // permissions would leak to the connecting client.
-        if let Some(runtime_id) = &profile.runtime_id {
-            let existing = self
-                .backend
-                .list_sessions()
-                .into_iter()
-                .find(|session| &session.runtime_id == runtime_id);
-            if let Some(session) = existing {
-                if !matches!(&session.owner, SessionOwner::ApiClient { .. }) {
-                    return Err(KeresError::gateway_permission_denied(
-                        "this profile is currently open in the Keres desktop UI; stop it or drive it from there",
-                    ));
-                }
-                self.track_session(connection_id, &session.session_id);
-                let pages = self.backend.pages(&session.session_id)?;
-                return Ok(json!({
-                    "attached": true,
-                    "session": session_summary(&session),
-                    "pages": pages.iter().map(page_summary).collect::<Vec<_>>(),
-                }));
-            }
-        }
-
-        // Launch when needed, then bind a session carrying exactly the
-        // user-granted preset permissions.
-        let runtime_id = match (&profile.runtime_id, profile.status) {
-            (Some(runtime_id), ProfileState::Running | ProfileState::Starting) => {
-                runtime_id.clone()
-            }
-            _ => self
-                .backend
-                .launch_profile(&profile.id)?
-                .runtime_id
-                .ok_or_else(|| KeresError::runtime_unavailable(&profile.id))?,
-        };
-        let permissions = preset::session_permissions(self.preset());
-        let descriptor = self.backend.create_session(
-            &runtime_id,
-            SessionOwner::ApiClient {
-                id: connection_id.to_string(),
-            },
-            permissions,
+        let connected = crate::gateway::connect::connect_to_profile(
+            self.backend.as_ref(),
+            connection_id,
+            &params.profile_id,
+            self.preset(),
         )?;
-        self.track_session(connection_id, &descriptor.session_id);
-        let mut pages = self.backend.pages(&descriptor.session_id)?;
-        if pages.is_empty() {
-            self.backend.create_page(&descriptor.session_id)?;
-            pages = self.backend.pages(&descriptor.session_id)?;
-        }
+        self.track_session(connection_id, &connected.session_id);
+        let session = self.backend.session(&connected.session_id)?;
         Ok(json!({
-            "attached": false,
-            "session": session_summary(&descriptor),
-            "pages": pages.iter().map(page_summary).collect::<Vec<_>>(),
+            "attached": connected.attached,
+            "session": session_summary(&session),
+            "pages": connected.pages.iter().map(page_summary).collect::<Vec<_>>(),
         }))
     }
 
@@ -572,6 +534,7 @@ pub fn operation_tier(operation: &AutomationOperation) -> ToolTier {
         | Op::IsEnabled { .. }
         | Op::IsChecked { .. }
         | Op::IsEditable { .. }
+        | Op::CountMatches { .. }
         | Op::ListFrames { .. }
         | Op::ListDownloads
         | Op::ListNetworkRequests { .. } => ToolTier::Safe,

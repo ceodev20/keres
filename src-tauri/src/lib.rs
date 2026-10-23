@@ -24,6 +24,7 @@ mod notifications;
 #[cfg(test)]
 mod perf;
 mod platform;
+mod playwright_protocol;
 mod profile;
 mod runtime;
 #[cfg(test)]

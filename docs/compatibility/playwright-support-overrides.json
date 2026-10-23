@@ -1,0 +1,99 @@
+{
+  "$comment": "Semantic status for Playwright API entries the source scan cannot judge. Every entry needs a reason: a status without a reason is not a fact. Regenerate the matrix with: node scripts/playwright-api-inventory.mjs",
+  "classes": {
+    "Browser": {
+      "state": "implemented",
+      "reason": "The browser is the session's engine. `close()` is refused (Keres owns the lifecycle) and `newContext()` is refused (the profile IS the context)."
+    },
+    "BrowserContext": {
+      "state": "implemented",
+      "reason": "One Keres session per context."
+    },
+    "Page": {
+      "state": "implemented",
+      "reason": "One Keres page per Playwright page."
+    },
+    "Frame": {
+      "state": "implemented",
+      "reason": "The page's main frame."
+    }
+  },
+  "methods": {
+    "Browser.newContext": {
+      "state": "divergent",
+      "reason": "A Keres profile IS the browser context (ADR-012 §6). `browser.newContext()` is refused with an explicit message; Keres never merges two profiles into one context."
+    },
+    "Browser.close": {
+      "state": "divergent",
+      "reason": "Closing the browser is Keres' decision. The protocol server refuses it and the session/profile keep running."
+    },
+    "BrowserType.launch": {
+      "state": "divergent",
+      "reason": "Keres owns process creation, fingerprint coherence, and profile isolation. The profile you connect with IS the browser you get."
+    },
+    "BrowserType.launchPersistentContext": {
+      "state": "divergent",
+      "reason": "Same as `launch`: a Keres profile is already a persistent context."
+    },
+    "BrowserType.connectOverCDP": {
+      "state": "divergent",
+      "reason": "Raw CDP would bypass Keres' sessions, permissions, and audit. It stays a separate, default-off Developer-access disclosure (ADR-012 §2)."
+    },
+    "Playwright.newRequest": {
+      "state": "divergent",
+      "reason": "Keres is a browser runtime, not an HTTP client. `playwright.request` is refused rather than half-implemented."
+    },
+    "BrowserContext.close": {
+      "state": "divergent",
+      "reason": "The session and profile keep running; Keres closes them through its own surfaces."
+    },
+    "Locator.inputValue": {
+      "state": "implemented",
+      "reason": "Keres exposes it as `getProperty(\"value\")`; the Playwright protocol server maps `inputValue` onto it."
+    },
+    "Page.waitForURL": {
+      "state": "missing",
+      "reason": "The protocol server does not implement `waitForURL` yet; Keres' Automation API has the operation, the protocol mapping is pending."
+    },
+    "Page.pdf": {
+      "state": "engine-limited",
+      "reason": "Chromium-only (CDP `Page.printToPDF`) and not implemented yet. Gecko and Camoufox have no equivalent."
+    },
+    "Page.tracing": {
+      "state": "engine-limited",
+      "reason": "Chromium-only tracing; Gecko and Camoufox have no equivalent."
+    },
+    "Page.video": {
+      "state": "engine-limited",
+      "reason": "Chromium-only video recording; Gecko and Camoufox have no equivalent."
+    },
+    "CDPSession.send": {
+      "state": "divergent",
+      "reason": "Raw CDP access bypasses Keres' governance. It is only available through the default-off Developer-access disclosure."
+    },
+    "Clock.install": {
+      "state": "engine-limited",
+      "reason": "Virtual time is Chromium-only (`Emulation.setVirtualTimePolicy`); BiDi has no equivalent."
+    },
+    "Tracing.start": {
+      "state": "engine-limited",
+      "reason": "Chromium-only tracing."
+    },
+    "Video.path": {
+      "state": "engine-limited",
+      "reason": "Chromium-only video recording."
+    },
+    "Selectors.register": {
+      "state": "missing",
+      "reason": "Custom selector engines are not implemented; the built-in engines are."
+    },
+    "Selectors.setTestIdAttribute": {
+      "state": "missing",
+      "reason": "The test-id attribute is fixed to `data-testid`/`data-test-id` in Keres."
+    },
+    "APIRequestContext.fetch": {
+      "state": "divergent",
+      "reason": "Keres does not expose a standalone HTTP client."
+    }
+  }
+}

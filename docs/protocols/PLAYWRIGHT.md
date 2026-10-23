@@ -96,6 +96,43 @@ Supporting Playwright gives developers an additional way to use Keres without ma
             CDP               BiDi
 ```
 
+### 4.1 Two Playwright surfaces (Stage 12B)
+
+Keres exposes Playwright compatibility two ways, and they are different
+things:
+
+```text
+                     ┌──────────────────────────────────────┐
+stock playwright ───▶│ Playwright protocol server           │
+client               │ (src-tauri/src/playwright_protocol/) │
+                     └───────────────┬──────────────────────┘
+                                     │ AutomationOperation
+@keres/playwright ──▶ Keres gateway ─┤
+keres-playwright    ──▶ (KERES_GATEWAY_V1) │
+                                     ▼
+                              Automation API
+```
+
+- The **Playwright protocol server** speaks Playwright's own wire protocol
+  (Apache-2.0). A stock `playwright`, `playwright-python`, `playwright-java`,
+  `playwright-dotnet`, or `@playwright/test` client connects directly. This
+  is the *compatibility* surface.
+- The **Keres gateway** speaks `KERES_GATEWAY_V1` and serves the Keres-native
+  clients (`@keres/playwright`, `keres-playwright`). This is the
+  *convenience* surface.
+
+Both sit above the same Automation API, so both inherit the same permissions,
+capability honesty, cancellation, and audit. Neither is a dependency of the
+other, and neither is a build dependency of Keres itself.
+
+**Why the protocol server exists.** Playwright's client library is a thin RPC
+facade: the selector language, strict mode, actionability, and every DOM
+assertion live *server-side*. A client that mirrors Playwright's method names
+can therefore never be 100% compatible — it would have to re-implement
+Playwright's server in every client language. Implementing the protocol gives
+Keres users the whole Playwright ecosystem, not a lookalike of it. See
+`decisions/ADR-045-playwright-protocol-server.md`.
+
 ---
 
 ## 5. Native vs Compatibility

@@ -103,6 +103,14 @@ pub trait AutomationBackend: Send {
         Err(self.unsupported("frame-scoped locators"))
     }
 
+    /// Counts the elements a locator matches on the page.
+    ///
+    /// Used to enforce strict mode: an ambiguous selector must be an error,
+    /// not a silent "first match wins" (the Playwright protocol's contract).
+    fn count_matches(&self, _native_page_id: &str, _locator: &Locator) -> Result<u32, KeresError> {
+        Err(self.unsupported("match counting"))
+    }
+
     // --- element actions ----------------------------------------------------
 
     fn click(
