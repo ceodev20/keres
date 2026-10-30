@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::errors::KeresErrorDto;
-use crate::human::mcp_replay::WorkflowReplayRequest;
-use crate::profile::model::{CreateProfileRequest, UpdateProfileRequest};
+use crate::profile::model::UpdateProfileRequest;
 
 /// A frame sent by a client: either a request or a cancellation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

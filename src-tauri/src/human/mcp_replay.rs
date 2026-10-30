@@ -1,4 +1,4 @@
-﻿//! MCP workflow replay — saved recordings as callable agent skills.
+//! MCP workflow replay — saved recordings as callable agent skills.
 //!
 //! An MCP agent driving every step itself burns tokens re-discovering what a
 //! recording already knows. These tools invert that: `workflow_list` /
@@ -23,7 +23,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::automation::manager::AutomationManager;
 use crate::errors::KeresError;
@@ -104,7 +104,8 @@ pub fn select_return_vars(
 }
 
 /// Arguments for one server-side workflow run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkflowReplayRequest {
     pub recording_id: String,
     pub session_id: String,

@@ -21,7 +21,7 @@ use crate::human::recording::HumanRecording;
 use crate::mcp::backend::ToolBackend;
 use crate::playwright_protocol::dispatch::Dispatcher;
 use crate::playwright_protocol::envelope::{ClientMessage, ServerMessage};
-use crate::profile::model::ProfileDescriptor;
+use crate::profile::model::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
 use crate::session::model::{PageModel, SessionDescriptor};
 
 /// A backend that reports a configurable number of matches, so strict mode
@@ -84,6 +84,22 @@ impl ToolBackend for CountingBackend {
     }
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError> {
         self.inner.stop_profile(profile_id)
+    }
+    fn create_profile(
+        &self,
+        request: CreateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        self.inner.create_profile(request)
+    }
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        request: UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        self.inner.update_profile(profile_id, request)
+    }
+    fn delete_profile(&self, profile_id: &str, force: bool) -> Result<(), KeresError> {
+        self.inner.delete_profile(profile_id, force)
     }
     fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {
         self.inner.workflow_summaries()

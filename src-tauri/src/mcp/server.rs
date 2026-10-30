@@ -510,7 +510,7 @@ mod tests {
     use crate::human::mcp_replay::{WorkflowReplayOutcome, WorkflowReplayRequest, WorkflowSummary};
     use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
     use crate::mcp::test_support::{core_with_backend, FakeBackend};
-    use crate::profile::model::ProfileDescriptor;
+    use crate::profile::model::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
     use crate::runtime::model::Engine;
     use crate::session::model::{PageModel, SessionDescriptor, SessionOwner, SessionPermissions};
     use std::collections::BTreeMap;
@@ -811,6 +811,22 @@ mod tests {
                 Err(KeresError::profile_not_found(p))
             }
             fn stop_profile(&self, p: &str) -> Result<ProfileDescriptor, KeresError> {
+                Err(KeresError::profile_not_found(p))
+            }
+            fn create_profile(
+                &self,
+                _request: CreateProfileRequest,
+            ) -> Result<ProfileDescriptor, KeresError> {
+                Err(KeresError::internal("profile mutation is not used here"))
+            }
+            fn update_profile(
+                &self,
+                p: &str,
+                _request: UpdateProfileRequest,
+            ) -> Result<ProfileDescriptor, KeresError> {
+                Err(KeresError::profile_not_found(p))
+            }
+            fn delete_profile(&self, p: &str, _force: bool) -> Result<(), KeresError> {
                 Err(KeresError::profile_not_found(p))
             }
             fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {

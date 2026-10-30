@@ -59,6 +59,8 @@ jobs:
         run: npm run lint
       - name: Format check
         run: npm run format:check
+      - name: Build client SDK for compatibility tests
+        run: npm run build --workspace @keres/sdk
       - name: Test
         run: npm test
       - name: Build

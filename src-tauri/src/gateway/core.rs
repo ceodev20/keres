@@ -258,14 +258,12 @@ impl GatewayCore {
                 }
                 let args: Args = parse_params(params)?;
                 let recording = self.backend.workflow_recording(&args.recording_id)?;
-                Ok(serde_json::to_value(recording)
-                    .map_err(|e| KeresError::internal(e.to_string()))?)
+                serde_json::to_value(recording).map_err(|e| KeresError::internal(e.to_string()))
             }),
             "workflow.replay" => self.ensure_tier(ToolTier::Standard).and_then(|_| {
                 let args: WorkflowReplayRequest = parse_params(params)?;
                 let outcome = self.backend.workflow_replay(args)?;
-                Ok(serde_json::to_value(outcome)
-                    .map_err(|e| KeresError::internal(e.to_string()))?)
+                serde_json::to_value(outcome).map_err(|e| KeresError::internal(e.to_string()))
             }),
             "automation.execute" => parse_params::<ExecuteParams>(params)
                 .and_then(|args| self.handle_execute(connection_id, request_id, args)),
