@@ -344,6 +344,85 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
       },
     ],
   },
+  {
+    id: "developers",
+    title: "Developers: SDK, Playwright, MCP, and CLI",
+    blurb:
+      "Four ways into the same local Keres runtime. Pick the one that matches your tools - they all use the same profiles, sessions, and permissions.",
+    sections: [
+      {
+        heading: "Pick your surface",
+        steps: [
+          "Keres SDK - easiest for new scripts. Install @keres/sdk with npm, or keres-sdk with pip.",
+          "Stock Playwright - keep existing Playwright code and connect it to a Keres profile. No Keres package needed.",
+          "MCP - let an AI assistant drive Keres through tool calls, limited by a permission preset you choose.",
+          "CLI - script Keres itself from a terminal, including headless runs and JSON output.",
+          "Everything runs on this machine. Set it up once in Settings -> Developer automation, and in Settings -> AI access (MCP) for agents.",
+        ],
+      },
+      {
+        heading: "Turn it on and copy the token",
+        steps: [
+          "Open Settings -> Developer automation and switch Enabled on. Wait until the status reads Running.",
+          "Press Show token, then Copy. The same token authorizes the SDK, stock Playwright, and the gateway; treat it like a password.",
+          "For AI agents, open Settings -> AI access (MCP), switch Enabled on, and choose Observe only, Browse & interact, or Fully automate.",
+          "Keep Developer automation on while a script or agent is connected. Turning it off closes every client connection.",
+          "If a token was shared by mistake, press New token and reconnect your clients with the new value.",
+        ],
+      },
+      {
+        heading: "Keres SDK: the shortest path",
+        steps: [
+          "JavaScript: npm install @keres/sdk. Python: pip install keres-sdk.",
+          'Connect with keres.connect({ profile: "my-profile-id" }) in JavaScript, or keres.connect({"profile": "my-profile-id"}) in Python. Use the exact id shown on the Profiles page.',
+          'Use familiar calls: browser.newPage(), page.goto("https://example.com"), page.getByRole("button", { name: "Sign in" }).click(), and page.locator("#email").fill("me@example.com").',
+          "Manage Keres without leaving the SDK: keres.profiles.list(), create(), launch(), and stop(); keres.sessions.list(); keres.workflows.list(), get(), and replay().",
+          "Pass endpoint and token once in connect, or set KERES_GATEWAY_ENDPOINT and KERES_GATEWAY_TOKEN so scripts stay clean.",
+          "browser.close() disconnects only. The profile and its data stay in Keres and can be launched again later.",
+        ],
+      },
+      {
+        heading: "Stock Playwright: keep your existing code",
+        steps: [
+          "Install normal Playwright: npm install playwright (or use playwright-python, @playwright/test, and so on).",
+          'Connect with chromium.connect("ws://127.0.0.1:9379/playwright?profile=my-profile", { headers: { Authorization: "Bearer YOUR_TOKEN" } }).',
+          "Use browser.contexts()[0] for the profile context, then page.goto and your usual locators exactly as before.",
+          "The profile is required in the URL. Copy the exact Playwright endpoint from Settings -> Developer automation so the port and profile id are correct.",
+          "Keres speaks Playwright's own client/server protocol here, so this route does not need a Keres client package.",
+        ],
+      },
+      {
+        heading: "MCP: give an AI controlled access",
+        steps: [
+          "Open Settings -> AI access (MCP) and switch Enabled on. Use Let your AI do it (easiest): copy the setup prompt and paste it into your AI client.",
+          "Prefer manual setup? Give the client the server URL (default http://127.0.0.1:9378/mcp), the access token, and the JSON config from Set it up myself.",
+          "Ask the agent to list Keres tools, open a profile, snapshot a page, click, or fill. Command-line MCP clients can use keres --mcp-stdio.",
+          "Start with Observe only or Browse & interact. Fully automate adds scripts, cookies, and storage - choose it only for agents you trust.",
+          "MCP never adopts a desktop-user browser silently. The agent opens its own session against the profiles you allow.",
+        ],
+      },
+      {
+        heading: "CLI: script Keres from a terminal",
+        steps: [
+          "Run keres with no arguments for an interactive menu, or use resource and action commands directly.",
+          'Profiles: keres profile list, keres profile create "Client A", keres profile open "Client A", keres profile stop "Client A".',
+          'Sessions: keres session open --profile "Client A", then keres session snapshot --profile "Client A" or keres session evaluate --profile "Client A" --script "document.title".',
+          "Automation: keres agent list, keres task list, keres task run NAME, and keres schedule list.",
+          "Use --output json for scripts and --yes for unattended runs. Exit codes are stable: 0 success, 3 not found, 4 permission denied, 5 runtime error.",
+        ],
+      },
+      {
+        heading: "When a connection fails",
+        steps: [
+          "Connection refused: Developer automation (or AI access) is off, still Starting, or the Keres app is not running.",
+          "Unauthorized: copy the token again. New token invalidates every old client, so reconnect afterward.",
+          "Profile not found: use the exact name or id from the Profiles page. The Playwright endpoint needs the profile in its URL.",
+          "Wrong port: change Local port under Settings -> Developer automation, then update the endpoint. SDK, Playwright, and gateway all move together.",
+          "Unsupported action: some Playwright methods are deliberately not emulated. Check docs/compatibility/PLAYWRIGHT_API_MATRIX.md, or use the SDK or gateway equivalent.",
+        ],
+      },
+    ],
+  },
 ];
 
 export function guideShotNames(): string[] {

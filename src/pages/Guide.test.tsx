@@ -35,6 +35,19 @@ describe("Guide", () => {
     expect(screen.queryByTestId("guide-article-profiles")).not.toBeInTheDocument();
   });
 
+  it("developer guide covers SDK, Playwright, MCP, and CLI", () => {
+    renderGuide();
+    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "mcp" } });
+    const article = screen.getByTestId("guide-article-developers");
+    expect(article).toBeInTheDocument();
+    const text = article.textContent ?? "";
+    expect(text).toContain("@keres/sdk");
+    expect(text).toContain("keres-sdk");
+    expect(text).toContain("/playwright?profile=");
+    expect(text).toContain("keres --mcp-stdio");
+    expect(text).toContain("keres profile open");
+  });
+
   it("take-the-tour starts the first-workflow tour", () => {
     resetTourStore();
     renderGuide();
