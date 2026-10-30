@@ -190,4 +190,11 @@ describe("ScriptStepEditor", () => {
     expect(scope).toHaveTextContent(/page_source \(15 chars\)/);
     expect(scope).toHaveTextContent(/missing \(empty — run the extract first\)/);
   });
+
+  it("explains that no variables is fine for saved-file cleaning", () => {
+    render(<ScriptStepEditor variables={[]} varValues={{}} onChange={() => {}} />);
+    const note = screen.getByTestId("script-no-scope");
+    expect(note).toHaveTextContent(/No run variables/);
+    expect(note).toHaveTextContent(/parse_csv/);
+  });
 });

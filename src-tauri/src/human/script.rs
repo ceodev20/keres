@@ -20,7 +20,7 @@
 //! change `s`; there is no string `to_upper()`). Recipes copy-then-mutate:
 //! `let clean = raw; clean.replace("$", ""); clean.trim();`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicU32, Ordering},
@@ -52,7 +52,19 @@ use crate::errors::{ErrorCategory, KeresError};
 /// `delete_dir`, `rename_file`, `copy_file`, `move_file`, `list_dir`,
 /// `file_size`, `path_exists`. Additive only: v1/v2 scripts keep their exact
 /// meaning.
-pub const SCRIPT_PRIMITIVES_VERSION: u32 = 3;
+///
+/// v4 (Oct-23): data-cleaning tools — non-mutating text functions
+/// (`text_trim`, `text_replace`, `text_split`, `text_join`, `slugify`,
+/// `slug_to_title`, `strip_html_tags`, …), advanced regex
+/// (`regex_extract_all`, `regex_captures`, `regex_captures_all`,
+/// `regex_split`, `regex_count`, `regex_replace_first`, `regex_escape`),
+/// URL decomposition (`is_url`, `url_host`, `url_path`, `url_segments`,
+/// `url_shape`, `url_query`, `url_basename`, `extract_urls`, `strip_urls`,
+/// `url_decode`, `url_encode`), and row cleaning (`filter_rows`,
+/// `dedupe_rows`, `select_columns`, `sort_rows`, `pluck_column`,
+/// `count_by`, `flatten`). Additive only: v1–v3 scripts keep their exact
+/// meaning.
+pub const SCRIPT_PRIMITIVES_VERSION: u32 = 4;
 
 /// Oldest recipe version this runtime still executes. v2 only ADDED
 /// primitives, so v1 recipes keep their exact meaning and must not be
@@ -596,6 +608,9 @@ fn build_engine(ctx: Arc<ScriptCtx>) -> Engine {
     register_data(&mut engine);
     register_documents(&mut engine, &ctx);
     register_html(&mut engine);
+    register_text_tools(&mut engine);
+    register_url_tools(&mut engine);
+    register_row_tools(&mut engine);
     register_regex(&mut engine);
     register_random(&mut engine, &ctx);
     register_csv(&mut engine, &ctx);
@@ -1239,6 +1254,671 @@ fn register_regex(engine: &mut Engine) {
                 .unwrap_or_default())
         },
     );
+    // --- advanced regex: every match, capture maps, split, count ---------
+    engine.register_fn(
+        "regex_extract_all",
+        |text: &str, pattern: &str| -> Result<Vec<Dynamic>, Box<EvalAltResult>> {
+            let hits = regex_hits(text, pattern)?;
+            Ok(hits
+                .into_iter()
+                .map(Dynamic::from)
+                .collect::<Vec<Dynamic>>())
+        },
+    );
+    engine.register_fn(
+        "regex_captures",
+        |text: &str, pattern: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let re = regex_for(text, pattern)?;
+            let map = re
+                .captures(text)
+                .map(|captures| captures_to_map(&re, &captures))
+                .unwrap_or_default();
+            Ok(Dynamic::from(map))
+        },
+    );
+    engine.register_fn(
+        "regex_captures_all",
+        |text: &str, pattern: &str| -> Result<Vec<Dynamic>, Box<EvalAltResult>> {
+            let re = regex_for(text, pattern)?;
+            Ok(re
+                .captures_iter(text)
+                .map(|captures| Dynamic::from(captures_to_map(&re, &captures)))
+                .collect::<Vec<Dynamic>>())
+        },
+    );
+    engine.register_fn(
+        "regex_split",
+        |text: &str, pattern: &str| -> Result<Vec<Dynamic>, Box<EvalAltResult>> {
+            let re = regex_for(text, pattern)?;
+            Ok(re
+                .split(text)
+                .map(|part| Dynamic::from(part.to_string()))
+                .collect::<Vec<Dynamic>>())
+        },
+    );
+    engine.register_fn(
+        "regex_count",
+        |text: &str, pattern: &str| -> Result<rhai::INT, Box<EvalAltResult>> {
+            let re = regex_for(text, pattern)?;
+            Ok(re.find_iter(text).count() as rhai::INT)
+        },
+    );
+    engine.register_fn(
+        "regex_replace_first",
+        |text: &str, pattern: &str, replacement: &str| -> Result<String, Box<EvalAltResult>> {
+            let re = regex_for(text, pattern)?;
+            Ok(re.replace(text, replacement).to_string())
+        },
+    );
+    engine.register_fn("regex_escape", |text: &str| -> String {
+        regex::escape(text)
+    });
+}
+
+/// Regex input/pattern guard shared by the advanced calls: the same byte
+/// cap as `regex_match`, so a pathological pattern or a giant text can
+/// never turn a data-cleaning script into a hang.
+fn regex_for(text: &str, pattern: &str) -> Result<regex::Regex, Box<EvalAltResult>> {
+    if text.len() > SCRIPT_MAX_REGEX_INPUT {
+        return Err(runtime_error(
+            "regex input exceeds the script limit".to_string(),
+        ));
+    }
+    regex::Regex::new(pattern).map_err(|error| runtime_error(format!("bad pattern: {error}")))
+}
+
+/// Every hit's first capture group, else the whole match — the list form
+/// of `regex_extract` (extract all emails/ids/topics in one pass).
+fn regex_hits(text: &str, pattern: &str) -> Result<Vec<String>, Box<EvalAltResult>> {
+    let re = regex_for(text, pattern)?;
+    Ok(re
+        .captures_iter(text)
+        .map(|captures| {
+            captures
+                .get(1)
+                .or_else(|| captures.get(0))
+                .map(|hit| hit.as_str().to_string())
+                .unwrap_or_default()
+        })
+        .collect())
+}
+
+/// One captures map: numbered groups ("0" = whole match), plus named
+/// groups. Missing optional groups are omitted (never ""), so a recipe
+/// can test `caps.contains("year")`.
+fn captures_to_map(re: &regex::Regex, captures: &regex::Captures<'_>) -> Map {
+    let mut map = Map::new();
+    for (index, hit) in captures.iter().enumerate() {
+        if let Some(hit) = hit {
+            map.insert(
+                ident(index.to_string().as_str()),
+                Dynamic::from(hit.as_str().to_string()),
+            );
+        }
+    }
+    for (index, name) in re.capture_names().enumerate() {
+        let Some(name) = name else { continue };
+        if let Some(hit) = captures.get(index) {
+            map.insert(ident(name), Dynamic::from(hit.as_str().to_string()));
+        }
+    }
+    map
+}
+
+/// Text cleaning: non-mutating functions that RETURN the new value, so a
+/// recipe reads left-to-right instead of Rhai's copy-then-mutate dance.
+/// Data cleaning is the most common reason a Script step exists.
+fn register_text_tools(engine: &mut Engine) {
+    engine.register_fn("text_trim", |s: &str| -> String { s.trim().to_string() });
+    engine.register_fn("text_trim_start", |s: &str| -> String {
+        s.trim_start().to_string()
+    });
+    engine.register_fn("text_trim_end", |s: &str| -> String {
+        s.trim_end().to_string()
+    });
+    engine.register_fn("text_upper", |s: &str| -> String { s.to_uppercase() });
+    engine.register_fn("text_lower", |s: &str| -> String { s.to_lowercase() });
+    engine.register_fn("text_title_case", |s: &str| -> String {
+        text_title_case(s)
+    });
+    engine.register_fn("text_replace", |s: &str, from: &str, to: &str| -> String {
+        if from.is_empty() {
+            s.to_string()
+        } else {
+            s.replace(from, to)
+        }
+    });
+    engine.register_fn(
+        "text_replace_first",
+        |s: &str, from: &str, to: &str| -> String {
+            if from.is_empty() {
+                s.to_string()
+            } else {
+                s.replacen(from, to, 1)
+            }
+        },
+    );
+    engine.register_fn("text_split", |s: &str, separator: &str| -> Vec<Dynamic> {
+        if separator.is_empty() {
+            return s.chars().map(|ch| Dynamic::from(ch.to_string())).collect();
+        }
+        s.split(separator)
+            .map(|part| Dynamic::from(part.to_string()))
+            .collect()
+    });
+    engine.register_fn("text_split_lines", |s: &str| -> Vec<Dynamic> {
+        s.lines()
+            .map(|line| Dynamic::from(line.trim_end_matches('\r').to_string()))
+            .collect()
+    });
+    engine.register_fn("text_split_whitespace", |s: &str| -> Vec<Dynamic> {
+        s.split_whitespace()
+            .map(|part| Dynamic::from(part.to_string()))
+            .collect()
+    });
+    engine.register_fn(
+        "text_join",
+        |values: Vec<Dynamic>, separator: &str| -> String {
+            values
+                .iter()
+                .map(dynamic_text)
+                .collect::<Vec<_>>()
+                .join(separator)
+        },
+    );
+    engine.register_fn("text_contains", |s: &str, needle: &str| -> bool {
+        s.contains(needle)
+    });
+    engine.register_fn("text_starts_with", |s: &str, prefix: &str| -> bool {
+        s.starts_with(prefix)
+    });
+    engine.register_fn("text_ends_with", |s: &str, suffix: &str| -> bool {
+        s.ends_with(suffix)
+    });
+    engine.register_fn("text_is_blank", |s: &str| -> bool { s.trim().is_empty() });
+    engine.register_fn("text_truncate", |s: &str, max: rhai::INT| -> String {
+        if max <= 0 {
+            return String::new();
+        }
+        let max = max as usize;
+        if s.chars().count() <= max {
+            return s.to_string();
+        }
+        let mut out: String = s.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    });
+    engine.register_fn("slugify", |s: &str| -> String { slugify(s) });
+    engine.register_fn("slug_to_title", |s: &str| -> String { slug_to_title(s) });
+    engine.register_fn("strip_html_tags", |html: &str| -> String {
+        strip_html_tags(html)
+    });
+}
+
+fn dynamic_text(value: &Dynamic) -> String {
+    dyn_str(value).unwrap_or_else(|| value.to_string())
+}
+
+/// Title-case words while keeping the rest of each word's case (so
+/// "iPhone" survives, and a lower-case slug becomes "Hello World").
+pub fn text_title_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut new_word = true;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            new_word = true;
+            out.push(ch);
+        } else if new_word {
+            for upper in ch.to_uppercase() {
+                out.push(upper);
+            }
+            new_word = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// URL-safe slug: lower-case alphanumerics joined by single dashes.
+pub fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+            dash = false;
+        } else if !out.is_empty() && !dash {
+            out.push('-');
+            dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// Turns a URL slug ("shirt-for-sale.html") into a readable title
+/// ("Shirt For Sale") — the usual way a link becomes a topic name.
+pub fn slug_to_title(slug: &str) -> String {
+    let decoded = percent_decode(slug.trim());
+    let mut text = decoded.replace(['-', '_', '+'], " ");
+    let lower = text.to_ascii_lowercase();
+    for extension in [".html", ".htm", ".php", ".aspx"] {
+        if lower.ends_with(extension) {
+            text.truncate(text.len() - extension.len());
+            break;
+        }
+    }
+    text_title_case(&text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Readable text out of an HTML fragment/string (script/head/styles
+/// dropped implicitly by parsing the document body).
+pub fn strip_html_tags(html: &str) -> String {
+    let document = scraper::Html::parse_document(html);
+    let selector = scraper::Selector::parse("body").expect("static selector");
+    if let Some(body) = document.select(&selector).next() {
+        return el_text(&body);
+    }
+    document
+        .tree
+        .nodes()
+        .filter_map(|node| node.value().as_text())
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// --- URL decomposition -----------------------------------------------------
+// Filtering "topics, not every link" is a URL-shape judgment: detail pages
+// have a path (/8767162/shirt-for-sale), furniture is "/", "/login" or a
+// one-segment section. These helpers expose that shape to a recipe.
+
+struct UrlParts {
+    host: String,
+    path: String,
+    query: String,
+}
+
+fn split_url_parts(url: &str) -> UrlParts {
+    let mut rest = url.trim();
+    let mut host = String::new();
+    if let Some(index) = rest.find("://") {
+        rest = &rest[index + 3..];
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        host = rest[..end].to_string();
+        rest = &rest[end..];
+    } else if let Some(stripped) = rest.strip_prefix("//") {
+        rest = stripped;
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        host = rest[..end].to_string();
+        rest = &rest[end..];
+    }
+    let rest = rest.split('#').next().unwrap_or("");
+    let (path, query) = match rest.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (rest.to_string(), String::new()),
+    };
+    UrlParts { host, path, query }
+}
+
+/// A path segment that is really an id (digits, a uuid, or a long hex
+/// token) is normalised to ":id" so shapes stay comparable across rows.
+fn is_id_segment(segment: &str) -> bool {
+    if segment.is_empty() {
+        return false;
+    }
+    let digits = segment.chars().all(|ch| ch.is_ascii_digit());
+    if digits {
+        return true;
+    }
+    let hexish = segment.len() >= 8 && segment.chars().all(|ch| ch.is_ascii_hexdigit());
+    let dashed = segment.len() >= 8
+        && segment
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+        && segment.chars().filter(|ch| *ch == '-').count() >= 2;
+    hexish || dashed
+}
+
+pub fn url_host(url: &str) -> String {
+    split_url_parts(url).host
+}
+
+pub fn url_path(url: &str) -> String {
+    split_url_parts(url).path
+}
+
+/// Decoded non-empty path segments ("/t/8767/x" -> ["t", "8767", "x"]).
+pub fn url_segments(url: &str) -> Vec<String> {
+    split_url_parts(url)
+        .path
+        .split('/')
+        .map(percent_decode)
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// The comparable path template: numeric/uuid segments become ":id", so
+/// "/news/1234/shirt" and "/news/5678/hat" both read "/news/:id/:slug".
+/// This is the signal that separates detail pages from menu rails.
+pub fn url_shape(url: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for segment in url_segments(url) {
+        if is_id_segment(&segment) {
+            parts.push(":id".to_string());
+        } else {
+            parts.push(segment);
+        }
+    }
+    if parts.is_empty() {
+        "/".to_string()
+    } else {
+        format!("/{}", parts.join("/"))
+    }
+}
+
+pub fn url_basename(url: &str) -> String {
+    url_segments(url).pop().unwrap_or_default()
+}
+
+pub fn url_strip_query(url: &str) -> String {
+    let trimmed = url.trim();
+    let end = trimmed.find(['?', '#']).unwrap_or(trimmed.len());
+    trimmed[..end].to_string()
+}
+
+/// Query parameters as a map, percent-decoded (`+` becomes a space).
+pub fn url_query(url: &str) -> Map {
+    let mut map = Map::new();
+    for pair in split_url_parts(url).query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = match pair.split_once('=') {
+            Some((key, value)) => (key, value),
+            None => (pair, ""),
+        };
+        map.insert(
+            ident(percent_decode_query(key).as_str()),
+            Dynamic::from(percent_decode_query(value)),
+        );
+    }
+    map
+}
+
+/// True for absolute, scheme-relative and site-relative links — the three
+/// shapes a scraped href arrives in.
+pub fn is_url(text: &str) -> bool {
+    let trimmed = text.trim();
+    trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("//")
+        || (trimmed.starts_with('/') && !trimmed.starts_with("//"))
+}
+
+/// Every http(s) URL in a text, with trailing punctuation trimmed.
+pub fn extract_urls(text: &str) -> Vec<String> {
+    let Ok(re) = regex::Regex::new(r#"https?://[^\s"'<>]+"#) else {
+        return Vec::new();
+    };
+    re.find_iter(text)
+        .map(|hit| {
+            hit.as_str()
+                .trim_end_matches(|ch: char| {
+                    matches!(ch, '.' | ',' | ';' | ':' | '!' | '?' | ')' | ']' | '}')
+                })
+                .to_string()
+        })
+        .filter(|url| !url.is_empty())
+        .collect()
+}
+
+pub fn strip_urls(text: &str) -> String {
+    let Ok(re) = regex::Regex::new(r#"https?://[^\s"'<>]+"#) else {
+        return text.to_string();
+    };
+    normalize_text(&re.replace_all(text, " "))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_value(bytes[index + 1]), hex_value(bytes[index + 2]))
+            {
+                out.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn percent_decode_query(text: &str) -> String {
+    percent_decode(&text.replace('+', " "))
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-encodes everything except RFC 3986 unreserved characters.
+pub fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.as_bytes() {
+        let keep = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
+        if keep {
+            out.push(*byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn register_url_tools(engine: &mut Engine) {
+    engine.register_fn("is_url", |text: &str| -> bool { is_url(text) });
+    engine.register_fn("url_host", |url: &str| -> String { url_host(url) });
+    engine.register_fn("url_path", |url: &str| -> String { url_path(url) });
+    engine.register_fn("url_shape", |url: &str| -> String { url_shape(url) });
+    engine.register_fn("url_basename", |url: &str| -> String { url_basename(url) });
+    engine.register_fn("url_strip_query", |url: &str| -> String {
+        url_strip_query(url)
+    });
+    engine.register_fn("url_segments", |url: &str| -> Vec<Dynamic> {
+        url_segments(url).into_iter().map(Dynamic::from).collect()
+    });
+    engine.register_fn("url_query", |url: &str| -> Dynamic {
+        Dynamic::from(url_query(url))
+    });
+    engine.register_fn("extract_urls", |text: &str| -> Vec<Dynamic> {
+        extract_urls(text).into_iter().map(Dynamic::from).collect()
+    });
+    engine.register_fn("strip_urls", |text: &str| -> String { strip_urls(text) });
+    engine.register_fn("url_decode", |text: &str| -> String {
+        percent_decode(text)
+    });
+    engine.register_fn("url_encode", |text: &str| -> String {
+        percent_encode(text)
+    });
+}
+
+// --- row-shaped data cleaning ---------------------------------------------
+
+/// The cell a row exposes for a column reference. Maps address by column
+/// name (the shape `parse_csv` returns); arrays address by index (the shape
+/// `read_document(...).rows` returns).
+fn row_cell(row: &Dynamic, column: &Dynamic) -> Option<String> {
+    if let Some(map) = row.clone().try_cast::<Map>() {
+        let key = dyn_str(column)?;
+        return map_get(&map, key.trim()).map(dynamic_text);
+    }
+    if let Some(array) = row.clone().try_cast::<rhai::Array>() {
+        let index = match column.clone().try_cast::<rhai::INT>() {
+            Some(index) => index,
+            None => dyn_str(column)?.trim().parse::<rhai::INT>().ok()?,
+        };
+        if index < 0 || index as usize >= array.len() {
+            return None;
+        }
+        return Some(dynamic_text(&array[index as usize]));
+    }
+    None
+}
+
+fn filter_rows_inner(
+    rows: Vec<Dynamic>,
+    column: Dynamic,
+    pattern: &str,
+) -> Result<Vec<Dynamic>, Box<EvalAltResult>> {
+    let re = if pattern.is_empty() {
+        None
+    } else {
+        Some(
+            regex::Regex::new(pattern)
+                .map_err(|error| runtime_error(format!("bad pattern: {error}")))?,
+        )
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|row| {
+            let cell = row_cell(row, &column).unwrap_or_default();
+            match &re {
+                Some(re) => re.is_match(&cell),
+                None => !cell.trim().is_empty(),
+            }
+        })
+        .collect())
+}
+
+fn register_row_tools(engine: &mut Engine) {
+    engine.register_fn(
+        "filter_rows",
+        |rows: Vec<Dynamic>,
+         column: Dynamic,
+         pattern: &str|
+         -> Result<Vec<Dynamic>, Box<EvalAltResult>> {
+            filter_rows_inner(rows, column, pattern)
+        },
+    );
+    engine.register_fn(
+        "dedupe_rows",
+        |rows: Vec<Dynamic>, column: Dynamic| -> Vec<Dynamic> {
+            let key_for = |row: &Dynamic| -> String {
+                row_cell(row, &column).unwrap_or_else(|| {
+                    render_result(row.clone()).unwrap_or_else(|_| row.to_string())
+                })
+            };
+            let mut seen: HashSet<String> = HashSet::new();
+            rows.into_iter()
+                .filter(|row| seen.insert(key_for(row)))
+                .collect()
+        },
+    );
+    engine.register_fn(
+        "select_columns",
+        |rows: Vec<Dynamic>, columns: Vec<Dynamic>| -> Vec<Dynamic> {
+            rows.into_iter()
+                .map(|row| {
+                    if let Some(map) = row.clone().try_cast::<Map>() {
+                        let mut out = Map::new();
+                        for column in columns.iter().take(MAX_COLUMNS) {
+                            let Some(key) = dyn_str(column) else { continue };
+                            let value = map_get(&map, key.trim())
+                                .cloned()
+                                .unwrap_or_else(|| Dynamic::from(String::new()));
+                            out.insert(ident(key.trim()), value);
+                        }
+                        return Dynamic::from(out);
+                    }
+                    if let Some(array) = row.clone().try_cast::<rhai::Array>() {
+                        let mut out: Vec<Dynamic> = Vec::new();
+                        for column in columns.iter().take(MAX_COLUMNS) {
+                            let index = match column.clone().try_cast::<rhai::INT>() {
+                                Some(index) => index,
+                                None => dyn_str(column)
+                                    .and_then(|text| text.trim().parse::<rhai::INT>().ok())
+                                    .unwrap_or(-1),
+                            };
+                            if index >= 0 && (index as usize) < array.len() {
+                                out.push(array[index as usize].clone());
+                            }
+                        }
+                        return Dynamic::from(out);
+                    }
+                    row
+                })
+                .collect()
+        },
+    );
+    engine.register_fn(
+        "sort_rows",
+        |rows: Vec<Dynamic>, column: Dynamic, descending: bool| -> Vec<Dynamic> {
+            let mut rows = rows;
+            rows.sort_by(|a, b| {
+                let left = row_cell(a, &column).unwrap_or_default();
+                let right = row_cell(b, &column).unwrap_or_default();
+                let order = left.cmp(&right);
+                if descending {
+                    order.reverse()
+                } else {
+                    order
+                }
+            });
+            rows
+        },
+    );
+    engine.register_fn(
+        "pluck_column",
+        |rows: Vec<Dynamic>, column: Dynamic| -> Vec<Dynamic> {
+            rows.iter()
+                .filter_map(|row| row_cell(row, &column).map(Dynamic::from))
+                .collect()
+        },
+    );
+    engine.register_fn(
+        "count_by",
+        |rows: Vec<Dynamic>, column: Dynamic| -> Dynamic {
+            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+            for row in &rows {
+                let key = row_cell(row, &column).unwrap_or_default();
+                if key.trim().is_empty() {
+                    continue;
+                }
+                *counts.entry(key).or_default() += 1;
+            }
+            let mut map = Map::new();
+            for (key, count) in counts {
+                map.insert(ident(key.as_str()), Dynamic::from(count as rhai::INT));
+            }
+            Dynamic::from(map)
+        },
+    );
+    engine.register_fn("flatten", |values: Vec<Dynamic>| -> Vec<Dynamic> {
+        let mut out: Vec<Dynamic> = Vec::new();
+        for value in values {
+            if let Some(array) = value.clone().try_cast::<rhai::Array>() {
+                out.extend(array);
+            } else {
+                out.push(value);
+            }
+        }
+        out
+    });
 }
 
 /// Random primitives: seeded per execution, so the same seed replays the
@@ -1604,6 +2284,77 @@ const RESERVED_IDENTIFIERS: &[&str] = &[
     "regex_match",
     "regex_replace",
     "regex_extract",
+    "regex_extract_all",
+    "regex_captures",
+    "regex_captures_all",
+    "regex_split",
+    "regex_count",
+    "regex_replace_first",
+    "regex_escape",
+    // text cleaning (v4)
+    "text_trim",
+    "text_trim_start",
+    "text_trim_end",
+    "text_upper",
+    "text_lower",
+    "text_title_case",
+    "text_replace",
+    "text_replace_first",
+    "text_split",
+    "text_split_lines",
+    "text_split_whitespace",
+    "text_join",
+    "text_contains",
+    "text_starts_with",
+    "text_ends_with",
+    "text_is_blank",
+    "text_truncate",
+    "slugify",
+    "slug_to_title",
+    "strip_html_tags",
+    // URL decomposition (v4)
+    "is_url",
+    "url_host",
+    "url_path",
+    "url_shape",
+    "url_basename",
+    "url_strip_query",
+    "url_segments",
+    "url_query",
+    "extract_urls",
+    "strip_urls",
+    "url_decode",
+    "url_encode",
+    // row-shaped data cleaning (v4)
+    "filter_rows",
+    "dedupe_rows",
+    "select_columns",
+    "sort_rows",
+    "pluck_column",
+    "count_by",
+    "flatten",
+    // file + document primitives (the file-cleaning path uses these)
+    "read_document",
+    "read_spreadsheet",
+    "read_json_file",
+    "write_json",
+    "write_markdown",
+    "write_spreadsheet",
+    "update_cell",
+    "set_cell",
+    "append_row",
+    "create_dir",
+    "list_dir",
+    "delete_dir",
+    "rename_file",
+    "copy_file",
+    "move_file",
+    "delete_file",
+    "file_size",
+    "path_exists",
+    // page/link helpers the guide names
+    "content_links",
+    "link_inventory",
     "random_string",
     "random_number",
     "random_uuid",
@@ -1794,10 +2545,9 @@ pub fn summarize_var(name: &str, value: &str) -> String {
     }
     let lines = value.lines().filter(|l| !l.trim().is_empty()).count();
     if lines >= 2 && value.contains(',') {
-        return format!(
-            "{name}: CSV-like text ({len} chars, {lines} lines) — header: {}",
-            value.lines().next().unwrap_or_default().trim()
-        );
+        if let Some((columns, rows)) = parse_csv_text(value) {
+            return analyze_table(name, "CSV-like text", &columns, &rows);
+        }
     }
     let preview: String = value.chars().take(240).collect();
     format!("{name}: text ({len} chars) — starts: {preview}")
@@ -1911,6 +2661,471 @@ pub fn var_names_contract(scope: &[String]) -> String {
         "EXACT variable names that exist (copy them character for character): {}\nAny other variable name does NOT exist and will fail instantly. Do not rename, do not translate, do not reuse a name from an example (e.g. never write pageHtml when the list above does not include it).",
         scope.join(", ")
     )
+}
+
+// --- saved-file analysis (the AI must SEE the data before writing code) ----
+// A script that only reads a saved file has no run variable to describe.
+// Dumping the file into the prompt is both unsafe and useless; instead these
+// helpers measure the REAL data — columns, samples, URL path shapes — and
+// hand the model a compact catalog it can choose filters from. This is the
+// difference between "clean todays_topics.csv" producing actual topics and
+// it producing every link again.
+
+const FILE_CATALOG_MAX_FILES: usize = 3;
+const FILE_CATALOG_MAX_ROWS: usize = 400;
+
+fn extension_of(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn analyzable_extension(name: &str) -> bool {
+    matches!(
+        extension_of(name).as_str(),
+        "csv"
+            | "tsv"
+            | "xlsx"
+            | "xlsm"
+            | "xls"
+            | "ods"
+            | "json"
+            | "jsonl"
+            | "ndjson"
+            | "md"
+            | "markdown"
+            | "txt"
+            | "log"
+            | "html"
+            | "htm"
+            | "xml"
+            | "yaml"
+            | "yml"
+            | "toml"
+    )
+}
+
+/// True when the request is plausibly about working on stored data. Used
+/// only to decide whether to attach a saved-file analysis when the user did
+/// not type a file name ("the csv from the last step").
+pub fn prompt_mentions_file_work(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    [
+        "file",
+        "csv",
+        "spreadsheet",
+        "table",
+        "dataset",
+        "data",
+        "clean",
+        "filter",
+        "rows",
+        "column",
+        "json",
+        "document",
+        "saved",
+        "workspace",
+        "xlsx",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+/// True when the request explicitly names stored-file work (not just generic
+/// "data"/"clean" language). Only this permits sampling an UNNAMED file, so a
+/// vague page request never ships unrelated documents' contents.
+fn prompt_mentions_saved_file(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    [
+        "file",
+        "csv",
+        "spreadsheet",
+        "xlsx",
+        "xls",
+        "document",
+        "saved",
+        "workspace",
+        "json",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
+}
+
+/// File names the request names explicitly (exact name or its stem).
+pub fn referenced_saved_files(prompt: &str, available: &[String]) -> Vec<String> {
+    let lower = prompt.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    for name in available {
+        let name_lower = name.to_ascii_lowercase();
+        let stem = name_lower
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(name_lower.as_str());
+        let matched = lower.contains(&name_lower) || (stem.len() >= 4 && lower.contains(stem));
+        if matched && !out.iter().any(|seen| seen.eq_ignore_ascii_case(name)) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+/// True when the request names something that looks like a file. A missing
+/// file is then the user's intent (list the workspace, do not silently read
+/// an unrelated "latest" file instead).
+fn prompt_names_a_file_token(prompt: &str) -> bool {
+    regex::Regex::new(
+        r"(?i)\b[\w.-]+\.(csv|tsv|json|md|markdown|txt|log|xls|xlsx|ods|pdf|docx|odt|pptx|epub|html?|xml|ya?ml|toml)\b",
+    )
+    .is_ok_and(|re| re.is_match(prompt))
+}
+
+/// The saved-file catalog sent with generation: workspace names plus a
+/// measured data analysis of the files the request actually references (or
+/// the newest analyzable files when the request clearly works on stored
+/// data but names none). Names are sorted for determinism; the analysis is
+/// capped so a giant workbook cannot flood the prompt.
+/// Catalog of the saved-files workspace for the prompt. A file the request
+/// NAMES is always analysed (explicit intent). Unnamed files are sampled only
+/// when `sample_unreferenced` is true — i.e. the run scope carries no live
+/// data and the request talks about files — so a page task never ships the
+/// user's unrelated private documents to the model. Names are always listed.
+pub struct SavedFileCatalog {
+    pub text: String,
+    /// Files whose real contents were measured into `text` (unreadable files
+    /// are reported but not counted).
+    pub measured_files: usize,
+}
+
+pub fn build_saved_file_catalog(
+    root: &Path,
+    prompt: &str,
+    sample_unreferenced: bool,
+) -> SavedFileCatalog {
+    let mut available: Vec<(String, std::time::SystemTime)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') {
+                continue;
+            }
+            let modified = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            available.push((name, modified));
+        }
+    }
+    if available.is_empty() {
+        return SavedFileCatalog {
+            text: "(the saved-files workspace is empty — there is no file to read)".to_string(),
+            measured_files: 0,
+        };
+    }
+    available.sort_by(|a, b| a.0.cmp(&b.0));
+    let names: Vec<String> = available.iter().map(|(name, _)| name.clone()).collect();
+    let mut selected = referenced_saved_files(prompt, &names);
+    let named_file = prompt_names_a_file_token(prompt);
+    if selected.is_empty()
+        && !named_file
+        && sample_unreferenced
+        && prompt_mentions_saved_file(prompt)
+    {
+        let mut candidates: Vec<&(String, std::time::SystemTime)> = available
+            .iter()
+            .filter(|(name, _)| analyzable_extension(name))
+            .collect();
+        candidates.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        selected = candidates
+            .into_iter()
+            .take(FILE_CATALOG_MAX_FILES)
+            .map(|(name, _)| name.clone())
+            .collect();
+    }
+    // A page-only request must not even learn the user's file names.
+    let file_context = !selected.is_empty()
+        || named_file
+        || (sample_unreferenced && prompt_mentions_file_work(prompt));
+    if !file_context {
+        return SavedFileCatalog {
+            text: "(saved files are not relevant to this request)".to_string(),
+            measured_files: 0,
+        };
+    }
+    let mut blocks = vec![format!(
+        "Saved files in the workspace (exact names): {}",
+        names
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    )];
+    let mut analyzed: Vec<String> = Vec::new();
+    let mut measured_files = 0usize;
+    for name in selected.into_iter().take(FILE_CATALOG_MAX_FILES) {
+        let Ok(path) = resolve_sandboxed(root, &name) else {
+            continue;
+        };
+        if !path.is_file() {
+            continue;
+        }
+        match crate::documents::read_document(&path, None) {
+            Ok(data) => {
+                analyzed.push(analyze_document(&name, &data));
+                measured_files += 1;
+            }
+            Err(error) => analyzed.push(format!(
+                "{name}: unreadable ({})",
+                truncate_for_prompt(&error.message, 120)
+            )),
+        }
+    }
+    if !analyzed.is_empty() {
+        blocks.push(format!(
+            "DATA ANALYSIS — measured from the real file(s). Choose column names and filters from this, never from a guess:\n{}",
+            analyzed.join("\n")
+        ));
+    }
+    SavedFileCatalog {
+        text: blocks.join("\n"),
+        measured_files,
+    }
+}
+
+fn analyze_document(name: &str, data: &crate::documents::DocumentData) -> String {
+    match data.kind.as_str() {
+        "csv" | "spreadsheet" => analyze_table(name, &data.kind, &data.columns, &data.rows),
+        "json" => format!("{name} (json): {}", json_shape(&data.text)),
+        "html" => {
+            let mut parts = vec![format!(
+                "{name} (html): {} chars",
+                data.text.chars().count()
+            )];
+            if let Some(title) = &data.title {
+                parts.push(format!("title: {title}"));
+            }
+            parts.push(link_inventory(&data.text));
+            parts.join(" — ")
+        }
+        _ => {
+            let non_empty: Vec<&str> = data
+                .text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .collect();
+            let samples = non_empty
+                .iter()
+                .take(8)
+                .map(|line| truncate_for_prompt(line.trim(), 100))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            format!(
+                "{name} ({}): {} non-empty lines — first lines: {}",
+                data.kind,
+                non_empty.len(),
+                if samples.is_empty() {
+                    "(blank)"
+                } else {
+                    &samples
+                }
+            )
+        }
+    }
+}
+
+/// Measured table profile: header, per-column cardinality/emptiness/URL
+/// shape, and real sample rows. This is what tells the model that a URL
+/// column holds "/news/:id/:slug" detail pages, not the menu.
+pub fn analyze_table(name: &str, kind: &str, columns: &[String], rows: &[Vec<String>]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let header = if columns.is_empty() {
+        "(no header row)".to_string()
+    } else {
+        columns
+            .iter()
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    out.push(format!(
+        "{name} ({kind}): {} data rows, {} columns — columns: {header}",
+        rows.len(),
+        columns.len()
+    ));
+    for (index, column) in columns.iter().take(12).enumerate() {
+        let values: Vec<String> = rows
+            .iter()
+            .take(FILE_CATALOG_MAX_ROWS)
+            .filter_map(|row| row.get(index).cloned())
+            .collect();
+        out.push(format!("  {}", profile_column(column, &values)));
+    }
+    if !rows.is_empty() {
+        let samples = rows
+            .iter()
+            .take(5)
+            .map(|row| {
+                let pairs = if columns.is_empty() {
+                    row.iter()
+                        .take(10)
+                        .enumerate()
+                        .map(|(index, value)| {
+                            format!("[{index}]=\"{}\"", truncate_for_prompt(value.trim(), 60))
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    columns
+                        .iter()
+                        .take(10)
+                        .enumerate()
+                        .filter_map(|(index, column)| {
+                            row.get(index).map(|value| {
+                                format!("{}=\"{}\"", column, truncate_for_prompt(value.trim(), 60))
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                };
+                format!("{{{}}}", pairs.join(", "))
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        out.push(format!("  sample rows: {samples}"));
+    }
+    out.join("\n")
+}
+
+fn profile_column(name: &str, values: &[String]) -> String {
+    let non_empty: Vec<&str> = values
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .collect();
+    let mut distinct: HashSet<&str> = HashSet::new();
+    for value in &non_empty {
+        distinct.insert(value);
+    }
+    let urls = non_empty.iter().filter(|value| is_url(value)).count();
+    let mut parts = vec![format!(
+        "{name}: {} values, {} distinct, {} empty",
+        non_empty.len(),
+        distinct.len(),
+        values.len().saturating_sub(non_empty.len())
+    )];
+    if !non_empty.is_empty() && urls * 2 >= non_empty.len() {
+        parts.push(format!("url-like {}%", urls * 100 / non_empty.len()));
+        let mut shapes: BTreeMap<String, usize> = BTreeMap::new();
+        for value in &non_empty {
+            *shapes.entry(url_shape(value)).or_default() += 1;
+        }
+        let mut ranked: Vec<(String, usize)> = shapes.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        parts.push(format!(
+            "path shapes: {}",
+            ranked
+                .iter()
+                .take(6)
+                .map(|(shape, count)| format!("{shape} x{count}"))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+        parts.push(format!(
+            "samples: {}",
+            non_empty
+                .iter()
+                .take(3)
+                .map(|value| truncate_for_prompt(value, 90))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+    } else {
+        let mut samples: Vec<&str> = Vec::new();
+        for value in &non_empty {
+            if !samples.contains(value) {
+                samples.push(value);
+            }
+            if samples.len() >= 5 {
+                break;
+            }
+        }
+        parts.push(format!(
+            "samples: {}",
+            samples
+                .iter()
+                .map(|value| format!("\"{}\"", truncate_for_prompt(value, 70)))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        ));
+    }
+    parts.join(", ")
+}
+
+fn json_shape(text: &str) -> String {
+    let parsed: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return "(unparseable JSON)".to_string(),
+    };
+    match parsed {
+        serde_json::Value::Array(items) => {
+            let keys = match items.first() {
+                Some(serde_json::Value::Object(map)) => {
+                    map.keys().take(16).cloned().collect::<Vec<_>>().join(", ")
+                }
+                _ => "scalars".to_string(),
+            };
+            let sample = items
+                .first()
+                .map(|item| truncate_for_prompt(&item.to_string(), 400))
+                .unwrap_or_else(|| "(empty)".to_string());
+            format!(
+                "array[{}] of objects — item keys: {keys} — first item: {sample}",
+                items.len()
+            )
+        }
+        serde_json::Value::Object(map) => {
+            let sample = serde_json::Value::Object(map.clone()).to_string();
+            format!(
+                "object — keys: {} — sample: {}",
+                map.keys().take(24).cloned().collect::<Vec<_>>().join(", "),
+                truncate_for_prompt(&sample, 400)
+            )
+        }
+        other => format!("scalar: {}", truncate_for_prompt(&other.to_string(), 120)),
+    }
+}
+
+fn parse_csv_text(text: &str) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(true)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let headers = reader.headers().ok()?.clone();
+    let columns: Vec<String> = headers
+        .iter()
+        .take(MAX_COLUMNS)
+        .map(str::to_string)
+        .collect();
+    if columns.iter().all(|column| column.trim().is_empty()) {
+        return None;
+    }
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for record in reader.records().take(FILE_CATALOG_MAX_ROWS) {
+        let record = record.ok()?;
+        rows.push(
+            record
+                .iter()
+                .take(MAX_COLUMNS)
+                .map(str::to_string)
+                .collect(),
+        );
+    }
+    Some((columns, rows))
 }
 
 // --- BeautifulSoup-grade HTML navigation and text handling ----------------
@@ -2712,9 +3927,11 @@ pub fn link_result_problem(
 /// against live inputs before it can become a step.
 pub const SCRIPT_GENERATION_GUIDE: &str = r#"You write Rhai recipes for the Keres browser automation recorder. A recipe runs inside recordings at replay with ZERO model calls, so it must be fully self-contained: all data comes from its inputs (run variables, visible by name) and the fixed primitives below. There is no network except http_get/http_post, no shell, no other libraries.
 
-CRITICAL — Rhai string calls MUTATE in place and return nothing. There is NO string to_upper()/tostring chaining. Always copy-then-mutate:
+CRITICAL — Rhai's NATIVE string calls MUTATE in place and return nothing. There is NO string to_upper()/tostring chaining. Always copy-then-mutate:
   let clean = raw; clean.replace("$", ""); clean.trim(); clean.make_upper();
   let upper = name; upper.make_upper();
+  PREFER the non-mutating text_* primitives below — they RETURN the new value and compose:
+  let clean = text_trim(text_replace(raw, "$", "")); let upper = text_upper(name);
 
 PRIMITIVES (exact names and signatures — call nothing else):
 Files (sandboxed saved-files workspace; paths are bare names like "out.csv"):
@@ -2760,8 +3977,40 @@ HTML hygiene (real pages carry JS/CSS/entities/relative links):
 Element pattern (parse ONCE, read fields — no re-selecting per item):
   let links = content_links(source_html);
   for link in links { let name = link.text; let url = extract_attribute(link, "href"); }
-Regex: regex_match(text, pattern) -> bool | regex_replace(text, pattern, replacement) -> string
+Text cleaning (NON-mutating — each RETURNS the new string, so they compose):
+  text_trim(s) | text_trim_start(s) | text_trim_end(s) -> string
+  text_upper(s) | text_lower(s) | text_title_case(s) -> string
+  text_replace(s, from, to) -> string (every occurrence) | text_replace_first(s, from, to) -> string
+  text_split(s, separator) -> array | text_split_lines(s) -> array | text_split_whitespace(s) -> array
+  text_join(array, separator) -> string
+  text_contains(s, needle) -> bool | text_starts_with(s, prefix) -> bool | text_ends_with(s, suffix) -> bool
+  text_is_blank(s) -> bool | text_truncate(s, max_chars) -> string
+  slugify(s) -> string ("Hello, World!" -> "hello-world")
+  slug_to_title(s) -> string ("shirt-for-sale.html" -> "Shirt For Sale")
+  strip_html_tags(html) -> string (readable text, markup removed)
+Advanced regex (one pattern, input capped; use these for parsing messy values):
+  regex_match(text, pattern) -> bool | regex_replace(text, pattern, replacement) -> string
+  regex_replace_first(text, pattern, replacement) -> string
   regex_extract(text, pattern) -> string (first capture group, else whole match, else "")
+  regex_extract_all(text, pattern) -> array (EVERY match: first group, else whole match)
+  regex_captures(text, pattern) -> map {"0": whole, "1": group1, ..., plus named groups; missing = absent}
+  regex_captures_all(text, pattern) -> array of those maps
+  regex_split(text, pattern) -> array | regex_count(text, pattern) -> int | regex_escape(literal) -> string
+URL decomposition (the evidence that separates topics/detail pages from menu links):
+  is_url(s) -> bool | extract_urls(text) -> array | strip_urls(text) -> string
+  url_host(url) | url_path(url) | url_basename(url) | url_strip_query(url) -> string
+  url_segments(url) -> array (decoded path segments)
+  url_shape(url) -> string ("/news/1234/shirt" -> "/news/:id/shirt"; "/" and "/login" stay shallow)
+  url_query(url) -> map (decoded query parameters)
+  join_url(base, href) | url_decode(s) | url_encode(s) -> string
+Row-shaped data cleaning (works on parse_csv maps AND read_document rows arrays):
+  filter_rows(rows, column, pattern) -> rows whose cell matches the regex (empty pattern = non-empty cell)
+  dedupe_rows(rows, column) -> rows unique by that column ("" = whole row)
+  select_columns(rows, array_of_columns) -> rows reduced to those columns
+  sort_rows(rows, column, descending_bool) -> rows sorted by that cell
+  pluck_column(rows, column) -> array of that column's values
+  count_by(rows, column) -> map {value: count}
+  flatten(array_of_arrays) -> array
 Random (seeded per execution — same seed replays identically):
   random_string(len) | random_number(min, max) | random_uuid() | random_date("YYYY-MM-DD"|epoch_ms, same)
 CSV (escaping handled in Rust — pass rows, never hand-roll delimiters):
@@ -2775,7 +4024,7 @@ Rhai natives you may use: for/in, while, if/else, arrays disparity push()/len(),
 
 RULES:
 1. Reply with ONLY the Rhai script — no markdown fences, no prose, no explanation.
-2. Inputs arrive as variables (names given in the request). Reference them directly — use ONLY those exact names, never invent a variable name. When an example below shows a placeholder name that differs from the request's list, THE REQUEST WINS: substitute the request's exact name. If no variable holds what you need, reply `fail("need ...")` as the whole script.
+2. Inputs arrive as variables (names given in the request). Reference them directly — use ONLY those exact names, never invent a variable name. When an example below shows a placeholder name that differs from the request's list, THE REQUEST WINS: substitute the request's exact name. If NO variables are in scope, do not reference any variable: work from the saved files by exact name (e.g. `parse_csv("data.csv")`). Only reply `fail("need ...")` when the request truly needs page data that no saved file and no variable holds.
 3. The script's LAST expression is its result (stored into the step variable): a string stays raw, anything else serializes to JSON.
 4. Prefer selectors over URLs: never freeze a dynamic link into the script when a click/locator step drives the navigation.
 5. Keep it short and linear; one job per script. If the request is impossible with these primitives, reply `fail("reason")` as the whole script.
@@ -2784,17 +4033,46 @@ RULES:
 8. This is Rhai, NOT JavaScript: there is NO C-style for(;;) loop, NO let inside loop headers, NO arrow functions. Iterate with `for item in list` (or `for i in 0..n` over ranges) or `while` only.
 9. Documents: use read_document(path) for ANY file (pdf, xlsx, docx, md, csv, json, html...) — it detects the format. It returns a MAP: read doc.text, doc.rows, doc.columns, doc.headings, doc.links. Loop over doc.rows with `for row in doc.rows { row[0] }` (each row is an array of cells).
 10. Editing an existing file: use update_cell / set_cell / append_row for tables (they keep the header row), write_json for JSON, write_markdown for Markdown, write_spreadsheet for a fresh sheet. Never rebuild a CSV by hand — append_csv and the table editors handle the quoting.
+11. ANALYSE BEFORE CODING. The request carries a measured DATA ANALYSIS of the live values/files: real columns, sample rows, distinct/empty counts and URL path shapes. Read it first. Choose column names, filters and regexes from that evidence. Never guess a column name, a class name or a URL pattern the catalog does not show.
+12. CLEANING MEANS FILTERING, NORMALISING THEN EMITTING. For "only topics / only products / only the real items" requests: read the rows, keep the rows whose URL shape/value is a detail item, drop furniture (homepage "/", "/login", one-segment section links, duplicates), normalise the label (text_trim / normalize_text / slug_to_title), then emit the requested fields. Returning every row is not cleaning. When the ranked shapes show a dominant numeric-id detail shape (`/:id/:slug`), require that shape and treat `/news/:id` pagination, `/hopto/...` rails and one-segment sections as furniture.
+13. A FILE request needs no run variable. `parse_csv("name.csv")` returns array-of-maps keyed by the header (row["col"]); `read_document("name.xlsx")` returns {columns, rows} where each row is an array (row[0]). Use the exact file name from the catalog.
+14. When output is a table, prefer writing it with write_csv/write_spreadsheet (header row first) and return a short summary or the rows; do not hand-roll CSV quoting.
 
-EXAMPLE (topic names + urls — the canonical list scrape; `source_html` below is a PLACEHOLDER — replace it with the exact variable name the request lists, e.g. `page_source`):
+EXAMPLE (topic names + urls — canonical list scrape; `source_html` below is a PLACEHOLDER — replace it with the exact variable name the request lists, e.g. `page_source`):
   let links = content_links(source_html);
   let rows = [];
   for link in links {
-      let name = link.text;
-      name.trim();
+      let name = text_trim(link.text);
       let url = extract_attribute(link, "href");
       if name.len() > 0 && url.len() > 0 { rows.push(#{"name": name, "url": url}); }
   }
   rows
+
+EXAMPLE (clean an EXISTING links file into topics — the "todays_topics.csv" case; use the EXACT column names the catalog prints, here Topic/Link):
+  let rows = parse_csv("todays_topics.csv");
+  let seen = [];
+  let topics = [];
+  let csv = [["topic", "url"]];
+  for row in rows {
+      let label = text_trim(row["Topic"]);
+      let link = text_trim(row["Link"]);
+      // The ranked shapes in the catalog name the item shape. If detail items
+      // are "/:id/:slug", require that shape: "/news/2" pagination,
+      // "/hopto/..." rails and one-segment sections are NOT topics.
+      let shape = url_shape(link);
+      let item = shape.starts_with("/:id/") || shape == "/:id";
+      let furniture = regex_match(link, "(?i)/(login|register|privacy|terms|about|contact)(/|$)");
+      if item && !furniture {
+          let key = text_lower(label);
+          if label.len() > 0 && !seen.contains(key) {
+              seen.push(key);
+              topics.push(#{"topic": label, "url": link});
+              csv.push([label, link]);
+          }
+      }
+  }
+  write_csv("todays_topics_clean.csv", csv);
+  topics
 
 SELECTORS — choose them from the variable catalog in the request, never from memory:
   The catalog shows real tag counts (e.g. "<a=412"), the real link inventory, and real link texts. If it shows "<a href=408", then "a[href]" matches and a guessed class name like ".topic-title" does not. Prefer the broad attribute selector ("a[href]", "[itemprop]", "tr td") and let the script skip what it does not need, rather than inventing a specific class.
@@ -2807,6 +4085,15 @@ SITE FURNITURE vs PAGE CONTENT — the difference between a useful script and a 
     - when the items are NOT links (cards, rows, table cells), select the container and read fields from it: `parse_html(html, "main article, li.product, tr")`, then `element_text(el)`, `element_attrs(el)`, `find_within(el, "a[href]")`.
   Use a bare `a[href]` sweep ONLY when the request really is every link on the page (then say so by keeping the sweep — it will be accepted).
   The catalog line "links: N total — M content links outside the nav/menu/header/footer — K site chrome" tells you the ratio: when content is a small share of a large total, a full sweep is certainly the wrong selector.
+
+DATA ANALYSIS vs GUESSING — cleaning existing files:
+  When the request works on a saved file, the catalog contains a DATA ANALYSIS block: the real file name, columns, row count, per-column distinct/empty counts, sample values, and (for URL columns) the actual path shapes with counts (e.g. "/news/:id/:slug x30 | /politics x8 | / x2").
+  Use it as the specification:
+    - Use the exact column names it prints (row["url"], not row["link"]).
+    - Choose the filter from the shapes: deep item shapes are content; "/" and one-segment shapes are furniture.
+    - Prefer shape/completeness tests over a hard-coded site name or an invented class.
+    - If a column's samples are labels, do not run them through slug_to_title; if they are slugs, do.
+  A cleaning script that keeps every row has not cleaned anything. If the catalog shows duplicates, dedupe_rows; if it shows empty cells, skip them with text_is_blank; if labels are encoded, decode with slug_to_title/url_decode.
 "#;
 
 #[cfg(test)]
@@ -3061,6 +4348,34 @@ mod tests {
             "regex_match",
             "regex_replace",
             "regex_extract",
+            "regex_extract_all",
+            "regex_captures",
+            "regex_captures_all",
+            "regex_split",
+            "regex_count",
+            "regex_replace_first",
+            "regex_escape",
+            "text_trim",
+            "text_replace",
+            "text_split",
+            "text_join",
+            "text_title_case",
+            "slugify",
+            "slug_to_title",
+            "strip_html_tags",
+            "is_url",
+            "url_shape",
+            "url_segments",
+            "url_query",
+            "extract_urls",
+            "strip_urls",
+            "filter_rows",
+            "dedupe_rows",
+            "select_columns",
+            "sort_rows",
+            "pluck_column",
+            "count_by",
+            "flatten",
             "random_string",
             "random_number",
             "random_uuid",
@@ -3161,6 +4476,42 @@ let links = parse_html(page_source, "a[href]");
             unknown_var_references(draft, &scope).is_empty(),
             "flagged: {:?}",
             unknown_var_references(draft, &scope)
+        );
+    }
+
+    #[test]
+    fn file_and_document_primitives_are_not_reported_as_invented() {
+        // Regression lock: these primitives are registered but were missing
+        // from RESERVED_IDENTIFIERS, so a correct file-cleaning draft was
+        // rejected as using "invented variables" and burned its repairs.
+        let source = r#"
+        let doc = read_document("data.pdf");
+        let sheet = read_spreadsheet("data.xlsx");
+        let json = read_json_file("data.json");
+        write_json("out.json", json);
+        write_markdown("out.md", doc.text);
+        write_spreadsheet("out.xlsx", sheet.rows);
+        update_cell("out.csv", 0, "name", "x");
+        set_cell("out.csv", "name", "x", "url", "/a");
+        append_row("out.csv", [1, 2]);
+        create_dir("x");
+        list_dir("x");
+        delete_dir("x");
+        rename_file("a", "b");
+        copy_file("a", "b");
+        move_file("a", "b");
+        delete_file("a");
+        file_size("a");
+        path_exists("a");
+        let links = content_links(page_source);
+        link_inventory(page_source);
+        links
+        "#;
+        let scope = vec!["page_source".to_string()];
+        assert!(
+            unknown_var_references(source, &scope).is_empty(),
+            "flagged: {:?}",
+            unknown_var_references(source, &scope)
         );
     }
 
@@ -3447,8 +4798,8 @@ let links = parse_html(page_source, "a[href]");
         let catalog = build_var_catalog(&scope);
         assert!(catalog.contains("payload: JSON"), "{catalog}");
         assert!(catalog.contains("keys: name, url"), "{catalog}");
-        assert!(catalog.contains("rows: CSV-like"), "{catalog}");
-        assert!(catalog.contains("header: a,b"), "{catalog}");
+        assert!(catalog.contains("rows (CSV-like text)"), "{catalog}");
+        assert!(catalog.contains("columns: a, b"), "{catalog}");
         assert!(catalog.contains("note: text"), "{catalog}");
         assert!(catalog.contains("blank: EMPTY"), "{catalog}");
         assert!(build_var_catalog(&BTreeMap::new()) == "(none)");
@@ -3649,5 +5000,256 @@ let links = parse_html(page_source, "a[href]");
         assert!(!is_empty_result("[1]"));
         assert!(is_empty_result("null"));
         assert!(!is_empty_result("done"));
+    }
+
+    #[test]
+    fn text_cleaning_primitives_are_non_mutating_and_composable() {
+        let out = run(r#"
+            let parts = text_split(" a, b ,c ", ",");
+            let clean = [];
+            for part in parts { clean.push(text_trim(part)); }
+            let joined = text_join(clean, "|");
+            stringify_json(#{
+                "joined": joined,
+                "slug": slugify("Hello, World!"),
+                "title": slug_to_title("shirt-for-sale.html"),
+                "upper": text_upper("abc"),
+                "replaced": text_replace("a-b-c", "-", " "),
+                "blank": text_is_blank("   "),
+                "tags": strip_html_tags("<p>Hello <b>World</b></p>")
+            })
+            "#)
+        .unwrap();
+        assert!(out.contains(r#""joined":"a|b|c""#), "{out}");
+        assert!(out.contains(r#""slug":"hello-world""#), "{out}");
+        assert!(out.contains(r#""title":"Shirt For Sale""#), "{out}");
+        assert!(out.contains(r#""upper":"ABC""#), "{out}");
+        assert!(out.contains(r#""replaced":"a b c""#), "{out}");
+        assert!(out.contains(r#""blank":true"#), "{out}");
+        assert!(out.contains(r#""tags":"Hello World""#), "{out}");
+    }
+
+    #[test]
+    fn advanced_regex_enumerates_matches_and_captures() {
+        let out = run(r#"
+            let ids = regex_extract_all("id=1 id=22 id=333", "id=(\\d+)");
+            let caps = regex_captures("/news/1234/shirt", "/([a-z]+)/(\\d+)/([a-z-]+)");
+            let all = regex_captures_all("a=1 b=2", "([a-z])=(\\d)");
+            stringify_json(#{
+                "ids": ids,
+                "count": regex_count("id=1 id=22", "id=\\d+"),
+                "split": regex_split("a1b22c", "\\d+"),
+                "group2": caps["2"],
+                "all": all.len(),
+                "replaced": regex_replace_first("one one one", "one", "two"),
+                "escaped": regex_escape("a.b*c")
+            })
+            "#)
+        .unwrap();
+        assert!(out.contains(r#""ids":["1","22","333"]"#), "{out}");
+        assert!(out.contains(r#""count":2"#), "{out}");
+        assert!(out.contains(r#""split":["a","b","c"]"#), "{out}");
+        assert!(out.contains(r#""group2":"1234""#), "{out}");
+        assert!(out.contains(r#""all":2"#), "{out}");
+        assert!(out.contains(r#""replaced":"two one one""#), "{out}");
+        assert!(out.contains(r#""escaped":"a\\.b\\*c""#), "{out}");
+    }
+
+    #[test]
+    fn url_decomposition_names_the_detail_shape() {
+        let out = run(r#"
+            stringify_json(#{
+                "shape": url_shape("https://nairaland.com/8767162/shirt-for-sale?utm=x"),
+                "login": url_shape("/login"),
+                "home": url_shape("/"),
+                "segs": url_segments("/news/1234/shirt"),
+                "host": url_host("https://example.com/a/b"),
+                "base": url_basename("https://example.com/news/1234/shirt.html"),
+                "query": url_query("https://x.test/p?a=1&b=hello+world"),
+                "urls": extract_urls("see https://a.test/x, and http://b.test/y."),
+                "no_urls": strip_urls("go to https://a.test/x now")
+            })
+            "#)
+        .unwrap();
+        assert!(out.contains(r#""shape":"/:id/shirt-for-sale""#), "{out}");
+        assert!(out.contains(r#""login":"/login""#), "{out}");
+        assert!(out.contains(r#""home":"/""#), "{out}");
+        assert!(out.contains(r#""segs":["news","1234","shirt"]"#), "{out}");
+        assert!(out.contains(r#""host":"example.com""#), "{out}");
+        assert!(out.contains(r#""base":"shirt.html""#), "{out}");
+        assert!(out.contains(r#""a":"1""#), "{out}");
+        assert!(out.contains(r#""b":"hello world""#), "{out}");
+        assert!(out.contains("https://a.test/x"), "{out}");
+        assert!(out.contains("http://b.test/y"), "{out}");
+        assert!(out.contains(r#""no_urls":"go to now""#), "{out}");
+    }
+
+    #[test]
+    fn row_cleaning_filters_dedupes_and_selects_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        run_script(
+            r#"write_csv("links.csv", [["name","url"],["Login","/login"],["Shirt","/8767/shirt"],["Shirt","/8768/shirt"],["Politics","/politics"]]);"#,
+            &BTreeMap::new(),
+            ctx.clone(),
+        )
+        .unwrap();
+        let out = run_script(
+            r#"
+            let rows = parse_csv("links.csv");
+            let deep = filter_rows(rows, "url", "^/[0-9]+/");
+            let unique = dedupe_rows(deep, "name");
+            stringify_json(#{
+                "deep": pluck_column(deep, "url"),
+                "names": pluck_column(unique, "name"),
+                "counts": count_by(rows, "name"),
+                "selected": select_columns(unique, ["name"]),
+                "flat": flatten([["a"],["b","c"]])
+            })
+            "#,
+            &BTreeMap::new(),
+            ctx,
+        )
+        .unwrap();
+        assert!(
+            out.contains(r#""deep":["/8767/shirt","/8768/shirt"]"#),
+            "{out}"
+        );
+        assert!(out.contains(r#""names":["Shirt"]"#), "{out}");
+        assert!(out.contains(r#""Shirt":2"#), "{out}");
+        assert!(out.contains(r#""selected":[{"name":"Shirt"}]"#), "{out}");
+        assert!(out.contains(r#""flat":["a","b","c"]"#), "{out}");
+    }
+
+    #[test]
+    fn saved_file_catalog_measures_the_real_columns_and_url_shapes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("todays_topics.csv"),
+            "name,url\nHome,/\nLogin,/login\nShirt For Sale,https://nairaland.com/8767162/shirt-for-sale\nPolitics,/politics\n",
+        )
+        .unwrap();
+        // A named file is explicit intent: analyse it.
+        let catalog = build_saved_file_catalog(
+            dir.path(),
+            "read todays_topics.csv and keep only topics",
+            false,
+        );
+        let text = &catalog.text;
+        assert_eq!(catalog.measured_files, 1);
+        assert!(text.contains("todays_topics.csv"), "{text}");
+        assert!(text.contains("columns: name, url"), "{text}");
+        assert!(text.contains("url-like"), "{text}");
+        assert!(text.contains("path shapes:"), "{text}");
+        assert!(text.contains("/:id/shirt-for-sale x1"), "{text}");
+        assert!(text.contains("/login"), "{text}");
+        assert!(text.contains("Shirt For Sale"), "{text}");
+        // A page task with live data must not ship unrelated private documents
+        // to the model — not even their names.
+        let private = build_saved_file_catalog(dir.path(), "clean the data", false);
+        assert_eq!(private.measured_files, 0);
+        assert!(
+            !private.text.contains("todays_topics.csv"),
+            "{}",
+            private.text
+        );
+        assert!(!private.text.contains("DATA ANALYSIS"), "{}", private.text);
+        assert!(private.text.contains("not relevant"), "{}", private.text);
+        // With no live scope data, an explicitly file-ish request may sample
+        // an unnamed file ("the csv from the last step").
+        let sampled = build_saved_file_catalog(dir.path(), "clean the csv", true);
+        assert_eq!(sampled.measured_files, 1);
+        assert!(sampled.text.contains("DATA ANALYSIS"), "{}", sampled.text);
+        // Generic "data" language alone never samples content.
+        let vague = build_saved_file_catalog(dir.path(), "clean the data", true);
+        assert_eq!(vague.measured_files, 0);
+        assert!(vague.text.contains("todays_topics.csv"), "{}", vague.text);
+        assert!(!vague.text.contains("DATA ANALYSIS"), "{}", vague.text);
+        // A named-but-missing file lists the workspace instead of silently
+        // sampling some unrelated "latest" file.
+        let missing = build_saved_file_catalog(dir.path(), "clean missing.csv", true);
+        assert_eq!(missing.measured_files, 0);
+        assert!(
+            missing.text.contains("todays_topics.csv"),
+            "{}",
+            missing.text
+        );
+        assert!(!missing.text.contains("DATA ANALYSIS"), "{}", missing.text);
+        // No file to analyze is stated honestly, never invented.
+        let empty = tempfile::tempdir().unwrap();
+        let catalog = build_saved_file_catalog(empty.path(), "clean sales.csv", true);
+        assert_eq!(catalog.measured_files, 0);
+        assert!(catalog.text.contains("empty"), "{}", catalog.text);
+    }
+
+    #[test]
+    fn guide_file_cleaning_example_actually_runs_and_keeps_topics() {
+        // The guide's canonical "clean an existing links file" example is a
+        // contract: if it does not run, every generated cleaning script is
+        // poisoned. Lock it byte-for-byte against a real file.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("todays_topics.csv"),
+            "Topic,Link\nHome,/\nLogin,/login\nShirt,https://site.test/8767/shirt\nShirt,https://site.test/8768/shirt\nPolitics,/politics\nNews,https://site.test/news/1234/front-page\nHop,https://site.test/hopto/home/9\nAnother story,https://site.test/9001/another-story\n",
+        )
+        .unwrap();
+        let ctx = Arc::new(ScriptCtx::new(dir.path().to_path_buf(), 7));
+        let script = r#"
+            let rows = parse_csv("todays_topics.csv");
+            let seen = [];
+            let topics = [];
+            let csv = [["topic", "url"]];
+            for row in rows {
+                let label = text_trim(row["Topic"]);
+                let link = text_trim(row["Link"]);
+                let shape = url_shape(link);
+                let item = shape.starts_with("/:id/") || shape == "/:id";
+                let furniture = regex_match(link, "(?i)/(login|register|privacy|terms|about|contact)(/|$)");
+                if item && !furniture {
+                    let key = text_lower(label);
+                    if label.len() > 0 && !seen.contains(key) {
+                        seen.push(key);
+                        topics.push(#{"topic": label, "url": link});
+                        csv.push([label, link]);
+                    }
+                }
+            }
+            write_csv("todays_topics_clean.csv", csv);
+            topics
+            "#;
+        // The static gate the generator runs must not call a primitive or a
+        // local an "invented variable" either.
+        assert!(
+            unknown_var_references(script, &[]).is_empty(),
+            "flagged: {:?}",
+            unknown_var_references(script, &[])
+        );
+        let out = run_script(script, &BTreeMap::new(), ctx).expect("guide cleaning example runs");
+        assert!(out.contains("Shirt"), "{out}");
+        assert!(out.contains("Another story"), "{out}");
+        assert!(!out.contains("\"topic\":\"Home\""), "{out}");
+        assert!(!out.contains("\"topic\":\"Login\""), "{out}");
+        assert!(!out.contains("Politics"), "{out}");
+        // Pagination and hopto rails have multiple segments but are not items.
+        assert!(!out.contains("\"topic\":\"News\""), "{out}");
+        assert!(!out.contains("\"topic\":\"Hop\""), "{out}");
+        // The duplicate Shirt row is collapsed by the seen-key list.
+        assert_eq!(out.matches("\"Shirt\"").count(), 1, "{out}");
+        let written = std::fs::read_to_string(dir.path().join("todays_topics_clean.csv"))
+            .expect("cleaned csv written");
+        assert!(written.starts_with("topic,url"), "{written}");
+        assert_eq!(written.lines().count(), 3, "{written}");
+    }
+
+    #[test]
+    fn csv_variable_summary_includes_path_shapes() {
+        let summary = summarize_var(
+            "links",
+            "name,url\nShirt,https://site.test/1/shirt\nHat,https://site.test/2/hat\n",
+        );
+        assert!(summary.contains("CSV-like text"), "{summary}");
+        assert!(summary.contains("data rows"), "{summary}");
+        assert!(summary.contains("path shapes:"), "{summary}");
+        assert!(summary.contains("/:id/shirt"), "{summary}");
     }
 }

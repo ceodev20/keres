@@ -322,10 +322,19 @@ pub struct ScriptGenerateDto {
 pub(crate) const SCRIPT_GENERATE_MAX_ATTEMPTS: u32 = 3;
 
 /// Repair follow-up: the failed draft plus its exact error, demanding the
-/// full corrected script back (never a patch or an explanation). Pure.
-fn script_repair_message(prompt: &str, vars_json: &str, draft: &str, failure: &str) -> String {
+/// full corrected script back (never a patch or an explanation). The
+/// measured variable AND saved-file catalogs ride along, so a file-cleaning
+/// repair keeps the real column names/shapes instead of guessing them.
+/// Pure.
+fn script_repair_message(
+    prompt: &str,
+    vars_json: &str,
+    files_catalog: &str,
+    draft: &str,
+    failure: &str,
+) -> String {
     format!(
-        "Request (plain English): {prompt}\nAvailable run variables (reference by name): {vars_json}\n{}\nYour previous draft FAILED with this error:\n{failure}\nPrevious draft:\n{draft}\nReply with ONLY the corrected full Rhai script — no fences, no prose.",
+        "Request (plain English): {prompt}\nAvailable run variables (reference by name): {vars_json}\n{}\nSaved files — measured data analysis:\n{files_catalog}\nYour previous draft FAILED with this error:\n{failure}\nPrevious draft:\n{draft}\nReply with ONLY the corrected full Rhai script — no fences, no prose.",
         crate::human::script::var_names_contract(&scope_names_from_json(vars_json))
     )
 }
@@ -338,15 +347,15 @@ fn scope_names_from_json(vars_json: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Fail-fast scope check for generation: proving drafts against empty
-/// variables burns model calls on a DATA problem no repair can fix (the
-/// observed script_test failure: page_source existed but was empty, so
-/// every draft "ran but found nothing"). Names the fix instead. Pure,
+/// Scope guidance for generation. An EMPTY scope is NOT an error: a Script
+/// step may legitimately clean a saved file (the "todays_topics.csv" case),
+/// and file-based recipes have no run variable to reference. The note tells
+/// the model how to proceed instead of blocking the request. Pure,
 /// unit-tested.
-fn empty_scope_error(scope_vars: &std::collections::BTreeMap<String, String>) -> Option<String> {
+fn empty_scope_note(scope_vars: &std::collections::BTreeMap<String, String>) -> Option<String> {
     if scope_vars.is_empty() {
         return Some(
-            "no run variables are in scope — add an Extract step (page content or page HTML) before generating, so the script has page data to work with"
+            "NO run variables are in scope. Do NOT reference any variable name. This request can still work from the saved files by exact name (e.g. parse_csv(\"data.csv\") or read_document(\"data.xlsx\")). Reply fail(\"need ...\") only when the request needs page data that no saved file holds."
                 .to_string(),
         );
     }
@@ -354,7 +363,7 @@ fn empty_scope_error(scope_vars: &std::collections::BTreeMap<String, String>) ->
         let mut names: Vec<&str> = scope_vars.keys().map(|name| name.as_str()).collect();
         names.sort();
         return Some(format!(
-            "all run variables are empty ({}) — open the page and run the extract step once (Play) so the script has live values to prove against",
+            "All run variables are empty ({}) — they hold no live value yet. If the request works on saved files, read those by name; otherwise open the page and run the extract step once (Play) before proving the script.",
             names.join(", ")
         ));
     }
@@ -418,26 +427,24 @@ pub async fn human_script_generate(
         );
         let scope_vars: BTreeMap<String, String> =
             request.variables.into_iter().collect();
-        if let Some(reason) = empty_scope_error(&scope_vars) {
-            return ScriptGenerateDto {
-                source: String::new(),
-                syntax_ok: false,
-                syntax_error: None,
-                provider_used: None,
-                error: Some(reason),
-                verified: false,
-                output: None,
-                hash: None,
-                attempts: 0,
-            };
-        }
+        let scope_note = empty_scope_note(&scope_vars).unwrap_or_default();
         let vars_json = crate::human::script::build_var_catalog(&scope_vars);
         let scope_names: Vec<String> = scope_vars.keys().cloned().collect();
         let naming = crate::human::script::var_names_contract(&scope_names);
-        let first_user = format!(
-            "Request (plain English): {prompt}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nReply with ONLY the Rhai script."
-        );
         let files_root = storage.ai_files_dir.clone();
+        // The AI must SEE the real file before writing cleaning code: the
+        // catalog carries exact columns, rows, samples and URL path shapes.
+        // Unnamed files are sampled only when the scope has no live data, so
+        // a page task cannot ship unrelated private documents to the model.
+        let sample_unreferenced = scope_vars.values().all(|value| value.trim().is_empty());
+        let catalog =
+            crate::human::script::build_saved_file_catalog(&files_root, &prompt, sample_unreferenced);
+        let files_catalog = catalog.text;
+        // File-cleaning repair needs a data hint, not a selector hint.
+        let file_work = catalog.measured_files > 0;
+        let first_user = format!(
+            "Request (plain English): {prompt}\n{scope_note}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nSaved files — measured data analysis (use the exact names/columns):\n{files_catalog}\nAnalyse this data FIRST, then write the recipe. Reply with ONLY the Rhai script."
+        );
         let mut attempts_total = 0u32;
         let mut failures: Vec<String> = Vec::new();
         for (kind, model) in &candidates {
@@ -495,7 +502,7 @@ pub async fn human_script_generate(
                         "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                         crate::human::script::SCRIPT_GENERATION_GUIDE,
                     );
-                    user = script_repair_message(&prompt, &vars_json, &source, &last_failure);
+                    user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
                     continue;
                 }
                 // Invented variable name (the live script_test failure: the
@@ -517,7 +524,7 @@ pub async fn human_script_generate(
                         "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                         crate::human::script::SCRIPT_GENERATION_GUIDE,
                     );
-                    user = script_repair_message(&prompt, &vars_json, &source, &last_failure);
+                    user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
                     continue;
                 }
                 // Parsed — now prove it against the live run variables, the
@@ -532,16 +539,22 @@ pub async fn human_script_generate(
                     Ok(output) => {
                         if crate::human::script::is_empty_result(&output) {
                             // Ran but found nothing: usually a missed
-                            // selector (the topics failure), so repair it
+                            // selector or an over-tight filter, so repair it
                             // like any other failure instead of shipping an
                             // empty "verified" draft. A genuinely empty page
                             // exhausts attempts and loads unverified.
-                            last_failure = "the script ran but found NOTHING (empty result). The selector likely missed: re-check it against the variable previews, prefer broader selectors (e.g. \"a[href]\" over a guessed class), and read element fields directly (link.text, extract_attribute(link, \"href\")).".to_string();
+                            last_failure = if file_work {
+                                "the script ran but produced NOTHING (empty result). If your draft read a saved file: re-read the DATA ANALYSIS in the catalog, use the REAL column names (parse_csv rows are maps: row[\"url\"]), and loosen an over-tight filter — the URL path shapes show which rows are items (\"/:id/slug\") and which are furniture (\"/\", \"/login\", one-segment sections). If it read the page instead, re-check the selector and prefer a broader one. Do not filter on a pattern the samples do not show."
+                                    .to_string()
+                            } else {
+                                "the script ran but found NOTHING (empty result). The selector likely missed: re-check it against the variable previews, prefer broader selectors (e.g. \"a[href]\" over a guessed class), and read element fields directly (link.text, extract_attribute(link, \"href\"))."
+                                    .to_string()
+                            };
                             system = format!(
                                 "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                                 crate::human::script::SCRIPT_GENERATION_GUIDE,
                             );
-                            user = script_repair_message(&prompt, &vars_json, &source, &last_failure);
+                            user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
                             continue;
                         }
                         // Ran and produced rows — but the rows can still
@@ -559,7 +572,7 @@ pub async fn human_script_generate(
                                 "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                                 crate::human::script::SCRIPT_GENERATION_GUIDE,
                             );
-                            user = script_repair_message(&prompt, &vars_json, &source, &last_failure);
+                            user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
                             continue;
                         }
                         return ScriptGenerateDto {
@@ -580,7 +593,7 @@ pub async fn human_script_generate(
                             "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                             crate::human::script::SCRIPT_GENERATION_GUIDE,
                         );
-                        user = script_repair_message(&prompt, &vars_json, &source, &last_failure);
+                        user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
                         continue;
                     }
                 }
@@ -2639,6 +2652,7 @@ mod tests {
         let msg = script_repair_message(
             "get topics",
             "{\"page_source\": \"HTML page source (31172 chars) — tag counts: <a=412\"}",
+            "DATA ANALYSIS — todays_topics.csv (csv): columns: name, url",
             "for (let i = 0;;) {}",
             "parse: Syntax error",
         );
@@ -2651,27 +2665,35 @@ mod tests {
         assert!(msg.contains("page_source"), "{msg}");
         // Structural catalog rides along so the repair picks a real selector.
         assert!(msg.contains("tag counts: <a=412"), "{msg}");
+        // The saved-file analysis rides along, so file repairs keep the
+        // real columns instead of guessing them.
+        assert!(msg.contains("todays_topics.csv"), "{msg}");
+        assert!(msg.contains("columns: name, url"), "{msg}");
     }
 
     #[test]
-    fn empty_scope_fails_fast_with_the_fix_named() {
-        use super::empty_scope_error;
+    fn empty_scope_is_a_note_not_a_generation_block() {
+        use super::empty_scope_note;
         use std::collections::BTreeMap;
-        // No variables at all: point at the Extract step.
-        let err = empty_scope_error(&BTreeMap::new()).expect("errors");
-        assert!(err.contains("Extract"), "{err}");
+        // No variables at all is legitimate for a saved-file cleaning
+        // script — the note explains it instead of refusing generation.
+        let err = empty_scope_note(&BTreeMap::new()).expect("note");
+        assert!(err.contains("saved files"), "{err}");
+        assert!(err.contains("parse_csv"), "{err}");
+        assert!(err.contains("Do NOT reference any variable"), "{err}");
+        assert!(!err.contains("add an Extract step"), "{err}");
         // The script_test failure: variable exists but holds nothing.
         let scope: BTreeMap<String, String> = [("page_source".to_string(), String::new())]
             .into_iter()
             .collect();
-        let err = empty_scope_error(&scope).expect("errors");
+        let err = empty_scope_note(&scope).expect("note");
         assert!(err.contains("page_source"), "{err}");
         assert!(err.contains("Play"), "{err}");
         // Live values pass through silently.
         let scope: BTreeMap<String, String> = [("page_source".to_string(), "<html>".to_string())]
             .into_iter()
             .collect();
-        assert!(empty_scope_error(&scope).is_none());
+        assert!(empty_scope_note(&scope).is_none());
     }
 
     #[test]

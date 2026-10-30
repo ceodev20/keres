@@ -51,17 +51,24 @@ const STARTER = `// Script: parse once, read fields. Runs at replay with zero mo
 // the real tag counts), never from a guessed class name.
 // Element maps carry tag/text/html/attrs: read link.text directly, and
 // extract_attribute(link, "href") for links ("" when absent).
-// NOTE: Rhai string calls MUTATE in place and return nothing —
+// NOTE: Rhai's native string calls MUTATE in place and return nothing —
 // copy-then-mutate:  let clean = raw; clean.replace("$", ""); clean.trim();
-// (there is no string to_upper(); use make_upper() the same way).
+// PREFER the non-mutating text_* tools below: text_trim, text_replace,
+// text_split, text_join, text_upper, slugify, slug_to_title, strip_html_tags.
 // This is Rhai, NOT JavaScript: NO C-style for(;;) — use for/in or while.
 // Primitives: parse_html, extract_text, extract_table, parse_json,
-// stringify_json, regex_*, random_*, write_csv, append_csv, parse_csv,
+// stringify_json, regex_* (incl. extract_all/captures/captures_all/split),
+// text_* (clean/split/join/replace/slug), url_* (shape/segments/query),
+// filter_rows, dedupe_rows, select_columns, sort_rows, pluck_column,
+// count_by, flatten, random_*, write_csv, append_csv, parse_csv,
 // read_file, write_file, append_file, file_exists, list_files,
 // read_document, read_spreadsheet, read_json_file, write_markdown,
 // write_spreadsheet, write_json, update_cell, set_cell, append_row,
 // create_dir, list_dir, rename_file, copy_file, move_file, delete_file,
 // http_get, http_post, current_time, format_date, log, fail.
+//
+// No variables in scope? That is fine for data cleaning: read a saved file
+// by name, e.g.  let rows = parse_csv("todays_topics.csv");  and filter it.
 
 let links = parse_html(page_source, "a[href]");
 let rows = [];
@@ -247,13 +254,18 @@ export const ScriptStepEditor = forwardRef<
             })
             .join(" · ")}
         </p>
-      ) : null}
+      ) : (
+        <p className="text-[11px] text-faint" data-testid="script-no-scope">
+          No run variables — fine for data cleaning: read a saved file by name (e.g.{" "}
+          <code>parse_csv(&quot;data.csv&quot;)</code>).
+        </p>
+      )}
       <div className="flex items-start gap-2">
         <textarea
           value={request}
           onChange={(e) => setRequest(e.target.value)}
           rows={2}
-          placeholder="Describe in plain English, e.g. extract products into products.csv"
+          placeholder="Describe in plain English, e.g. clean data.csv into only topic rows"
           aria-label="Describe the script in plain English"
           className="min-w-0 flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-xs"
         />
