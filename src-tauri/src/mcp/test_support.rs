@@ -158,7 +158,10 @@ impl ToolBackend for FakeBackend {
         Err(KeresError::profile_not_found(profile_id))
     }
 
-    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+    fn create_profile(
+        &self,
+        request: CreateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
         let mut descriptor = ProfileDescriptor {
             id: "created_profile".to_string(),
             name: request.name,

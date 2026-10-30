@@ -36,7 +36,7 @@ def test_discovery_file_published_by_the_app(tmp_path, monkeypatch):
     monkeypatch.delenv("KERES_GATEWAY_ENDPOINT", raising=False)
     path = endpoint_file_path(platform="win32", appdata=str(tmp_path))
     assert path.name == "endpoint.json"
-    assert resolve_endpoint(appdata=str(tmp_path)) == "ws://127.0.0.1:9379/gateway"
+    assert resolve_endpoint(platform="win32", appdata=str(tmp_path)) == "ws://127.0.0.1:9379/gateway"
 
 
 def test_platform_paths(tmp_path):

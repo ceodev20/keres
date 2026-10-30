@@ -45,7 +45,10 @@ pub trait ToolBackend: Send + Sync {
     fn profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn launch_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
-    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError>;
+    fn create_profile(
+        &self,
+        request: CreateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError>;
     fn update_profile(
         &self,
         profile_id: &str,
@@ -138,7 +141,10 @@ impl ToolBackend for ManagerToolBackend {
         self.profiles.stop(profile_id)
     }
 
-    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+    fn create_profile(
+        &self,
+        request: CreateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
         self.profiles.create(&request)
     }
 

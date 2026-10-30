@@ -290,7 +290,10 @@ impl ToolBackend for GatewayFakeBackend {
         }
     }
 
-    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+    fn create_profile(
+        &self,
+        request: CreateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
         let descriptor = ProfileDescriptor {
             id: "created_profile".to_string(),
             name: request.name,
