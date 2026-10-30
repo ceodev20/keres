@@ -15,7 +15,7 @@ use crate::human::mcp_replay::{
 };
 use crate::human::recording::{HumanRecording, HumanRecordingStore};
 use crate::profile::manager::ProfileManager;
-use crate::profile::model::ProfileDescriptor;
+use crate::profile::model::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
 use crate::session::manager::SessionManager;
 use crate::session::model::{PageModel, SessionDescriptor, SessionOwner, SessionPermissions};
 
@@ -45,6 +45,13 @@ pub trait ToolBackend: Send + Sync {
     fn profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn launch_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError>;
+    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError>;
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        request: UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError>;
+    fn delete_profile(&self, profile_id: &str, force: bool) -> Result<(), KeresError>;
 
     /// Saved-workflow metadata (values never included) for `workflow_list`.
     fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError>;
@@ -129,6 +136,22 @@ impl ToolBackend for ManagerToolBackend {
 
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError> {
         self.profiles.stop(profile_id)
+    }
+
+    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+        self.profiles.create(&request)
+    }
+
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        request: UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        self.profiles.update(profile_id, &request)
+    }
+
+    fn delete_profile(&self, profile_id: &str, force: bool) -> Result<(), KeresError> {
+        self.profiles.delete(profile_id, force)
     }
 
     fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {

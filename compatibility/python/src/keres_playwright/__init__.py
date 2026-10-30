@@ -1,37 +1,10 @@
-﻿"""keres-playwright â€” Playwright-compatible automation client for Keres Browser.
+import warnings
 
-Connects to the local Keres Automation Gateway; Keres owns profiles, sessions,
-and the browser runtime. See ``sync_api`` / ``async_api`` for entry points.
-"""
-
-from ._errors import (
-    ConnectionError,
-    KeresError,
-    PermissionDeniedError,
-    ProfileError,
-    ServerBusyError,
-    TargetClosedError,
-    TimeoutError,
-    UnsupportedCapabilityError,
-    from_gateway_error,
+warnings.warn(
+    "keres-playwright is deprecated; use keres-sdk instead.",
+    DeprecationWarning,
+    stacklevel=2,
 )
-from .sync_api import keres
 
-__version__ = "0.1.0"
-
-__all__ = [
-    "keres",
-    "KeresError",
-    "ConnectionError",
-    "TimeoutError",
-    "UnsupportedCapabilityError",
-    "PermissionDeniedError",
-    "TargetClosedError",
-    "ProfileError",
-    "ServerBusyError",
-    "from_gateway_error",
-    "__version__",
-]
-from ._expect import expect, KeresExpectationError
-
-__all__ = [name for name in dir() if not name.startswith("_")]
+from keres_sdk import *  # noqa: F401,F403
+from keres_sdk import __version__  # noqa: F401

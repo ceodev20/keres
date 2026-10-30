@@ -1,17 +1,2 @@
-export { keres } from "./api.js";
-export {
-  KeresError,
-  ConnectionError,
-  TimeoutError,
-  UnsupportedCapabilityError,
-  PermissionDeniedError,
-  TargetClosedError,
-  ProfileError,
-  ServerBusyError,
-} from "./errors.js";
-export type { Browser, Context } from "./browser.js";
-export { Page, FrameLocator } from "./page.js";
-export { Locator } from "./locator.js";
-export { expect, KeresExpectationError } from "./expect.js";
-export type { ExpectOptions } from "./expect.js";
-export type { ConnectOptions } from "./connect.js";
+console.warn("@keres/playwright is deprecated; use @keres/sdk instead.");
+export * from "@keres/sdk";

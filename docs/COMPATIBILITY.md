@@ -79,8 +79,8 @@ Keres supports Playwright two ways (see ADR-012 and ADR-045):
    );
    ```
 
-2. **Keres-native clients** — `@keres/playwright` (npm) and
-   `keres-playwright` (PyPI) provide a Keres-flavoured surface over the
+2. **Keres-native clients** — `@keres/sdk` (npm) and
+   `keres-sdk` (PyPI) provide a Keres-flavoured surface over the
    Automation Gateway.
 
 Compatibility is **measured, not claimed**. The generated matrix

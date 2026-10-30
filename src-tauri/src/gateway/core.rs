@@ -20,8 +20,11 @@ use crate::config::McpAccessPreset;
 use crate::errors::KeresError;
 use crate::gateway::protocol::{
     CancelParams, ClientFrame, ClosePageParams, ConnectParams, ExecuteParams, GatewayError,
-    PageCreateParams, ProfileParams, ServerFrame, SessionParams,
+    PageCreateParams, ProfileDeleteParams, ProfileParams, ProfileUpdateParams, ServerFrame,
+    SessionParams,
 };
+use crate::profile::model::CreateProfileRequest;
+use crate::human::mcp_replay::WorkflowReplayRequest;
 use crate::gateway::{GATEWAY_PROTOCOL_VERSION, GATEWAY_SERVER_NAME, MAX_CONCURRENT_OPERATIONS};
 use crate::mcp::backend::ToolBackend;
 use crate::mcp::preset::{self, ToolTier};
@@ -216,11 +219,51 @@ impl GatewayCore {
                     &self.backend.launch_profile(&args.profile_id)?,
                 ))
             }),
+            "profile.get" => self.ensure_tier(ToolTier::Safe).and_then(|_| {
+                let args: ProfileParams = parse_params(params)?;
+                Ok(profile_summary(&self.backend.profile(&args.profile_id)?))
+            }),
+            "profile.create" => self.ensure_tier(ToolTier::Privileged).and_then(|_| {
+                let args: CreateProfileRequest = parse_params(params)?;
+                Ok(profile_summary(&self.backend.create_profile(args)?))
+            }),
+            "profile.update" => self.ensure_tier(ToolTier::Privileged).and_then(|_| {
+                let args: ProfileUpdateParams = parse_params(params)?;
+                Ok(profile_summary(
+                    &self.backend.update_profile(&args.profile_id, args.request)?,
+                ))
+            }),
+            "profile.delete" => self.ensure_tier(ToolTier::Privileged).and_then(|_| {
+                let args: ProfileDeleteParams = parse_params(params)?;
+                self.backend.delete_profile(&args.profile_id, args.force)?;
+                Ok(json!({ "deleted": args.profile_id }))
+            }),
             "profile.stop" => self.ensure_tier(ToolTier::Privileged).and_then(|_| {
                 let args: ProfileParams = parse_params(params)?;
                 Ok(profile_summary(
                     &self.backend.stop_profile(&args.profile_id)?,
                 ))
+            }),
+            "workflows.list" => self.ensure_tier(ToolTier::Safe).and_then(|_| {
+                let workflows = self.backend.workflow_summaries()?;
+                Ok(json!({ "workflows": workflows }))
+            }),
+            "workflow.get" => self.ensure_tier(ToolTier::Safe).and_then(|_| {
+                #[derive(serde::Deserialize)]
+                #[serde(rename_all = "camelCase")]
+                struct Args {
+                    recording_id: String,
+                }
+                let args: Args = parse_params(params)?;
+                let recording = self.backend.workflow_recording(&args.recording_id)?;
+                Ok(serde_json::to_value(recording)
+                    .map_err(|e| KeresError::internal(e.to_string()))?)
+            }),
+            "workflow.replay" => self.ensure_tier(ToolTier::Standard).and_then(|_| {
+                let args: WorkflowReplayRequest = parse_params(params)?;
+                let outcome = self.backend.workflow_replay(args)?;
+                Ok(serde_json::to_value(outcome)
+                    .map_err(|e| KeresError::internal(e.to_string()))?)
             }),
             "automation.execute" => parse_params::<ExecuteParams>(params)
                 .and_then(|args| self.handle_execute(connection_id, request_id, args)),

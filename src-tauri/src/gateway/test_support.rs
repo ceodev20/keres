@@ -14,7 +14,8 @@ use crate::human::mcp_replay::{WorkflowReplayOutcome, WorkflowReplayRequest, Wor
 use crate::human::recording::HumanRecording;
 use crate::mcp::backend::ToolBackend;
 use crate::profile::model::{
-    ProfileDescriptor, ProfileEngine, ProfileEnvironment, ProfileNetwork, ProfileState,
+    CreateProfileRequest, ProfileDescriptor, ProfileEngine, ProfileEnvironment, ProfileNetwork,
+    ProfileState, UpdateProfileRequest,
 };
 use crate::runtime::model::Engine;
 use crate::session::model::{
@@ -287,6 +288,78 @@ impl ToolBackend for GatewayFakeBackend {
             }
             None => Err(KeresError::profile_not_found(profile_id)),
         }
+    }
+
+    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+        let descriptor = ProfileDescriptor {
+            id: "created_profile".to_string(),
+            name: request.name,
+            engine: request.engine.unwrap_or_default(),
+            environment: request.environment.unwrap_or_default(),
+            network: request.network.unwrap_or_default(),
+            startup_url: request.startup_url,
+            headless: request.headless.unwrap_or(false),
+            auto_restart: request.auto_restart.unwrap_or(false),
+            status: ProfileState::Stopped,
+            runtime_id: None,
+            error: None,
+            data_dir: String::new(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        self.profiles
+            .lock()
+            .expect("profiles poisoned")
+            .push(descriptor.clone());
+        Ok(descriptor)
+    }
+
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        request: UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        let mut profiles = self.profiles.lock().expect("profiles poisoned");
+        match profiles.iter_mut().find(|profile| profile.id == profile_id) {
+            Some(profile) => {
+                if let Some(name) = request.name {
+                    profile.name = name;
+                }
+                if let Some(engine) = request.engine {
+                    profile.engine = engine;
+                }
+                if let Some(environment) = request.environment {
+                    profile.environment = environment;
+                }
+                if let Some(network) = request.network {
+                    profile.network = network;
+                }
+                if let Some(url) = request.startup_url {
+                    profile.startup_url = Some(url);
+                }
+                if request.clear_startup_url == Some(true) {
+                    profile.startup_url = None;
+                }
+                if let Some(headless) = request.headless {
+                    profile.headless = headless;
+                }
+                if let Some(auto_restart) = request.auto_restart {
+                    profile.auto_restart = auto_restart;
+                }
+                Ok(profile.clone())
+            }
+            None => Err(KeresError::profile_not_found(profile_id)),
+        }
+    }
+
+    fn delete_profile(&self, profile_id: &str, _force: bool) -> Result<(), KeresError> {
+        let mut profiles = self.profiles.lock().expect("profiles poisoned");
+        let before = profiles.len();
+        profiles.retain(|profile| profile.id != profile_id);
+        if profiles.len() == before {
+            return Err(KeresError::profile_not_found(profile_id));
+        }
+        Ok(())
     }
 
     fn workflow_summaries(&self) -> Result<Vec<WorkflowSummary>, KeresError> {

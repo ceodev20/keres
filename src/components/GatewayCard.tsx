@@ -45,8 +45,8 @@ await page.getByRole("button", { name: "Sign in" }).click();
 await browser.close(); // disconnects; the profile stays alive in Keres`;
   }
   if (language === "javascript") {
-    return `// 1) npm install @keres/playwright
-import { keres } from "@keres/playwright";
+    return `// 1) npm install @keres/sdk
+import { keres } from "@keres/sdk";
 
 // 2) Connect to Keres
 const browser = await keres.connect({
@@ -62,8 +62,8 @@ console.log(await page.title());
 
 await browser.close(); // disconnects; the profile stays alive in Keres`;
   }
-  return `# 1) pip install keres-playwright
-from keres_playwright import keres
+  return `# 1) pip install keres-sdk
+from keres_sdk import keres
 
 # 2) Connect to Keres
 browser = keres.connect({

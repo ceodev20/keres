@@ -18,7 +18,7 @@ use crate::human::mcp_replay::{
 };
 use crate::human::recording::HumanRecording;
 use crate::mcp::backend::ToolBackend;
-use crate::profile::model::ProfileDescriptor;
+use crate::profile::model::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
 use crate::runtime::model::Engine;
 use crate::session::model::{
     PageModel, PageState, SessionCapabilities, SessionDescriptor, SessionOwner, SessionPermissions,
@@ -155,6 +155,42 @@ impl ToolBackend for FakeBackend {
     }
 
     fn stop_profile(&self, profile_id: &str) -> Result<ProfileDescriptor, KeresError> {
+        Err(KeresError::profile_not_found(profile_id))
+    }
+
+    fn create_profile(&self, request: CreateProfileRequest) -> Result<ProfileDescriptor, KeresError> {
+        let mut descriptor = ProfileDescriptor {
+            id: "created_profile".to_string(),
+            name: request.name,
+            engine: request.engine.unwrap_or_default(),
+            environment: request.environment.unwrap_or_default(),
+            network: request.network.unwrap_or_default(),
+            startup_url: request.startup_url,
+            headless: request.headless.unwrap_or(false),
+            auto_restart: request.auto_restart.unwrap_or(false),
+            status: crate::profile::model::ProfileState::Stopped,
+            runtime_id: None,
+            error: None,
+            data_dir: String::new(),
+            created_at_ms: 0,
+            updated_at_ms: 0,
+        };
+        let _ = &mut descriptor;
+        Ok(descriptor)
+    }
+
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        request: UpdateProfileRequest,
+    ) -> Result<ProfileDescriptor, KeresError> {
+        if let Some(name) = request.name {
+            let _ = name;
+        }
+        Err(KeresError::profile_not_found(profile_id))
+    }
+
+    fn delete_profile(&self, profile_id: &str, _force: bool) -> Result<(), KeresError> {
         Err(KeresError::profile_not_found(profile_id))
     }
 

@@ -3,7 +3,7 @@
 **Version:** 1.0
 **Status:** Implemented
 **Date:** August 2026
-**Package:** `@keres/playwright` (`compatibility/playwright/`)
+**Package:** `@keres/sdk` (`compatibility/sdk/`)
 **Gateway module:** `src-tauri/src/gateway/`
 **Decision record:** `decisions/ADR-012-playwright-compatibility.md`
 
@@ -20,7 +20,7 @@ The architectural rule:
 > source of truth.»
 
 ```text
-Your script → @keres/playwright → Automation Gateway (loopback WS)
+Your script → @keres/sdk → Automation Gateway (loopback WS)
                                     → Automation API → Session → Runtime → Engine
 ```
 
@@ -29,11 +29,11 @@ Your script → @keres/playwright → Automation Gateway (loopback WS)
 ## 2. Install & connect
 
 ```bash
-npm install @keres/playwright
+npm install @keres/sdk
 ```
 
 ```ts
-import { keres } from "@keres/playwright";
+import { keres } from "@keres/sdk";
 
 const browser = await keres.connect({
   profile: "my-profile", // required and explicit — never implicit
@@ -65,19 +65,18 @@ Reveal/copy/rotate the token in **Keres Settings → Developer automation →
 Advanced**. The token travels as the first WebSocket frame — never in URLs,
 logs, or config files.
 
-### Python client (`keres-playwright`, Stage 12A)
+### Python client (`keres-sdk`, Stage 12A)
 
-Identical contract, resolution order, and security model. Until PyPI
-publishing lands (tracked in Stage 17), install from the repository:
+Identical contract, resolution order, and security model. Install from PyPI:
 
 ```bash
-pip install -e path/to/keres/compatibility/python
+pip install keres-sdk
 ```
 
 Sync flavor (blocking; a private background loop bridges to the async core):
 
 ```python
-from keres_playwright import keres
+from keres_sdk import keres
 
 browser = keres.connect({"profile": "my-profile"})
 page = browser.new_page()
@@ -91,7 +90,7 @@ Async flavor:
 
 ```python
 import asyncio
-from keres_playwright.async_api import keres
+from keres_sdk.async_api import keres
 
 async def main():
     browser = await keres.connect({"profile": "my-profile"})

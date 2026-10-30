@@ -70,12 +70,12 @@ describe("GatewayCard", () => {
 
     const code = await waitFor(() => screen.getByTestId("gateway-example-code"));
     // JavaScript is the default and targets the running gateway URL.
-    expect(code).toHaveTextContent('@keres/playwright"');
+    expect(code).toHaveTextContent('@keres/sdk"');
     expect(code).toHaveTextContent('endpoint: "ws://127.0.0.1:9379/gateway"');
     expect(code).toHaveTextContent("YOUR_TOKEN");
 
     fireEvent.click(screen.getByTestId("gateway-example-python"));
-    expect(code).toHaveTextContent("from keres_playwright import keres");
+    expect(code).toHaveTextContent("from keres_sdk import keres");
     expect(code).toHaveTextContent('"endpoint": "ws://127.0.0.1:9379/gateway"');
     expect(code).toHaveTextContent("browser.close()");
 
@@ -96,7 +96,7 @@ describe("GatewayCard", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Copy example" }));
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    expect(writeText.mock.calls[0][0]).toContain("@keres/playwright");
+    expect(writeText.mock.calls[0][0]).toContain("@keres/sdk");
   });
 
   it("discloses the developer-access toggle with an honest warning", async () => {

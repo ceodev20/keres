@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "keres-playwright"
-version = "0.1.0"
+version = "0.1.1"
 description = "Playwright-compatible automation client for Keres Browser. Connects to the local Keres Automation Gateway; Keres owns profiles, sessions, and the browser runtime."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-dependencies = ["websockets>=12,<16"]
+dependencies = ["websockets>=12,<16", "keres-sdk>=0.1.0"]
 keywords = ["keres", "playwright", "automation", "browser"]
 classifiers = [
     "Development Status :: 4 - Beta",

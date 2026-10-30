@@ -1,7 +1,7 @@
 {
   "name": "@keres/playwright",
-  "version": "0.1.0",
-  "description": "Playwright-compatible automation client for Keres Browser. Connects to the local Keres Automation Gateway; Keres owns profiles, sessions, and the browser runtime.",
+  "version": "0.1.1",
+  "description": "Deprecated shim for @keres/sdk. Re-exports all APIs with a deprecation warning.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -11,6 +11,9 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     }
+  },
+  "dependencies": {
+    "@keres/sdk": "^0.1.0"
   },
   "files": [
     "dist"

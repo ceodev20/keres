@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::errors::KeresErrorDto;
+use crate::human::mcp_replay::WorkflowReplayRequest;
+use crate::profile::model::{CreateProfileRequest, UpdateProfileRequest};
 
 /// A frame sent by a client: either a request or a cancellation.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -148,6 +150,22 @@ pub struct PageCreateParams {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileParams {
     pub profile_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileUpdateParams {
+    pub profile_id: String,
+    #[serde(flatten)]
+    pub request: UpdateProfileRequest,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileDeleteParams {
+    pub profile_id: String,
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
