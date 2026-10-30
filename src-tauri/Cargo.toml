@@ -1,6 +1,6 @@
 [package]
 name = "keres"
-version = "0.1.2"
+version = "0.1.3"
 description = "Keres Browser"
 authors = ["Keres Contributors"]
 edition = "2021"

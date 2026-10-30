@@ -1,25 +1,69 @@
-name: Publish keres-playwright
+name: Publish Python clients
 
-# Publishes the Python Playwright-compatible client to PyPI on a
-# `client-py-v*` tag. Two auth paths (ADR-017 D5):
-#   - Today: token via the PYPI_API_TOKEN secret (`__token__` auth).
-#   - Target state (public repo): PyPI Trusted Publishing via GitHub OIDC.
-#     To flip: add `publisher_domain: pypi.org`, `publisher_project:
-#     keres-playwright`, `workflow: publish-python.yml` on the PyPI project,
-#     then replace the token step with:
-#       with: attestations: true  (on gh-action-pypi-publish)
+# Publishes the Python automation clients to PyPI.
+#
+#   client-sdk-py-v*          -> keres-sdk (current package)
+#   client-py-v*              -> keres-sdk (legacy tag alias)
+#   client-playwright-py-v*   -> keres-playwright (deprecated shim)
+#
+# Auth today uses the PYPI_API_TOKEN secret (`__token__` auth). Target state
+# (public repo): PyPI Trusted Publishing via GitHub OIDC. To flip, add
+# `publisher_domain: pypi.org`, `publisher_project: keres-sdk`, and
+# `workflow: publish-python.yml` on the PyPI project, then replace the token
+# step with `with: attestations: true` on gh-action-pypi-publish.
+#
+# The shim is only published when its own version is bumped. Publishing a tag
+# whose version already exists on PyPI fails fast instead of overwriting.
 
 on:
   push:
-    tags: ["client-py-v*"]
+    tags:
+      - "client-sdk-py-v*"
+      - "client-py-v*"
+      - "client-playwright-py-v*"
 
 permissions:
   contents: read
   id-token: write # for Trusted Publishing (OIDC) once enabled
 
 jobs:
-  publish:
-    name: Build + publish to PyPI
+  sdk:
+    name: Publish keres-sdk
+    if: startsWith(github.ref_name, 'client-sdk-py-v') || startsWith(github.ref_name, 'client-py-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install build tooling
+        working-directory: compatibility/python-sdk
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+      - name: Install the package and its test dependencies
+        working-directory: compatibility/python-sdk
+        run: pip install -e ".[dev]"
+      - name: Run the package tests
+        working-directory: compatibility/python-sdk
+        run: python -m pytest
+      - name: Build distributions
+        working-directory: compatibility/python-sdk
+        run: python -m build
+      - name: Validate distributions
+        working-directory: compatibility/python-sdk
+        run: python -m twine check dist/*
+      - name: Publish to PyPI
+        working-directory: compatibility/python-sdk
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: python -m twine upload dist/*
+
+  playwright-shim:
+    name: Publish keres-playwright shim
+    if: startsWith(github.ref_name, 'client-playwright-py-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +76,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install build twine
-      - name: Run the package tests
+      - name: Install the shim
+        working-directory: compatibility/python
+        run: pip install -e ".[dev]"
+      - name: Run the shim smoke test
         working-directory: compatibility/python
         run: python -m pytest
       - name: Build distributions

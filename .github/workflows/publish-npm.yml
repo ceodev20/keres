@@ -1,23 +1,35 @@
-name: Publish @keres/playwright
+name: Publish JS clients
 
-# Publishes the TypeScript Playwright-compatible client to the npm registry
-# on a `client-npm-v*` tag. Auth = the NPM_TOKEN repository secret
-# (granular/automation token for the @keres org scope). npm provenance stays
-# OFF while the source repo is private (ADR-017 D5): provenance claims need a
-# public source repository, and unverifiable claims are dishonesty. When the
-# repo goes public, add `provenance: true` here.
+# Publishes the JavaScript automation clients to the npm registry.
+#
+#   client-sdk-npm-v*        -> @keres/sdk (current package)
+#   client-npm-v*            -> @keres/sdk (legacy tag alias)
+#   client-playwright-npm-v* -> @keres/playwright (deprecated shim)
+#
+# Auth = the NPM_TOKEN repository secret (granular/automation token for the
+# @keres org scope). npm provenance stays OFF while the source repo is private
+# (ADR-017 D5): provenance claims need a public source repository, and
+# unverifiable claims are dishonesty. When the repo goes public, add
+# `provenance: true` here and in the shim job.
+#
+# The shim is only published when its own version is bumped. Publishing a tag
+# whose version already exists on npm fails fast instead of overwriting.
 
 on:
   push:
-    tags: ["client-npm-v*"]
+    tags:
+      - "client-sdk-npm-v*"
+      - "client-npm-v*"
+      - "client-playwright-npm-v*"
 
 permissions:
   contents: read
   id-token: write # required when `provenance: true` is enabled later
 
 jobs:
-  publish:
-    name: Publish to npm
+  sdk:
+    name: Publish @keres/sdk
+    if: startsWith(github.ref_name, 'client-sdk-npm-v') || startsWith(github.ref_name, 'client-npm-v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +39,31 @@ jobs:
           registry-url: https://registry.npmjs.org/
       - name: Install workspace deps
         run: npm ci
-      - name: Build + test the package
+      - name: Build + test the SDK
         run: |
+          npm run build --workspace @keres/sdk
+          npx vitest run --project gateway
+      - name: Publish
+        working-directory: compatibility/sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+
+  playwright-shim:
+    name: Publish @keres/playwright shim
+    if: startsWith(github.ref_name, 'client-playwright-npm-v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org/
+      - name: Install workspace deps
+        run: npm ci
+      - name: Build + test the shim
+        run: |
+          npm run build --workspace @keres/sdk
           npm run build --workspace @keres/playwright
           npx vitest run --project gateway
       - name: Publish

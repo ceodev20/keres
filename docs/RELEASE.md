@@ -17,8 +17,10 @@ tagging, sync — in the same commit:
 | `src-tauri/Cargo.toml` | `[package] version` |
 | `src-tauri/Cargo.lock` | the `keres` package entry |
 | `package.json` | `version` |
-| `compatibility/playwright/package.json` | client semver (gateway-contract policy, ADR-017 D5) |
-| `compatibility/python/pyproject.toml` | client semver |
+| `compatibility/sdk/package.json` | client semver (gateway-contract policy, ADR-017 D5) |
+| `compatibility/python-sdk/pyproject.toml` | client semver |
+| `compatibility/playwright/package.json` | deprecated shim semver |
+| `compatibility/python/pyproject.toml` | deprecated shim semver |
 
 Client SDKs version independently of the app: bump minor on additive
 `KERES_GATEWAY_V1` capability, major on breaking protocol change. A release
@@ -129,16 +131,29 @@ error rather than the unpublished message.
 
 ## 6. Client SDK publishing
 
-**Status: both packages are published (0.1.0, August 2026).**
+**Status: current and compatibility packages are published.**
 
 | Package | Registry | Mechanism today | Target state (public repo) |
 | ------- | -------- | --------------- | -------------------------- |
-| `@keres/playwright` | npm | token via `NPM_TOKEN` secret / local userconfig | + provenance ON |
-| `keres-playwright` | PyPI | token via `PYPI_API_TOKEN` (`__token__` auth) | Trusted Publishing (OIDC) |
+| `@keres/sdk` | npm | token via `NPM_TOKEN` secret / local userconfig | + provenance ON |
+| `keres-sdk` | PyPI | token via `PYPI_API_TOKEN` (`__token__` auth) | Trusted Publishing (OIDC) |
+| `@keres/playwright` | npm | deprecated shim re-exporting `@keres/sdk` (`^0.1.0`) | remove after migration |
+| `keres-playwright` | PyPI | deprecated shim re-exporting `keres-sdk` | remove after migration |
 
-Publishing workflows trigger on tags `client-npm-v*` / `client-py-v*`.
-Manual local publishing uses the same build outputs (`npm pack`,
-`python -m build`) — never bypass tests to publish.
+Publishing workflows trigger on dedicated tags per package:
+
+| Tag | Package | Workflow |
+| --- | ------- | -------- |
+| `client-sdk-npm-v*` (or legacy `client-npm-v*`) | `@keres/sdk` | `publish-npm.yml` |
+| `client-playwright-npm-v*` | `@keres/playwright` shim | `publish-npm.yml` |
+| `client-sdk-py-v*` (or legacy `client-py-v*`) | `keres-sdk` | `publish-python.yml` |
+| `client-playwright-py-v*` | `keres-playwright` shim | `publish-python.yml` |
+
+A shim is only published when its own version is bumped; registries reject a
+duplicate version, so the workflow fails fast rather than overwriting. Manual
+local publishing uses the same build outputs (`npm pack`, `python -m build`) —
+never bypass tests to publish. `ci.yml` builds both JS clients and runs both
+Python test suites on every push.
 
 ## 7. Code signing status
 
