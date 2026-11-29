@@ -152,11 +152,13 @@ export function isProviderLive(
  * fallback (its run fails loudly with the probe error instead of silently
  * picking nothing).
  */
-export function preferredProvider<T extends Pick<AdapterStatus, "configured" | "error">>(
-  providers: readonly T[],
-): T | null {
+export function preferredProvider<
+  T extends Pick<AdapterStatus, "configured" | "error" | "isDefault">,
+>(providers: readonly T[]): T | null {
   return (
+    providers.find((provider) => provider.isDefault && isProviderLive(provider)) ??
     providers.find((provider) => isProviderLive(provider)) ??
+    providers.find((provider) => provider.isDefault && provider.configured) ??
     providers.find((provider) => provider.configured) ??
     null
   );

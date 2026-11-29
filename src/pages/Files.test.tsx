@@ -13,11 +13,13 @@ const filesMock = vi.hoisted(() => ({
   moveFile: vi.fn(async () => ({ rel: "docs", entries: filesMock.entries })),
   readTextFile: vi.fn(async () => ({ content: "hello", truncated: false })),
   readBytesFile: vi.fn(async () => ({ mime: "image/png", base64: "" })),
+  readPdfFile: vi.fn(async () => ({ pages: 1, content: "Top 3 Jumia", truncated: false })),
+  openPdf: vi.fn(async () => undefined),
   readSheetPreview: vi.fn(async () => ({ headers: [], rows: [], totalRows: 0, truncated: false })),
   readDocxText: vi.fn(async () => ({ content: "", truncated: false })),
   workspaceAbspath: vi.fn(async (rel: string) => `/data/ai_files/${rel}`),
   fileKind: (name: string) => (name.endsWith(".txt") ? "doc" : "file"),
-  viewKind: () => "text",
+  viewKind: (name: string) => (name.endsWith(".pdf") ? "pdf" : "text"),
 }));
 
 vi.mock("../services/files", () => ({
@@ -31,6 +33,8 @@ vi.mock("../services/files", () => ({
   moveFile: filesMock.moveFile,
   readTextFile: filesMock.readTextFile,
   readBytesFile: filesMock.readBytesFile,
+  readPdfFile: filesMock.readPdfFile,
+  openPdf: filesMock.openPdf,
   readSheetPreview: filesMock.readSheetPreview,
   readDocxText: filesMock.readDocxText,
   workspaceAbspath: filesMock.workspaceAbspath,
@@ -49,8 +53,11 @@ describe("Files page", () => {
       filesMock.entries.length,
       { name: "docs", isDir: true, size: 0, modifiedMs: 0 },
       { name: "a.txt", isDir: false, size: 3, modifiedMs: 0 },
+      { name: "report.pdf", isDir: false, size: 940, modifiedMs: 0 },
     );
     filesMock.deleteFile.mockClear();
+    filesMock.readPdfFile.mockClear();
+    filesMock.openPdf.mockClear();
   });
 
   it("lists folders and files", async () => {
@@ -65,6 +72,16 @@ describe("Files page", () => {
     fireEvent.click(screen.getByTestId("files-delete-a.txt"));
     expect(screen.getByText("Delete a.txt?")).toBeTruthy();
     expect(filesMock.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("previews PDF text and can open the real file", async () => {
+    render(<Files />);
+    await waitFor(() => expect(screen.getByText("report.pdf")).toBeTruthy());
+    fireEvent.click(screen.getByText("report.pdf"));
+    await waitFor(() => expect(filesMock.readPdfFile).toHaveBeenCalledWith("report.pdf"));
+    expect(screen.getByText("Top 3 Jumia")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open in viewer" }));
+    await waitFor(() => expect(filesMock.openPdf).toHaveBeenCalledWith("report.pdf"));
   });
 
   it("moves a file through the folder picker", async () => {

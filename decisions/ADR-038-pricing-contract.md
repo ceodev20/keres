@@ -4,6 +4,7 @@
 **Date:** October 2026
 **Stage:** 26 (follow-up)
 **Amends:** ADR-031 D4 (`FREE_PROFILE_CAP = 5`, CLI as premium)
+**Amended by:** ADR-062 (Koofr sync leg removed; Cloud Files backups replace it)
 **Related:** `opencode_input.txt` (pricing table, 2026-10), `docs/server/AUTHENTICATION_ARCHITECTURE.md`,
 `api/AUTH_API.md`
 

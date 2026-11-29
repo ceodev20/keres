@@ -3,8 +3,10 @@ mod auth;
 mod automation;
 mod backup;
 pub mod cli;
+pub mod cloud;
 mod commands;
 mod config;
+mod display;
 mod documents;
 mod engines;
 mod enterprise;
@@ -13,8 +15,8 @@ mod fingerprint;
 mod gateway;
 mod gateway_app;
 mod human;
+mod images;
 mod integrations;
-mod koofr;
 mod lab;
 mod logging;
 mod mcp;
@@ -36,6 +38,7 @@ mod state;
 mod storage;
 mod tasks;
 mod updates;
+mod workflows;
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -74,7 +77,7 @@ use storage::StoragePaths;
 /// Shared Core builders (Stage 28): every builder accepts an optional Tauri
 /// app handle. The Desktop passes `Some` so runtime events fan out to the
 /// frontend; the headless CLI passes `None` and the same managers run without
-/// any UI subscription. One wiring, two interfaces — never a second runtime.
+/// any UI subscription. One wiring, two interfaces ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â never a second runtime.
 pub(crate) fn build_runtime(
     app: Option<&tauri::AppHandle>,
     engines: &EngineRegistry,
@@ -191,7 +194,7 @@ pub(crate) fn build_updates(
 
 /// Wires the Stage 19 agent service: definition store, AI provider registry
 /// (keyring-backed), and the execution runtime. Events emit on
-/// `agent://event` through the same bus→Tauri pattern as every other layer.
+/// `agent://event` through the same busÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢Tauri pattern as every other layer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_agents(
     app: Option<&tauri::AppHandle>,
@@ -202,6 +205,7 @@ pub(crate) fn build_agents(
     automation: &Arc<AutomationManager>,
     enterprise: &std::sync::Arc<enterprise::EnterpriseManager>,
     sidecar: &std::sync::Arc<sidecar::SidecarManager>,
+    credentials: std::sync::Arc<dyn CredentialStore>,
 ) -> Result<Arc<agent::AgentService>, KeresErrorBox> {
     use agent::manager::{production_adapters, AiProviderManager};
     use agent::runtime::AgentRuntime;
@@ -219,7 +223,7 @@ pub(crate) fn build_agents(
     let store = Arc::new(AgentStore::new(storage.agents_dir.clone()));
     let providers = Arc::new(AiProviderManager::new(
         production_adapters(),
-        Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        credentials,
         AgentStore::new(storage.agents_dir.clone()),
     ));
     providers.attach_sidecar(Arc::clone(sidecar));
@@ -254,7 +258,7 @@ pub(crate) fn build_agents(
 }
 
 /// Stage 22 audit sink: funnels permission/approval events into the existing
-/// enterprise append-only audit store (ADR-022 D5). Metadata only — never
+/// enterprise append-only audit store (ADR-022 D5). Metadata only ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â never
 /// action previews or payloads.
 struct EnterprisePermissionAudit {
     enterprise: std::sync::Arc<enterprise::EnterpriseManager>,
@@ -329,11 +333,14 @@ pub(crate) fn build_tasks(
             Arc::clone(automation),
             storage.clone(),
             Arc::clone(composio),
+            Arc::new(crate::workflows::WorkflowStore::new(
+                storage.workflows_dir.clone(),
+            )),
         )),
         events,
     );
     // Stage 25 delivery: finished attempts hand results to Composio on a
-    // detached worker. Decoupled — delivery can never rewrite task status.
+    // detached worker. Decoupled ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â delivery can never rewrite task status.
     manager.attach_delivery_executor(
         Arc::clone(composio) as Arc<dyn tasks::delivery::DeliveryExecutor>
     );
@@ -392,6 +399,10 @@ pub fn run() {
             let storage = StoragePaths::resolve(app.path())?;
             storage.ensure_dirs()?;
 
+            // Removed features must not leave secrets behind in the OS
+            // keyring. Best-effort and idempotent, so it never blocks startup.
+            network::credential_store::purge_legacy_credentials(&KeyringCredentialStore);
+
             // Reclaim browser processes orphaned by a previous hard crash
             // before anything can spawn new ones (Stage 15). Only processes
             // proven Keres-owned are touched.
@@ -411,7 +422,7 @@ pub fn run() {
 
             // Reclaim regenerable browser-data caches (allowlist-only; user
             // data never touched). Best-effort and logged, like the orphan
-            // sweep above — a busy machine otherwise fills its disk with
+            // sweep above ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a busy machine otherwise fills its disk with
             // Chromium/Gecko caches and metrics logs until builds fail.
             let cache_report = profile::housekeeping::sweep_profile_caches(&storage.profiles_dir);
             if !cache_report.is_empty() {
@@ -504,7 +515,7 @@ pub fn run() {
             // personal organization + workspace (idempotent), loads the
             // ownership registry and policy documents, and installs the
             // launch-policy gate onto the profile manager so every launch
-            // path — desktop or MCP — passes policy enforcement.
+            // path ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â desktop or MCP ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes policy enforcement.
             let enterprise = enterprise::EnterpriseManager::open(&storage.data_dir)?;
             enterprise.adopt_profiles(
                 &profiles
@@ -528,6 +539,7 @@ pub fn run() {
                     integrations::composio::DEFAULT_BASE_URL,
                 )),
             ));
+            composio.set_mode(config.integrations.mode);
 
             // Keres account + licensing (Stage 26): local-first, optional
             // sign-in. The account server comes from Settings (default:
@@ -543,7 +555,7 @@ pub fn run() {
             // Anonymous install heartbeat loop (ADR-042): beats now, then
             // roughly every 10 minutes, on a background thread. Never
             // blocks boot, never fails it. Suspension lands within minutes
-            // on a running app — no restart required.
+            // on a running app ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no restart required.
             {
                 let heartbeat = Arc::clone(&auth);
                 std::thread::spawn(move || heartbeat.install_heartbeat_loop());
@@ -552,12 +564,12 @@ pub fn run() {
             // the feed itself is polled from the frontend on a timer.
             let notifications =
                 Arc::new(notifications::NotificationManager::new(&storage.data_dir));
-            // ADR-038: every Composio execute — IPC, recorder, tasks — passes
+            // ADR-038: every Composio execute ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â IPC, recorder, tasks ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes
             // the Pro-or-grandfathered gate installed here.
             composio.set_auth_gate(Arc::clone(&auth));
             // Launch-policy gate (enterprise policy + Camoufox entitlement)
-            // onto the profile manager so every launch path — desktop or
-            // MCP — passes enforcement.
+            // onto the profile manager so every launch path ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â desktop or
+            // MCP ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes enforcement.
             profiles.set_launch_policy(Arc::new(auth::EntitlementLaunchGate::wrapping(
                 enterprise::EnterpriseLaunchGate {
                     active_runtimes: {
@@ -584,6 +596,7 @@ pub fn run() {
                 &automation,
                 &enterprise,
                 &sidecar,
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
             )?;
             // Stage 25 mid-run connector tools ride the agent permission
             // funnel (attach_connectors wires the manager, below).
@@ -625,7 +638,7 @@ pub fn run() {
             )?;
             // Heals tasks that reached disk without registry entries
             // (pre-fix desktop duplicates): listed-but-undeletable ghosts
-            // become ordinary tasks on next launch. Best-effort — a
+            // become ordinary tasks on next launch. Best-effort ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a
             // listing failure must never fail startup.
             match tasks.list() {
                 Ok(definitions) => {
@@ -642,7 +655,7 @@ pub fn run() {
 
             // ADR-041 D2g: enforcement lives in the managers, not the UI.
             // A suspended machine refuses spawning (runtime), new sessions,
-            // driving (automation — playback/replay/MCP funnel through it),
+            // driving (automation ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â playback/replay/MCP funnel through it),
             // agent effects, and task/schedule work from EVERY surface:
             // desktop commands, CLI, MCP, and devtools-deleted overlays
             // alike. Reads, stops, sign-out, and export stay open.
@@ -703,6 +716,38 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
             commands::app::app_health,
+            commands::cloud::cloud_status,
+            commands::cloud::cloud_enable,
+            commands::cloud::cloud_disable,
+            commands::cloud::cloud_remove,
+            commands::cloud::cloud_run_now,
+            commands::cloud::cloud_remote_login,
+            commands::cloud::cloud_sync_profile,
+            commands::cloud::cloud_sync_profile_catalog,
+            commands::cloud::cloud_sync_task_catalog,
+            commands::cloud::task_report_remote_alert,
+            commands::cloud::cloud_sync_schedule,
+            commands::cloud::cloud_create_remote_passkey,
+            commands::cloud::cloud_list_remote_passkeys,
+            commands::cloud::cloud_reveal_remote_passkey,
+            commands::cloud::cloud_revoke_remote_passkey,
+            commands::cloud::cloud_enroll_server,
+            commands::cloud::cloud_close_remote_login,
+            commands::cloud::cloud_files_list,
+            commands::cloud::cloud_files_upload,
+            commands::cloud::cloud_files_download,
+            commands::cloud::cloud_files_delete,
+            commands::cloud::cloud_files_create_folder,
+            commands::cloud::cloud_files_copy,
+            commands::cloud::cloud_files_preview,
+            commands::cloud::cloud_files_move,
+            commands::cloud::cloud_clear_jobs,
+            commands::cloud::cloud_cancel_job,
+            commands::cloud::cloud_delete_job,
+            commands::cloud::cloud_checkout,
+            commands::cloud::cloud_schedule_action,
+            commands::cloud::cloud_schedule_delete,
+            commands::cloud::cloud_task_delete,
             commands::config::config_get,
             commands::config::config_update,
             commands::agent::agent_create,
@@ -750,6 +795,7 @@ pub fn run() {
             commands::agent::ai_provider_test,
             commands::agent::ai_provider_set_base_url,
             commands::agent::ai_provider_set_model,
+            commands::agent::ai_provider_set_default,
             commands::agent::sidecar_status,
             commands::agent::sidecar_install,
             commands::agent::sidecar_start,
@@ -801,6 +847,14 @@ pub fn run() {
             commands::human::human_recording_promote_preview,
             commands::human::human_recording_promote_apply,
             commands::human::human_recording_cancel_replay,
+            commands::workflow::workflow_list,
+            commands::workflow::workflow_get,
+            commands::workflow::workflow_save,
+            commands::workflow::workflow_delete,
+            commands::workflow::workflow_revisions,
+            commands::workflow::workflow_get_revision,
+            commands::workflow::workflow_migrate,
+            commands::workflow::workflow_ensure,
             commands::human::human_ai_clean,
             commands::human::human_ai_run,
             commands::human::human_file_preview,
@@ -814,6 +868,11 @@ pub fn run() {
             commands::files::human_files_move,
             commands::files::human_files_read_text,
             commands::files::human_files_read_bytes,
+            commands::files::human_files_write_bytes,
+            commands::files::human_files_export,
+            commands::files::human_files_reveal,
+            commands::files::human_files_pdf_text,
+            commands::files::human_files_open_pdf,
             commands::files::human_files_sheet_preview,
             commands::files::human_files_docx_text,
             commands::human::human_save_extract_file,
@@ -876,20 +935,13 @@ pub fn run() {
             commands::automation::automation_open_dialogs,
             commands::automation::automation_cancel,
             commands::backup::backup_create,
+            commands::backup::backup_usage,
             commands::backup::backup_inspect,
             commands::backup::backup_verify,
             commands::backup::backup_restore,
             commands::backup::backup_history,
             commands::backup::backup_peek,
             commands::backup::backup_restore_profile,
-            commands::koofr::koofr_status,
-            commands::koofr::koofr_connect,
-            commands::koofr::koofr_disconnect,
-            commands::koofr::koofr_test,
-            commands::koofr::koofr_list,
-            commands::koofr::koofr_upload,
-            commands::koofr::koofr_backup_now,
-            commands::koofr::koofr_download,
             commands::mcp::mcp_status,
             commands::mcp::mcp_configure,
             commands::mcp::mcp_rotate_token,
@@ -918,6 +970,8 @@ pub fn run() {
             commands::enterprise::enterprise_policy_set,
             commands::enterprise::enterprise_audit_query,
             commands::integrations::integrations_status,
+            commands::integrations::integrations_mode,
+            commands::integrations::integrations_set_mode,
             commands::integrations::integrations_trial,
             commands::integrations::integrations_set_key,
             commands::integrations::integrations_clear_key,

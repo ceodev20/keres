@@ -400,6 +400,27 @@ pub const MAX_ARGUMENTS_BYTES: usize = 64 * 1024;
 /// provider payloads are summarized, never dumped wholesale into context.
 pub const MAX_RESULT_PREVIEW_CHARS: usize = 20_000;
 
+/// A file staged through Composio's upload API. `s3key` is the opaque
+/// reference a `FileUploadable` tool input expects; bytes and presigned URLs
+/// never leave this boundary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadedFile {
+    pub name: String,
+    pub mimetype: String,
+    pub s3key: String,
+}
+
+impl UploadedFile {
+    pub fn as_attachment(&self) -> serde_json::Value {
+        serde_json::json!({
+            "name": self.name,
+            "mimetype": self.mimetype,
+            "s3key": self.s3key,
+        })
+    }
+}
+
 /// Normalized outcome of one tool invocation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

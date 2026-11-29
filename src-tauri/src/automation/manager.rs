@@ -29,7 +29,7 @@ use crate::automation::model::{
 };
 use crate::automation::refs::ElementRefRegistry;
 use crate::automation::waits::{
-    poll_until, sleep_cancellable, url_matches, validate_navigation_url,
+    normalize_navigation_url, poll_until, sleep_cancellable, url_matches, validate_navigation_url,
 };
 use crate::errors::KeresError;
 use crate::session::manager::SessionManager;
@@ -345,9 +345,10 @@ impl AutomationManager {
             AutomationOperation::Navigate {
                 url, wait_until, ..
             } => {
-                validate_navigation_url(url)?;
+                let url = normalize_navigation_url(url);
+                validate_navigation_url(&url)?;
                 let wait = wait_until.unwrap_or_default();
-                let result: NavigationResult = backend.navigate(page, url, wait)?;
+                let result: NavigationResult = backend.navigate(page, &url, wait)?;
                 Ok(Some(serde_json::to_value(result).unwrap_or_default()))
             }
             AutomationOperation::Reload { .. } => {
@@ -750,6 +751,12 @@ impl AutomationManager {
                 let requests = backend.list_network_requests(page)?;
                 Ok(Some(serde_json::to_value(requests).unwrap_or_default()))
             }
+            AutomationOperation::InspectRequestContext { url, .. } => {
+                let context = backend.inspect_request_context(page, url.as_deref())?;
+                Ok(Some(
+                    serde_json::to_value(context).unwrap_or(serde_json::Value::Null),
+                ))
+            }
             AutomationOperation::SetInputFiles { target, files, .. } => {
                 validate_upload_files(files)?;
                 let handle = self.resolve_target(
@@ -838,6 +845,7 @@ impl AutomationManager {
             | AutomationOperation::WaitForUrl { .. }
             | AutomationOperation::WaitForLoadState { .. }
             | AutomationOperation::WaitForFunction { .. }
+            | AutomationOperation::WaitForResponse { .. }
             | AutomationOperation::WaitForTimeout { .. } => {
                 Err(KeresError::internal("wait operations run in the manager"))
             }
@@ -858,6 +866,9 @@ impl AutomationManager {
             | AutomationOperation::WaitForUrl { timeout_ms, .. }
             | AutomationOperation::WaitForLoadState { timeout_ms, .. }
             | AutomationOperation::WaitForFunction { timeout_ms, .. } => {
+                timeout_ms.unwrap_or(timeouts::WAIT_MS)
+            }
+            AutomationOperation::WaitForResponse { timeout_ms, .. } => {
                 timeout_ms.unwrap_or(timeouts::WAIT_MS)
             }
             AutomationOperation::WaitForTimeout { ms, .. } => *ms,
@@ -923,6 +934,92 @@ impl AutomationManager {
                         timeouts::WAIT_INTERVAL_MS,
                     )?;
                     Ok(serde_json::Value::Null)
+                }
+                AutomationOperation::WaitForResponse {
+                    page_id,
+                    url_pattern,
+                    method,
+                    max_bytes,
+                    include_existing,
+                    ..
+                } => {
+                    let native = self
+                        .sessions
+                        .resolve_native_page(session_id, page_id)
+                        .map_err(|e| KeresError::navigation_failed(e.message))?;
+                    let started_after = if *include_existing {
+                        0
+                    } else {
+                        crate::runtime::model::now_millis()
+                    };
+                    let pattern = crate::automation::model::UrlPattern::Contains {
+                        value: url_pattern.clone(),
+                    };
+                    let cap = max_bytes.unwrap_or(2 * 1024 * 1024).min(10 * 1024 * 1024);
+                    let mut captured: Option<serde_json::Value> = None;
+                    poll_until(
+                        || {
+                            let requests = backend.list_network_requests(&native)?;
+                            for request in requests.into_iter().rev() {
+                                if request.started_at_ms < started_after
+                                    || request.completed_at_ms.is_none()
+                                    || request.failed
+                                {
+                                    continue;
+                                }
+                                if method.as_ref().is_some_and(|wanted| {
+                                    !wanted.eq_ignore_ascii_case(&request.method)
+                                }) {
+                                    continue;
+                                }
+                                if !crate::automation::waits::url_matches(
+                                    &pattern,
+                                    &request.url,
+                                ) {
+                                    continue;
+                                }
+                                let Some((raw, encoded)) = backend
+                                    .network_response_body(&native, &request.request_id)
+                                    .ok()
+                                else {
+                                    continue;
+                                };
+                                let bytes = if encoded {
+                                    use base64::Engine;
+                                    base64::engine::general_purpose::STANDARD
+                                        .decode(raw.as_bytes())
+                                        .unwrap_or_default()
+                                } else {
+                                    raw.into_bytes()
+                                };
+                                let truncated = bytes.len() > cap;
+                                let body = String::from_utf8_lossy(&bytes[..bytes.len().min(cap)])
+                                    .to_string();
+                                captured = Some(serde_json::to_value(
+                                    crate::automation::model::NetworkCaptureData {
+                                        request_id: request.request_id,
+                                        url: request.url,
+                                        method: request.method,
+                                        status: request.status,
+                                        mime: request.mime,
+                                        body,
+                                        truncated,
+                                    },
+                                )
+                                .unwrap_or(serde_json::Value::Null));
+                                return Ok(true);
+                            }
+                            Ok(false)
+                        },
+                        &interrupt,
+                        timeout,
+                        timeouts::WAIT_INTERVAL_MS,
+                    )?;
+                    captured.ok_or_else(|| {
+                        KeresError::internal(format!(
+                            "no matching network response arrived within {timeout} ms - refresh the page or replay the action that triggers it"
+                        ))
+                    })
                 }
                 AutomationOperation::WaitForTimeout { ms, .. } => {
                     sleep_cancellable(*ms, &interrupt)?;
@@ -1316,6 +1413,8 @@ fn operation_name(operation: &AutomationOperation) -> &'static str {
         AutomationOperation::DialogInput { .. } => "dialog_input",
         AutomationOperation::ListDownloads => "list_downloads",
         AutomationOperation::ListNetworkRequests { .. } => "list_network_requests",
+        AutomationOperation::InspectRequestContext { .. } => "inspect_request_context",
+        AutomationOperation::WaitForResponse { .. } => "wait_for_response",
         AutomationOperation::SetInputFiles { .. } => "set_input_files",
         AutomationOperation::ExportStorageState { .. } => "export_storage_state",
         AutomationOperation::ImportStorageState { .. } => "import_storage_state",
@@ -1383,6 +1482,8 @@ impl AutomationOperation {
             | AutomationOperation::DialogDismiss { page_id }
             | AutomationOperation::DialogInput { page_id, .. }
             | AutomationOperation::ListNetworkRequests { page_id }
+            | AutomationOperation::InspectRequestContext { page_id, .. }
+            | AutomationOperation::WaitForResponse { page_id, .. }
             | AutomationOperation::SetInputFiles { page_id, .. }
             | AutomationOperation::ExportStorageState { page_id }
             | AutomationOperation::ImportStorageState { page_id, .. }
@@ -1456,6 +1557,10 @@ impl AutomationOperation {
             AutomationOperation::ListNetworkRequests { .. } => {
                 SessionPermission::AutomationNetworkObserve
             }
+            AutomationOperation::InspectRequestContext { .. } => {
+                SessionPermission::AutomationCookies
+            }
+            AutomationOperation::WaitForResponse { .. } => SessionPermission::AutomationNetworkBody,
             AutomationOperation::SetInputFiles { .. } => SessionPermission::AutomationFileUpload,
             AutomationOperation::AddRoute { .. } | AutomationOperation::ClearRoutes { .. } => {
                 SessionPermission::AutomationNetworkIntercept
@@ -1530,6 +1635,8 @@ impl AutomationOperation {
             | AutomationOperation::DialogInput { .. } => caps::AUT_CAP_DIALOGS,
             AutomationOperation::ListDownloads => caps::AUT_CAP_DOWNLOADS,
             AutomationOperation::ListNetworkRequests { .. } => caps::AUT_CAP_NETWORK_OBSERVE,
+            AutomationOperation::InspectRequestContext { .. } => caps::AUT_CAP_NETWORK_OBSERVE,
+            AutomationOperation::WaitForResponse { .. } => caps::AUT_CAP_NETWORK_BODY,
             AutomationOperation::SetInputFiles { .. } => caps::AUT_CAP_FILE_UPLOAD,
             AutomationOperation::AddRoute { .. } | AutomationOperation::ClearRoutes { .. } => {
                 caps::AUT_CAP_NETWORK_INTERCEPT
@@ -1552,6 +1659,7 @@ fn permission_label(permission: SessionPermission) -> &'static str {
         SessionPermission::AutomationStorage => "access storage",
         SessionPermission::AutomationDownloads => "access downloads",
         SessionPermission::AutomationNetworkObserve => "observe network activity",
+        SessionPermission::AutomationNetworkBody => "read network response bodies",
         SessionPermission::AutomationFileUpload => "upload files into pages",
         SessionPermission::AutomationNetworkIntercept => "intercept network requests",
         _ => "perform this operation",
@@ -1628,6 +1736,8 @@ mod tests {
     struct FakeBackend {
         element_present: std::sync::atomic::AtomicBool,
         page_url: std::sync::atomic::AtomicU64,
+        network: std::sync::Mutex<Vec<crate::automation::model::NetworkRequestSummary>>,
+        network_body: std::sync::Mutex<String>,
     }
 
     impl FakeBackend {
@@ -1635,6 +1745,21 @@ mod tests {
             Self {
                 element_present: std::sync::atomic::AtomicBool::new(true),
                 page_url: std::sync::atomic::AtomicU64::new(0),
+                network: std::sync::Mutex::new(vec![
+                    crate::automation::model::NetworkRequestSummary {
+                        request_id: "req_1".to_string(),
+                        url: "https://example.com/api/test".to_string(),
+                        method: "GET".to_string(),
+                        resource_type: Some("XHR".to_string()),
+                        mime: Some("application/json".to_string()),
+                        status: Some(200),
+                        started_at_ms: u64::MAX,
+                        completed_at_ms: Some(u64::MAX),
+                        failed: false,
+                        request_headers: Default::default(),
+                    },
+                ]),
+                network_body: std::sync::Mutex::new("{\"ok\":true}".to_string()),
             }
         }
         fn url(&self) -> &'static str {
@@ -1778,6 +1903,22 @@ mod tests {
                 height: 100,
             })
         }
+        fn list_network_requests(
+            &self,
+            _native_page_id: &str,
+        ) -> Result<Vec<crate::automation::model::NetworkRequestSummary>, KeresError> {
+            Ok(self.network.lock().unwrap().clone())
+        }
+        fn network_response_body(
+            &self,
+            _native_page_id: &str,
+            request_id: &str,
+        ) -> Result<(String, bool), KeresError> {
+            if request_id != "req_1" {
+                return Err(KeresError::internal("no such request"));
+            }
+            Ok((self.network_body.lock().unwrap().clone(), false))
+        }
         fn get_cookies(
             &self,
             _native_page_id: &str,
@@ -1861,6 +2002,26 @@ mod tests {
     /// CLI, MCP tools, playback, replay, tasks — funnels browser control
     /// through `execute_with_cancel`. One check here stops all of them
     /// even if a live browser somehow exists.
+    #[test]
+    fn wait_for_response_captures_a_matching_body() {
+        let harness = harness();
+        let result = harness
+            .execute(AutomationOperation::WaitForResponse {
+                page_id: harness.page_id.clone(),
+                url_pattern: "/api/".to_string(),
+                method: Some("GET".to_string()),
+                timeout_ms: Some(2_000),
+                max_bytes: Some(1_024),
+                include_existing: false,
+            })
+            .expect("capture");
+        assert_eq!(result.status, ActionStatus::Completed);
+        let data = result.data.unwrap();
+        assert_eq!(data["body"], "{\"ok\":true}");
+        assert_eq!(data["url"], "https://example.com/api/test");
+        harness.shutdown();
+    }
+
     #[test]
     fn suspended_machine_drives_nothing() {
         use crate::auth::manager::AuthManager;

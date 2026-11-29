@@ -38,6 +38,9 @@ ureq = { version = "2", features = ["socks-proxy", "json"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 zip = "2"
 sha2 = "0.10"
+# MD5 for Composio's file-upload dedup request. Already in the graph via
+# zip/pdf tooling; no new transitive surface.
+md-5 = "0.10"
 minisign-verify = "0.2"
 tokio-tungstenite = "0.24"
 tokio = { version = "1", features = ["time", "macros", "sync", "net", "io-util", "rt"] }
@@ -60,15 +63,30 @@ scraper = "0.27.0"
 # links, tables). Both pure Rust, both actively maintained.
 pdf-extract = "0.12"
 pulldown-cmark = "0.13"
+# PDF report output for Script steps. Already in the graph via pdf-extract
+# (same locked version, no extra network/build surface).
+lopdf = "0.42"
 # Already in the graph via scraper (same locked version, no extra build
 # cost): `clean_html` walks the parsed tree to drop script/style/head
 # subtrees, which scraper 0.27 cannot do through its own API.
 ego-tree = "0.11.0"
 chrono = "0.4.45"
 regex = "1.13.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+
+[target.'cfg(unix)'.dependencies]
+# Graceful SIGTERM/SIGINT handling for the cloud runner. Chromium must be
+# allowed to exit normally so it flushes cookie/network SQLite state.
+signal-hook = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+# Local OCR for word-level image redaction. The screenshot never leaves the
+# machine. Other platforms report an honest unsupported error.
+windows = { version = "0.61", features = ["Foundation", "Globalization", "Graphics", "Graphics_Imaging", "Media", "Media_Ocr", "Storage", "Storage_Streams"] }
+windows-future = "0.2"
 
 # The dev profile's default full debug info (debuginfo=2) produces a ~1.3 GB
-# keres_lib.lib plus multi-hundred-MB PDBs — too large for small dev drives
+# keres_lib.lib plus multi-hundred-MB PDBs - too large for small dev drives
 # and slow to link. Line tables preserve usable backtraces (important for a
 # browser runtime) at a fraction of the size. Release is unaffected.
 [profile.dev]

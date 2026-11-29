@@ -70,6 +70,14 @@ Responsible for:
 
 The UI never directly controls browser processes.
 
+Presentation follows ADR-070: the default surface is agency-first (Home,
+Profiles, Workflows, Cloud, Browsers, Backups, Files, Guide, Settings).
+Developer surfaces — MCP/AI access, the SDK/Playwright gateway, raw protocol
+endpoints, and Diagnostics — render only when the persisted
+`developer_access.developer_mode` flag is on. The flag changes disclosure,
+never permissions, and is set through the audited `dev_access_configure`
+command.
+
 ---
 
 ### Layer 2 — Desktop Bridge

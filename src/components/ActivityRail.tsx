@@ -113,7 +113,7 @@ export function ActivityRail({ onCollapse }: { onCollapse: () => void }) {
               {runningRuntimes.map((runtime) => (
                 <li key={runtime.runtimeId}>
                   <Link
-                    to="/diagnostics"
+                    to={runtime.profileId ? `/profiles/${runtime.profileId}` : "/profiles"}
                     className="flex items-center gap-2 rounded-xl px-2 py-1.5 text-xs text-text transition-colors hover:bg-surface2"
                   >
                     <span

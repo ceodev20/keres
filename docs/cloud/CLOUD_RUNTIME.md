@@ -2185,3 +2185,134 @@ Session
 Browser
 
 whether the runtime is running on a desktop, dedicated server, cloud VM, or future distributed worker environment.
+---
+
+## Stage 31 Addendum - Wake-on-Schedule Runtime (ADR-060)
+
+The implemented runner is `keres-runner` (`src-tauri/src/bin/keres-runner.rs`),
+built from the same Rust crate as Desktop and CLI.
+
+Lifecycle:
+
+```text
+control-plane cron (every minute)
+  -> wake_at = run_at - 60s
+  -> provider start
+  -> runner ready
+  -> claim job
+  -> install encrypted bundle
+  -> CliCore + TaskManager execute
+  -> report result
+  -> claim next queued job or sleep
+  -> provider stops billing on exit
+```
+
+Modes:
+
+- `scheduled` - claim and execute queued task occurrences.
+- `sync` - announce readiness only (bundle staging).
+- `interactive` - reserved for the remote-login bridge (Stage 31E); the
+  current runner reports `CLOUD_MODE_UNSUPPORTED` honestly.
+
+The runner never starts a second browser lifecycle. Browser launch goes through
+the existing Runtime Manager and engine adapters. Xvfb is started only on
+Linux when `DISPLAY` is absent.
+
+Watchdogs:
+
+- Runner: per-job deadline (`KERES_MAX_JOB_MINUTES`, default 15).
+- Control plane: lease expiry for claimed/running jobs and boot deadline for
+  waking machines.
+- Both stop the machine; the provider's exit-on-complete ends billing.
+
+---
+
+## Stage 31E - Interactive Remote Login (implemented)
+
+The runner now supports `KERES_MODE=interactive`:
+
+- Downloads and installs the latest bundle when `KERES_BUNDLE_DOWNLOAD_PATH`
+  and `KERES_BUNDLE_KEY` are present.
+- Starts the virtual display on `DISPLAY` (the image's `DISPLAY` variable
+  alone is not a server), the selected profile through the normal Core, and
+  websockify serving `/usr/share/novnc` on port 6080. Interactive sessions use
+  TigerVNC's `Xtigervnc` so the RFB clipboard supports UTF-8 extended
+  clipboard; Xvfb + x11vnc remains the fallback and the scheduled-job display.
+- `KERES_INTERACTIVE_SCREEN=WIDTHxHEIGHT` selects the exact interactive
+  resolution (PWA measures its visible stage; desktop defaults to 1920x1080).
+  The runner clamps it to 320..2560 x 360..1600.
+- After the browser maps, the runner uses `xdotool` to move and resize every
+  visible Chromium/Firefox/Camoufox window to that resolution. Chromium also
+  receives the matching `--window-size` at launch. This is what makes Gecko
+  sessions fill the frame instead of opening at a default small size.
+- The desktop noVNC `viewUrl` includes `resize=scale`; the PWA uses its native
+  RFB canvas and exact-fit screen instead.
+- The Fly machine exposes port 6080 through HTTPS; the Worker proxies only
+  authenticated sessions and targets the exact machine with
+  `fly-force-instance-id`.
+- The desktop opens the returned `viewUrl` in an embedded noVNC iframe and
+  closes the session (flush + sleep) when the modal closes.
+
+Verified live: bundle install, noVNC page 200, noVNC JavaScript asset 200, and
+a WebSocket `open` against `/websockify`.
+
+- The control plane selects the newest **uploaded escrow** bundle for cloud
+  jobs and interactive sessions, because managed machines can only unlock
+  escrow envelopes. A newer device-key bundle is ignored for cloud until an
+  escrow sync replaces it.
+- The standard desktop `viewUrl` enables `autoconnect` and `reconnect` in
+  addition to `resize=scale`; without them Debian noVNC stops at its Connect
+  screen.
+- Fly machine env is per-wake: interactive, profile, login, viewport, and
+  bundle variables from a previous session are stripped before the next
+  launch. This prevents a PWA mobile viewport from leaking into a desktop
+  session.
+
+- A claimed cloud job is authoritative: the runner no longer refuses a legacy
+  task whose bundled execution target was desktop/recording. This removed the
+  `CLOUD_TASK_TARGET_MISMATCH` machine-close loop for older schedules.
+- Mobile Gecko sessions render at a safe minimum width (480px; Camoufox 512px
+  because its window enforces 500px) with the PWA aspect ratio. noVNC scales
+  the framebuffer into the 430px stage so the Firefox/Camoufox menu remains
+  fully visible.
+- PWA keyboard text uses a hidden textarea and the RFB clipboard
+  (`clipboardPasteFrom` + `Ctrl+V`); it does not depend on native X11 text
+  injection.
+- The interactive image runs nginx on port 6080: `/control` proxies the
+  authenticated focus WebSocket on 6090, while `/` proxies websockify on 6081.
+  The Worker validates the cloud session token before forwarding to the exact
+  machine.
+- After launching the profile, the runner creates a system-owned automation
+  session and exposes a read-only `FocusProbe` to the control server. The probe
+  evaluates only active-element state and visible editable rectangles. It never
+  returns field values, page text, URLs, cookies, or credentials.
+- The probe also reports the browser-content offset inside the framebuffer and
+  the current scroll position. The PWA uses the offsets to map taps correctly
+  and uses `scrollY`/`scrollHeight` only as diagnostics.
+- If the automation session or control server is unavailable, the interactive
+  browser still launches; the PWA keeps the manual keyboard button and does not
+  guess that a tap is editable.
+- The PWA keeps one bar, converts swipes into RFB wheel masks with momentum, and
+  sends taps as direct RFB pointer events. This avoids noVNC mouse capture
+  blocking the bar and makes the remote scrollbar and page scrolling share the
+  same pointer semantics.
+- A lost VNC connection shows a blocking reconnect overlay and disables remote
+  controls. Initial machine startup can return 502 until websockify/nginx are
+  ready; the PWA retries the same session and enables controls only after RFB
+  reports connected.
+
+## Usage Accounting Invariants
+
+- Billable compute is the wall-clock union of machine uptime intervals. The
+  same interval must never be charged twice because multiple PWA sessions or
+  job records overlap.
+- The runner/control plane records one `cu_machine_*` interval per machine
+  wake. Job and interactive-session rows are detail records; they do not
+  multiply the billable total.
+- `kind` is persisted on every usage row. Legacy rows are classified by
+  `cu_cj_*` (job) and `cu_interactive_*` (interactive).
+- Previous-run alerts are archived only when the next run reaches a terminal
+  state. This preserves recovery detection and avoids silently clearing a
+  failure before its replacement outcome is known.
+- A remote-login close must not stop a machine while another active session
+  still owns it. PWA pagehide sends a keepalive close request.

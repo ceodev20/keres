@@ -156,18 +156,16 @@ describe("Agents", () => {
     overlayMock.openFor.mockClear();
   });
 
-  it("loads workflows on mount and leads with providers", async () => {
+  it("loads tasks on mount and shows the clean task tabs", async () => {
     renderPage();
-    expect(screen.getByTestId("providers-section")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-setup")).toBeInTheDocument();
     expect(screen.getByTestId("workflows-tabs")).toBeInTheDocument();
-    // Tasks first: the runnable units lead, schedules and captures follow.
-    expect(screen.getByRole("tab", { name: "Tasks" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Tasks/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: /^Schedules/ })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Captured/ })).toBeInTheDocument();
     await waitFor(() => expect(mock.state.load).toHaveBeenCalled());
-    expect(mock.state.loadProviders).toHaveBeenCalled();
   });
 
-  it("switches between tasks, schedules, and recordings", () => {
+  it("switches between tasks and schedules", () => {
     (taskState as { tasks: unknown[] }).tasks = [
       {
         id: "task_a",
@@ -202,12 +200,10 @@ describe("Agents", () => {
     ];
     renderPage();
     expect(screen.getByTestId("tasks-panel")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Schedules" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Schedules/ }));
     expect(screen.getByTestId("schedules-tab")).toBeInTheDocument();
     expect(screen.getByTestId("schedule-row-task_a")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Recordings" }));
-    expect(screen.getByTestId("recordings")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^Tasks/ }));
     expect(screen.getByTestId("tasks-panel")).toBeInTheDocument();
     (taskState as { tasks: unknown[] }).tasks = [];
   });
@@ -223,98 +219,15 @@ describe("Agents", () => {
     expect(screen.getByTestId("new-task-link")).toBeInTheDocument();
   });
 
-  it("new task opens the dialog instead of leaving the page", () => {
+  it("new task goes to the Task Studio instead of opening the schedule dialog", () => {
     renderPage();
     fireEvent.click(screen.getByTestId("new-task-link"));
-    expect(screen.getByTestId("new-task-dialog")).toBeInTheDocument();
-  });
-
-  it("record-new inside the dialog opens the recorder", () => {
-    renderPage();
-    fireEvent.click(screen.getByTestId("new-task-link"));
-    fireEvent.click(screen.getByTestId("new-task-record"));
-    expect(overlayMock.openFor).toHaveBeenCalledWith(null);
     expect(screen.queryByTestId("new-task-dialog")).not.toBeInTheDocument();
-  });
-
-  it("prompts for the first provider when none is connected", () => {
-    renderPage();
-    expect(screen.getByText(/unlock smart replays/i)).toBeInTheDocument();
-    expect(screen.getByTestId("add-provider")).toHaveTextContent(/connect ai provider/i);
-  });
-
-  it("keeps saved-but-unreachable providers visible with an honest dot", () => {
-    (mock.state.providers as import("../types").AdapterStatus[]) = [
-      {
-        providerId: "ollama_local",
-        displayName: "Ollama",
-        streaming: false,
-        configured: true,
-        models: [],
-        selectedModel: null,
-        error: "connection refused by localhost:11434",
-      },
-    ];
-    renderPage();
-    // The chip stays (configured = connected-saved) instead of vanishing.
-    const chip = screen.getByTestId("chip-ollama_local");
-    expect(chip).toBeInTheDocument();
-    expect(chip).toHaveTextContent("Ollama");
-    expect(chip.title).toMatch(/connection refused/);
-    // ...but the section stays honest: nothing live, nothing claimed.
-    expect(screen.getByText(/unlock smart replays/i)).toBeInTheDocument();
-  });
-
-  it("shows live providers with chips and an Add follow-up", () => {
-    (mock.state.providers as import("../types").AdapterStatus[]) = [
-      {
-        providerId: "google",
-        displayName: "Google Gemini",
-        streaming: false,
-        configured: true,
-        models: [],
-        selectedModel: null,
-        error: null,
-      },
-    ];
-    renderPage();
-    expect(screen.getByTestId("chip-google")).toBeInTheDocument();
-    expect(screen.getByText(/ai is connected/i)).toBeInTheDocument();
-    expect(screen.getByTestId("add-provider")).toHaveTextContent(/add provider/i);
-  });
-
-  it("holds a checking note until the provider list arrives", () => {
-    (mock.state as unknown as { providersLoaded: boolean }).providersLoaded = false;
-    renderPage();
-    expect(screen.getByText(/checking providers/i)).toBeInTheDocument();
-    expect(screen.queryByTestId("provider-chips")).toBeNull();
   });
 
   it("shows the tasks empty state instead of a stuck spinner", () => {
     renderPage();
     expect(screen.queryByText(/loading/i)).toBeNull();
     expect(screen.getByText(/no tasks yet/i)).toBeInTheDocument();
-  });
-
-  it("add provider opens the full provider list instead of deep-linking", async () => {
-    mock.state.agents = [mock.agent];
-    (mock.state.providers as import("../types").AdapterStatus[]) = [
-      {
-        providerId: "google",
-        displayName: "Google Gemini",
-        streaming: false,
-        configured: true,
-        models: [],
-        selectedModel: null,
-        error: null,
-      },
-    ];
-    renderPage();
-    fireEvent.click(screen.getByTestId("add-provider"));
-    // The chooser (list of all providers) is shown, not Gemini's key form.
-    expect(await screen.findByTestId("provider-grid")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-choice-google")).toBeInTheDocument();
-    expect(screen.getByTestId("provider-choice-deepseek")).toBeInTheDocument();
-    expect(screen.queryByTestId("connect-key-google")).not.toBeInTheDocument();
   });
 });

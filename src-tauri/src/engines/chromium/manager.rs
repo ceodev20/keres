@@ -93,7 +93,15 @@ impl ChromiumRuntimeManager {
                     path.display()
                 )));
             }
-            let version = crate::engines::chromium::version::detect_version(&path)?;
+            // The cloud image knows its packaged Chromium version even when
+            // the wrapper cannot answer `--version` in this sandbox. Prefer
+            // that pin instead of failing discovery.
+            let version = std::env::var("KERES_CHROMIUM_VERSION")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(Ok)
+                .unwrap_or_else(|| crate::engines::chromium::version::detect_version(&path))?;
             return Ok(ResolvedExecutable {
                 path,
                 version,

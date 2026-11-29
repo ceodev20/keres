@@ -15,8 +15,8 @@ use serde_json::Value;
 
 use crate::automation::model::{
     CookieModel, DialogInfo, DownloadHandle, FrameInfo, Locator, NavigationResult,
-    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, RouteAction, ScreenshotData,
-    ScreenshotOptions, SnapshotLimits, StorageEntry, StorageType, UrlPattern,
+    NavigationWaitUntil, NetworkRequestSummary, PageRequestContext, PageSnapshot, RouteAction,
+    ScreenshotData, ScreenshotOptions, SnapshotLimits, StorageEntry, StorageType, UrlPattern,
 };
 use crate::errors::KeresError;
 use crate::runtime::model::Engine;
@@ -389,6 +389,28 @@ pub trait AutomationBackend: Send {
         _native_page_id: &str,
     ) -> Result<Vec<NetworkRequestSummary>, KeresError> {
         Err(self.unsupported("network observation"))
+    }
+
+    /// Capture the real document request's URL, method, headers, and cookies.
+    /// This is the privileged transport-sniffing seam: the default is honest
+    /// unsupported, and adapters must never fabricate a context.
+    fn inspect_request_context(
+        &self,
+        _native_page_id: &str,
+        _url: Option<&str>,
+    ) -> Result<PageRequestContext, KeresError> {
+        Err(self.unsupported("request context inspection"))
+    }
+
+    /// Read a completed response body. This is the privileged half of network
+    /// observation: callers must have the body-capture permission and the
+    /// engine must support it. The default is honest unsupported.
+    fn network_response_body(
+        &self,
+        _native_page_id: &str,
+        _request_id: &str,
+    ) -> Result<(String, bool), KeresError> {
+        Err(self.unsupported("network response bodies"))
     }
 
     // --- Stage 12B: upload, routes, frame-scoped actions ---------------------

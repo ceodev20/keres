@@ -22,6 +22,7 @@
 //!   need a provider-wired desktop replay, not a provider-less tool call.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -165,7 +166,7 @@ pub fn check_replay_guards(
 /// Unknown ids surface the store's `HUMAN_RECORDING_NOT_FOUND`; every other
 /// guard comes from [`check_replay_guards`].
 pub fn run_workflow(
-    automation: &AutomationManager,
+    automation: &Arc<AutomationManager>,
     sessions: &SessionManager,
     store: &HumanRecordingStore,
     request: &WorkflowReplayRequest,

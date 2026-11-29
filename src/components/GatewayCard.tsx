@@ -33,7 +33,7 @@ import { chromium } from "playwright";
 
 // 2) Connect a STOCK Playwright client to a Keres profile
 const browser = await chromium.connect("${playwright}", {
-  headers: { Authorization: \`Bearer YOUR_TOKEN\` }, // Settings → Developer automation → Show token
+  headers: { Authorization: \`Bearer YOUR_TOKEN\` }, // Settings → Advanced → Developer tools → Show token
 });
 
 // 3) Drive it with plain Playwright
@@ -52,7 +52,7 @@ import { keres } from "@keres/sdk";
 const browser = await keres.connect({
   profile: "my-profile",          // a profile you created in Keres
   endpoint: "${endpoint}",
-  token: "YOUR_TOKEN",            // Settings → Developer automation → Show token
+  token: "YOUR_TOKEN",            // Settings → Advanced → Developer tools → Show token
 });
 
 // 3) Automate — familiar Playwright calls
@@ -69,7 +69,7 @@ from keres_sdk import keres
 browser = keres.connect({
     "profile": "my-profile",       # a profile you created in Keres
     "endpoint": "${endpoint}",
-    "token": "YOUR_TOKEN",         # Settings → Developer automation → Show token
+    "token": "YOUR_TOKEN",         # Settings → Advanced → Developer tools → Show token
 })
 
 # 3) Automate — familiar Playwright-style calls
@@ -167,7 +167,7 @@ export function GatewayCard() {
     >
       <header className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-base font-semibold text-text">Developer automation (Playwright)</h2>
+          <h2 className="text-base font-semibold text-text">SDK & Playwright automation</h2>
           <p className="mt-1 text-xs text-muted">
             Lets existing Playwright scripts drive Keres browsers through the local automation
             gateway. Connections stay on this computer and follow the AI access permission choice

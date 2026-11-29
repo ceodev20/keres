@@ -264,7 +264,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         if let Some(entries) = outcome.1.get("data").and_then(|data| data.as_array()) {
             for entry in entries {
                 if let Some(id) = entry.get("id").and_then(|id| id.as_str()) {
-                    models.push(model(id, true, None));
+                    models.push(model(id, true, context_window(entry)));
                 }
             }
         }
@@ -292,7 +292,16 @@ impl ProviderAdapter for OpenAiCompatAdapter {
         if constrained {
             payload["response_format"] = turn_schema(&request.tools);
         }
-        let headers = [("Authorization", format!("Bearer {}", connection.api_key))];
+        let mut headers: Vec<(&str, String)> =
+            vec![("Authorization", format!("Bearer {}", connection.api_key))];
+        // OpenCode Go requires a stable per-conversation session header. Its
+        // relay also expects a client identity header; Keres uses one
+        // process-stable opaque session for now so every turn routes and
+        // caches consistently.
+        if host_of(&url).ends_with("opencode.ai") {
+            headers.push(("x-opencode-session", opencode_session_id().to_string()));
+            headers.push(("x-opencode-client", "keres".to_string()));
+        }
         let header_refs = headers
             .iter()
             .map(|(k, v)| (*k, v.as_str()))
@@ -394,12 +403,45 @@ fn completion_error(provider: &str, status: u16, body: &str, model: &str, url: &
     error
 }
 
+/// OpenCode Go pins requests by `x-opencode-session`; a process-stable opaque
+/// id satisfies the routing/cache contract without putting user data in the
+/// header. (Per-agent ids are a future refinement.)
+fn opencode_session_id() -> &'static str {
+    static SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SESSION.get_or_init(|| {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        format!("keres-{}-{nanos}", std::process::id())
+    })
+}
+
 /// Bare hostname of an absolute URL for error messages (never full URLs with
 /// credentials; the connection builder already strips userinfo anyway).
 fn host_of(url: &str) -> String {
     let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
     let authority = rest.split('/').next().unwrap_or(rest);
     authority.to_string()
+}
+
+/// Aggregators expose the model's window under a few names. Read it when
+/// present so script generation can size its output instead of guessing.
+fn context_window(entry: &serde_json::Value) -> Option<u64> {
+    const KEYS: [&str; 4] = [
+        "context_length",
+        "context_window",
+        "max_context_length",
+        "max_input_tokens",
+    ];
+    KEYS.iter()
+        .find_map(|key| entry.get(*key).and_then(serde_json::Value::as_u64))
+        .or_else(|| {
+            entry
+                .get("top_provider")
+                .and_then(|provider| provider.get("context_length"))
+                .and_then(serde_json::Value::as_u64)
+        })
 }
 
 fn model(id: &str, supports_tools: bool, context_window: Option<u64>) -> ModelInfo {

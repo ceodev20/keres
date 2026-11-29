@@ -1,4 +1,4 @@
-﻿//! MCP tool handlers (Stage 11).
+//! MCP tool handlers (Stage 11).
 //!
 //! Every tool is a thin adapter over the [`ToolBackend`]: parse arguments,
 //! authorize by tier (checked again in the server), build a typed
@@ -39,6 +39,28 @@ struct SessionArgs {
 struct PageArgs {
     session_id: String,
     page_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InspectArgs {
+    session_id: String,
+    page_id: Option<String>,
+    #[serde(default)]
+    include_html: Option<bool>,
+    #[serde(default)]
+    include_network: Option<bool>,
+    #[serde(default)]
+    include_cookies: Option<bool>,
+    /// Optional response body: URL substring that identifies the API call.
+    #[serde(default)]
+    response_pattern: Option<String>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    max_bytes: Option<usize>,
+    #[serde(default)]
+    include_existing: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1026,6 +1048,118 @@ fn handle_network_requests(
     Ok(ToolCallResult::structured(&data))
 }
 
+/// One inspection call for a connected page: HTML/text, request metadata,
+/// cookie metadata, and optionally one response body. Cookie VALUES are
+/// deliberately excluded; use browser_fetch/browser_network_body when the
+/// browser's authenticated context is needed without exposing secrets.
+fn handle_inspect(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let args: InspectArgs = parse_args(args)?;
+    let page_id = resolve_page(ctx, &args.session_id, args.page_id.as_deref())?;
+    let include_html = args.include_html.unwrap_or(true);
+    let include_network = args.include_network.unwrap_or(true);
+    let include_cookies = args.include_cookies.unwrap_or(true);
+    let mut out = json!({
+        "pageId": page_id,
+        "cookieValuesIncluded": false,
+    });
+    let page_script = format!(
+        "(() => {{ const out = {{ url: location.href, title: document.title, text: ((document.body && document.body.innerText) || '').slice(0, 50000) }}; if ({include_html}) out.html = (document.documentElement.outerHTML || '').slice(0, 4194304); return out; }})()"
+    );
+    let page = run_operation(
+        ctx,
+        &args.session_id,
+        AutomationOperation::Evaluate {
+            page_id: page_id.clone(),
+            script: page_script,
+        },
+    )?;
+    if let Some(map) = out.as_object_mut() {
+        if let Some(page) = page.as_object() {
+            for key in ["url", "title", "text", "html"] {
+                if let Some(value) = page.get(key) {
+                    map.insert(key.to_string(), value.clone());
+                }
+            }
+        }
+    }
+    if include_network {
+        let requests = run_operation(
+            ctx,
+            &args.session_id,
+            AutomationOperation::ListNetworkRequests {
+                page_id: page_id.clone(),
+            },
+        )?;
+        if let Some(map) = out.as_object_mut() {
+            map.insert("network".to_string(), requests);
+        }
+    }
+    if include_cookies {
+        let cookies = run_operation(
+            ctx,
+            &args.session_id,
+            AutomationOperation::GetCookies {
+                page_id: page_id.clone(),
+            },
+        )?;
+        let metadata: Vec<Value> = cookies
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .take(500)
+                    .map(|cookie| {
+                        json!({
+                            "name": cookie.get("name").cloned().unwrap_or(Value::Null),
+                            "domain": cookie.get("domain").cloned().unwrap_or(Value::Null),
+                            "path": cookie.get("path").cloned().unwrap_or(Value::Null),
+                            "secure": cookie.get("secure").cloned().unwrap_or(Value::Null),
+                            "httpOnly": cookie.get("httpOnly").cloned().unwrap_or(Value::Null),
+                            "sameSite": cookie.get("sameSite").cloned().unwrap_or(Value::Null),
+                            "expiresMs": cookie.get("expiresMs").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(map) = out.as_object_mut() {
+            map.insert("cookies".to_string(), Value::Array(metadata));
+        }
+    }
+    if let Some(pattern) = args
+        .response_pattern
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let response = run_operation(
+            ctx,
+            &args.session_id,
+            AutomationOperation::WaitForResponse {
+                page_id: page_id.clone(),
+                url_pattern: pattern.to_string(),
+                method: args
+                    .method
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("ANY"))
+                    .map(str::to_ascii_uppercase),
+                timeout_ms: Some(30_000),
+                max_bytes: Some(
+                    args.max_bytes
+                        .unwrap_or(2 * 1024 * 1024)
+                        .clamp(1, 8 * 1024 * 1024),
+                ),
+                include_existing: args.include_existing.unwrap_or(true),
+            },
+        )?;
+        if let Some(map) = out.as_object_mut() {
+            map.insert("response".to_string(), response);
+        }
+    }
+    Ok(ToolCallResult::structured(&out))
+}
+
 fn handle_capabilities(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
     let args: SessionArgs = parse_args(args)?;
     let automation = ctx
@@ -1778,6 +1912,26 @@ pub fn build_tools() -> Vec<ToolDef> {
             handle_clear_storage,
         ),
         def(
+            "browser_inspect",
+            "Inspect a connected page in one call: URL/title, HTML and visible text, observed API/network request metadata, cookie METADATA (values are never returned), and optionally one response body. Use responsePattern to capture the page's own authenticated JSON/HTML response. Read-only.",
+            ToolTier::Advanced,
+            object_schema(
+                json!({
+                    "sessionId": prop_string("Session id."),
+                    "pageId": prop_string("Optional page id; defaults to the first open page."),
+                    "includeHtml": json!({"type":"boolean","default":true,"description":"Include document.documentElement.outerHTML (capped 4 MB)."}),
+                    "includeNetwork": json!({"type":"boolean","default":true,"description":"Include observed request metadata."}),
+                    "includeCookies": json!({"type":"boolean","default":true,"description":"Include cookie metadata only; values are omitted."}),
+                    "responsePattern": prop_string("Optional URL substring identifying a response body to capture."),
+                    "method": prop_string("Optional HTTP method filter for responsePattern."),
+                    "maxBytes": json!({"type":"integer","minimum":1,"maximum":8388608,"description":"Response body byte cap."}),
+                    "includeExisting": json!({"type":"boolean","default":true,"description":"Allow a request that already completed."})
+                }),
+                &["sessionId"],
+            ),
+            handle_inspect,
+        ),
+        def(
             "browser_network_requests",
             "List observed network request metadata for a page. Chromium only; Gecko/Camoufox honestly report CAPABILITY_UNSUPPORTED.",
             ToolTier::Advanced,
@@ -2081,9 +2235,10 @@ mod tests {
             ("browser_upload", ToolTier::Advanced),
             ("browser_clipboard_read", ToolTier::Advanced),
             ("browser_clipboard_write", ToolTier::Advanced),
+            ("browser_inspect", ToolTier::Advanced),
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 47);
+        assert_eq!(tiers.len(), 48);
     }
 }

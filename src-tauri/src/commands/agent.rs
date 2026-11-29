@@ -827,6 +827,23 @@ pub struct ModelChoiceRequest {
     pub model: Option<String>,
 }
 
+/// Marks one provider as the default fallback target (or clears it).
+#[tauri::command]
+pub async fn ai_provider_set_default(
+    state: State<'_, AppState>,
+    provider_id: Option<ProviderKind>,
+) -> Result<(), KeresErrorDto> {
+    let providers = state.agents.providers();
+    tauri::async_runtime::spawn_blocking(move || providers.set_default_provider(provider_id))
+        .await
+        .map_err(|error| {
+            KeresErrorDto::from(KeresError::internal(format!(
+                "ai default provider task panicked: {error}"
+            )))
+        })?
+        .map_err(Into::into)
+}
+
 /// Persists the user's model choice for one provider. Without it every run
 /// used the provider catalog's first entry, which is arbitrary.
 #[tauri::command]

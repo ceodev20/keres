@@ -19,7 +19,7 @@ describe("openUpgradeForEntitlement", () => {
 
   it("leaves every other error for the caller to render", () => {
     const handled = openUpgradeForEntitlement(
-      { code: "KOOFR_UNREACHABLE", message: "no route to host" },
+      { code: "PROVIDER_NETWORK_ERROR", message: "no route to host" },
       "Cross-device sync",
     );
     expect(handled).toBe(false);

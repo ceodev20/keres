@@ -1,0 +1,28 @@
+# Keres cloud runner Fly app (ADR-060).
+#
+# This file defines the shared app shell. Per-account machines are created via
+# the Machines API from the control plane, each with its own volume mounted at
+# /data. Machines are created with `restart.policy = "no"`: when the runner
+# exits, the machine stops and billing ends.
+
+app = "keres-cloud-runner"
+primary_region = "fra"
+
+[build]
+  # Run `fly deploy -c fly.cloud.toml` from the repository root so the image
+  # build context includes src-tauri/.
+  dockerfile = "cloud/Dockerfile"
+
+[env]
+  KERES_MODE = "scheduled"
+  KERES_MAX_JOB_MINUTES = "15"  # BYO/local default; managed jobs are stopped server-side at 5m.
+
+# No [[services]]: the runner only makes outbound calls to the Keres control
+# plane. Remote login uses an outbound WebSocket bridge, never an inbound
+# management port.
+
+[[vm]]
+  cpu_kind = "shared"
+  cpus = 1
+  memory_mb = 2048
+

@@ -27,11 +27,13 @@
 use std::sync::Arc;
 
 use super::client::ComposioClient;
+use super::client::RemoteConfig;
 use super::model::{
     AuthConfig, ConnectedAccount, ConnectorHealth, ExecuteRequest, ExecuteResult, LinkSession,
-    ToolInfo, ToolkitAuth, ToolkitInfo, MAX_CREDENTIAL_FIELDS, MAX_CREDENTIAL_FIELD_NAME_LEN,
-    MAX_CREDENTIAL_VALUE_LEN, MAX_RESULT_PREVIEW_CHARS,
+    ToolInfo, ToolkitAuth, ToolkitInfo, UploadedFile, MAX_CREDENTIAL_FIELDS,
+    MAX_CREDENTIAL_FIELD_NAME_LEN, MAX_CREDENTIAL_VALUE_LEN, MAX_RESULT_PREVIEW_CHARS,
 };
+use crate::config::IntegrationMode;
 use crate::errors::KeresError;
 use crate::network::credential_store::CredentialStore;
 
@@ -49,9 +51,15 @@ pub struct ComposioManager {
     credentials: Arc<dyn CredentialStore>,
     client: Arc<dyn ComposioClient>,
     user_id: String,
+    /// Managed vs BYO transport (ADR-072). `Auto` keeps legacy saved keys on
+    /// the BYO path; new setups use the backend-managed platform account.
+    mode: std::sync::RwLock<IntegrationMode>,
+    /// Cloud-runner override: job-scoped remote credentials injected by the
+    /// runner when the bundle carries no Composio key.
+    remote_override: std::sync::RwLock<Option<RemoteConfig>>,
     /// Entitlement gate installed by the runtime (desktop + CLI). `None` in
     /// unit tests, which bypass by construction; both production runtimes
-    /// install it, so every `execute` — IPC, recorder, CLI — passes through
+    /// install it, so every `execute` �?" IPC, recorder, CLI �?" passes through
     /// the Pro-or-grandfathered check exactly once, inside the enterprise
     /// audit of the calling command.
     auth_gate: std::sync::RwLock<Option<Arc<crate::auth::AuthManager>>>,
@@ -71,7 +79,98 @@ impl ComposioManager {
             credentials,
             client,
             user_id,
+            mode: std::sync::RwLock::new(IntegrationMode::Byo),
+            remote_override: std::sync::RwLock::new(None),
             auth_gate: std::sync::RwLock::new(None),
+        }
+    }
+
+    /// Set the transport mode (ADR-072). Called at startup from config and
+    /// when the user flips the Developer Mode setting.
+    pub fn set_mode(&self, mode: IntegrationMode) {
+        if let Ok(mut guard) = self.mode.write() {
+            *guard = mode;
+        }
+    }
+
+    pub fn configured_mode(&self) -> IntegrationMode {
+        self.mode.read().map(|guard| *guard).unwrap_or_default()
+    }
+
+    /// Auto means: keep using a saved BYO key (grandfathered), otherwise the
+    /// Keres-managed platform account.
+    /// The default surface is Keres-managed (ADR-072): a saved legacy key is
+    /// NOT used automatically any more — it would silently keep users on the
+    /// BYO path after the platform key was configured. BYO is an explicit
+    /// Developer Mode choice.
+    pub fn effective_mode(&self) -> IntegrationMode {
+        match self.configured_mode() {
+            IntegrationMode::Byo => IntegrationMode::Byo,
+            _ => IntegrationMode::Managed,
+        }
+    }
+
+    /// Cloud runner: job-scoped backend credentials (no user session here).
+    pub fn set_remote_override(&self, remote: Option<RemoteConfig>) {
+        if let Ok(mut guard) = self.remote_override.write() {
+            *guard = remote;
+        }
+    }
+
+    /// Resolve transport credentials for one call. BYO returns the keyring
+    /// key; Managed returns a placeholder (the proxy ignores it) and points
+    /// the client at the Keres backend with the account session.
+    fn key_for_call(&self) -> Result<String, KeresError> {
+        match self.effective_mode() {
+            IntegrationMode::Byo => {
+                self.client.set_remote(None);
+                self.api_key()
+            }
+            IntegrationMode::Managed | IntegrationMode::Auto => {
+                if let Ok(guard) = self.remote_override.read() {
+                    if let Some(remote) = guard.clone() {
+                        self.client.set_remote(Some(remote));
+                        return Ok(String::new());
+                    }
+                }
+                let auth = self
+                    .auth_gate
+                    .read()
+                    .ok()
+                    .and_then(|guard| guard.clone())
+                    .ok_or_else(|| {
+                        KeresError::new(
+                            "AUTH_SIGN_IN_REQUIRED",
+                            crate::errors::ErrorCategory::Security,
+                            "Sign in to Keres to use app integrations.".to_string(),
+                        )
+                    })?;
+                if !auth.is_signed_in() {
+                    return Err(KeresError::new(
+                        "AUTH_SIGN_IN_REQUIRED",
+                        crate::errors::ErrorCategory::Security,
+                        "Sign in to Keres to use app integrations.".to_string(),
+                    ));
+                }
+                let backend = auth.backend_info();
+                let url = backend.url.unwrap_or_default();
+                let mut token = auth.personal_feed_token().unwrap_or_default();
+                if token.trim().is_empty() {
+                    let _ = auth.refresh_entitlements();
+                    token = auth.personal_feed_token().unwrap_or_default();
+                }
+                if token.trim().is_empty() || url.trim().is_empty() {
+                    return Err(KeresError::connector_auth_required(
+                        "Sign in again to use app integrations.",
+                    ));
+                }
+                self.client.set_remote(Some(RemoteConfig {
+                    base_url: url,
+                    token,
+                    extra_headers: Vec::new(),
+                }));
+                Ok(String::new())
+            }
         }
     }
 
@@ -158,18 +257,29 @@ impl ComposioManager {
     /// probe (`list_accounts`); failures degrade instead of erroring so the
     /// UI can always render.
     pub fn status(&self) -> ComposioStatus {
+        let mode = match self.effective_mode() {
+            IntegrationMode::Managed => "managed",
+            _ => "byo",
+        };
+        let managed = mode == "managed";
         // Length only, never the value: a short saved key is the classic
         // truncated-paste failure, and the UI can say so honestly.
-        let key_len = match self.credentials.get(API_KEY_CREDENTIAL_ID) {
-            Ok(Some((_, key))) => Some(key.trim().len()),
-            Ok(None) | Err(_) => None,
+        let key_len = if managed {
+            None
+        } else {
+            match self.credentials.get(API_KEY_CREDENTIAL_ID) {
+                Ok(Some((_, key))) => Some(key.trim().len()),
+                Ok(None) | Err(_) => None,
+            }
         };
-        if !self.has_api_key() {
+        let configured = managed || self.has_api_key();
+        if !configured {
             return ComposioStatus {
                 configured: false,
                 health: ConnectorHealth::Disconnected,
                 account_count: 0,
                 key_len: None,
+                mode: mode.to_string(),
             };
         }
         match self.probe() {
@@ -178,24 +288,34 @@ impl ComposioManager {
                 health: ConnectorHealth::Healthy,
                 account_count: count,
                 key_len,
+                mode: mode.to_string(),
             },
             Err(error) if error.code == "CONNECTOR_AUTH_REQUIRED" => ComposioStatus {
-                configured: true,
+                configured: !managed,
                 health: ConnectorHealth::AuthRequired,
                 account_count: 0,
                 key_len,
+                mode: mode.to_string(),
+            },
+            Err(error) if error.code == "AUTH_SIGN_IN_REQUIRED" => ComposioStatus {
+                configured: false,
+                health: ConnectorHealth::Disconnected,
+                account_count: 0,
+                key_len,
+                mode: mode.to_string(),
             },
             Err(_) => ComposioStatus {
                 configured: true,
                 health: ConnectorHealth::Degraded,
                 account_count: 0,
                 key_len,
+                mode: mode.to_string(),
             },
         }
     }
 
     fn probe(&self) -> Result<usize, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         Ok(self.client.list_accounts(&key, None)?.len())
     }
 
@@ -209,7 +329,7 @@ impl ComposioManager {
     // --- catalog ---------------------------------------------------------------
 
     pub fn list_toolkits(&self) -> Result<Vec<ToolkitInfo>, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.list_toolkits(&key)
     }
 
@@ -218,7 +338,7 @@ impl ComposioManager {
         toolkit: Option<&str>,
         limit: usize,
     ) -> Result<Vec<ToolInfo>, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         let tools = self.client.list_tools(&key, toolkit, limit)?;
         Ok(tools
             .into_iter()
@@ -230,7 +350,7 @@ impl ComposioManager {
     /// (read exact inputs before executing) and delivery preflight
     /// (validate before invoking); not on the hot path.
     pub fn get_tool(&self, tool_slug: &str) -> Result<ToolInfo, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.get_tool(&key, tool_slug)
     }
 
@@ -250,12 +370,16 @@ impl ComposioManager {
         request.validate()?;
         // Key first: "not connected" is the honest answer for a keyless
         // setup, and a call that fails here must never burn a trial run.
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         // ADR-039 taste-then-pay: Pro unlimited; grandfathered pre-existing
         // setups unlimited; everyone else runs against the monthly trial
         // meter (10 runs, then ENTITLEMENT_REQUIRED naming the quota).
         if let Some(auth) = self.auth_gate.read().ok().and_then(|gate| gate.clone()) {
-            auth.integrations_run_allowed(self.has_api_key())?;
+            // Managed mode never claims a legacy saved key's grandfathering:
+            // the platform allowance is the meter (and the server enforces it
+            // again). BYO keeps the original key/doc semantics.
+            let byo_key = self.effective_mode() == IntegrationMode::Byo && self.has_api_key();
+            auth.integrations_run_allowed(byo_key)?;
         }
         let pinned = request
             .connected_account_id
@@ -263,6 +387,26 @@ impl ComposioManager {
             .is_some_and(|id| !id.trim().is_empty());
         let user = (!pinned).then_some(self.user_id.as_str());
         self.client.execute(&key, user, request)
+    }
+
+    /// Stages a local file for a `FileUploadable` input. The caller owns
+    /// filesystem resolution and size checks; this method only carries the
+    /// bytes to Composio and returns the opaque reference.
+    pub fn upload_file(
+        &self,
+        tool_slug: &str,
+        filename: &str,
+        mimetype: &str,
+        bytes: &[u8],
+    ) -> Result<UploadedFile, KeresError> {
+        let key = self.key_for_call()?;
+        let toolkit = tool_slug
+            .split('_')
+            .next()
+            .unwrap_or("unknown")
+            .to_ascii_lowercase();
+        self.client
+            .upload_file(&key, &toolkit, tool_slug, filename, mimetype, bytes)
     }
 
     /// Model-facing rendering of an execution result: a bounded JSON preview.
@@ -280,14 +424,14 @@ impl ComposioManager {
     /// (the "I connected it but Settings shows nothing" bug). Single-user
     /// desktop: the whole project list is the user's list.
     pub fn list_accounts(&self) -> Result<Vec<ConnectedAccount>, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.list_accounts(&key, None)
     }
 
     /// Auth configs for a toolkit (how users can authenticate with it).
     /// Powers the OAuth-first service picker: no dashboard ids for users.
     pub fn list_auth_configs(&self, toolkit: Option<&str>) -> Result<Vec<AuthConfig>, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.list_auth_configs(&key, toolkit)
     }
 
@@ -378,7 +522,7 @@ impl ComposioManager {
         if let Some(config) = self.default_auth_config_for(toolkit)? {
             return Ok(config);
         }
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         let wanted = toolkit.trim().to_ascii_lowercase();
         self.client.create_managed_auth_config(&key, &wanted)
     }
@@ -474,7 +618,7 @@ impl ComposioManager {
                 _ => 2,
             });
         if let Some(method) = oauth {
-            let key = self.api_key()?;
+            let key = self.key_for_call()?;
             let config = self
                 .client
                 .create_custom_auth_config(
@@ -495,7 +639,7 @@ impl ComposioManager {
     /// methods it offers with which fields. Powers the key-connect form.
     pub fn toolkit_auth(&self, toolkit: &str) -> Result<ToolkitAuth, KeresError> {
         let wanted = self.resolve_toolkit(toolkit)?;
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.get_toolkit_auth(&key, &wanted).map_err(|error| {
             if error.code == "CONNECTOR_NOT_FOUND" {
                 KeresError::connector_not_found(format!(
@@ -604,7 +748,7 @@ impl ComposioManager {
                 )));
             }
         }
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         // A config-creation failure is plumbing (scheme refused, scoped
         // project key), not a bad credential — keep the provisioning
         // mapping, not the rejection one.
@@ -630,7 +774,7 @@ impl ComposioManager {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.debug_raw(&key, method, path, body)
     }
 
@@ -638,7 +782,7 @@ impl ComposioManager {
     /// the frontend opens it in a browser and polls `list_accounts` until the
     /// new ACTIVE account appears (no local callback server on desktop).
     pub fn create_link(&self, auth_config_id: &str) -> Result<LinkSession, KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         let auth_config_id = auth_config_id.trim();
         if auth_config_id.is_empty() || auth_config_id.len() > 160 {
             return Err(KeresError::connector_invalid_request(
@@ -658,7 +802,7 @@ impl ComposioManager {
     /// deletes the account. Revocation failure still deletes locally so a
     /// half-dead grant cannot linger as "connected".
     pub fn disconnect(&self, account_id: &str) -> Result<(), KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         let account_id = account_id.trim();
         if account_id.is_empty() {
             return Err(KeresError::connector_invalid_request(
@@ -676,7 +820,7 @@ impl ComposioManager {
     }
 
     pub fn set_account_enabled(&self, account_id: &str, enabled: bool) -> Result<(), KeresError> {
-        let key = self.api_key()?;
+        let key = self.key_for_call()?;
         self.client.set_account_status(&key, account_id, enabled)
     }
 
@@ -754,6 +898,9 @@ pub struct ComposioStatus {
     pub health: ConnectorHealth,
     pub account_count: usize,
     pub key_len: Option<usize>,
+    /// "managed" = Keres platform account via the backend proxy;
+    /// "byo" = the user's own Composio key (Developer Mode).
+    pub mode: String,
 }
 
 /// Stage 25 delivery seam: the task system hands finished-attempt results to
@@ -1050,6 +1197,32 @@ mod tests {
                 fail_detail,
             }),
         )
+    }
+
+    #[test]
+    fn auto_mode_uses_managed_even_when_a_legacy_key_exists() {
+        let manager = manager();
+        manager.set_mode(IntegrationMode::Auto);
+        assert_eq!(manager.effective_mode(), IntegrationMode::Managed);
+        manager.set_api_key("sk-test-key-123").unwrap();
+        assert_eq!(manager.effective_mode(), IntegrationMode::Managed);
+        manager.set_mode(IntegrationMode::Byo);
+        assert_eq!(manager.effective_mode(), IntegrationMode::Byo);
+    }
+
+    #[test]
+    fn managed_mode_requires_sign_in_unless_the_runner_supplies_credentials() {
+        let manager = manager();
+        manager.set_mode(IntegrationMode::Managed);
+        let error = manager.list_accounts().unwrap_err();
+        assert_eq!(error.code, "AUTH_SIGN_IN_REQUIRED");
+
+        manager.set_remote_override(Some(RemoteConfig {
+            base_url: "https://backend.example".to_string(),
+            token: "machine-token".to_string(),
+            extra_headers: vec![("x-keres-job-id".to_string(), "cj_1".to_string())],
+        }));
+        assert_eq!(manager.list_accounts().unwrap().len(), 0);
     }
 
     #[test]

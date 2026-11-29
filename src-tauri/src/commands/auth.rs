@@ -16,8 +16,6 @@ use crate::agent::model::ProviderKind;
 use crate::auth::{AuthStatusDto, BackendInfo, DeviceDto, Entitlement, Feature, SignInLink};
 use crate::enterprise::AuditResult;
 use crate::errors::{KeresError, KeresErrorDto};
-use crate::koofr::KoofrManager;
-use crate::network::credential_store::KeyringCredentialStore;
 use crate::state::AppState;
 
 fn audit(state: &AppState, action: &'static str, result: AuditResult, detail: Option<String>) {
@@ -369,7 +367,7 @@ pub struct DisconnectAllReport {
 
 /// Disconnects EVERYTHING at once (Settings → Keres account → Disconnect
 /// everything): the account session plus every integration credential on this
-/// machine (Composio key, Koofr link, all AI provider keys).
+/// machine (Composio key, all AI provider keys).
 ///
 /// Best-effort sweep, local-only (no network): every step is attempted even
 /// when an earlier one fails, so one wedged credential can't block the rest.
@@ -383,8 +381,7 @@ pub struct DisconnectAllReport {
 /// card would be worse than leaving it. The UI says exactly this.
 ///
 /// Server-side grants are NOT revoked here (that needs the network and the
-/// very credentials being deleted): Composio service connections and the
-/// Koofr app password stay valid at their providers until revoked there.
+/// very credentials being deleted): Composio service connections stay valid at their providers until revoked there.
 /// The UI must say so.
 #[tauri::command]
 pub fn auth_disconnect_all(
@@ -410,19 +407,7 @@ pub fn auth_disconnect_all(
         Err(error) => report.failed.push(format!("Composio key: {error}")),
     }
 
-    // 3. Koofr link (local token; the app password stays valid at Koofr
-    // until revoked there).
-    let koofr = KoofrManager::new(
-        state.storage.clone(),
-        Arc::new(KeyringCredentialStore)
-            as Arc<dyn crate::network::credential_store::CredentialStore>,
-    );
-    match koofr.disconnect() {
-        Ok(()) => report.cleared.push("Koofr link".to_string()),
-        Err(error) => report.failed.push(format!("Koofr link: {error}")),
-    }
-
-    // 4. AI provider keys — only kinds that actually have one saved, so the
+    // 3. AI provider keys — only kinds that actually have one saved, so the
     // report doesn't claim to clear fifteen keys when two were stored.
     let providers = state.agents.providers();
     let mut keys = 0u32;

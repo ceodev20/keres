@@ -7,6 +7,7 @@ import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { NetworkCard } from "../components/NetworkCard";
 import { SessionSection } from "../components/SessionSection";
 import { ENGINE_LABELS } from "../lib/engines";
+import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useProfileStore } from "../stores/profileStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
 import {
@@ -45,6 +46,7 @@ const DOT_FOR_STATE = {
 export function ProfileDetail() {
   const { profileId } = useParams<{ profileId: string }>();
   const navigate = useNavigate();
+  const developerMode = useDeveloperMode();
   const { profiles, loading, busyId, load, launch, stop, update } = useProfileStore();
   const runtimes = useRuntimeStore((state) => state.runtimes);
   const loadRuntimes = useRuntimeStore((state) => state.load);
@@ -142,7 +144,7 @@ export function ProfileDetail() {
             ? `${profile.network.proxy.protocol.toUpperCase()} proxy`
             : "Direct"}
         </Badge>
-        {profile.headless ? <Badge tone="neutral">headless</Badge> : null}
+        {profile.headless ? <Badge tone="neutral">Hidden window</Badge> : null}
       </div>
 
       <Tabs
@@ -193,21 +195,25 @@ export function ProfileDetail() {
               </Card>
             ),
           },
-          {
-            id: "sessions",
-            label: "Sessions & automation",
-            content:
-              boundRuntimes.length > 0 ? (
-                <SessionSection runtimes={boundRuntimes} />
-              ) : (
-                <Card>
-                  <CardBody className="flex items-center gap-3 text-sm text-muted">
-                    <TerminalSquare size={15} aria-hidden="true" className="text-brand-500" />
-                    Launch this profile to create sessions and automate it.
-                  </CardBody>
-                </Card>
-              ),
-          },
+          ...(developerMode
+            ? [
+                {
+                  id: "sessions",
+                  label: "Sessions & automation",
+                  content:
+                    boundRuntimes.length > 0 ? (
+                      <SessionSection runtimes={boundRuntimes} />
+                    ) : (
+                      <Card>
+                        <CardBody className="flex items-center gap-3 text-sm text-muted">
+                          <TerminalSquare size={15} aria-hidden="true" className="text-brand-500" />
+                          Launch this profile to create sessions and automate it.
+                        </CardBody>
+                      </Card>
+                    ),
+                },
+              ]
+            : []),
           {
             id: "recordings",
             label: "Human recordings",
@@ -272,7 +278,7 @@ function OverviewTab({ profile }: { profile: ProfileDescriptor }) {
               }
             />
             <Fact label="Start page" value={profile.startupUrl ?? "Keres start"} />
-            <Fact label="Window" value={profile.headless ? "Headless" : "Visible window"} />
+            <Fact label="Window" value={profile.headless ? "Hidden" : "Visible window"} />
           </dl>
         </CardBody>
       </Card>
@@ -392,10 +398,17 @@ function EditDrawer({
         </Field>
         <div className="flex items-center justify-between rounded-xl border border-line bg-surface2 px-3 py-2.5">
           <div>
-            <p className="text-sm font-medium text-text">Run headless</p>
-            <p className="text-xs text-muted">Operate without a visible window.</p>
+            <p className="text-sm font-medium text-text">Run without a visible window</p>
+            <p className="text-xs text-muted">
+              Useful for scheduled work — the browser still runs, just hidden.
+            </p>
           </div>
-          <Switch checked={headless} onChange={setHeadless} label="Run headless" disabled={busy} />
+          <Switch
+            checked={headless}
+            onChange={setHeadless}
+            label="Run without a visible window"
+            disabled={busy}
+          />
         </div>
         <div
           className="flex items-center justify-between rounded-xl border border-line bg-surface2 px-3 py-2.5"

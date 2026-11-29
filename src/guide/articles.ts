@@ -10,7 +10,6 @@ import shotAccount from "../assets/guide/guide-account-card.png";
 import shotDiagnostics from "../assets/guide/guide-diagnostics.png";
 import shotHome from "../assets/guide/guide-home.png";
 import shotIntegrations from "../assets/guide/guide-integrations-card.png";
-import shotKoofr from "../assets/guide/guide-koofr-card.png";
 import shotNewTask from "../assets/guide/guide-new-task-dialog.png";
 import shotProfiles from "../assets/guide/guide-profiles.png";
 import shotRecordings from "../assets/guide/guide-workflows-recordings.png";
@@ -34,6 +33,9 @@ export interface GuideArticle {
   id: string;
   title: string;
   blurb: string;
+  /** "developer" articles are visibly tagged and kept out of the default
+   * first-run path (ADR-070). They remain searchable so links keep working. */
+  audience?: "developer";
   sections: GuideSection[];
 }
 
@@ -123,11 +125,11 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         heading: "The recorder's tools",
         steps: [
           "Steps lists everything captured, in order. Select rows to wrap them in a Repeat block; drag rows to reorder; edit or remove any step.",
-          "One Add button holds every tool, grouped into Standard and Advanced. AI decides, Conditions and Extract live only there — picking one opens its dedicated editor.",
+          "Add holds the manual tools (navigation, clicks, typing, extracts, conditions). Use Add logic / AI beside it for a simple condition, a Smart step (Rhai), or an AI step.",
           "Extract saves page text for reading, or the page HTML source for Script parsing: save the HTML into a variable, then a Script turns it into names, links, rows — verified before it becomes a step.",
           "Script handles file and data work — describe it in plain English and Generate: the AI writes the script and proves it against your live values, usually arriving verified. Generate needs a connected AI provider; Verify runs on this machine and is always free.",
           "Run another recording replays a saved flow right inside this one. Conditions adds if/otherwise branches with the same tools plus whole-page reads and uploads.",
-          "AI decides marks the steps that need judgment — a popup moved, a list reordered. Those need a connected AI provider; everything else replays free.",
+          "Add logic / AI opens three choices: a simple condition (no AI), a Smart step (AI writes and proves the logic once; replay is free), or an AI step (the model runs on every replay). The connected AI provider is shown before you add a step.",
           "AI repairs sets how many times the AI may fix a broken step per replay (Up to 5, Up to 3, Up to 10, or Off).",
           "Play replays the steps right in the editor without saving — the fastest way to check a flow. Load brings back a previous recording.",
           "Recording across tabs? The tab switcher moves the recorder without adding a step — recorded tab switches stay part of the flow itself.",
@@ -257,30 +259,25 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
   },
   {
     id: "sync",
-    title: "Backup sync with Koofr",
+    title: "Backups in Cloud Files",
     blurb:
-      "Keep copies of your backups in your own Koofr storage. Manual by design — Keres never uploads on its own.",
+      "Keep a copy of your workspace backups in Keres Cloud Files. Manual by design - Keres never uploads on its own.",
     sections: [
       {
-        heading: "Link and back up",
+        heading: "Upload and restore",
         steps: [
-          "Open Settings → Backup sync. Create a free Koofr account if needed, then generate an app password there (Preferences → App passwords, named “Keres”).",
-          "Paste your Koofr email and the app password, then Connect Koofr. Linking needs Pro; the card says so up front.",
-          "Press Back up to Koofr. Large profiles take a few minutes — the snapshot is prepared first, then uploaded. The page stays usable.",
-          "Everything lands in your “Keres Backups” folder. Download any backup and restore it from the Backups page.",
+          "Open Backups and create a backup, or use one you already have.",
+          "Open Files -> Cloud and upload the .kbackup file into the Backups folder.",
+          "On another machine, open Files -> Cloud, download the backup, then restore it from the Backups page.",
+          "Cloud Files storage counts against the Cloud Files quota shown on the Cloud page.",
         ],
-        shot: {
-          src: shotKoofr,
-          alt: "Backup sync card linked to Koofr with two stored backups",
-          caption: "Backup sync: manual uploads to your own storage, downloads when needed.",
-        },
       },
       {
         heading: "If an upload fails",
         steps: [
-          "Keres names the real reason — a rejected login means generate a fresh app password (it is not your Koofr login password).",
-          "HTTP 507 means your Koofr storage is full — clear space there and retry.",
-          "Use Test connection first: if the link is healthy, the problem is the transfer, not your credentials.",
+          "Keres names the real reason - a quota error means Cloud Files is full; remove files you no longer need.",
+          "A network error is a transport problem, not a damaged backup. Retry when the connection is back.",
+          "Backups are encrypted when you create them with a password; that password is never uploaded.",
         ],
       },
     ],
@@ -308,9 +305,9 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         heading: "Sign out vs disconnect",
         steps: [
           "Sign out ends this device's account session and drops it to Free. Profiles, logins, integrations, and keys stay on the machine.",
-          "Disconnect everything (below sign-out) forgets the session plus every integration credential: Composio key, Koofr link, AI keys.",
+          "Disconnect everything (below sign-out) forgets the session plus every integration credential: Composio key and AI keys.",
           "Profiles, tasks, recordings, and backups are never touched by either — delete those where they live.",
-          "Server-side grants outlive both: remove the device's connections in Composio and delete the Keres app password in Koofr for the full effect.",
+          "Server-side grants outlive both: remove the device's connections in Composio for the full effect.",
         ],
       },
     ],
@@ -346,6 +343,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
   },
   {
     id: "developers",
+    audience: "developer",
     title: "Developers: SDK, Playwright, MCP, and CLI",
     blurb:
       "Four ways into the same local Keres runtime. Pick the one that matches your tools - they all use the same profiles, sessions, and permissions.",
@@ -357,16 +355,16 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
           "Stock Playwright - keep existing Playwright code and connect it to a Keres profile. No Keres package needed.",
           "MCP - let an AI assistant drive Keres through tool calls, limited by a permission preset you choose.",
           "CLI - script Keres itself from a terminal, including headless runs and JSON output.",
-          "Everything runs on this machine. Set it up once in Settings -> Developer automation, and in Settings -> AI access (MCP) for agents.",
+          "Everything runs on this machine. Set it up once in Settings -> Developer tools, and in Settings -> Connect to AI (Advanced) for agents.",
         ],
       },
       {
         heading: "Turn it on and copy the token",
         steps: [
-          "Open Settings -> Developer automation and switch Enabled on. Wait until the status reads Running.",
+          "Open Settings -> Developer tools and switch Enabled on. Wait until the status reads Running.",
           "Press Show token, then Copy. The same token authorizes the SDK, stock Playwright, and the gateway; treat it like a password.",
-          "For AI agents, open Settings -> AI access (MCP), switch Enabled on, and choose Observe only, Browse & interact, or Fully automate.",
-          "Keep Developer automation on while a script or agent is connected. Turning it off closes every client connection.",
+          "For AI agents, open Settings -> Connect to AI (Advanced), switch Enabled on, and choose Observe only, Browse & interact, or Fully automate.",
+          "Keep Developer tools on while a script or agent is connected. Turning it off closes every client connection.",
           "If a token was shared by mistake, press New token and reconnect your clients with the new value.",
         ],
       },
@@ -387,14 +385,14 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
           "Install normal Playwright: npm install playwright (or use playwright-python, @playwright/test, and so on).",
           'Connect with chromium.connect("ws://127.0.0.1:9379/playwright?profile=my-profile", { headers: { Authorization: "Bearer YOUR_TOKEN" } }).',
           "Use browser.contexts()[0] for the profile context, then page.goto and your usual locators exactly as before.",
-          "The profile is required in the URL. Copy the exact Playwright endpoint from Settings -> Developer automation so the port and profile id are correct.",
+          "The profile is required in the URL. Copy the exact Playwright endpoint from Settings -> Developer tools so the port and profile id are correct.",
           "Keres speaks Playwright's own client/server protocol here, so this route does not need a Keres client package.",
         ],
       },
       {
         heading: "MCP: give an AI controlled access",
         steps: [
-          "Open Settings -> AI access (MCP) and switch Enabled on. Use Let your AI do it (easiest): copy the setup prompt and paste it into your AI client.",
+          "Open Settings -> Connect to AI (Advanced) and switch Enabled on. Use Let your AI do it (easiest): copy the setup prompt and paste it into your AI client.",
           "Prefer manual setup? Give the client the server URL (default http://127.0.0.1:9378/mcp), the access token, and the JSON config from Set it up myself.",
           "Ask the agent to list Keres tools, open a profile, snapshot a page, click, or fill. Command-line MCP clients can use keres --mcp-stdio.",
           "Start with Observe only or Browse & interact. Fully automate adds scripts, cookies, and storage - choose it only for agents you trust.",
@@ -414,10 +412,10 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
       {
         heading: "When a connection fails",
         steps: [
-          "Connection refused: Developer automation (or AI access) is off, still Starting, or the Keres app is not running.",
+          "Connection refused: Developer tools (or Connect to AI) is off, still Starting, or the Keres app is not running.",
           "Unauthorized: copy the token again. New token invalidates every old client, so reconnect afterward.",
           "Profile not found: use the exact name or id from the Profiles page. The Playwright endpoint needs the profile in its URL.",
-          "Wrong port: change Local port under Settings -> Developer automation, then update the endpoint. SDK, Playwright, and gateway all move together.",
+          "Wrong port: change Local port under Settings -> Developer tools, then update the endpoint. SDK, Playwright, and gateway all move together.",
           "Unsupported action: some Playwright methods are deliberately not emulated. Check docs/compatibility/PLAYWRIGHT_API_MATRIX.md, or use the SDK or gateway equivalent.",
         ],
       },

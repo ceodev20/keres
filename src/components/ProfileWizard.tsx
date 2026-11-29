@@ -1,33 +1,52 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 
-import {
-  APPEARANCE_CHOICES,
-  BROWSER_CHOICES,
-  DEVICE_CHOICES,
-  IDENTITY_PRESETS,
-} from "../lib/engines";
+import { APPEARANCE_CHOICES, BROWSER_CHOICES, DEVICE_CHOICES, ENGINE_LABELS } from "../lib/engines";
 import { useIsKnownFree } from "../lib/entitlement";
+import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { useEngineStore } from "../stores/engineStore";
 import { useProfileStore } from "../stores/profileStore";
 import { Button, Field, Input, Modal, toast } from "./ui";
 import type { Engine, PinnedOs, ProfileDevice, ProfileEngine, ProfileEnvironment } from "../types";
 
-const STEPS = ["Name", "Browser", "Identity", "Device", "System", "Review"] as const;
+type WizardStep = "name" | "browser" | "device" | "system" | "review";
 
+/**
+ * Agency-first creation flow (ADR-070):
+ *   Name → Browser → Review
+ * Device and System are advanced controls, shown only in Developer Mode.
+ * The browser choice resolves the environment automatically (Camoufox →
+ * Private, otherwise Standard), so there is no separate identity question.
+ */
 export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useProfileStore((state) => state.create);
   const descriptors = useEngineStore((state) => state.descriptors);
+  const developerMode = useDeveloperMode();
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [engine, setEngine] = useState<ProfileEngine>("automatic");
-  const [environment, setEnvironment] = useState<ProfileEnvironment>("standard");
+  const [engine, setEngine] = useState<ProfileEngine | null>(null);
   const [device, setDevice] = useState<ProfileDevice>("desktop");
   const [appearance, setAppearance] = useState<PinnedOs>("host");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const steps: Array<{ id: WizardStep; label: string }> = [
+    { id: "name", label: "Name" },
+    { id: "browser", label: "Browser" },
+    ...(developerMode
+      ? [
+          { id: "device" as const, label: "Device" },
+          { id: "system" as const, label: "System" },
+        ]
+      : []),
+    { id: "review", label: "Review" },
+  ];
+  const current = steps[Math.min(step, steps.length - 1)]?.id ?? "name";
+
+  // The browser is the only identity decision the user makes (ADR-070).
+  const environment: ProfileEnvironment = engine === "camoufox" ? "private" : "standard";
 
   // ADR-038: Camoufox is Pro. The option stays visible for everyone; picking
   // it without Pro (and without a confirmed installed runtime, which
@@ -80,14 +99,12 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
     }
   }
 
-  const chosenEngineMissing =
-    engine !== "automatic" && descriptors[engine as Engine]?.source === "none";
+  const chosenEngineMissing = engine !== null && descriptors[engine as Engine]?.source === "none";
 
   function reset() {
     setStep(0);
     setName("");
-    setEngine("automatic");
-    setEnvironment("standard");
+    setEngine(null);
     setDevice("desktop");
     setAppearance("host");
     setError(null);
@@ -99,6 +116,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
   }
 
   async function handleCreate() {
+    if (engine === null) return;
     setCreating(true);
     setError(null);
     try {
@@ -107,9 +125,10 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         engine,
         environment,
         // Only non-defaults travel: the backend mirrors the machine and draws
-        // a desktop screen unless told otherwise.
-        appearance: appearance === "host" ? undefined : appearance,
-        device: device === "desktop" ? undefined : device,
+        // a desktop screen unless told otherwise. These controls are
+        // Developer Mode only (ADR-070).
+        appearance: developerMode && appearance !== "host" ? appearance : undefined,
+        device: developerMode && device !== "desktop" ? device : undefined,
         network: { mode: "direct", proxy: null, dnsMode: "automatic" },
       });
       if (created === null) {
@@ -127,13 +146,14 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
     }
   }
 
-  const canAdvance = step !== 0 || name.trim().length > 0;
+  const canAdvance =
+    current === "name" ? name.trim().length > 0 : current === "browser" ? engine !== null : true;
 
   return (
     <Modal open={open} onClose={close} title="Create a profile" wide>
       <ol className="mb-5 flex items-center gap-1.5" aria-label="Progress">
-        {STEPS.map((label, index) => (
-          <li key={label} className="flex flex-1 items-center gap-1.5">
+        {steps.map((item, index) => (
+          <li key={item.id} className="flex flex-1 items-center gap-1.5">
             <button
               type="button"
               onClick={() => index < step && setStep(index)}
@@ -147,16 +167,16 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
               }`}
             >
               {index < step ? <Check size={11} aria-hidden="true" /> : <span>{index + 1}</span>}
-              <span className="hidden sm:inline">{label}</span>
+              <span className="hidden sm:inline">{item.label}</span>
             </button>
-            {index < STEPS.length - 1 ? (
+            {index < steps.length - 1 ? (
               <span aria-hidden="true" className="h-px flex-1 bg-line" />
             ) : null}
           </li>
         ))}
       </ol>
 
-      {step === 0 ? (
+      {current === "name" ? (
         <div data-testid="wizard-step-name">
           <Field label="Profile name" htmlFor="wizard-name">
             <Input
@@ -170,7 +190,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         </div>
       ) : null}
 
-      {step === 1 ? (
+      {current === "browser" ? (
         <div className="space-y-5" data-testid="wizard-step-browser">
           <div>
             <p className="mb-3 text-sm text-muted">Which browser should this profile use?</p>
@@ -189,9 +209,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
                     description={choice.description}
                     badge={gated ? "Pro" : undefined}
                     warning={
-                      missing
-                        ? "Not installed yet — Keres can install it from Diagnostics."
-                        : undefined
+                      missing ? "Not installed yet — install it from the Browsers page." : undefined
                     }
                     testId={`browser-${choice.id}`}
                   />
@@ -202,32 +220,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         </div>
       ) : null}
 
-      {step === 2 ? (
-        <div data-testid="wizard-step-identity">
-          <p className="mb-3 text-sm text-muted">
-            How should this browser present itself to websites?
-          </p>
-          <div className="grid gap-2.5">
-            {IDENTITY_PRESETS.map((preset) => (
-              <ChoiceCard
-                key={preset.id}
-                selected={environment === preset.id}
-                onClick={() => setEnvironment(preset.id)}
-                title={preset.label}
-                description={preset.description}
-                hint={
-                  preset.id === "private" && engine !== "camoufox"
-                    ? "Tip: pairing this with the Camoufox browser gives the most coherent identity."
-                    : undefined
-                }
-                testId={`identity-${preset.id}`}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      {step === 3 ? (
+      {current === "device" ? (
         <div data-testid="wizard-step-device">
           <p className="mb-3 text-sm text-muted">
             What kind of device should this browser replicate?
@@ -256,7 +249,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         </div>
       ) : null}
 
-      {step === 4 ? (
+      {current === "system" ? (
         <div data-testid="wizard-step-appearance">
           <p className="mb-3 text-sm text-muted">Which operating system should websites see?</p>
           <div className="grid gap-2.5 sm:grid-cols-2">
@@ -274,7 +267,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         </div>
       ) : null}
 
-      {step === 5 ? (
+      {current === "review" ? (
         <div className="space-y-4" data-testid="wizard-step-review">
           <p className="text-sm text-muted">Ready to create. Here is the summary:</p>
           <dl className="grid grid-cols-2 gap-3 rounded-xl border border-line bg-surface2 p-4 text-sm">
@@ -284,31 +277,32 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
             </div>
             <div>
               <dt className="text-xs text-faint">Browser</dt>
-              <dd className="font-medium capitalize text-text">{engine}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-faint">Identity</dt>
-              <dd className="font-medium capitalize text-text">{environment}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-faint">Device</dt>
-              <dd className="font-medium capitalize text-text" data-testid="wizard-review-device">
-                {device}
+              <dd className="font-medium text-text">
+                {engine === null ? "Not chosen" : ENGINE_LABELS[engine]}
               </dd>
             </div>
-            <div>
-              <dt className="text-xs text-faint">Appears as</dt>
-              <dd
-                className="font-medium capitalize text-text"
-                data-testid="wizard-review-appearance"
-              >
-                {appearance === "host" ? "This device" : appearance}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-faint">Connection</dt>
-              <dd className="font-medium text-text">Direct connection</dd>
-            </div>
+            {developerMode ? (
+              <>
+                <div>
+                  <dt className="text-xs text-faint">Device</dt>
+                  <dd
+                    className="font-medium capitalize text-text"
+                    data-testid="wizard-review-device"
+                  >
+                    {device}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-faint">Appears as</dt>
+                  <dd
+                    className="font-medium capitalize text-text"
+                    data-testid="wizard-review-appearance"
+                  >
+                    {appearance === "host" ? "This device" : appearance}
+                  </dd>
+                </div>
+              </>
+            ) : null}
           </dl>
 
           {chosenEngineMissing ? (
@@ -317,8 +311,8 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
               data-testid="wizard-engine-missing"
             >
               {engine === "camoufox"
-                ? "Camoufox is not installed yet. Create the profile now and install it from Diagnostics before launching."
-                : "This browser is not installed yet. Create the profile now and install it from Diagnostics before launching."}
+                ? "Camoufox is not installed yet. Create the profile now and install it from the Browsers page before launching."
+                : "This browser is not installed yet. Create the profile now and install it from the Browsers page before launching."}
             </p>
           ) : null}
 
@@ -343,7 +337,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
               Back
             </Button>
           ) : null}
-          {step < STEPS.length - 1 ? (
+          {step < steps.length - 1 ? (
             <Button size="sm" disabled={!canAdvance} onClick={() => setStep((value) => value + 1)}>
               Continue
             </Button>

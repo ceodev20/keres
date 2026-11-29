@@ -95,7 +95,12 @@ impl CamoufoxRuntimeManager {
                     path.display()
                 )));
             }
-            let version = detect_version(&path)?;
+            let version = std::env::var("KERES_CAMOUFOX_VERSION")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .map(Ok)
+                .unwrap_or_else(|| detect_version(&path))?;
             return Ok(ResolvedExecutable {
                 path,
                 version,

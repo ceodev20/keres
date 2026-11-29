@@ -581,12 +581,14 @@ fn op_label(op: &AutomationOperation) -> &'static str {
         AutomationOperation::DialogInput { .. } => "dialogInput",
         AutomationOperation::ListDownloads => "listDownloads",
         AutomationOperation::ListNetworkRequests { .. } => "listNetworkRequests",
+        AutomationOperation::InspectRequestContext { .. } => "inspectRequestContext",
         AutomationOperation::SetInputFiles { .. } => "setInputFiles",
         AutomationOperation::ExportStorageState { .. } => "exportStorageState",
         AutomationOperation::ImportStorageState { .. } => "importStorageState",
         AutomationOperation::AddRoute { .. } => "addRoute",
         AutomationOperation::ClearRoutes { .. } => "clearRoutes",
         AutomationOperation::Batch { .. } => "batch",
+        AutomationOperation::WaitForResponse { .. } => "wait_for_response",
     }
 }
 

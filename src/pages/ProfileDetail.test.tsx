@@ -89,6 +89,10 @@ const mock = vi.hoisted(() => {
   };
 });
 
+vi.mock("../hooks/useDeveloperMode", () => ({
+  useDeveloperMode: () => true,
+}));
+
 vi.mock("../stores/profileStore", () => {
   const hook = (selector?: (s: typeof mock.state) => unknown) =>
     selector ? selector(mock.state) : mock.state;

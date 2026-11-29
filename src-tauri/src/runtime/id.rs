@@ -16,6 +16,7 @@ static TASK_COUNTER: AtomicU64 = AtomicU64::new(0);
 static ATTEMPT_COUNTER: AtomicU64 = AtomicU64::new(0);
 static RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
 static HUMAN_RECORDING_COUNTER: AtomicU64 = AtomicU64::new(0);
+static WORKFLOW_COUNTER: AtomicU64 = AtomicU64::new(0);
 static DELIVERY_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn timestamp_millis() -> u64 {
@@ -121,6 +122,13 @@ pub fn next_recording_id() -> String {
 pub fn next_human_recording_id() -> String {
     let counter = HUMAN_RECORDING_COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("hrec_{}_{counter}", timestamp_millis())
+}
+
+/// Generates a unique canonical workflow id (ADR-074). Migrated workflows
+/// keep their legacy recording id; new workflows use this prefix.
+pub fn next_workflow_id() -> String {
+    let counter = WORKFLOW_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("wf_{}_{counter}", timestamp_millis())
 }
 
 /// Generates a unique delivery id (Stage 25). One delivery is one channel's

@@ -122,19 +122,32 @@ pub fn classify(tool: &str) -> Option<ActionProfile> {
             class: ActionClass::Observe,
             risk: RiskLevel::Low,
         },
+        // Element reads are observation, not scripts: no page mutation and no
+        // evaluate permission. Leaving them unclassified made every
+        // Browse-and-Interact agent fail with AGENT_POLICY_DENIED.
+        "get_text" | "get_attribute" | "get_html" => ActionProfile {
+            class: ActionClass::Observe,
+            risk: RiskLevel::Low,
+        },
         "navigate" => ActionProfile {
             class: ActionClass::Navigate,
             risk: RiskLevel::Medium,
         },
         // Tab management changes browser state like navigation; the read-only
         // listing above stays observational.
-        "click" | "fill" | "press_key" | "open_tab" | "switch_tab" | "close_tab" => ActionProfile {
+        "click" | "fill" | "press_key" | "open_tab" | "switch_tab" | "close_tab"
+        | "double_click" | "right_click" | "hover" | "drag_and_drop" | "select_option"
+        | "focus" | "blur" | "scroll_into_view" | "handle_dialog" => ActionProfile {
             class: ActionClass::Interact,
             risk: RiskLevel::Medium,
         },
-        "evaluate" => ActionProfile {
+        "evaluate" | "rhai_step" | "get_cookies" | "clear_cookies" => ActionProfile {
             class: ActionClass::Script,
             risk: RiskLevel::High,
+        },
+        "upload_file" => ActionProfile {
+            class: ActionClass::File,
+            risk: RiskLevel::Medium,
         },
         "list_files" | "read_file" | "read_table" => ActionProfile {
             class: ActionClass::File,
@@ -461,6 +474,9 @@ mod tests {
             ("list_tabs", ActionClass::Observe),
             ("wait", ActionClass::Observe),
             ("find", ActionClass::Observe),
+            ("get_text", ActionClass::Observe),
+            ("get_attribute", ActionClass::Observe),
+            ("get_html", ActionClass::Observe),
             ("navigate", ActionClass::Navigate),
             ("click", ActionClass::Interact),
             ("fill", ActionClass::Interact),
@@ -468,7 +484,20 @@ mod tests {
             ("open_tab", ActionClass::Interact),
             ("switch_tab", ActionClass::Interact),
             ("close_tab", ActionClass::Interact),
+            ("double_click", ActionClass::Interact),
+            ("right_click", ActionClass::Interact),
+            ("hover", ActionClass::Interact),
+            ("drag_and_drop", ActionClass::Interact),
+            ("select_option", ActionClass::Interact),
+            ("focus", ActionClass::Interact),
+            ("blur", ActionClass::Interact),
+            ("scroll_into_view", ActionClass::Interact),
+            ("handle_dialog", ActionClass::Interact),
             ("evaluate", ActionClass::Script),
+            ("rhai_step", ActionClass::Script),
+            ("get_cookies", ActionClass::Script),
+            ("clear_cookies", ActionClass::Script),
+            ("upload_file", ActionClass::File),
             ("list_files", ActionClass::File),
             ("read_file", ActionClass::File),
             ("read_table", ActionClass::File),

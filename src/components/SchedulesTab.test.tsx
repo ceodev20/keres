@@ -115,7 +115,7 @@ describe("SchedulesTab", () => {
     const onNewTask = vi.fn();
     render(<SchedulesTab onNewTask={onNewTask} />);
     expect(screen.getByText(/No schedules yet/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/New task/i));
+    fireEvent.click(screen.getByText(/New schedule/i));
     expect(onNewTask).toHaveBeenCalled();
   });
 });

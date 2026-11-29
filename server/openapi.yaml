@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: >-
     Stage 27 service-data API (Cloudflare Worker + Supabase). Mirrors
-    api/AUTH_API.md §2–§4. Service data only — never workspace data.
+    api/AUTH_API.md Â§2â€“Â§4. Service data only â€” never workspace data.
 servers:
   - url: https://keres-backend-production.example.workers.dev
 paths:
@@ -63,7 +63,7 @@ paths:
   /v1/auth/complete:
     post:
       summary: Complete a sign-in from the callback/landing page (verified before poll unblocks)
-      description: Resolves the link by link_id, or — for provider-fallback clicks with no link context — by the verified email address (all live pending links for that email complete).
+      description: Resolves the link by link_id, or â€” for provider-fallback clicks with no link context â€” by the verified email address (all live pending links for that email complete).
       requestBody:
         required: true
         content:
@@ -113,7 +113,7 @@ paths:
   /v1/notifications:
     get:
       summary: Public operator broadcast feed (newest first, expired gone)
-      description: No auth — broadcasts are public announcements. Query audience=anonymous|free|pro filters to that slice plus untargeted items; undeclared sees everything (old apps, admin console).
+      description: No auth â€” broadcasts are public announcements. Query audience=anonymous|free|pro filters to that slice plus untargeted items; undeclared sees everything (old apps, admin console).
       parameters:
         - in: query
           name: audience
@@ -158,7 +158,7 @@ paths:
           description: "{ removed: true }"
   /v1/admin/accounts/{id}/plan:
     post:
-      summary: Timed Pro grant (days 0–3650, 0 = no expiry) or drop to Free
+      summary: Timed Pro grant (days 0â€“3650, 0 = no expiry) or drop to Free
       description: Operator key only. Upserts the entitlement row with a grant window; expiry is evaluated on read. Purchases clear the window.
       security:
         - adminKey: []
@@ -398,6 +398,117 @@ paths:
       responses:
         "200":
           description: Suspension cleared
+  /v1/cloud/status:
+    get:
+      summary: Cloud machines, jobs, usage, and caps for the signed-in account
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Cloud status
+  /v1/cloud/enable:
+    post:
+      summary: Enable managed cloud execution (idempotent per profile group)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Machine created or already present
+        "403":
+          description: UPGRADE_REQUIRED
+  /v1/cloud/disable:
+    post:
+      summary: Stop the machine and pause its schedules (volume retained)
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Disabled
+  /v1/cloud/schedules/sync:
+    post:
+      summary: Register or update a cloud dispatch plan
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Schedule stored
+  /v1/cloud/run-now:
+    post:
+      summary: Queue an immediate cloud run
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Job queued
+  /v1/cloud/profiles/sync:
+    post:
+      summary: Register an encrypted profile bundle and key envelope
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Bundle id and upload/download paths
+  /v1/cloud/remote-login:
+    post:
+      summary: Create a one-time interactive cloud login session
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Session id, WebSocket URL, and one-time token
+  /v1/cloud/usage:
+    get:
+      summary: Monthly cloud usage ledger
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Usage minutes, cap, and entries
+  /v1/cloud/runner/ready:
+    post:
+      summary: Runner boot announcement (machine token)
+      responses:
+        "200":
+          description: Machine state
+  /v1/cloud/jobs/claim:
+    post:
+      summary: Claim the next queued job for this machine (machine token)
+      responses:
+        "200":
+          description: Job and single-use job token, or null
+  /v1/cloud/jobs/{jobId}/heartbeat:
+    post:
+      summary: Extend the job lease (machine + job token)
+      parameters:
+        - in: path
+          name: jobId
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Lease extended
+  /v1/cloud/jobs/{jobId}/result:
+    post:
+      summary: Report the terminal job result (machine + job token)
+      parameters:
+        - in: path
+          name: jobId
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated job
+  /v1/cloud/machines/{machineId}/sleep:
+    post:
+      summary: Runner announces it is exiting (machine token)
+      parameters:
+        - in: path
+          name: machineId
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Machine marked stopped
 components:
   securitySchemes:
     bearerAuth:

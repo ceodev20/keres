@@ -1,10 +1,10 @@
 // Branded portal pages served directly by the Worker (no build step,
-// no framework, no external assets — everything inline so the pages work
+// no framework, no external assets  -  everything inline so the pages work
 // from any browser with zero dependencies).
 //
 // Visual language mirrors the desktop app (Aurora: dusty-rose brand on a
 // light canvas, dark-aware). Copy, element ids, and scripts are unchanged
-// from the plain version — presentation only, so the desktop polling flow
+// from the plain version  -  presentation only, so the desktop polling flow
 // and the backend tests keep working untouched.
 
 const CSS =
@@ -55,9 +55,9 @@ function shell(title: string, body: string): string {
     `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="theme-color" content="#f6f6fb">` +
-    `<title>${title} — Keres</title>${CSS}</head>` +
+    `<title>${title}  -  Keres</title>${CSS}</head>` +
     `<body><main class="card"><div class="badge" aria-hidden="true">K</div>` +
-    `${body}<footer>Keres · local-first browsing</footer></main></body></html>`
+    `${body}<footer>Keres  -  local-first browsing</footer></main></body></html>`
   );
 }
 
@@ -67,14 +67,14 @@ export function signInPage(linkId: string, pollPath: string): string {
   return shell(
     "Sign in",
     `<h1>Check your inbox</h1>` +
-      `<p>We emailed you a sign-in link. Open it on any device — this page continues by itself.</p>` +
-      `<p class="muted">Nothing there? Look in spam or junk — new senders often land there first. Links expire after 10 minutes.</p>` +
-      `<p class="pill"><span class="dot" aria-hidden="true"></span><span id="status">Waiting…</span></p>` +
+      `<p>We emailed you a sign-in link. Open it on any device  -  this page continues by itself.</p>` +
+      `<p class="muted">Nothing there? Look in spam or junk  -  new senders often land there first. Links expire after 10 minutes.</p>` +
+      `<p class="pill"><span class="dot" aria-hidden="true"></span><span id="status">Waiting - </span></p>` +
       `<script>(function(){var n=0;var t=setInterval(async function(){` +
-      `n++;if(n>150){clearInterval(t);document.getElementById('status').textContent='Still waiting — if you already signed in, you can close this tab and return to the app.';return;}` +
+      `n++;if(n>150){clearInterval(t);document.getElementById('status').textContent='Still waiting  -  if you already signed in, you can close this tab and return to the app.';return;}` +
       `try{var r=await fetch('${pollPath}?link_id=${safe}');var b=await r.json();` +
       `if(b.status==='complete'){clearInterval(t);` +
-      `document.getElementById('status').innerHTML='<span class=ok>You are signed in — return to the Keres app.</span>';}}catch(e){}` +
+      `document.getElementById('status').innerHTML='<span class=ok>You are signed in  -  return to the Keres app.</span>';}}catch(e){}` +
       `},2000);})();</script>`,
   );
 }
@@ -85,7 +85,7 @@ export function signedInPage(ok: boolean, message: string) {
   return shell(
     "Signed in",
     ok
-      ? `<div class="check" aria-hidden="true">✓</div><h1 class="ok">You are signed in</h1><p>Return to the Keres app — it picks this up automatically.</p>`
+      ? `<div class="check" aria-hidden="true"> - </div><h1 class="ok">You are signed in</h1><p>Return to the Keres app  -  it picks this up automatically.</p>`
       : `<div class="err"><h1>Sign-in didn't work</h1><p>${safe}</p></div><p class="muted">Start again from the Keres app to get a fresh link.</p>`,
   );
 }
@@ -94,8 +94,8 @@ export function signedInPage(ok: boolean, message: string) {
 export function billingSuccessPage(): string {
   return shell(
     "Welcome to Pro",
-    `<div class="check" aria-hidden="true">✓</div><h1 class="ok">Welcome to Keres Pro</h1>` +
-      `<p>Your payment went through. Return to the Keres app and press Refresh on your account — Pro unlocks within a minute.</p>`,
+    `<div class="check" aria-hidden="true"> - </div><h1 class="ok">Welcome to Keres Pro</h1>` +
+      `<p>Your payment went through. Return to the Keres app and press Refresh on your account  -  Pro unlocks within a minute.</p>`,
   );
 }
 
@@ -108,7 +108,7 @@ export function landingPage(): string {
   return shell(
     "Keres sign-in",
     `<h1>Keres sign-in</h1>` +
-      `<p id="msg">If you just clicked a sign-in link, open the Keres app — it picks up your session automatically.</p>` +
+      `<p id="msg">If you just clicked a sign-in link, open the Keres app  -  it picks up your session automatically.</p>` +
       `<p class="muted">Link didn't work? Start again from the Keres app to get a fresh one. Links expire after 10 minutes.</p>` +
       `<script>(function(){var h=location.hash||"";` +
       `if(/otp_expired|access_denied/.test(h)&&!/[?&]?(access_token|token_hash|token)=/.test(location.search+" "+h)){` +
@@ -119,11 +119,11 @@ export function landingPage(): string {
       `access_token:f.get('access_token')||'',refresh_token:f.get('refresh_token')||'',` +
       `token_hash:q.get('token_hash')||'',token:q.get('token')||'',type:q.get('type')||f.get('type')||'magiclink'};` +
       `if(!body.access_token&&!body.token_hash&&!body.token)return;` +
-      `document.getElementById('msg').textContent='Signing you in… keep this tab open for a moment.';` +
+      `document.getElementById('msg').textContent='Signing you in -  keep this tab open for a moment.';` +
       `fetch('/v1/auth/complete',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})` +
       `.then(function(r){return r.json();})` +
       `.then(function(b){` +
-      `if(b&&b.ok){document.getElementById('msg').textContent='You are signed in — return to the Keres app.';}` +
+      `if(b&&b.ok){document.getElementById('msg').textContent='You are signed in  -  return to the Keres app.';}` +
       `else{document.getElementById('msg').textContent=(b&&b.message)||'This sign-in link is invalid or expired. Start again from the Keres app.';}` +
       `})` +
       `.catch(function(){document.getElementById('msg').textContent='Could not reach the sign-in service. Check your connection, then reload this page.';});` +
@@ -143,9 +143,29 @@ export function adminPage(): string {
     `<meta name="viewport" content="width=device-width,initial-scale=1">` +
     `<meta name="theme-color" content="#f6f6fb">` +
     `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%239b666f'/%3E%3Cstop offset='.55' stop-color='%238a5560'/%3E%3Cstop offset='1' stop-color='%2374454e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Ctext x='32' y='45' font-family='Arial,sans-serif' font-size='36' font-weight='bold' fill='white' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">` +
-    `<title>Operator console — Keres</title>${CSS}` +
+    `<title>Operator console  -  Keres</title>${CSS}` +
     `<style>` +
-    `.wide{max-width:56rem;text-align:left}` +
+    `.wide{max-width:68rem;text-align:left}` +
+    `.admin-top{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-bottom:1rem;border-bottom:1px solid #e4e3f0;margin-bottom:1rem}` +
+    `.admin-id{display:flex;align-items:center;gap:.75rem;min-width:0}` +
+    `.admin-id h1{margin:0;font-size:1.15rem}` +
+    `.admin-id p{margin:2px 0 0;font-size:.75rem;color:#8a88a6}` +
+    `.stat-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.6rem;margin:.75rem 0 1rem}` +
+    `.stat{background:#fbfaff;border:1px solid #e4e3f0;border-radius:14px;padding:.85rem .9rem;min-height:5.2rem}` +
+    `.stat .k{font-size:.7rem;letter-spacing:.08em;text-transform:uppercase;color:#8a88a6;font-weight:700}` +
+    `.stat .v{font-size:1.35rem;font-weight:700;letter-spacing:-.03em;margin-top:.35rem;color:#17162b}` +
+    `.stat .s{font-size:.72rem;color:#8a88a6;margin-top:.2rem;line-height:1.35}` +
+    `.stat.accent{background-image:linear-gradient(135deg,#9b666f 0%,#8a5560 55%,#74454e 100%);border:0;color:#fff}` +
+    `.stat.accent .k,.stat.accent .s{color:rgba(255,255,255,.72)}.stat.accent .v{color:#fff}` +
+    `.panel{background:#fbfaff;border:1px solid #e4e3f0;border-radius:16px;padding:1rem;margin:.6rem 0}` +
+    `.panel-head{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-bottom:.6rem}` +
+    `.panel-head h2{margin:0;font-size:.8rem;text-transform:uppercase;letter-spacing:.08em;color:#8a88a6}` +
+    `.tabs{display:flex;gap:.4rem;flex-wrap:wrap;margin:.4rem 0 .8rem}` +
+    `.tabs button{padding:.45rem .8rem;border-radius:999px}` +
+    `.tabs button.active{background:#17162b;color:#fff;border-color:#17162b}` +
+    `#list table{font-size:.8rem}#list td{vertical-align:middle}` +
+    `.meter{height:7px;border-radius:999px;background:#ece9f6;overflow:hidden;margin-top:.5rem}` +
+    `.meter span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#9b666f,#74454e)}` +
     `.row{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.5rem 0}` +
     `input[type=text],input[type=password],textarea,select{flex:1;min-width:12rem;padding:.5rem .75rem;border:1px solid #e4e3f0;border-radius:10px;font:inherit;background:#fff;color:#17162b}` +
     `button{padding:.5rem 1rem;border:1px solid #e4e3f0;border-radius:10px;background:#f1f0fa;color:#17162b;font:inherit;cursor:pointer}` +
@@ -160,7 +180,7 @@ export function adminPage(): string {
     `.tag.bad{background:#fef2f2;border-color:#fecaca;color:#991b1b}` +
     `.tag.warn{background:#fffbeb;border-color:#fde68a;color:#92400e}` +
     `.tag.good{background:#f0fdf4;border-color:#bbf7d0;color:#15803d}` +
-    `#err{color:#991b1b;font-size:.875rem;min-height:1.25rem}` +
+    `#err{color:#991b1b;font-size:.875rem;min-height:1.25rem}[hidden]{display:none!important}` +
     `@media (max-width:640px){` +
     `.wide{padding:1.25rem;border-radius:16px}` +
     `h1{font-size:1.1rem}` +
@@ -169,24 +189,48 @@ export function adminPage(): string {
     `button{min-height:44px;width:100%}` +
     `table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}` +
     `th,td{white-space:nowrap}` +
-    `th:first-child,td:first-child{white-space:normal}}` +
+    `th:first-child,td:first-child{white-space:normal}` +
+    `.tabs button{width:auto}[hidden]{display:none!important}#list tr:first-child{display:none}` +
+    `#overview .panel{overflow:visible}#overview table,#overview tbody,#overview tr,#overview td{display:block}#overview tr:first-child{display:none}` +
+    `#overview tr{border:1px solid #e4e3f0;border-radius:12px;padding:.55rem .65rem;margin:.55rem 0}` +
+    `#overview td{display:flex;justify-content:space-between;gap:1rem;border:0;padding:.18rem 0;white-space:normal}` +
+    `#overview td:nth-child(2)::before{content:"Plan"}#overview td:nth-child(3)::before{content:"Compute"}#overview td:nth-child(4)::before{content:"Last active"}` +
+    `#overview td:first-child{display:block}` +
+    `#list table,#list tbody,#list tr,#list td{display:block}#list thead{display:none}` +
+    `#list tr{border:1px solid #e4e3f0;border-radius:12px;padding:.55rem .65rem;margin:.55rem 0}` +
+    `#list td{display:flex;justify-content:space-between;gap:1rem;border:0;padding:.18rem 0;white-space:normal}` +
+    `#list td::before{content:"";color:#8a88a6;font-size:.72rem;font-weight:700;flex:0 0 auto}` +
+    `#list td:nth-child(2)::before{content:"Name"}#list td:nth-child(3)::before{content:"Plan"}` +
+    `#list td:nth-child(4)::before{content:"Devices"}#list td:nth-child(5)::before{content:"Cloud"}` +
+    `#list td:nth-child(6)::before{content:"Cost"}#list td:nth-child(7)::before{content:"Last active"}` +
+    `#list td:nth-child(8)::before{content:"Billing"}#list td:nth-child(9){justify-content:flex-end}` +
+    `#list td:nth-child(1){display:block}#list td:nth-child(9) button{width:auto}` +
+    `#list td:nth-child(1)::before{display:none}}` +
     `@media (prefers-color-scheme:dark){` +
     `input[type=text],input[type=password],textarea,select{background:#1c1930;border-color:#292540;color:#eeedf7}` +
     `button{background:#1c1930;border-color:#292540;color:#eeedf7}` +
     `button.danger{background:rgba(153,27,27,.15);border-color:rgba(153,27,27,.4);color:#fca5a5}` +
-    `th,td{border-color:#292540}.tag{background:#1c1930;border-color:#292540}}` +
+    `th,td{border-color:#292540}.tag{background:#1c1930;border-color:#292540}` +
+    `.stat,.panel{background:#171425;border-color:#292540}.stat .v{color:#eeedf7}.stat .k,.stat .s{color:#8a86a8}` +
+    `.tabs button.active{background:#eeedf7;color:#17162b;border-color:#eeedf7}.meter{background:#292540}` +
+    `.admin-top{border-color:#292540}#list tr,#overview tr{border-color:#292540}}` +
     `</style></head>` +
-    `<body><main class="card wide"><div style="display:flex;align-items:center;gap:.75rem">` +
-    `<svg width="40" height="40" viewBox="0 0 64 64" role="img" aria-label="Keres"><defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b666f"/><stop offset=".55" stop-color="#8a5560"/><stop offset="1" stop-color="#74454e"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#kg)"/><text x="32" y="45" font-family="Arial,sans-serif" font-size="36" font-weight="bold" fill="#fff" text-anchor="middle">K</text></svg>` +
-    `<h1 style="margin:0">Operator console</h1></div>` +
-    `<p class="muted">Lookup, inspect, suspend — nothing else. Every suspension and revocation is audit-logged. The key stays in this page's memory only.</p>` +
-    `<div class="row"><input id="key" type="password" placeholder="Operator key" autocomplete="off"><button class="primary" id="unlock">Unlock</button></div>` +
+    `<body><main class="card wide">` +
+    `<div class="admin-top"><div class="admin-id">` +
+    `<svg width="42" height="42" viewBox="0 0 64 64" role="img" aria-label="Keres"><defs><linearGradient id="kg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b666f"/><stop offset=".55" stop-color="#8a5560"/><stop offset="1" stop-color="#74454e"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#kg)"/><text x="32" y="45" font-family="Arial,sans-serif" font-size="36" font-weight="bold" fill="#fff" text-anchor="middle">K</text></svg>` +
+    `<div><h1>Operator console</h1><p>Keres Cloud overview, accounts, devices, and announcements.</p></div>` +
+    `</div><span class="tag good">Secure session</span></div>` +
+    `<p class="muted">The key stays in this page's memory only. Every suspension, plan change, and revocation is audit-logged.</p>` +
+    `<div class="row" id="unlockRow"><input id="key" type="password" placeholder="Operator key" autocomplete="off"><button class="primary" id="unlock">Unlock dashboard</button></div>` +
     `<div id="err" role="alert"></div>` +
     `<div id="app" hidden>` +
-    `<div class="row"><button id="tabA" class="primary">Accounts</button><button id="tabI">Anonymous installs</button><button id="tabB">Broadcasts</button></div>` +
+    `<div id="overview"></div>` +
+    `<div class="tabs"><button id="tabA" class="active">Accounts</button><button id="tabI">Anonymous installs</button><button id="tabB">Broadcasts</button></div>` +
+    `<div class="panel"><div class="panel-head"><h2 id="listTitle">Accounts</h2><span class="muted" id="listCount"></span></div>` +
     `<div class="row"><input id="q" type="text" placeholder="Search account id or name"><button id="search">Search</button></div>` +
-    `<div id="list"></div><hr><div id="detail"><p class="muted">Pick an account above.</p></div>` +
-    `</div><footer>Keres · operator console</footer></main>` +
+    `<div id="list"></div></div>` +
+    `<div class="panel"><div class="panel-head"><h2>Account detail</h2></div><div id="detail"><p class="muted">Pick an account above to inspect devices, plan, cloud usage, and audit history.</p></div></div>` +
+    `</div><footer>Keres  -  operator console</footer></main>` +
     `<script>(function(){` +
     `var KEY="";` +
     `var err=function(t){document.getElementById('err').textContent=t||"";};` +
@@ -196,30 +240,51 @@ export function adminPage(): string {
     `};` +
     `var esc=function(s){return String(s==null?"":s).replace(/[<>&"]/g,function(c){return{"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[c];});};` +
     `var tag=function(t,cls){return '<span class="tag '+(cls||"")+'">'+esc(t)+"</span>";};` +
-    `var when=function(ms){if(!ms)return "—";try{return new Date(ms).toISOString().replace("T"," ").slice(0,16);}catch(e){return "—";}};` +
+    `var when=function(ms){if(!ms)return " - ";try{return new Date(ms).toISOString().replace("T"," ").slice(0,16);}catch(e){return " - ";}};` +
     `var ago=function(ms){if(!ms)return "never";var s=Math.max(0,Math.floor((Date.now()-ms)/1000));` +
     `if(s<90)return "just now";var m=Math.floor(s/60);if(m<90)return m+"m ago";var h=Math.floor(m/60);if(h<48)return h+"h ago";return Math.floor(h/24)+"d ago";};` +
     `var statusTag=function(a){` +
     `if(a.suspended)return tag("suspended","bad");` +
     `return tag(a.plan==="pro"?"pro":"free",a.plan==="pro"?"good":"");};` +
     `var devTag=function(s){return s==="active"?tag("active","good"):s==="pending"?tag("pending","warn"):tag("revoked","bad");};` +
+    `var setTab=function(id,title){["tabA","tabI","tabB"].forEach(function(x){document.getElementById(x).className=x===id?"active":"";});` +
+    `document.getElementById("listTitle").textContent=title;};` +
+    `var money=function(c){return "$"+(Math.max(0,c||0)/100).toFixed(2);};` +
+    `var renderOverview=function(accounts){` +
+    `var total=accounts.length,pro=0,suspended=0,devices=0,devicesActive=0,compute=0,limit=0,recurring=0,estimated=0,machines=0,schedules=0,anomalies=0;` +
+    `accounts.forEach(function(a){if(a.plan==="pro")pro++;if(a.suspended)suspended++;devices+=a.deviceTotal||0;devicesActive+=a.deviceActive||0;compute+=a.computeMinutesUsed||0;limit+=a.computeMinutesLimit||0;recurring+=a.monthlyRecurringCents||0;estimated+=a.estimatedUsageCents||0;machines+=a.cloudMachineCount||0;schedules+=a.cloudScheduleCount||0;anomalies+=a.anomalyCount||0;});` +
+    `var pct=limit>0?Math.min(100,Math.round(compute/limit*100)):0;` +
+    `var top=accounts.slice().sort(function(a,b){return (b.computeMinutesUsed||0)-(a.computeMinutesUsed||0);}).slice(0,5);` +
+    `document.getElementById("overview").innerHTML="<div class='stat-grid'>"+` +
+    `"<div class='stat accent'><div class='k'>Accounts</div><div class='v'>"+total+"</div><div class='s'>"+pro+" Pro  -  "+suspended+" suspended</div></div>"+` +
+    `"<div class='stat'><div class='k'>Active devices</div><div class='v'>"+devicesActive+"</div><div class='s'>of "+devices+" registered</div></div>"+` +
+    `"<div class='stat'><div class='k'>Monthly recurring</div><div class='v'>"+money(recurring)+"</div><div class='s'>Estimated value "+money(estimated)+"</div></div>"+` +
+    `"<div class='stat'><div class='k'>Cloud compute</div><div class='v'>"+compute+"m</div><div class='s'>of "+limit+"m allowed  -  "+pct+"%</div><div class='meter'><span style='width:"+pct+"%'></span></div></div>"+` +
+    `"<div class='stat'><div class='k'>Cloud fleet</div><div class='v'>"+machines+"</div><div class='s'>"+schedules+" schedules</div></div>"+` +
+    `"<div class='stat'><div class='k'>Anomalies</div><div class='v'>"+anomalies+"</div><div class='s'>"+(anomalies?"Needs review":"All clear")+"</div></div>"+` +
+    `"</div><div class='panel'><div class='panel-head'><h2>Top cloud usage</h2><span class='muted'>This period</span></div>"+` +
+    `"<table><tr><th>Account</th><th>Plan</th><th>Compute</th><th>Last active</th></tr>"+` +
+    `top.map(function(a){return "<tr><td><strong>"+esc(a.displayLabel||a.id)+"</strong><br><span class='muted'><code>"+esc(a.id)+"</code></span></td><td>"+statusTag(a)+"</td><td>"+(a.computeMinutesUsed||0)+"m</td><td>"+ago(a.lastActiveMs)+"</td></tr>";}).join("")+` +
+    `"</table></div>";};` +
+    `var overviewLoaded=false;` +
+    `var loadOverview=function(){if(overviewLoaded)return;api("/v1/admin/accounts?limit=200").then(function(r){if(r.status===200){overviewLoaded=true;renderOverview(r.body.accounts||[]);}});};` +
     `var VIEW="accounts";` +
     `var reload=function(){` +
     `if(VIEW==="installs"){loadInstallList(document.getElementById('q').value);}else if(VIEW==="broadcasts"){loadBroadcasts();}else{loadList(document.getElementById('q').value);}};` +
-    `document.getElementById('tabA').onclick=function(){VIEW="accounts";` +
+    `document.getElementById('tabA').onclick=function(){VIEW="accounts";setTab("tabA","Accounts");loadOverview();` +
     `document.getElementById('q').placeholder="Search account id or name";` +
     `document.getElementById('detail').innerHTML='<p class="muted">Pick an account above.</p>';reload();};` +
-    `document.getElementById('tabI').onclick=function(){VIEW="installs";` +
+    `document.getElementById('tabI').onclick=function(){VIEW="installs";setTab("tabI","Anonymous installs");` +
     `document.getElementById('q').placeholder="Search install id or app version";` +
-    `document.getElementById('detail').innerHTML='<p class="muted">Pick an install above. These machines never signed in — suspending one blocks its app with your message.';reload();};` +
-    `document.getElementById('tabB').onclick=function(){VIEW="broadcasts";` +
+    `document.getElementById('detail').innerHTML='<p class="muted">Pick an install above. These machines never signed in  -  suspending one blocks its app with your message.';reload();};` +
+    `document.getElementById('tabB').onclick=function(){VIEW="broadcasts";setTab("tabB","Broadcasts");` +
     `document.getElementById('q').placeholder="Broadcasts are newest-first";` +
     `document.getElementById('detail').innerHTML=` +
     `"<h1>Broadcast to every app</h1>"+` +
-    `"<p class='muted'>Lands behind every user's bell icon within minutes. High priority also pops a modal they must close. Visible 1–90 days.</p>"+` +
+    `"<p class='muted'>Lands behind every user's bell icon within minutes. High priority also pops a modal they must close. Visible 1 - 90 days.</p>"+` +
     `'<div class="row"><input id="btitle" type="text" placeholder="Title (max 120 characters)"></div>'+` +
     `'<div class="row"><textarea id="bbody" rows="3" placeholder="Message (max 1000 characters)"></textarea></div>'+` +
-    `'<div class="row"><select id="bpri"><option value="low">Low — bell only, no badge</option><option value="normal" selected>Normal — bell + unread badge</option><option value="high">High — bell + badge + popup modal</option></select>'+` +
+    `'<div class="row"><select id="bpri"><option value="low">Low  -  bell only, no badge</option><option value="normal" selected>Normal  -  bell + unread badge</option><option value="high">High  -  bell + badge + popup modal</option></select>'+` +
     `'<span class="muted">Show to:</span> '+` +
     `'<label><input id="baud-anon" type="checkbox" checked> Anonymous</label>'+` +
     `'<label><input id="baud-free" type="checkbox" checked> Free</label>'+` +
@@ -228,7 +293,7 @@ export function adminPage(): string {
     `'<div class="row">'+` +
     `'<input id="blink" type="text" placeholder="Follow-up https link (optional)">'+` +
     `'<input id="bttl" type="text" placeholder="Days visible (default 30)">'+` +
-    `'<input id="baccounts" type="text" placeholder="Target account id(s), comma-separated — blank = untargeted"></div>'+` +
+    `'<input id="baccounts" type="text" placeholder="Target account id(s), comma-separated  -  blank = untargeted"></div>'+` +
     `'<div class="row"><button class="primary" id="bsend">Broadcast</button></div>';` +
     `document.getElementById('bsend').onclick=sendBroadcast;loadBroadcasts();};` +
     `function sendBroadcast(){` +
@@ -250,9 +315,9 @@ export function adminPage(): string {
     `var rows=(r.body.notifications||[]).map(function(n){` +
     `var pri=n.priority==="high"?tag("high","bad"):n.priority==="low"?tag("low",""):tag("normal","warn");` +
     `var aud=(n.audiences&&n.audiences.length)?n.audiences.map(function(a){return tag(a,"");}).join(" "):tag("everyone","good");` +
-    `var tgt=(n.accountIds&&n.accountIds.length)?n.accountIds.map(function(a){return tag("→ "+a,"warn");}).join(" "):"";` +
+    `var tgt=(n.accountIds&&n.accountIds.length)?n.accountIds.map(function(a){return tag(" -  "+a,"warn");}).join(" "):"";` +
     `return "<tr><td>"+when(n.createdAtMs)+"<br><span class='muted'>until "+when(n.expiresAtMs)+"</span></td><td>"+pri+"<br>"+aud+(tgt?"<br>"+tgt:"")+"</td>"+` +
-    `"<td><strong>"+esc(n.title)+"</strong><br><span class='muted'>"+esc(n.body).slice(0,140)+(n.body&&n.body.length>140?"…":"")+"</span>"+(n.link?'<br><code>'+esc(n.link)+"</code>":"")+"</td>"+` +
+    `"<td><strong>"+esc(n.title)+"</strong><br><span class='muted'>"+esc(n.body).slice(0,140)+(n.body&&n.body.length>140?" - ":"")+"</span>"+(n.link?'<br><code>'+esc(n.link)+"</code>":"")+"</td>"+` +
     `'<td><button class="danger" data-bdel="'+esc(n.id)+'">Delete</button></td></tr>';}).join("");` +
     `document.getElementById('list').innerHTML="<table><tr><th>Sent (until)</th><th>Priority</th><th>Message</th><th></th></tr>"+(rows||'<tr><td colspan="4">No broadcasts. Compose one below.</td></tr>')+"</table>";` +
     `var bd=document.getElementById('list').querySelectorAll('button[data-bdel]');` +
@@ -265,21 +330,23 @@ export function adminPage(): string {
     `document.getElementById('unlock').onclick=function(){` +
     `KEY=document.getElementById('key').value;err("");` +
     `api('/v1/admin/accounts?limit=1').then(function(r){` +
-    `if(r.status===200){document.getElementById('app').hidden=false;loadList("");}` +
+    `if(r.status===200){document.getElementById('app').hidden=false;document.getElementById('unlockRow').hidden=true;loadOverview();loadList("");}` +
     `else if(r.status===503){err("The operator console is disabled on this backend (no key configured).");}` +
     `else{err("Wrong operator key.");KEY="";}` +
     `}).catch(function(){err("Could not reach the backend.");});};` +
     `document.getElementById('search').onclick=function(){reload();};` +
     `function loadList(q){` +
-    `api('/v1/admin/accounts?search='+encodeURIComponent(q)+'&limit=50').then(function(r){` +
+    `api('/v1/admin/accounts?search='+encodeURIComponent(q)+'&limit=200').then(function(r){` +
     `if(r.status!==200){err((r.body&&r.body.message)||"Lookup failed.");return;}` +
     `var rows=(r.body.accounts||[]).map(function(a){` +
-    `var anom=(a.anomalyCount||0)>0?' <span class="tag bad">⚠ '+a.anomalyCount+"</span>":"";` +
+    `var anom=(a.anomalyCount||0)>0?' <span class="tag bad"> -  '+a.anomalyCount+"</span>":"";` +
     `return "<tr><td><code>"+esc(a.id)+"</code><br><span class='muted'>since "+when(a.accountCreatedMs)+"</span></td><td>"+esc(a.displayLabel)+"</td><td>"+statusTag(a)+anom+"</td>"+` +
     `"<td>"+a.deviceActive+"/"+a.deviceTotal+(a.devicePending?" ("+a.devicePending+" waiting)":"")+"</td>"+` +
+    `"<td>"+(a.cloudMachineCount?(a.computeMinutesUsed+"m / "+a.computeMinutesLimit+"m<br><span class='muted'>"+a.cloudMachineCount+" machine(s), "+a.cloudScheduleCount+" schedule(s)</span>"):"-")+"</td>"+` +
+    `"<td>$"+((a.estimatedUsageCents||0)/100).toFixed(2)+"<br><span class='muted'>compute $"+((a.computeValueCents||0)/100).toFixed(2)+" + recurring</span></td>"+` +
     `"<td>"+ago(a.lastActiveMs)+"</td>"+` +
-    `"<td>"+esc(a.subscriptionStatus)+'</td><td><button data-id="'+esc(a.id)+'">Open</button></td></tr>';}).join("");` +
-    `document.getElementById('list').innerHTML="<table><tr><th>Account (since)</th><th>Name</th><th>Plan</th><th>Devices</th><th>Last active</th><th>Billing</th><th></th></tr>"+(rows||'<tr><td colspan="7">No accounts.</td></tr>')+"</table>";` +
+    `"<td>"+esc(a.subscriptionStatus)+"  -  $"+((a.monthlyRecurringCents||0)/100).toFixed(2)+"/mo"+'</td><td><button data-id="'+esc(a.id)+'">Open</button></td></tr>';}).join("");` +
+    `document.getElementById('listCount').textContent=(r.body.accounts||[]).length+" shown";document.getElementById('list').innerHTML="<table><tr><th>Account (since)</th><th>Name</th><th>Plan</th><th>Devices</th><th>Cloud</th><th>Cost</th><th>Last active</th><th>Billing</th><th></th></tr>"+(rows||'<tr><td colspan="9">No accounts.</td></tr>')+"</table>";` +
     `var btns=document.getElementById('list').querySelectorAll('button[data-id]');` +
     `for(var i=0;i<btns.length;i++){btns[i].onclick=function(){loadDetail(this.getAttribute('data-id'));};}` +
     `});};` +
@@ -288,7 +355,7 @@ export function adminPage(): string {
     `if(r.status!==200){err((r.body&&r.body.message)||"Lookup failed.");return;}` +
     `var rows=(r.body.installs||[]).map(function(x){` +
     `return "<tr><td><code>"+esc(x.installId)+"</code><br><span class='muted'>first "+when(x.firstSeenMs)+"</span></td>"+` +
-    `"<td>"+esc(x.appVersion||"—")+"</td><td>"+esc(x.platform||"—")+(x.client?" · "+esc(x.client):"")+"</td>"+` +
+    `"<td>"+esc(x.appVersion||" - ")+"</td><td>"+esc(x.platform||" - ")+(x.client?"  -  "+esc(x.client):"")+"</td>"+` +
     `"<td>"+(x.suspended?tag("suspended","bad"):tag("free",""))+(x.accountId?" "+tag("claimed","good"):"")+"</td>"+` +
     `"<td>"+ago(x.lastSeenMs)+"</td>"+` +
     `'</td><td><button data-install="'+esc(x.installId)+'">Open</button></td></tr>';}).join("");` +
@@ -305,7 +372,7 @@ export function adminPage(): string {
     `"<p>"+(x.suspended?tag("suspended","bad"):tag("free",""))+(x.accountId?" claimed by <code>"+esc(x.accountId)+"</code>":" never signed in")+"</p>"+` +
     `(x.suspended&&x.suspendedReason?"<p>Reason: "+esc(x.suspendedReason)+"</p>":"")+` +
     `(x.suspended&&x.suspendedMessage?"<p>"+esc(x.suspendedMessage)+"</p>":"")+` +
-    `"<p class='muted'>App "+esc(x.appVersion||"—")+" · "+esc(x.platform||"—")+(x.client?" · "+esc(x.client):"")+" · first "+when(x.firstSeenMs)+" · last active "+ago(x.lastSeenMs)+(x.lastCountry?" · "+esc(x.lastCountry):"")+"</p>"+` +
+    `"<p class='muted'>App "+esc(x.appVersion||" - ")+"  -  "+esc(x.platform||" - ")+(x.client?"  -  "+esc(x.client):"")+"  -  first "+when(x.firstSeenMs)+"  -  last active "+ago(x.lastSeenMs)+(x.lastCountry?"  -  "+esc(x.lastCountry):"")+"</p>"+` +
     `'<div class="row"><input id="reason" type="text" placeholder="Suspension reason (required, for your records)">'+` +
     `'<input id="umsg" type="text" placeholder="Message the user sees in the app (optional)">'+` +
     `(x.suspended?'<button id="iunsuspend">Unsuspend</button>':'<button class="danger" id="isuspend">Suspend</button>')+` +
@@ -334,20 +401,21 @@ export function adminPage(): string {
     `if(r.status!==200){err((r.body&&r.body.message)||"Account not found.");return;}` +
     `var a=r.body.account;` +
     `var devs=(r.body.devices||[]).map(function(d){` +
-    `return "<tr><td><code>"+esc(d.deviceId)+"</code><br><span class='muted'>first "+when(d.registeredAtMs)+"</span></td><td>"+esc(d.name)+"</td><td>"+esc(d.platform)+(d.client?" · "+esc(d.client):"")+(d.appVersion?" · v"+esc(d.appVersion):"")+"</td><td>"+devTag(d.status)+"</td>"+` +
-    `"<td>"+esc(d.lastCountry||"—")+"<br><span class='muted'>"+ago(d.lastSeenMs)+"</span></td><td>"+(d.signInCount||0)+"</td>"+` +
+    `return "<tr><td><code>"+esc(d.deviceId)+"</code><br><span class='muted'>first "+when(d.registeredAtMs)+"</span></td><td>"+esc(d.name)+"</td><td>"+esc(d.platform)+(d.client?"  -  "+esc(d.client):"")+(d.appVersion?"  -  v"+esc(d.appVersion):"")+"</td><td>"+devTag(d.status)+"</td>"+` +
+    `"<td>"+esc(d.lastCountry||" - ")+"<br><span class='muted'>"+ago(d.lastSeenMs)+"</span></td><td>"+(d.signInCount||0)+"</td>"+` +
     `'<td>'+(d.status==="revoked"?"":'<button data-revoke="'+esc(d.deviceId)+'">Revoke</button>')+"</td></tr>";}).join("");` +
     `var audit=(r.body.audit||[]).map(function(e){` +
     `return "<tr data-ev=\\""+esc(e.event)+"\\"><td><code>"+esc(e.event)+"</code></td><td><code>"+esc(e.deviceId)+"</code></td><td>"+new Date(e.atMs).toISOString()+"</td></tr>";}).join("");` +
     `var anomalies=(r.body.anomalies||[]).map(function(x){` +
-    `return tag((x.severity==="high"?"⚠ ":"")+x.message,x.severity==="high"?"bad":x.severity==="low"?"":"warn");}).join(" ");` +
+    `return tag((x.severity==="high"?" -  ":"")+x.message,x.severity==="high"?"bad":x.severity==="low"?"":"warn");}).join(" ");` +
     `var alerts=(r.body.alerts||[]).map(function(x){return tag(x,"warn");}).join(" ");` +
     `var planLine="Plan: "+statusTag({suspended:false,plan:a.plan});` +
+    `planLine+="  -  "+esc(a.cloudPack)+" cloud  -  "+a.computeMinutesUsed+"m / "+a.computeMinutesLimit+"m used  -  "+a.cloudMachineCount+" machine(s)  -  Cloud Files "+Math.round((a.cloudFilesQuotaBytes||0)/1073741824)+" GB  -  $"+((a.monthlyRecurringCents||0)/100).toFixed(2)+"/mo";` +
     `if(a.plan==="pro"&&a.proExpiresAtMs){planLine+=" until "+when(a.proExpiresAtMs);}` +
-    `else if(a.plan==="pro"){planLine+=" (no expiry — purchase or manual)";}` +
+    `else if(a.plan==="pro"){planLine+=" (no expiry  -  purchase or manual)";}` +
     `document.getElementById('detail').innerHTML=` +
     `"<h1>"+esc(a.displayLabel||a.id)+"</h1>"+` +
-    `"<p><code>"+esc(a.id)+"</code> "+statusTag(a)+(a.suspended&&a.suspendedReason?" — "+esc(a.suspendedReason):"")+"</p>"+` +
+    `"<p><code>"+esc(a.id)+"</code> "+statusTag(a)+(a.suspended&&a.suspendedReason?"  -  "+esc(a.suspendedReason):"")+"</p>"+` +
     `(a.suspended&&a.suspendedMessage?"<p>"+esc(a.suspendedMessage)+"</p>":"")+` +
     `(anomalies?"<h1>Anomalies</h1><p>"+anomalies+"</p>":"")+` +
     `(alerts?"<p>"+alerts+"</p>":"")+` +
@@ -376,7 +444,7 @@ export function adminPage(): string {
     `if(pg){pg.onclick=function(){` +
     `var raw=document.getElementById('pdays').value.trim();` +
     `var days=raw===""?0:parseInt(raw,10);` +
-    `if(!isFinite(days)||days<0||days>3650){err("Days must be blank or 0–3650.");return;}` +
+    `if(!isFinite(days)||days<0||days>3650){err("Days must be blank or 0 - 3650.");return;}` +
     `var label=days>0?days+" days":"no expiry";` +
     `if(!confirm("Grant Pro to "+a.id+" for "+label+"?"))return;` +
     `api('/v1/admin/accounts/'+encodeURIComponent(a.id)+'/plan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({plan:"pro",days:days})}).then(function(x){` +
@@ -417,8 +485,8 @@ export function adminPage(): string {
 
 /**
  * Email-link callback page. Supabase delivers the verified session in the
- * URL FRAGMENT (#access_token=…&refresh_token=…), which never reaches a
- * server — so this page reads it in the browser and posts it (plus the link
+ * URL FRAGMENT (#access_token= - &refresh_token= - ), which never reaches a
+ * server  -  so this page reads it in the browser and posts it (plus the link
  * id from the path) to the completion endpoint. The desktop is already
  * polling and signs in by itself from there.
  */
@@ -426,8 +494,8 @@ export function callbackPage(linkId: string, completePath: string): string {
   const safe = linkId.replace(/[^A-Za-z0-9_-]/g, "");
   return shell(
     "Sign in",
-    `<h1>Signing you in…</h1>` +
-      `<p class="pill"><span class="dot" aria-hidden="true"></span><span class="muted" id="status">Finishing up — keep this tab open for a moment.</span></p>` +
+    `<h1>Signing you in - </h1>` +
+      `<p class="pill"><span class="dot" aria-hidden="true"></span><span class="muted" id="status">Finishing up  -  keep this tab open for a moment.</span></p>` +
       `<script>(function(){` +
       `var status=function(t){document.getElementById('status').textContent=t;};` +
       `var q=new URLSearchParams(location.search);` +
@@ -442,7 +510,7 @@ export function callbackPage(linkId: string, completePath: string): string {
       `fetch('${completePath}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})` +
       `.then(function(r){return r.json();})` +
       `.then(function(b){` +
-      `if(b&&b.ok){status('You are signed in — return to the Keres app.');}` +
+      `if(b&&b.ok){status('You are signed in  -  return to the Keres app.');}` +
       `else{status((b&&b.message)||'This sign-in link is invalid or expired. Start again from the Keres app.');}` +
       `})` +
       `.catch(function(){status('Could not reach the sign-in service. Check your connection, then reload this page.');});` +

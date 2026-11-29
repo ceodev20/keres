@@ -1,0 +1,40 @@
+{
+  "name": "Keres Remote",
+  "short_name": "Keres",
+  "description": "Remote browser control, schedules, alerts, and Cloud Files for Keres.",
+  "id": "/mobile/",
+  "start_url": "/mobile/home",
+  "scope": "/mobile/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "launch_handler": { "client_mode": "navigate-existing" },
+  "orientation": "portrait-primary",
+  "background_color": "#f6f2f4",
+  "theme_color": "#8a5560",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {
+      "src": "/mobile/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/mobile/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/mobile/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    { "name": "Cloud browser", "url": "/mobile/cloud", "icons": [] },
+    { "name": "Schedules", "url": "/mobile/schedules", "icons": [] },
+    { "name": "Alerts", "url": "/mobile/alerts", "icons": [] }
+  ]
+}

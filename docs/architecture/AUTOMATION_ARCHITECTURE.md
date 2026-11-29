@@ -287,6 +287,12 @@ Local automation endpoints should:
   session→permission→capability→input→execute→normalize→event.
 - **Element refs:** snapshots return `el_...` refs resolved lazily via stable
   CSS paths; invalidated on navigation (`ELEMENT_STALE`).
+- **Shadow DOM:** CSS locators accept `host >>> inner` for open shadow roots
+  (nested chains supported). Capture and the picker use `composedPath()[0]`
+  so retargeted events record the real inner control; semantic locators and
+  snapshots traverse open shadow trees, and fill/type/click descend a
+  custom-element host to the control it renders. Closed shadow roots remain
+  unaddressable from outside, same as Playwright.
 - **Cancellation:** cooperative, keyed by `action_id`; waits poll with
   cancellation checks at each safe point.
 - **Camoufox:** same BiDi adapter as stock Gecko; capability matrix honest per
@@ -310,3 +316,18 @@ Local automation endpoints should:
 ```
 
 ```
+
+## Detail-follow and rendered search (ADR-058)
+
+Multi-page detail jobs are a first-class recipe shape: collect URLs from a
+saved file (`read_document(...).rows` + `is_url`) or a listing
+(`content_links` + `join_url`), apply the explicit count, fetch each detail page
+through HTTP ? sniffed HTTP ? browser fetch, then read
+`extract_article(html, url)` and write JSON/CSV. The local extractor is semantic
+(articleBody/article/main) and strips navigation, comments and share chrome; it
+never substitutes the page title for content.
+
+Search/answer pages that are rendered client-side use HTTP to warm transport,
+then `browser_visit(url).html` as the authoritative DOM. A 200 application
+shell is not treated as success. The HTTP ceiling is 64 calls per execution;
+each response remains byte-capped and timed out.

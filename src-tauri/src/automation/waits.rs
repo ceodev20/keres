@@ -24,6 +24,61 @@ pub fn validate_navigation_url(url: &str) -> Result<(), KeresError> {
     Ok(())
 }
 
+/// Accepts a bare public host (`nairaland.com`) as HTTPS, while preserving
+/// explicit schemes and treating common local development hosts as HTTP.
+/// Anything that is not a plausible schemeless web address is returned unchanged
+/// so the normal URL validation remains the fail-closed boundary.
+pub fn normalize_navigation_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let host = trimmed
+        .split(['/', ':'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let local = is_local_navigation_host(&host);
+    if trimmed.is_empty()
+        || trimmed.contains(char::is_whitespace)
+        || trimmed.contains("://")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('#')
+        || (trimmed.contains(':') && !local)
+    {
+        return trimmed.to_string();
+    }
+    if trimmed.starts_with("//") {
+        return format!("https:{trimmed}");
+    }
+    let scheme = if local { "http" } else { "https" };
+    format!("{scheme}://{trimmed}")
+}
+
+fn is_local_navigation_host(host: &str) -> bool {
+    host == "localhost"
+        || host == "[::1]"
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.starts_with("192.168.")
+        || host.starts_with("10.")
+        || host.starts_with("172.16.")
+        || host.starts_with("172.17.")
+        || host.starts_with("172.18.")
+        || host.starts_with("172.19.")
+        || host.starts_with("172.20.")
+        || host.starts_with("172.21.")
+        || host.starts_with("172.22.")
+        || host.starts_with("172.23.")
+        || host.starts_with("172.24.")
+        || host.starts_with("172.25.")
+        || host.starts_with("172.26.")
+        || host.starts_with("172.27.")
+        || host.starts_with("172.28.")
+        || host.starts_with("172.29.")
+        || host.starts_with("172.30.")
+        || host.starts_with("172.31.")
+        || host.ends_with(".local")
+}
+
 /// Matches a current URL against a wait-for-url pattern.
 pub fn url_matches(pattern: &UrlPattern, url: &str) -> bool {
     match pattern {
@@ -213,5 +268,32 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.code, "ACTION_CANCELLED");
+    }
+
+    #[test]
+    fn navigation_urls_normalize_bare_public_hosts() {
+        assert_eq!(
+            normalize_navigation_url(" nairaland.com "),
+            "https://nairaland.com"
+        );
+        assert_eq!(
+            normalize_navigation_url("example.com/path"),
+            "https://example.com/path"
+        );
+        assert_eq!(
+            normalize_navigation_url("localhost:3000/app"),
+            "http://localhost:3000/app"
+        );
+        assert_eq!(
+            normalize_navigation_url("127.0.0.1:9222"),
+            "http://127.0.0.1:9222"
+        );
+        assert_eq!(
+            normalize_navigation_url("https://example.com"),
+            "https://example.com"
+        );
+        assert_eq!(normalize_navigation_url("about:blank"), "about:blank");
+        assert_eq!(normalize_navigation_url("not a url"), "not a url");
+        assert_eq!(normalize_navigation_url("/path"), "/path");
     }
 }

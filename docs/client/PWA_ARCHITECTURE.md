@@ -2154,3 +2154,90 @@ The following rules are mandatory:
                       Web Services
 
 The PWA therefore becomes Keres's universal remote control and notification surface: simple enough for a non-technical business owner, but capable of exposing deeper operational controls to technical users when needed.
+---
+
+## Implementation note (Nov 2026)
+
+The first shipped PWA is **Keres Remote** at `app.keresruntime.com/mobile`.
+It uses email magic-link identity plus a user-set Remote Passkey, an opaque
+HttpOnly session cookie, run-scoped schedule alerts, Web Push, native noVNC,
+and a full Cloud Files manager. The developer portal and `/desktop` download
+page share the same app Worker. See ADR-066, ADR-067, ADR-068, and
+`api/PWA_API.md`.
+
+---
+
+## Cloud Browser Session Surface
+
+The PWA cloud-browser session is a single-screen surface:
+
+- One persistent bottom bar contains connection status, the keyboard toggle,
+  key controls, sticky modifiers, clipboard actions, browser macros,
+  fullscreen, and close. There is no Scroll/Pointer mode switch.
+- The bar is excluded from the remote viewport. The remote browser fills the
+  remaining frame without hiding its tab strip, address bar, or menu.
+- `window.visualViewport` drives `--keyboard-inset`. The session frame reserves
+  that inset, so the remote framebuffer scales above the soft keyboard instead
+  of being covered by it. The bar docks directly above the keyboard.
+- One-finger swipes on the stage are translated into fixed RFB wheel masks
+  (with momentum) at the touched remote coordinates. Taps are sent as direct
+  RFB pointer down/up events, so noVNC's mouse-capture overlay cannot block the
+  PWA controls. Scrollbar dragging remains native RFB pointer input.
+- `Ctrl`, `Shift`, and `Alt` are sticky. They release after the next key, after
+  a short idle period, on toggle-off, or on disconnect.
+- Keyboard text uses a hidden textarea with a stable 16px font. Text is queued,
+  written with `clipboardPasteFrom`, and pasted with `Ctrl+V`; Backspace and
+  Enter flush the queue first. This path works with Chromium, Firefox, and
+  Camoufox without native X11 text injection.
+- The keyboard opens automatically only for editable fields. The runner exposes
+  read-only focus telemetry over the authenticated `/control` WebSocket; the
+  PWA caches visible editable rectangles and hit-tests the tap before opening
+  the keyboard. This keeps non-editable taps from opening the keyboard and lets
+  iOS focus synchronously inside the touch gesture.
+- Focus telemetry contains only booleans, element geometry, viewport, and frame
+  offsets. It never returns field values, page text, URLs, cookies, or tokens.
+- Paste reads the phone clipboard, sends it through `clipboardPasteFrom`, and
+  then presses `Ctrl+V`. Copy sends `Ctrl+C` and writes the resulting remote
+  clipboard event back to the phone. A manual clipboard sheet is the fallback
+  when browser clipboard permission is denied.
+- Interactive machines use TigerVNC so the extended clipboard carries UTF-8.
+  Clipboard contents are never logged and are cleared when the session ends.
+- A lost connection shows a blocking reconnect overlay. Controls are disabled
+  while reconnecting; the PWA retries the same VNC session with backoff, waits
+  for `online` when the device reports offline, and enables controls again only
+  after the RFB connection is ready. Close remains available.
+### Mobile selection and scroll refinement (Nov 2026)
+
+- Long-press starts a remote selection; the PWA renders draggable start/end
+  handles and a Copy / Select all menu. Taps and swipes never start selection.
+- The cloud toolbar now contains only Keyboard, Back, Forward, Reload, Select
+  All, Copy, Paste, More, and Close. Advanced keys live behind More; the Help
+  button was removed.
+- Tapping a non-editable area closes the keyboard. Automatic keyboard sessions
+  also close after remote focus leaves an editable field.
+- Visible 26px scroll rails use focus telemetry for vertical and horizontal
+  scroll positions.
+- Reconnect refreshes the remote-login session after repeated failures or an
+  outage longer than the login TTL.
+- Offline reloads use the cached session and last read-only API responses; the
+  dashboard stays accessible with an offline banner instead of redirecting to
+  Sign in.
+### Native mobile keyboard and selection pass (Nov 2026)
+
+- The session screen is fixed at `100dvh` and the remote canvas keeps its size
+  when the phone keyboard appears. The viewport uses
+  `interactive-widget=overlays-content`, the keyboard overlays the bottom, and
+  the focused field is scrolled above the toolbar instead of the page being
+  rescaled.
+- Tapping the URL/browser field opens the keyboard and focuses the address bar.
+  Bare public domains typed there are rewritten to HTTPS before Enter; local
+  development hosts remain HTTP.
+- Scrolling releases the remote button and clears a stale page selection. The
+  Android long-press context menu is suppressed on the remote canvas.
+- `All` and `Select all` use page-level control commands. `Copy` uses the same
+  focus/selection path. Toolbar keys route through the authenticated control
+  WebSocket with VNC fallback.
+- Mobile E2E covers Chromium, Firefox, and Camoufox for connection, keyboard,
+  URL navigation, select-all copy, long-press selection, scroll-clear,
+  context-menu prevention, More/Tab/Enter/back/forward/reload, and bare-domain
+  navigation. Screenshots are saved under `artifacts/e2e/`.

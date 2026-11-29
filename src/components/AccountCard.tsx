@@ -168,7 +168,7 @@ export function AccountCard() {
 
   // Disconnect everything: the account session plus every integration
   // credential on this machine. The reload is the point — every card
-  // (integrations, Koofr, providers) re-reads fresh state, so nothing shows
+  // (integrations, providers) re-reads fresh state, so nothing shows
   // a stale "connected" afterwards.
   async function handleDisconnectAll() {
     if (!confirmWipe) {
@@ -220,8 +220,8 @@ export function AccountCard() {
           <>
             <p className="text-sm text-muted">
               Optional — browsing, profiles, automation, and agents work without one. Sign in with
-              your email to unlock Pro: unlimited profiles, app integrations, cross-device sync, and
-              the Camoufox hardened browser.
+              your email to unlock Pro: unlimited profiles, app integrations, Cloud backups, and the
+              Camoufox hardened browser.
             </p>
             <div className="flex items-center gap-2 text-xs text-faint">
               <Badge tone="neutral">Free includes 3 profiles · unlimited automation</Badge>
@@ -507,14 +507,13 @@ export function AccountCard() {
                   Forget the account session and every integration credential on this machine?
                 </p>
                 <p className="text-xs text-muted">
-                  Clears: the Keres account session, the Composio key, the Koofr link, and all saved
-                  AI provider keys. Keeps: profiles, tasks, recordings, and backups — delete those
-                  where they live.
+                  Clears: the Keres account session, the Composio key, and all saved AI provider
+                  keys. Keeps: profiles, tasks, recordings, and backups — delete those where they
+                  live.
                 </p>
                 <p className="text-xs text-muted">
                   Server-side grants stay valid at their providers until revoked there: remove this
-                  device&apos;s connections in Composio and delete the Keres app password in Koofr
-                  for the full effect.
+                  device&apos;s connections in Composio for the full effect.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button

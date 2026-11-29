@@ -5,7 +5,8 @@
   "type": "module",
   "workspaces": [
     "compatibility/playwright",
-    "compatibility/sdk"
+    "compatibility/sdk",
+    "web"
   ],
   "scripts": {
     "dev": "vite",
@@ -13,6 +14,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
+    "e2e:mobile": "node scripts/e2e-mobile.mjs",
     "test:watch": "vitest",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -21,7 +23,13 @@
     "audit": "npm audit --audit-level=high",
     "guide:shots": "node scripts/guide-shots/shots.mjs",
     "typecheck:server": "npm --prefix server run typecheck",
-    "test:server": "npm --prefix server test"
+    "test:server": "npm --prefix server test",
+    "dev:web": "npm --workspace @keres/web run dev",
+    "build:web": "npm --workspace @keres/web run build",
+    "typecheck:web": "npm --workspace @keres/web run typecheck",
+    "e2e:describe": "node scripts/e2e-describe-task.mjs",
+    "e2e:studio": "node scripts/e2e-studio.mjs",
+    "e2e:pill": "node scripts/e2e-capture-pill.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

@@ -5,6 +5,8 @@
 //! compatibility) talks to; protocol-specific identifiers (CDP target ids /
 //! object ids, BiDi context ids / shared ids) never appear in the model.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::id::next_action_id;
@@ -361,10 +363,30 @@ pub struct NetworkRequestSummary {
     pub url: String,
     pub method: String,
     pub resource_type: Option<String>,
+    pub mime: Option<String>,
     pub status: Option<u16>,
     pub started_at_ms: u64,
     pub completed_at_ms: Option<u64>,
     pub failed: bool,
+    /// Raw request headers captured for transport-context sniffing. This is
+    /// deliberately never serialized through the public network summaries:
+    /// headers can carry Authorization/session material. Only the internal
+    /// request-context operation reads it.
+    #[serde(default, skip_serializing)]
+    pub request_headers: BTreeMap<String, String>,
+}
+
+/// Internal transport context captured from a real browser document request.
+/// Values are sensitive and must stay in Rust; scripts only receive header/cookie
+/// NAMES, never values. No `Debug` impl on purpose.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageRequestContext {
+    pub url: String,
+    pub method: String,
+    pub request_headers: BTreeMap<String, String>,
+    pub cookies: Vec<CookieModel>,
+    pub captured_at_ms: u64,
 }
 
 /// Condition a wait-for-selector operation resolves against.
@@ -403,6 +425,21 @@ pub enum UrlPattern {
     Contains {
         value: String,
     },
+}
+
+/// A captured response body from a page's own network activity. Bodies are
+/// sensitive: they are returned in memory only, never logged, and the caller
+/// decides whether to save them. `truncated` is honest about the byte cap.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkCaptureData {
+    pub request_id: String,
+    pub url: String,
+    pub method: String,
+    pub status: Option<u16>,
+    pub mime: Option<String>,
+    pub body: String,
+    pub truncated: bool,
 }
 
 /// The complete, typed set of automation operations. A single structured
@@ -660,6 +697,28 @@ pub enum AutomationOperation {
     ListNetworkRequests {
         page_id: String,
     },
+    /// Capture the browser's real document request headers and cookies so a
+    /// script can replay the request through its HTTP client. Results are
+    /// sensitive and consumed only by the internal script bridge, never by
+    /// MCP or the public network summary surface.
+    InspectRequestContext {
+        page_id: String,
+        url: Option<String>,
+    },
+    /// Wait for a page request matching `url_pattern` to finish, then read
+    /// its response body. Bodies are opt-in and capped by the caller.
+    WaitForResponse {
+        page_id: String,
+        url_pattern: String,
+        method: Option<String>,
+        timeout_ms: Option<u64>,
+        max_bytes: Option<usize>,
+        /// When true, a request that already completed before the wait began
+        /// can satisfy the capture. Useful immediately after a navigation that
+        /// already triggered the API; the URL pattern keeps it scoped.
+        #[serde(default)]
+        include_existing: bool,
+    },
     /// Sets the files of an `<input type="file">`. Paths must be absolute and
     /// are read by the BROWSER process, never by Keres. Advanced tier.
     SetInputFiles {
@@ -775,7 +834,11 @@ pub struct AutomationRequest {
 /// Default timeout values applied when a caller does not specify one.
 #[allow(dead_code)]
 pub mod timeouts {
-    pub const NAVIGATION_MS: u64 = 30_000;
+    /// Full-load navigation budget. Real content pages (news/forum ads,
+    /// trackers) routinely keep `readyState` at interactive past 30 s; replay
+    /// only needs the DOM, so callers use DomContentLoaded unless they ask
+    /// for a full load explicitly.
+    pub const NAVIGATION_MS: u64 = 60_000;
     pub const ACTION_MS: u64 = 10_000;
     pub const EVALUATE_MS: u64 = 30_000;
     pub const WAIT_MS: u64 = 30_000;
@@ -980,5 +1043,28 @@ mod tests {
         let glob = serde_json::json!({ "type": "glob", "value": "https://x/*" });
         let parsed: UrlPattern = serde_json::from_value(glob).unwrap();
         assert!(matches!(parsed, UrlPattern::Glob { .. }));
+    }
+
+    #[test]
+    fn request_headers_never_enter_public_network_summaries() {
+        let summary = NetworkRequestSummary {
+            request_id: "req_1".to_string(),
+            url: "https://example.com/".to_string(),
+            method: "GET".to_string(),
+            resource_type: Some("Document".to_string()),
+            mime: None,
+            status: Some(200),
+            started_at_ms: 1,
+            completed_at_ms: Some(2),
+            failed: false,
+            request_headers: BTreeMap::from([
+                ("cookie".to_string(), "secret=value".to_string()),
+                ("authorization".to_string(), "Bearer secret".to_string()),
+            ]),
+        };
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(!json.contains("secret"), "{json}");
+        assert!(!json.contains("requestHeaders"), "{json}");
+        assert!(json.contains("req_1"));
     }
 }

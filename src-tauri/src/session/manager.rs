@@ -852,6 +852,7 @@ fn permission_label(permission: SessionPermission) -> &'static str {
         SessionPermission::AutomationStorage => "access storage",
         SessionPermission::AutomationDownloads => "access downloads",
         SessionPermission::AutomationNetworkObserve => "observe network activity",
+        SessionPermission::AutomationNetworkBody => "read network response bodies",
         SessionPermission::AutomationFileUpload => "upload files into pages",
         SessionPermission::AutomationNetworkIntercept => "intercept network requests",
     }

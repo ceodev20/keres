@@ -11,6 +11,7 @@ use tauri::State;
 
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::state::AppState;
+use crate::storage::unique_path;
 
 /// AI workspace root: every file the recorder, the AI, uploads, and Script
 /// steps manage. One authoritative root (`StoragePaths::ai_files_dir`) so a
@@ -213,12 +214,12 @@ pub fn human_files_rename(
     let parent = target
         .parent()
         .ok_or_else(|| KeresErrorDto::from(KeresError::internal("cannot rename workspace root")))?;
-    let dest = parent.join(&new_name);
-    if dest.exists() {
-        return Err(KeresErrorDto::from(KeresError::invalid_argument(
-            "a file with that name already exists",
-        )));
-    }
+    let requested = parent.join(&new_name);
+    let dest = if requested == target {
+        requested
+    } else {
+        unique_path(&requested, target.is_dir())
+    };
     std::fs::rename(&target, &dest)
         .map_err(|e| KeresErrorDto::from(KeresError::storage(format!("cannot rename: {e}"))))?;
     let root_canon = root
@@ -291,12 +292,7 @@ fn copy_file_in_root(
     let name = src
         .file_name()
         .ok_or_else(|| KeresError::internal("cannot copy the workspace itself"))?;
-    let dest = dest_dir.join(name);
-    if dest.exists() {
-        return Err(KeresError::invalid_argument(
-            "a file with that name already exists in the destination",
-        ));
-    }
+    let dest = unique_path(&dest_dir.join(name), false);
     std::fs::copy(&src, &dest)
         .map_err(|e| KeresError::storage(format!("cannot copy file: {e}")))?;
     Ok(dest)
@@ -323,11 +319,7 @@ fn move_in_root(root: &Path, src_rel: &str, dest_dir_rel: &str) -> Result<PathBu
             "cannot move a folder into itself",
         ));
     }
-    if dest.exists() {
-        return Err(KeresError::invalid_argument(
-            "a file with that name already exists in the destination",
-        ));
-    }
+    let dest = unique_path(&dest, src.is_dir());
     std::fs::rename(&src, &dest).map_err(|e| KeresError::storage(format!("cannot move: {e}")))?;
     Ok(dest)
 }
@@ -682,6 +674,199 @@ pub fn human_files_read_text(
     })
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePdfDto {
+    pub pages: usize,
+    pub content: String,
+    pub truncated: bool,
+}
+
+/// Extracts PDF text for the Files preview. WebView2 cannot render an
+/// embedded PDF, so the preview reads the same text a Script step would see
+/// and offers an explicit "open in the system viewer" action for the real
+/// pages. Extraction is capped; a scanned/empty PDF still opens externally.
+#[tauri::command]
+pub fn human_files_pdf_text(
+    state: State<'_, AppState>,
+    rel: String,
+) -> Result<FilePdfDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "pdf" {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a PDF",
+        )));
+    }
+    let doc = crate::documents::read_document(&canonical, None).map_err(KeresErrorDto::from)?;
+    const LIMIT: usize = 30_000;
+    let truncated = doc.text.chars().count() > LIMIT;
+    Ok(FilePdfDto {
+        pages: doc.pages.unwrap_or(0),
+        content: doc.text.chars().take(LIMIT).collect(),
+        truncated,
+    })
+}
+
+/// Opens a workspace PDF in the system viewer. Only PDFs are allowed: the
+/// workspace also holds arbitrary uploads, and blindly launching those would
+/// turn a preview click into an execution primitive.
+#[tauri::command]
+pub fn human_files_open_pdf(state: State<'_, AppState>, rel: String) -> Result<(), KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::invalid_argument("file not found")))?;
+    if !canonical.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "not a file",
+        )));
+    }
+    let ext = canonical
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext != "pdf" {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "only PDF files can be opened this way",
+        )));
+    }
+    tauri_plugin_opener::open_path(&canonical, None::<&str>).map_err(|e| {
+        KeresErrorDto::from(KeresError::internal(format!("unable to open the PDF: {e}")))
+    })
+}
+
+/// Writes raw/base64 bytes into the saved-files workspace. Used by the
+/// Screenshot console and any tool that already holds bytes (the script
+/// engine has its own sandboxed writer). New files only by default; callers
+/// must opt in to replacing an existing file.
+#[tauri::command]
+pub fn human_files_write_bytes(
+    state: State<'_, AppState>,
+    rel: String,
+    base64: String,
+    overwrite: Option<bool>,
+) -> Result<String, KeresErrorDto> {
+    use base64::Engine;
+    let root = workspace_root(&state)?;
+    let requested = resolve_in_root(&root, &rel)?;
+    let target = if requested.exists() && !overwrite.unwrap_or(false) {
+        unique_path(&requested, requested.is_dir())
+    } else {
+        requested
+    };
+    const MAX_BYTES: usize = 25 * 1024 * 1024;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(base64.as_bytes())
+        .map_err(|_| {
+            KeresErrorDto::from(KeresError::invalid_argument("bytes were not valid base64"))
+        })?;
+    if bytes.len() > MAX_BYTES {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "file is larger than the 25 MB saved-files limit",
+        )));
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            KeresErrorDto::from(KeresError::storage(format!(
+                "unable to create the file folder: {error}"
+            )))
+        })?;
+    }
+    crate::storage::atomic_write(&target, &bytes).map_err(KeresErrorDto::from)?;
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let target_canon = target
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("file unavailable")))?;
+    Ok(target_canon
+        .strip_prefix(&root_canon)
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .unwrap_or(rel))
+}
+
+/// Copies one saved file to a user-selected absolute destination. The source
+/// is still sandboxed; the destination is the OS picker's choice, never a
+/// frontend-invented path for a different source.
+#[tauri::command]
+pub fn human_files_export(
+    state: State<'_, AppState>,
+    rel: String,
+    destination: String,
+    overwrite: Option<bool>,
+) -> Result<(), KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let source = resolve_in_root(&root, &rel)?;
+    let source = source.canonicalize().map_err(|_| {
+        KeresErrorDto::from(KeresError::invalid_argument(
+            "file not found in saved files",
+        ))
+    })?;
+    if !source.is_file() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "only files can be exported",
+        )));
+    }
+    let destination = PathBuf::from(destination.trim());
+    if !destination.is_absolute() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "choose a destination folder",
+        )));
+    }
+    if destination.exists() && !overwrite.unwrap_or(false) {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "that destination already exists - choose another path or confirm overwrite",
+        )));
+    }
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            KeresErrorDto::from(KeresError::storage(format!(
+                "unable to create the destination folder: {error}"
+            )))
+        })?;
+    }
+    std::fs::copy(&source, &destination).map_err(|error| {
+        KeresErrorDto::from(KeresError::storage(format!(
+            "unable to export the file: {error}"
+        )))
+    })?;
+    Ok(())
+}
+
+/// Opens the containing folder for a saved file so the user can find it in
+/// the OS file explorer. The path is still resolved inside the workspace.
+#[tauri::command]
+pub fn human_files_reveal(state: State<'_, AppState>, rel: String) -> Result<(), KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let target = resolve_in_root(&root, &rel)?;
+    let target = if target.is_dir() {
+        target
+    } else {
+        target.parent().unwrap_or(&target).to_path_buf()
+    };
+    tauri_plugin_opener::open_path(&target, None::<&str>).map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "unable to open the file location: {error}"
+        )))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -728,9 +913,11 @@ mod tests {
         let dest = copy_file_in_root(&root, "docs/a.txt", "pics").expect("copy");
         assert!(dest.ends_with("a.txt"));
         assert_eq!(std::fs::read_to_string(&dest).expect("read"), "hello");
-        // Original stays, second copy is refused (no silent overwrite).
+        // Original stays, second copy is auto-versioned (no silent overwrite).
         assert!(root.join("docs").join("a.txt").exists());
-        assert!(copy_file_in_root(&root, "docs/a.txt", "pics").is_err());
+        let second = copy_file_in_root(&root, "docs/a.txt", "pics").expect("second copy");
+        assert!(second.ends_with("a (1).txt"));
+        assert_eq!(std::fs::read_to_string(&second).expect("read"), "hello");
         // Folders copy never: move them instead.
         assert!(copy_file_in_root(&root, "docs", "pics").is_err());
         // Escapes refused.
@@ -741,8 +928,10 @@ mod tests {
     #[test]
     fn move_relocates_files_and_folders_safely() {
         let root = copy_move_root("move");
+        std::fs::write(root.join("pics").join("a.txt"), "existing").expect("existing");
         let dest = move_in_root(&root, "docs/a.txt", "pics").expect("move");
-        assert!(dest.ends_with("a.txt"));
+        assert!(dest.ends_with("a (1).txt"));
+        assert_eq!(std::fs::read_to_string(&dest).expect("read"), "hello");
         assert!(!root.join("docs").join("a.txt").exists());
         // A folder cannot move into itself.
         assert!(move_in_root(&root, "docs", "docs").is_err());

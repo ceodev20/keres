@@ -598,7 +598,8 @@ pub fn operation_tier(operation: &AutomationOperation) -> ToolTier {
         | Op::AddRoute { .. }
         | Op::ClearRoutes { .. }
         | Op::ExportStorageState { .. }
-        | Op::ImportStorageState { .. } => ToolTier::Advanced,
+        | Op::ImportStorageState { .. }
+        | Op::InspectRequestContext { .. } => ToolTier::Advanced,
 
         // Batches inherit the highest tier among their children.
         Op::Batch { actions } => actions

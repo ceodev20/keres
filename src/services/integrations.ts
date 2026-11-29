@@ -121,3 +121,13 @@ export function executeIntegrationTool(
     },
   });
 }
+
+/** Stored integration transport preference (ADR-072). */
+export function getIntegrationMode(): Promise<"auto" | "managed" | "byo"> {
+  return invoke("integrations_mode");
+}
+
+/** Switch between Keres-managed integrations and a BYO Composio key. */
+export function setIntegrationMode(mode: "auto" | "managed" | "byo"): Promise<void> {
+  return invoke("integrations_set_mode", { mode });
+}

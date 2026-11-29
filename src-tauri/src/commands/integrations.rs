@@ -50,6 +50,8 @@ pub struct IntegrationsStatusDto {
     pub account_count: usize,
     /// Saved-key length (diagnostic for truncated pastes). Never the key.
     pub key_len: Option<usize>,
+    /// "managed" (Keres platform) or "byo" (own Composio key).
+    pub mode: String,
 }
 
 fn health_str(health: ConnectorHealth) -> &'static str {
@@ -74,10 +76,55 @@ pub fn integrations_status(
                     health: health_str(status.health),
                     account_count: status.account_count,
                     key_len: status.key_len,
+                    mode: status.mode,
                 })
             },
         )
         .map_err(KeresErrorDto::from)
+}
+
+/// Current transport preference: "auto", "managed", or "byo" (ADR-072).
+#[tauri::command]
+pub fn integrations_mode(state: State<'_, AppState>) -> Result<String, KeresErrorDto> {
+    Ok(match state.composio.configured_mode() {
+        crate::config::IntegrationMode::Auto => "auto",
+        crate::config::IntegrationMode::Managed => "managed",
+        crate::config::IntegrationMode::Byo => "byo",
+    }
+    .to_string())
+}
+
+/// Switch integration transport. `auto` keeps a saved BYO key (legacy) and
+/// otherwise uses Keres-managed integrations.
+#[tauri::command]
+pub fn integrations_set_mode(
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<(), KeresErrorDto> {
+    let parsed = match mode.trim().to_ascii_lowercase().as_str() {
+        "auto" => crate::config::IntegrationMode::Auto,
+        "managed" => crate::config::IntegrationMode::Managed,
+        "byo" => crate::config::IntegrationMode::Byo,
+        _ => {
+            return Err(KeresErrorDto::from(KeresError::connector_invalid_request(
+                "choose auto, managed, or byo",
+            )))
+        }
+    };
+    {
+        let mut config = state
+            .config
+            .write()
+            .map_err(|_| KeresErrorDto::from(KeresError::internal("config lock poisoned")))?;
+        config.integrations.mode = parsed;
+        state
+            .config_manager
+            .save(&config)
+            .map_err(|error| error.to_dto())?;
+    }
+    state.composio.set_mode(parsed);
+    log::info!("integration transport mode updated ({mode})");
+    Ok(())
 }
 
 // --- API key -------------------------------------------------------------------
@@ -694,7 +741,9 @@ fn truncate(text: String, limit: usize) -> String {
 /// (the meter appears on first connect).
 #[tauri::command]
 pub fn integrations_trial(state: State<'_, AppState>) -> Result<TrialStatus, KeresErrorDto> {
-    Ok(state
-        .auth
-        .integrations_trial_status(state.composio.has_api_key()))
+    // A legacy BYO key must not make managed mode look grandfathered; only an
+    // explicit BYO transport uses the key-shaped meter.
+    let byo_key = state.composio.effective_mode() == crate::config::IntegrationMode::Byo
+        && state.composio.has_api_key();
+    Ok(state.auth.integrations_trial_status(byo_key))
 }

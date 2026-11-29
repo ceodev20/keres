@@ -1,10 +1,18 @@
-﻿import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, Bot, Download, Globe2, LayoutGrid, Plus, ShieldAlert } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  Download,
+  Globe2,
+  LayoutGrid,
+  Plus,
+  ShieldAlert,
+  Sparkles,
+} from "lucide-react";
 
 import { useAppStore } from "../stores/appStore";
 import { useEngineStore } from "../stores/engineStore";
-import { useMcpStore } from "../stores/mcpStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useRuntimeStore } from "../stores/runtimeStore";
 import { useUpdateStore } from "../stores/updateStore";
@@ -32,8 +40,6 @@ export function Home() {
   const loadRuntimes = useRuntimeStore((state) => state.load);
   const engineDescriptors = useEngineStore((state) => state.descriptors);
   const loadEngines = useEngineStore((state) => state.loadAll);
-  const mcpStatus = useMcpStore((state) => state.status);
-  const loadMcp = useMcpStore((state) => state.load);
   const updateStatus = useUpdateStore((state) => state.status);
   const lastCheck = useUpdateStore((state) => state.lastCheck);
   const loadUpdates = useUpdateStore((state) => state.load);
@@ -45,9 +51,8 @@ export function Home() {
     void loadProfiles();
     void loadRuntimes();
     void loadEngines();
-    void loadMcp();
     void loadUpdates();
-  }, [loadProfiles, loadRuntimes, loadEngines, loadMcp, loadUpdates]);
+  }, [loadProfiles, loadRuntimes, loadEngines, loadUpdates]);
 
   if (appInfo === null) {
     return <LoadingState label="Preparing your workspace..." />;
@@ -64,6 +69,10 @@ export function Home() {
   const missingEngines: Engine[] = (["chromium", "gecko", "camoufox"] as Engine[]).filter(
     (engine) => engineDescriptors[engine]?.source === "none",
   );
+  const installedBrowsers = (["chromium", "gecko", "camoufox"] as Engine[]).filter((engine) => {
+    const source = engineDescriptors[engine]?.source;
+    return source !== undefined && source !== "none";
+  }).length;
   const availableUpdate =
     updateStatus?.enabled && lastCheck?.kind === "available" ? lastCheck.info : null;
 
@@ -115,7 +124,7 @@ export function Home() {
               onClick={() => void installUpdate()}
               data-testid="home-install-update"
             >
-              {installing ? "Preparingâ€¦" : "Update now"}
+              {installing ? "Preparing�" : "Update now"}
             </Button>
           </CardBody>
         </Card>
@@ -149,9 +158,11 @@ export function Home() {
           hint={runningBrowsers.length > 0 ? "Running right now" : "Nothing running"}
         />
         <StatCard
-          label="AI access"
-          value={mcpStatus?.enabled ? (mcpStatus.running ? "On" : "Ready") : "Off"}
-          hint={mcpStatus?.running ? `${mcpStatus.connections} connected` : "Enable in Settings"}
+          label="Browsers ready"
+          value={`${installedBrowsers}/3`}
+          hint={
+            installedBrowsers === 3 ? "All browsers installed" : "Install one to launch profiles"
+          }
         />
       </div>
 
@@ -169,7 +180,7 @@ export function Home() {
                 hardened choice for private environments.
               </p>
             </div>
-            <Button variant="secondary" size="sm" onClick={() => navigate("/diagnostics")}>
+            <Button variant="secondary" size="sm" onClick={() => navigate("/browsers")}>
               Install
               <ArrowRight size={13} aria-hidden="true" />
             </Button>
@@ -202,22 +213,29 @@ export function Home() {
           ) : (
             <ActionCard
               icon={<LayoutGrid size={18} aria-hidden="true" />}
-              title="Browse engines"
+              title="Install a browser"
               description={
                 missingEngines.length === 0
                   ? "All browser engines are ready."
-                  : "Install a browser to get started."
+                  : "Chromium, Firefox, and Camoufox install here."
               }
-              onClick={() => navigate("/diagnostics")}
-              testId="action-diagnostics"
+              onClick={() => navigate("/browsers")}
+              testId="action-browsers"
             />
           )}
           <ActionCard
-            icon={<Bot size={18} aria-hidden="true" />}
-            title="Connect AI access"
-            description="Let AI assistants drive approved browsers."
-            onClick={() => navigate("/settings")}
-            testId="action-ai-access"
+            icon={<Sparkles size={18} aria-hidden="true" />}
+            title="Create a task"
+            description="Describe it, capture steps, or build it yourself."
+            onClick={() => navigate("/create")}
+            testId="action-create-task"
+          />
+          <ActionCard
+            icon={<LayoutGrid size={18} aria-hidden="true" />}
+            title="Run on a schedule"
+            description="Automate it daily, weekly, or monthly."
+            onClick={() => navigate("/agents")}
+            testId="action-schedules"
           />
         </div>
       </section>
@@ -263,7 +281,7 @@ export function Home() {
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-faint">
                         <span>{ENGINE_LABELS[profile.engine] ?? "Automatic"}</span>
-                        <span aria-hidden="true">Â·</span>
+                        <span aria-hidden="true">�</span>
                         <span className="capitalize">{profile.environment}</span>
                       </p>
                     </CardBody>
@@ -284,7 +302,7 @@ export function Home() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-text">Workflows</p>
               <p className="mt-0.5 text-xs text-muted">
-                Record a browser workflow once, then replay it on demand or on a schedule — AI steps
+                Record a browser workflow once, then replay it on demand or on a schedule � AI steps
                 in wherever you allow it.
               </p>
               <div className="mt-2">
@@ -293,7 +311,7 @@ export function Home() {
                   data-testid="home-agents-link"
                   className="text-xs font-semibold text-brand-600 underline-offset-2 transition-colors hover:underline dark:text-brand-300"
                 >
-                  Open Workflows →
+                  Open Workflows ?
                 </Link>
               </div>
             </div>

@@ -21,6 +21,7 @@ pattern = "staging-api.keresruntime.com"
 custom_domain = true
 [env.staging.vars]
 KERES_API_VERSION = "v1"
+PUBLIC_ORIGIN = "https://staging-api.keresruntime.com"
 LEMON_SQUEEZY_STORE_ID = "475284"
 # Pro variant: create the product in the Lemon Squeezy dashboard, then set
 # the real id here. Until then checkout honestly reports unconfigured.
@@ -29,6 +30,18 @@ LEMON_SQUEEZY_TEST_MODE = "true"
 binding = "LINKS"
 id = "84b1903c3e3c447b913385db6edae231"
 
+# Cloud control plane (ADR-060): encrypted profile bundles in R2 and a
+# one-minute cron that wakes due machines, queues overlaps, and runs the
+# runaway-billing watchdog.
+[[env.staging.r2_buckets]]
+binding = "CLOUD_BUNDLES"
+bucket_name = "keres-cloud-bundles-staging"
+# Staging shares the account database with production; only the production
+# Worker may run cloud schedules. Keeping staging trigger-free avoids a second
+# control plane racing the same due schedules.
+# [env.staging.triggers]
+# crons = ["* * * * *"]
+
 [env.production]
 name = "keres-backend-production"
 [[env.production.routes]]
@@ -36,8 +49,16 @@ pattern = "api.keresruntime.com"
 custom_domain = true
 [env.production.vars]
 KERES_API_VERSION = "v1"
+PUBLIC_ORIGIN = "https://api.keresruntime.com"
+PWA_ORIGIN = "https://app.keresruntime.com"
 LEMON_SQUEEZY_STORE_ID = "475284"
 LEMON_SQUEEZY_TEST_MODE = "true"
 [[env.production.kv_namespaces]]
 binding = "LINKS"
 id = "e62b7dd8c3d946f7b11aeb5c5c3ca1a7"
+
+[[env.production.r2_buckets]]
+binding = "CLOUD_BUNDLES"
+bucket_name = "keres-cloud-bundles-production"
+[env.production.triggers]
+crons = ["* * * * *"]

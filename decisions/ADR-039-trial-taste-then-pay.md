@@ -3,6 +3,7 @@
 **Status:** Accepted
 **Date:** October 2026
 **Amends:** ADR-038 D2/D3 (integrations leg only — Koofr and Camoufox unchanged)
+**Amended by:** ADR-062 (Koofr removed; no Koofr gate remains)
 **Related:** ADR-038, `src/lib/pricing.ts`, `docs/PRODUCT.md` §18
 
 ## Context

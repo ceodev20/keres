@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
+import { normalizeStepsForIpc } from "../lib/humanFlow";
 import * as api from "../services/humanRecording";
 import type { CompiledTask, HumanRecording } from "../types";
 
@@ -117,7 +118,7 @@ export const useHumanRecordingStore = create<HumanRecordingStore>((set, get) => 
     try {
       const result = await api.replayHumanDraft(
         profileId,
-        steps,
+        normalizeStepsForIpc(steps),
         name ?? null,
         aiFixBudget ?? null,
         run.runId,

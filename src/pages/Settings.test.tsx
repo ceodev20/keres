@@ -23,7 +23,7 @@ const mock = vi.hoisted(() => {
     update: { enabled: true, channel: "stable", checkOnStartup: true, feedUrl: "" },
     mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
     gateway: { enabled: true, port: 9379 },
-    developerAccess: { showEndpoints: false },
+    developerAccess: { developerMode: false, showEndpoints: false },
     autonomy: {
       preset: "automatic",
       notifyOnCompletion: true,
@@ -35,6 +35,7 @@ const mock = vi.hoisted(() => {
     config,
     updateConfig: vi.fn(),
     load: vi.fn(),
+    setDeveloperMode: vi.fn().mockResolvedValue(true),
   };
 });
 
@@ -107,6 +108,8 @@ vi.mock("../services/integrations", () => ({
   disconnectAccount: vi.fn(),
   setAccountEnabled: vi.fn(),
   executeIntegrationTool: vi.fn(),
+  getIntegrationMode: vi.fn().mockResolvedValue("auto"),
+  setIntegrationMode: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../services/auth", () => ({
@@ -145,30 +148,71 @@ vi.mock("../services/opener", () => ({
 
 vi.mock("../stores/appStore", () => ({
   useAppStore: (selector: (state: unknown) => unknown) =>
-    selector({ config: mock.config, load: mock.load }),
+    selector({
+      config: mock.config,
+      load: mock.load,
+      setDeveloperMode: mock.setDeveloperMode,
+    }),
 }));
 
 describe("Settings", () => {
   beforeEach(() => {
     mock.updateConfig.mockReset();
     mock.load.mockReset();
+    mock.setDeveloperMode.mockClear();
+    (
+      mock.config.developerAccess as unknown as {
+        developerMode: boolean;
+        showEndpoints: boolean;
+      }
+    ).developerMode = false;
     resetAuthStore();
   });
 
-  it("renders the intent-organized sections (no dead General card)", () => {
+  it("shows the basic sections and gated Developer Mode by default", () => {
     renderSettings();
 
     expect(screen.getByTestId("appearance-section")).toBeInTheDocument();
     expect(screen.queryByTestId("general-section")).not.toBeInTheDocument();
     expect(screen.getByTestId("account-section")).toBeInTheDocument();
-    expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
     expect(screen.getByTestId("integrations-section")).toBeInTheDocument();
-    expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
-    // The dead Language field is gone with it; log level lives on
-    // Diagnostics now.
+    expect(screen.getByTestId("advanced-section")).toBeInTheDocument();
+    // Developer surfaces do not render until the switch is on (ADR-070).
+    expect(screen.queryByTestId("ai-access-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("developer-access-section")).not.toBeInTheDocument();
+    // The dead Language field stays gone; log level lives on Diagnostics now.
     expect(screen.queryByLabelText("Language")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Log level")).not.toBeInTheDocument();
     expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Developer Mode" })).toHaveAttribute(
+      "aria-checked",
+      "false",
+    );
+  });
+
+  it("reveals developer surfaces when Developer Mode is on", () => {
+    (
+      mock.config.developerAccess as unknown as {
+        developerMode: boolean;
+        showEndpoints: boolean;
+      }
+    ).developerMode = true;
+
+    renderSettings();
+
+    expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
+    expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
+    expect(screen.getByTestId("integrations-advanced-section")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Developer Mode" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
+  it("persists the Developer Mode switch", async () => {
+    renderSettings();
+    fireEvent.click(screen.getByRole("switch", { name: "Developer Mode" }));
+    await waitFor(() => expect(mock.setDeveloperMode).toHaveBeenCalledWith(true));
   });
 
   it("applies theme choice instantly through the theme store", async () => {

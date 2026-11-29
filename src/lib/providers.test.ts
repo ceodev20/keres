@@ -11,6 +11,7 @@ function status(overrides: Partial<AdapterStatus> = {}): AdapterStatus {
     configured: false,
     models: [],
     selectedModel: null,
+    isDefault: false,
     error: null,
     ...overrides,
   };
@@ -39,6 +40,34 @@ describe("preferredProvider", () => {
     const dead = status({ providerId: "ollama_local", configured: true, error: "refused" });
     const live = status({ providerId: "openai", configured: true });
     expect(preferredProvider([dead, live])).toBe(live);
+  });
+
+  it("prefers the user's live default even when another provider appears first", () => {
+    const google = status({ providerId: "google", configured: true });
+    const custom = status({ providerId: "openai_compatible", configured: true, isDefault: true });
+    expect(preferredProvider([google, custom])).toBe(custom);
+  });
+
+  it("falls back to the saved default before another saved provider", () => {
+    const google = status({ providerId: "google", configured: true, error: "refused" });
+    const custom = status({
+      providerId: "openai_compatible",
+      configured: true,
+      error: "refused",
+      isDefault: true,
+    });
+    expect(preferredProvider([google, custom])).toBe(custom);
+  });
+
+  it("still picks a live provider over a dead default", () => {
+    const deadDefault = status({
+      providerId: "openai_compatible",
+      configured: true,
+      isDefault: true,
+      error: "refused",
+    });
+    const live = status({ providerId: "google", configured: true });
+    expect(preferredProvider([deadDefault, live])).toBe(live);
   });
 
   it("falls back to a saved provider when nothing is live", () => {

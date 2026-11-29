@@ -288,6 +288,7 @@ export function ProviderManagePanel({
     testProvider,
     setProviderBaseUrl,
     setProviderModel,
+    setProviderDefault,
     disconnectProvider,
     providerBusyId,
     error,
@@ -389,9 +390,36 @@ export function ProviderManagePanel({
           className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-strong dark:text-warning"
           data-testid={`provider-unreachable-note-${id}`}
         >
-          Saved, but Keres can't reach it right now — start the server (or check the key) and Test
+          Saved, but Keres can't reach it right now �?" start the server (or check the key) and Test
           the connection below.
         </p>
+      ) : null}
+
+      {configured ? (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <Badge tone={status?.isDefault ? "success" : "neutral"}>
+            {status?.isDefault ? "Default provider" : "Fallback available"}
+          </Badge>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy || status?.isDefault}
+            onClick={() => void setProviderDefault(id as AgentProviderKind)}
+            data-testid={`provider-default-${id}`}
+          >
+            {status?.isDefault ? "This is the default" : "Make default"}
+          </Button>
+          {status?.isDefault ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void setProviderDefault(null)}
+            >
+              Clear default
+            </Button>
+          ) : null}
+        </div>
       ) : null}
 
       {isLocal ? (

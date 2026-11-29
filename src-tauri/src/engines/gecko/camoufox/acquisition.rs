@@ -181,6 +181,31 @@ pub fn scan_installed_versions(versions_dir: &Path) -> Vec<(String, PathBuf)> {
     installed
 }
 
+/// Zip archives do not carry Unix execute bits, so the extracted Camoufox
+/// binary would otherwise fail with `PROCESS_SPAWN_FAILED` on Linux.
+fn make_executable(_path: &Path) -> Result<(), KeresError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = fs::metadata(_path)
+            .map_err(|error| {
+                KeresError::engine_runtime_verify_failed(format!(
+                    "unable to inspect {}: {error}",
+                    _path.display()
+                ))
+            })?
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(_path, permissions).map_err(|error| {
+            KeresError::engine_runtime_verify_failed(format!(
+                "unable to make {} executable: {error}",
+                _path.display()
+            ))
+        })?;
+    }
+    Ok(())
+}
+
 /// Performs the full managed install: resolve the latest Camoufox release,
 /// download its platform archive, verify the sha256 digest, extract it, verify
 /// the runtime, and record a manifest. Never called from launch paths.
@@ -263,6 +288,7 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
                 final_dir.display()
             ))
         })?;
+    make_executable(&executable)?;
 
     integrity::write_engine_manifest(
         &manifest_path,
@@ -342,6 +368,19 @@ mod tests {
             release.assets[0].digest.as_deref(),
             Some("sha256:386fc2f41139685f9a1a9cef0d024bc041d899c315ea538d561171b5b282e57d")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn make_executable_sets_unix_execute_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("camoufox");
+        fs::write(&file, b"payload").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        make_executable(&file).unwrap();
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o111, 0o111);
     }
 
     #[test]

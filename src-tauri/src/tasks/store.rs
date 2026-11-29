@@ -23,6 +23,14 @@ pub struct TaskStore {
     tasks_dir: PathBuf,
 }
 
+fn strip_bom(bytes: &[u8]) -> &[u8] {
+    if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        bytes
+    }
+}
+
 impl TaskStore {
     pub fn new(tasks_dir: PathBuf) -> Self {
         Self { tasks_dir }
@@ -90,7 +98,7 @@ impl TaskStore {
         }
         let bytes = std::fs::read(&path)
             .map_err(|error| KeresError::io(format!("reading {task_id} definition"), error))?;
-        serde_json::from_slice::<TaskDefinition>(&bytes).map_err(|error| {
+        serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes)).map_err(|error| {
             KeresError::task_data_corrupted(error.to_string())
                 .with_context(format!("task {task_id}"))
         })
@@ -115,7 +123,7 @@ impl TaskStore {
             match std::fs::read(path.join("task.json"))
                 .map_err(|error| KeresError::io("reading task file", error))
                 .and_then(|bytes| {
-                    serde_json::from_slice::<TaskDefinition>(&bytes)
+                    serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes))
                         .map_err(|error| KeresError::task_data_corrupted(error.to_string()))
                 }) {
                 Ok(definition) => tasks.push(definition),
@@ -164,7 +172,7 @@ impl TaskStore {
         }
         let bytes = std::fs::read(&path)
             .map_err(|error| KeresError::io(format!("reading attempt {attempt_id}"), error))?;
-        serde_json::from_slice::<AttemptRecord>(&bytes).map_err(|error| {
+        serde_json::from_slice::<AttemptRecord>(strip_bom(&bytes)).map_err(|error| {
             KeresError::task_data_corrupted(error.to_string())
                 .with_context(format!("attempt {attempt_id}"))
         })
@@ -188,7 +196,7 @@ impl TaskStore {
             match std::fs::read(&path)
                 .map_err(|error| KeresError::io("reading attempt file", error))
                 .and_then(|bytes| {
-                    serde_json::from_slice::<AttemptRecord>(&bytes)
+                    serde_json::from_slice::<AttemptRecord>(strip_bom(&bytes))
                         .map_err(|error| KeresError::task_data_corrupted(error.to_string()))
                 }) {
                 Ok(record) => attempts.push(record),
@@ -261,6 +269,9 @@ mod tests {
             output_policy: OutputPolicy::SaveResult,
             delivery: None,
             execution_target: ExecutionTarget::Auto,
+            cloud_copy_of: None,
+            workflow_id: None,
+            workflow_revision: None,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
@@ -292,6 +303,21 @@ mod tests {
         let store = TaskStore::new(temp.0.clone());
         let error = store.load("task_nope").unwrap_err();
         assert_eq!(error.code, "TASK_NOT_FOUND");
+    }
+
+    #[test]
+    fn bom_prefixed_task_definition_still_loads() {
+        let temp = TempDir::new("bom");
+        let store = TaskStore::new(temp.0.clone());
+        store.create(sample("task_bom")).unwrap();
+        let path = store.task_file("task_bom").unwrap();
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(&std::fs::read(&path).unwrap());
+        std::fs::write(&path, bytes).unwrap();
+
+        let loaded = store.load("task_bom").unwrap();
+        assert_eq!(loaded.name, "Research");
+        assert_eq!(store.list().unwrap().len(), 1);
     }
 
     #[test]

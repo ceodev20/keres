@@ -77,17 +77,36 @@ impl CliCore {
     /// made every `keres` command fail with "address already in use"
     /// whenever the app was open — the CLI was unusable in the normal case.
     pub fn open() -> Result<Self, KeresError> {
-        Self::open_inner(false)
+        Self::open_inner(
+            false,
+            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        )
+    }
+
+    /// Boots the Core with an explicit credential store. The cloud runner
+    /// passes an in-memory store seeded from the encrypted bundle so AI
+    /// provider keys are available without an OS keyring (and never written
+    /// to disk).
+    pub fn open_with_credentials(
+        credentials: Arc<dyn CredentialStore>,
+    ) -> Result<Self, KeresError> {
+        Self::open_inner(false, credentials)
     }
 
     /// Boots the Core for a LONG-RUNNING headless process (the developer
     /// gateway). The gateway listener is started; the MCP listener stays off
     /// so the serving process does not own the AI-access port either.
     pub fn open_for_serving() -> Result<Self, KeresError> {
-        Self::open_inner(true)
+        Self::open_inner(
+            true,
+            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        )
     }
 
-    fn open_inner(serve_gateway: bool) -> Result<Self, KeresError> {
+    fn open_inner(
+        serve_gateway: bool,
+        credentials: Arc<dyn CredentialStore>,
+    ) -> Result<Self, KeresError> {
         let storage = StoragePaths::resolve_headless()?;
         storage.ensure_dirs()?;
         // The headless runtime logs to a file too: without this, every
@@ -95,6 +114,10 @@ impl CliCore {
         // session, a failed launch) vanished, and a headless bug could not
         // be diagnosed at all.
         super::logging::init(&storage.log_dir);
+
+        // Removed features must not leave secrets behind in the OS keyring.
+        // Best-effort and idempotent, so it never blocks CLI startup.
+        crate::network::credential_store::purge_legacy_credentials(&KeyringCredentialStore);
 
         // Same startup hygiene as the Desktop: reclaim orphaned browser
         // processes and regenerable caches before spawning anything new.
@@ -134,10 +157,7 @@ impl CliCore {
             EnvironmentRepository::new(storage.profiles_dir.clone()),
             Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
         ));
-        let network = build_network(
-            None,
-            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
-        );
+        let network = build_network(None, Arc::clone(&credentials));
         let profiles = build_profiles(
             None,
             storage.profiles_dir.clone(),
@@ -158,9 +178,7 @@ impl CliCore {
             Arc::new(ServerCore::new(
                 Arc::clone(&backend) as Arc<dyn crate::mcp::backend::ToolBackend>
             )),
-            Arc::new(TokenService::new(
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
-            )),
+            Arc::new(TokenService::new(Arc::clone(&credentials))),
             storage.data_dir.clone(),
         ));
         // The MCP listener belongs to the desktop app; a short-lived CLI
@@ -174,9 +192,7 @@ impl CliCore {
         gateway_core.set_preset(config.mcp.default_preset);
         let gateway = Arc::new(GatewayState::new(
             gateway_core,
-            Arc::new(GatewayTokenService::new(
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
-            )),
+            Arc::new(GatewayTokenService::new(Arc::clone(&credentials))),
             storage.data_dir.clone(),
         ));
         if serve_gateway {
@@ -200,15 +216,16 @@ impl CliCore {
         let sidecar = Arc::new(SidecarManager::new(storage.runtime_dir.join("keres-local")));
 
         let composio = Arc::new(integrations::composio::ComposioManager::new(
-            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+            Arc::clone(&credentials),
             Arc::new(integrations::composio::HttpComposioClient::new(
                 integrations::composio::DEFAULT_BASE_URL,
             )),
         ));
+        composio.set_mode(config.integrations.mode);
 
         let auth = Arc::new(AuthManager::production(
             storage.data_dir.clone(),
-            Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+            Arc::clone(&credentials),
             &config.account.backend_url,
             "cli",
         ));
@@ -247,6 +264,7 @@ impl CliCore {
             &automation,
             &enterprise,
             &sidecar,
+            Arc::clone(&credentials),
         )?;
         agents.runtime.attach_connectors(Arc::clone(&composio));
 
@@ -272,6 +290,12 @@ impl CliCore {
             &human_recordings,
             &storage,
         )?;
+        // Delivery runs in the CLI/cloud runner too. Without this, a cloud
+        // schedule could finish and alert Keres Remote while Gmail/Slack/
+        // Discord never received the result.
+        tasks.attach_delivery_executor(
+            Arc::clone(&composio) as Arc<dyn crate::tasks::delivery::DeliveryExecutor>
+        );
         // Same ghost-healing adoption as the desktop: tasks on disk
         // without registry entries become deletable again. Best-effort.
         match tasks.list() {

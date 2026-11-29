@@ -559,12 +559,116 @@ fn live_replay_saved_recording() {
         )),
     ));
 
-    // Load the most recent recording from the real human_recordings dir.
+    // Google AI Mode capture probe: prove the network-body path against a
+    // real page, without persisting cookies or headers.
+    if std::env::var_os("KERES_TEST_GOOGLE_AI").is_some() {
+        let target = std::env::var("KERES_TEST_PROFILE")
+            .unwrap_or_else(|_| "profile_1787686329291_0".to_string());
+        let runtime = match runtime_manager.find_active_runtime_for_profile(&target) {
+            Some(runtime) => runtime,
+            None => {
+                profiles.launch(&target).expect("profile launch");
+                std::thread::sleep(Duration::from_secs(4));
+                runtime_manager
+                    .find_active_runtime_for_profile(&target)
+                    .expect("runtime after launch")
+            }
+        };
+        let session = sessions
+            .create_session_with_permissions(
+                &runtime.runtime_id,
+                SessionOwner::User { id: None },
+                crate::agent::permissions::session_permissions(
+                    crate::config::McpAccessPreset::FullyAutomate,
+                ),
+            )
+            .expect("google session");
+        let page = sessions
+            .create_page(&session.session_id)
+            .expect("google page");
+        println!(
+            "[google] page {} session {}",
+            page.page_id, session.session_id
+        );
+        let nav = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: session.session_id.clone(),
+            action_id: None,
+            operation: AutomationOperation::Navigate {
+                page_id: page.page_id.clone(),
+                url: "https://www.google.com/search?udm=50&q=what+is+automation&hl=en".to_string(),
+                wait_until: Some(crate::automation::model::NavigationWaitUntil::Commit),
+            },
+        });
+        println!("[google] navigate: {:?}", nav.map(|r| r.status));
+        for pattern in ["batchexecute", "/async/", "google.com"] {
+            println!("[google] waiting for {pattern}");
+            let captured = automation.execute(crate::automation::model::AutomationRequest {
+                session_id: session.session_id.clone(),
+                action_id: None,
+                operation: AutomationOperation::WaitForResponse {
+                    page_id: page.page_id.clone(),
+                    url_pattern: pattern.to_string(),
+                    method: None,
+                    timeout_ms: Some(15_000),
+                    max_bytes: Some(2 * 1024 * 1024),
+                    include_existing: true,
+                },
+            });
+            match captured {
+                Ok(result)
+                    if result.status == crate::automation::model::ActionStatus::Completed =>
+                {
+                    if let Some(data) = result.data {
+                        let body = data.get("body").and_then(|v| v.as_str()).unwrap_or("");
+                        let cleaned = body
+                            .trim_start()
+                            .strip_prefix(")]}'")
+                            .map(str::trim_start)
+                            .unwrap_or(body);
+                        let shape = serde_json::from_str::<serde_json::Value>(cleaned)
+                            .ok()
+                            .and_then(|value| value.as_object().cloned())
+                            .map(|object| object.keys().take(12).cloned().collect::<Vec<String>>());
+                        println!(
+                            "[google] captured {} status={:?} mime={:?} bytes={} json_keys={:?} prefix={}",
+                            data.get("url").and_then(|v| v.as_str()).unwrap_or(""),
+                            data.get("status"),
+                            data.get("mime"),
+                            body.len(),
+                            shape,
+                            body.chars().take(180).collect::<String>()
+                        );
+                    }
+                }
+                Ok(result) => println!("[google] {pattern} failed: {:?}", result.error),
+                Err(error) => println!("[google] {pattern} error: {}", error.message),
+            }
+        }
+        for p in sessions.list_pages(&session.session_id).unwrap_or_default() {
+            println!(
+                "[google] page {} url={} title={}",
+                p.page_id, p.url, p.title
+            );
+        }
+        let _ = sessions.close_session(&session.session_id);
+        return;
+    }
+
+    // Load a recording from the real human_recordings dir. `KERES_TEST_RECORDING`
+    // selects by name or id; absent that, replay the most recent one.
     let store = crate::human::recording::HumanRecordingStore::new(recordings_dir);
     let list = store.list().expect("list recordings");
     println!("[replay] found {} recordings", list.len());
-    let Some(recording) = list.first() else {
-        panic!("no saved recordings to replay");
+    let wanted = std::env::var("KERES_TEST_RECORDING").ok();
+    let recording = match wanted.as_deref() {
+        Some(query) => list
+            .into_iter()
+            .find(|r| r.name == query || r.recording_id == query)
+            .unwrap_or_else(|| panic!("no recording named/id '{query}'")),
+        None => list
+            .into_iter()
+            .next()
+            .expect("no saved recordings to replay"),
     };
     println!(
         "[replay] replaying '{}' ({} steps) for profile {}",
@@ -646,7 +750,7 @@ fn live_replay_saved_recording() {
     println!("[replay] capture script injected on {}", page_id);
 
     let result = super::playback::playback_recording_with_ai(
-        recording,
+        &recording,
         &automation,
         &sessions,
         &sess.session_id,
@@ -663,6 +767,77 @@ fn live_replay_saved_recording() {
         result.completed, result.failed_step, result.error
     );
     println!("[replay] variables: {:?}", result.variables);
+    // Debug aid: dump a large run variable (e.g. the extracted page HTML) so
+    // the local extractor can be tuned against the real page offline.
+    if let Ok(target) = std::env::var("KERES_TEST_DUMP_VAR") {
+        if let Some((name, path)) = target.split_once('=') {
+            if let Some(value) = result.variables.get(name) {
+                if let Err(error) = std::fs::write(path, value) {
+                    println!("[replay] dump {name} failed: {error}");
+                } else {
+                    println!("[replay] dumped {name} ({} chars) to {path}", value.len());
+                }
+            } else {
+                println!("[replay] dump {name}: variable absent");
+            }
+        }
+    }
+
+    // Post-replay truth check: a green result must mean the page actually
+    // moved/filled, not merely that each operation returned without an error.
+    let post = format!(
+        r#"(() => {{ {helpers} const fields = __keresDeepAll(document, "input,textarea,select,[contenteditable]").slice(0, 10).map(function (f) {{ const r = f.getBoundingClientRect(); return {{ tag: f.tagName.toLowerCase(), name: f.getAttribute("name"), placeholder: f.getAttribute("placeholder"), part: f.getAttribute("part"), value: f.value || null, visible: r.width > 0 && r.height > 0, focused: document.activeElement === f, path: __keresCssPath(f) }}; }}); const host = __keresResolveEl("reddit-search-large"); const edit = host ? __keresEditable(host) : null; return JSON.stringify({{ url: location.href, title: document.title, host: !!host, hostShadow: !!(host && host.shadowRoot), hostPath: host ? __keresCssPath(host) : null, editable: edit ? {{ tag: edit.tagName, value: edit.value || null, visible: __keresVisible(edit), path: __keresCssPath(edit) }} : null, hostShadowHtml: host && host.shadowRoot ? host.shadowRoot.innerHTML.slice(0, 1200) : null, active: document.activeElement ? document.activeElement.tagName : null, lastFill: window.__keresLastFill || null, fields: fields, bodyText: ((document.body && document.body.innerText) || "").slice(0, 400) }}); }})()"#,
+        helpers = crate::engines::protocol::js::shadow_query_helpers()
+    );
+    for p in sessions.list_pages(&sess.session_id).unwrap_or_default() {
+        let r = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: sess.session_id.clone(),
+            action_id: None,
+            operation: AutomationOperation::Evaluate {
+                page_id: p.page_id.clone(),
+                script: post.clone(),
+            },
+        });
+        match r {
+            Ok(v) => println!(
+                "[replay] post page {} url={} title={} probe={:?}",
+                p.page_id, p.url, p.title, v.data
+            ),
+            Err(e) => println!("[replay] post page {} probe failed: {e:?}", p.page_id),
+        }
+    }
+
+    if recording.name == "reddit_test" {
+        // The recording's purpose is a search: a green step list is not enough
+        // (the pre-fix run filled a hidden decoy and stayed on the home page).
+        let mut searched = false;
+        for p in sessions.list_pages(&sess.session_id).unwrap_or_default() {
+            let r = automation.execute(crate::automation::model::AutomationRequest {
+                session_id: sess.session_id.clone(),
+                action_id: None,
+                operation: AutomationOperation::Evaluate {
+                    page_id: p.page_id.clone(),
+                    script: "location.href".to_string(),
+                },
+            });
+            if let Ok(v) = r {
+                let url = v
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                println!("[replay] reddit URL check {}: {url}", p.page_id);
+                if url.contains("reddit.com/search") {
+                    searched = true;
+                }
+            }
+        }
+        assert!(
+            searched,
+            "reddit_test must land on a Reddit search URL, not the home page"
+        );
+    }
 
     // Diagnostics: dump the current state of every page so we can see what the
     // page looked like when the failing step's element could not be found.
@@ -670,6 +845,26 @@ fn live_replay_saved_recording() {
         let step = recording.steps.iter().find(|s| s.seq == fail);
         if let Some(sel) = step.and_then(|s| s.selector.as_deref()) {
             println!("[replay] failing step {} selector: {}", fail, sel);
+            // Shadow-aware probe: where did the selector land, and which real
+            // fields exist (deep, open shadow roots included)?
+            let probe = format!(
+                r#"(() => {{ {helpers} const el = __keresResolveEl({sel:?}); const fields = __keresDeepAll(document, "input,textarea,select,[contenteditable]").slice(0, 8).map(function (f) {{ const r = f.getBoundingClientRect(); return {{ tag: f.tagName.toLowerCase(), name: f.getAttribute("name"), placeholder: f.getAttribute("placeholder"), part: f.getAttribute("part"), value: f.value || null, visible: r.width > 0 && r.height > 0, path: __keresCssPath(f) }}; }}); const edit = el ? __keresEditable(el) : null; return JSON.stringify({{ url: location.href, title: document.title, resolvedTag: el ? el.tagName.toLowerCase() : null, resolvedShadow: !!(el && el.shadowRoot), editableTag: edit ? edit.tagName.toLowerCase() : null, fields: fields }}); }})()"#,
+                helpers = crate::engines::protocol::js::shadow_query_helpers(),
+                sel = sel
+            );
+            for p in sessions.list_pages(&sess.session_id).unwrap_or_default() {
+                let r = automation.execute(crate::automation::model::AutomationRequest {
+                    session_id: sess.session_id.clone(),
+                    action_id: None,
+                    operation: AutomationOperation::Evaluate {
+                        page_id: p.page_id.clone(),
+                        script: probe.clone(),
+                    },
+                });
+                if let Ok(v) = r {
+                    println!("[replay] shadow probe {}: {:?}", p.page_id, v.data);
+                }
+            }
         }
         for p in sessions.list_pages(&sess.session_id).unwrap_or_default() {
             println!(
@@ -1026,6 +1221,71 @@ fn live_record_replay_contract() {
         "[contract:{engine_name}] capture OK ({} events, semantic fields present)",
         events.len()
     );
+
+    // In-page pill: present on first install, removed by clear, and re-created
+    // by the already-installed capture path (the stale-tab bug).
+    let overlay_host = |page: &str| {
+        eval_json(
+            page,
+            "(() => !!document.getElementById('__keres_recorder_host'))()",
+        )
+    };
+    assert_eq!(
+        overlay_host(&page).as_bool(),
+        Some(true),
+        "[contract:{engine_name}] floating pill is not in the page"
+    );
+    let _ = eval_json(&page, &crate::human::capture::clear_capture_script());
+    assert_eq!(
+        overlay_host(&page).as_bool(),
+        Some(false),
+        "[contract:{engine_name}] clear did not remove the pill"
+    );
+    let reinstalled = eval_json(&page, &crate::human::capture::capture_script());
+    assert!(
+        reinstalled.as_str().unwrap_or("").contains("installed"),
+        "[contract:{engine_name}] capture did not reinstall: {reinstalled}"
+    );
+    assert_eq!(
+        overlay_host(&page).as_bool(),
+        Some(true),
+        "[contract:{engine_name}] stale-tab reinstall did not restore the pill"
+    );
+    // Real clicks through the open Shadow DOM: every pill button must queue
+    // its command. This is the contract the UI E2E could not cover before.
+    let ui = eval_json(
+        &page,
+        r#"(() => {
+          const host = document.getElementById("__keres_recorder_host");
+          const root = host && host.shadowRoot;
+          if (!root) return JSON.stringify([]);
+          const click = (id) => { const el = root.getElementById(id); if (el) el.click(); };
+          click("keres-pill-add");
+          click("keres-pill-pause");
+          click("keres-pill-pause");
+          click("keres-pill-done");
+          return JSON.stringify(window.__keresRecorderCommands || []);
+        })()"#,
+    );
+    let command_types: Vec<String> = ui
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.get("type").and_then(|value| value.as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    for expected in ["add_step", "pause", "resume", "finish"] {
+        assert!(
+            command_types.iter().any(|kind| kind == expected),
+            "[contract:{engine_name}] pill button did not queue {expected}: {command_types:?}"
+        );
+    }
+    println!("[contract:{engine_name}] pill buttons OK ({command_types:?})");
+    let _ = eval_json(&page, &crate::human::capture::clear_capture_script());
+    println!("[contract:{engine_name}] floating pill OK (install, clear, reinstall, clicks)");
 
     // Replay on a FRESH page from semantic locators. Two steps carry a
     // deliberately stale primary form so the alternate-locator fallback
@@ -4381,4 +4641,449 @@ fn href_contains_topic_id(href: &str) -> bool {
         }
     }
     false
+}
+
+/// End-to-end connected-browser inspection proof. Runs the production
+/// `execute_step` path against the real "Testing Profile":
+///   1. `browser_visit` Nairaland (no http_get / no Cloudflare shell),
+///   2. `page_source` auto-fill with NO earlier Extract step,
+///   3. Google AI Mode: page visit + `browser_inspect` + `browser_network_body`.
+///
+/// Gate:
+/// `set KERES_LIVE_SMOKE=1 && cargo test --lib live_browser_inspection_nairaland_google -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_browser_inspection_nairaland_google() {
+    use crate::human::recording::{HumanStep, HumanStepKind};
+    use crate::human::script::ScriptSpec;
+
+    if std::env::var_os("KERES_LIVE_SMOKE").is_none() {
+        eprintln!("skipping: set KERES_LIVE_SMOKE=1 with Testing Profile available");
+        return;
+    }
+    let Some(appdata) = std::env::var_os("APPDATA").map(std::path::PathBuf::from) else {
+        panic!("APPDATA must exist");
+    };
+    let base = appdata.join("com.keres.browser");
+    let runtimes_dir = base.join("runtimes");
+    let profiles_dir = base.join("profiles");
+
+    let engines = Arc::new(EngineRegistry::new(runtimes_dir.clone()));
+    let providers = Arc::new(ProviderRegistry::new());
+    engines.register_into(&providers);
+    let registry = Arc::new(RuntimeRegistry::new());
+    let events = Arc::new(crate::runtime::EventBus::new());
+    let health = Arc::new(HealthMonitor::new(
+        Arc::clone(&registry),
+        Arc::clone(&events),
+        Duration::from_secs(5),
+    ));
+    let runtime_manager = Arc::new(RuntimeManager::new(
+        Arc::clone(&registry),
+        providers,
+        events,
+        health,
+        ResourceLimits::default(),
+    ));
+    let sessions = Arc::new(SessionManager::new(
+        Arc::clone(&runtime_manager),
+        Arc::new(crate::session::events::SessionEventBus::new()),
+    ));
+    let automation = Arc::new(AutomationManager::new(
+        Arc::clone(&sessions),
+        Arc::new(crate::automation::events::AutomationEventBus::new()),
+    ));
+
+    let mut runtimes = runtime_manager.list_runtimes();
+    if !runtimes
+        .iter()
+        .any(|r| format!("{:?}", r.state).contains("Running"))
+    {
+        use crate::fingerprint::{manager::EnvironmentManager, repository::EnvironmentRepository};
+        use crate::network::{
+            credential_store::KeyringCredentialStore, events::NetworkEventBus as NetworkEvents,
+            manager::NetworkManager,
+        };
+        let repository = ProfileRepository::new(profiles_dir.clone());
+        repository.ensure_root().expect("profiles root");
+        let env_runtime = Arc::clone(&runtime_manager);
+        let profiles = Arc::new(ProfileManager::new(
+            repository,
+            Arc::new(ProfileEventBus::new()),
+            Arc::clone(&runtime_manager),
+            Arc::new(ChromiumSelector),
+            Arc::new(EnvironmentManager::new(
+                EnvironmentRepository::new(profiles_dir.clone()),
+                Box::new(move |pid| env_runtime.profile_has_active_runtime(pid)),
+            )),
+            Arc::new(NetworkManager::new(
+                Arc::new(KeyringCredentialStore),
+                Arc::new(NetworkEvents::new()),
+            )),
+        ));
+        let target = profiles
+            .list()
+            .into_iter()
+            .find(|p| p.name.to_ascii_lowercase().contains("testing profile"))
+            .expect("a profile named 'Testing Profile'")
+            .id
+            .clone();
+        eprintln!("[browser-inspect] launching Testing Profile ...");
+        profiles.launch(&target).expect("profile launch");
+        std::thread::sleep(Duration::from_secs(10));
+        runtimes = runtime_manager.list_runtimes();
+    }
+    let runtime = runtimes
+        .into_iter()
+        .find(|r| format!("{:?}", r.state).contains("Running"))
+        .expect("no Running runtime even after launching Testing Profile");
+    eprintln!("[browser-inspect] runtime {} running", runtime.runtime_id);
+
+    let sess = {
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            match sessions.create_session(&runtime.runtime_id, SessionOwner::User { id: None }) {
+                Ok(s) => break s,
+                Err(e) if attempt < 4 => {
+                    eprintln!(
+                        "[browser-inspect] session attempt {attempt} failed ({e:?}); retrying..."
+                    );
+                    std::thread::sleep(Duration::from_secs(8));
+                }
+                Err(e) => panic!("session: {e:?}"),
+            }
+        }
+    };
+    let mut pages = sessions.list_pages(&sess.session_id).expect("pages");
+    if pages.is_empty() {
+        sessions.create_page(&sess.session_id).expect("page");
+        pages = sessions.list_pages(&sess.session_id).expect("pages");
+    }
+    let page_id = pages[0].page_id.clone();
+
+    let make_step = |seq: u32, source: &str, variable: &str| HumanStep {
+        seq,
+        kind: HumanStepKind::Script,
+        label: None,
+        selector: None,
+        locator: None,
+        tag: None,
+        role: None,
+        name: None,
+        text: None,
+        value: None,
+        url: None,
+        variable: Some(variable.to_string()),
+        attribute: None,
+        key: None,
+        condition: None,
+        resilience: None,
+        page_url: None,
+        frame_selector: None,
+        meta: Default::default(),
+        transform: None,
+        script: Some(ScriptSpec {
+            source: source.to_string(),
+            version: crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+            batch: None,
+            verified_output_hash: None,
+        }),
+        run_recording: None,
+    };
+
+    let run_script_step = |seq: u32, source: &str, variable: &str| {
+        let step = make_step(seq, source, variable);
+        let mut vars = std::collections::HashMap::new();
+        let mut stack = Vec::new();
+        let outcome = crate::human::playback::execute_step(
+            &automation,
+            &sessions,
+            &sess.session_id,
+            &page_id,
+            &step,
+            &mut vars,
+            None,
+            None,
+            &mut stack,
+        );
+        assert!(outcome.is_ok(), "script step {seq} failed: {outcome:?}");
+        vars.get(variable).cloned().unwrap_or_default()
+    };
+
+    // 1. The reported friction: "visit nairaland.com" as a script must hit
+    //    the real browser (Cloudflare clearance), not http_get.
+    eprintln!("[browser-inspect] Nairaland visit (browser_visit) ...");
+    let nairaland = run_script_step(
+        1,
+        r#"
+        let page = browser_visit("https://www.nairaland.com/");
+        let html = page.html;
+        let rows = [];
+        for link in content_links(html) {
+            let name = text_trim(link.text);
+            let href = extract_attribute(link, "href");
+            let url = join_url(page.url, href);
+            // A forum topic is a detail-shaped URL (/:id/:slug), not a board,
+            // menu, login or pagination link. This is structural, not a
+            // Nairaland class name.
+            let shape = url_shape(url);
+            if name.len() > 2 && (shape.starts_with("/:id/") || shape == "/:id") {
+                rows.push(#{"title": name, "url": url});
+            }
+        }
+        #{"rows": rows, "title": page.title, "url": page.url, "html_len": html.len(), "challenge": text_contains(html, "Just a moment") || text_contains(html, "Performing security verification")}
+        "#,
+        "nairaland",
+    );
+    eprintln!(
+        "[browser-inspect] nairaland output: {}",
+        nairaland.chars().take(500).collect::<String>()
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&nairaland).expect("nairaland JSON");
+    assert_eq!(
+        parsed["challenge"], false,
+        "Nairaland returned a challenge: {parsed}"
+    );
+    assert!(
+        parsed["html_len"].as_u64().unwrap_or(0) > 10_000,
+        "Nairaland HTML too small: {parsed}"
+    );
+    let rows = parsed["rows"].as_array().expect("rows");
+    assert!(rows.len() >= 5, "Nairaland rows missing: {parsed}");
+    assert!(
+        rows.iter().any(|row| row["url"]
+            .as_str()
+            .is_some_and(|url| url.contains("nairaland.com"))),
+        "Nairaland rows are not absolute: {parsed}"
+    );
+
+    // 2. No Extract step: page_source is filled from the connected browser.
+    eprintln!("[browser-inspect] Nairaland auto page_source ...");
+    let auto = run_script_step(
+        2,
+        r#"
+        let rows = [];
+        for link in content_links(page_source) {
+            let name = text_trim(link.text);
+            let href = extract_attribute(link, "href");
+            if name.len() > 2 && (url_shape(href).starts_with("/:id/") || url_shape(href) == "/:id") {
+                rows.push(#{"title": name, "url": href});
+            }
+        }
+        #{"rows": rows, "html_len": page_source.len()}
+        "#,
+        "nairaland_auto",
+    );
+    eprintln!(
+        "[browser-inspect] auto output: {}",
+        auto.chars().take(300).collect::<String>()
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&auto).expect("auto JSON");
+    assert!(
+        parsed["html_len"].as_u64().unwrap_or(0) > 10_000,
+        "auto page_source too small: {parsed}"
+    );
+    assert!(
+        !parsed["rows"].as_array().expect("rows").is_empty(),
+        "auto page_source found nothing: {parsed}"
+    );
+
+    // 3. The new contract: plain HTTP first, then browser transport sniff,
+    //    then the approved browser-fetch fallback. No secret values are in the
+    //    recipe; the browser is not clicked or typed into.
+    eprintln!("[browser-inspect] Nairaland HTTP-first + sniff fallback ...");
+    let http_first = run_script_step(
+        4,
+        r#"
+        let url = "https://www.nairaland.com/";
+        let first = http_get(url);
+        let first_status = first.status;
+        let first_len = first.body.len();
+        let html = first.body;
+        let stage = "http";
+        if (first_status >= 400 || is_challenge_page(html) || !looks_like_html(html)) {
+            browser_refresh_sniff(url);
+            let sniffed = http_get_sniffed(url);
+            html = sniffed.body;
+            stage = "sniffed-http";
+            if (sniffed.status >= 400 || is_challenge_page(html) || !looks_like_html(html)) {
+                let fallback = browser_fetch(url);
+                html = fallback.body;
+                stage = "browser-fetch";
+            }
+        }
+        let rows = [];
+        for link in content_links(html) {
+            let name = text_trim(link.text);
+            let href = extract_attribute(link, "href");
+            let absolute = join_url(url, href);
+            let shape = url_shape(absolute);
+            if name.len() > 2 && (shape.starts_with("/:id/") || shape == "/:id") {
+                rows.push(#{"title": name, "url": absolute});
+            }
+        }
+        #{"stage": stage, "firstStatus": first_status, "firstLen": first_len, "htmlLen": html.len(), "challenge": is_challenge_page(html), "rows": rows, "html": html}
+        "#,
+        "nairaland_http_first",
+    );
+    eprintln!(
+        "[browser-inspect] HTTP-first output: {}",
+        http_first.chars().take(500).collect::<String>()
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&http_first).expect("HTTP-first JSON");
+    if let Ok(path) = std::env::var("KERES_LIVE_DUMP") {
+        std::fs::write(&path, parsed["html"].as_str().unwrap_or_default())
+            .expect("write live HTML dump");
+        eprintln!("[browser-inspect] wrote HTML dump to {path}");
+    }
+    let stage = parsed["stage"].as_str().unwrap_or_default();
+    eprintln!("[browser-inspect] Nairaland transport stage: {stage}");
+    assert_eq!(
+        stage, "sniffed-http",
+        "browser transport sniffing was not the stage that delivered Nairaland: {parsed:?}"
+    );
+    assert_eq!(
+        parsed["challenge"], false,
+        "HTTP-first chain still returned a challenge: {parsed}"
+    );
+    assert!(
+        parsed["htmlLen"].as_u64().unwrap_or(0) > 10_000,
+        "HTTP-first HTML too small: {parsed}"
+    );
+    assert!(
+        parsed["rows"].as_array().map(Vec::len).unwrap_or(0) >= 5,
+        "HTTP-first chain found no topics: {parsed}"
+    );
+    assert!(
+        parsed["rows"].as_array().map(Vec::len).unwrap_or(0) >= 20,
+        "Nairaland sniffed page did not yield all visible topics: {parsed:?}"
+    );
+
+    // 4. Local deterministic listing path: the same request with no AI
+    //    provider must emit every topic, not the first row.
+    eprintln!("[browser-inspect] Nairaland local all-topics recipe ...");
+    let (local_source, _) = crate::human::script::local_http_page_recipe(
+        "visit nairaland.com and scrape each topics title and url",
+        &std::collections::BTreeMap::new(),
+    )
+    .expect("local all-topics recipe");
+    let local = run_script_step(5, &local_source, "local_topics");
+    eprintln!(
+        "[browser-inspect] local topics output: {}",
+        local.chars().take(400).collect::<String>()
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&local).expect("local topics JSON");
+    let rows = parsed.as_array().expect("local topics rows");
+    assert!(
+        rows.len() >= 20,
+        "local recipe returned only {} topic row(s): {parsed:?}",
+        rows.len()
+    );
+    assert!(
+        rows.iter().all(|row| {
+            let title = row["title"].as_str().unwrap_or_default();
+            !title.contains("General entertainment discussion")
+                && !title.contains("General science and technology discussion")
+        }),
+        "local recipe emitted category descriptions: {parsed:?}"
+    );
+
+    // 5. Google AI Mode: connected page + network inspection + body capture.
+    eprintln!("[browser-inspect] Google AI Mode ...");
+    let google = run_script_step(
+        5,
+        r#"
+        let page = browser_visit("https://www.google.com/search?udm=50&q=what+is+automation&hl=en");
+        let info = browser_inspect();
+        #{"url": page.url, "title": page.title, "html_len": page.html.len(), "network": info.network.len(), "cookies": info.cookies.len(), "has_ai_answer": text_contains(page.html, "Automation is the application") || text_contains(page.html, "Core Types of Automation"), "has_ai_mode": text_contains(page.html, "AI Mode")}
+        "#,
+        "google_ai",
+    );
+    eprintln!("[browser-inspect] google output: {google}");
+    let parsed: serde_json::Value = serde_json::from_str(&google).expect("google JSON");
+    assert!(
+        parsed["html_len"].as_u64().unwrap_or(0) > 10_000,
+        "Google HTML too small: {parsed}"
+    );
+    assert!(
+        parsed["network"].as_u64().unwrap_or(0) > 0,
+        "Google network list empty: {parsed}"
+    );
+    assert_eq!(
+        parsed["has_ai_answer"], true,
+        "Google AI Mode did not render an AI answer: {parsed}"
+    );
+    assert_eq!(
+        parsed["has_ai_mode"], true,
+        "Google AI Mode marker missing: {parsed}"
+    );
+
+    // 6. Google AI Mode transport sniffing: capture the real browser request
+    //    context, then replay it through raw HTTP. This is the same path the
+    //    Nairaland challenge needs; both engines must agree.
+    eprintln!("[browser-inspect] Google AI Mode transport sniff ...");
+    let google_sniff = run_script_step(
+        6,
+        r#"
+        let url = "https://www.google.com/search?udm=50&q=what+is+automation&hl=en";
+        let sniff = browser_sniff(url);
+        let response = http_get_sniffed(url);
+        let body = response.body;
+        #{"stage": "sniffed-http", "status": response.status, "bytes": body.len(), "challenge": is_challenge_page(body), "cookieCount": sniff.cookieCount, "headerCount": sniff.headerCount, "sniffUrl": sniff.url}
+        "#,
+        "google_sniff",
+    );
+    eprintln!("[browser-inspect] google sniff output: {google_sniff}");
+    let parsed: serde_json::Value = serde_json::from_str(&google_sniff).expect("google sniff JSON");
+    assert_eq!(parsed["status"], 200, "Google sniffer status: {parsed}");
+    assert!(
+        parsed["bytes"].as_u64().unwrap_or(0) > 1_000,
+        "Google sniffer body too small: {parsed}"
+    );
+    assert!(
+        parsed["cookieCount"].as_u64().unwrap_or(0) > 0,
+        "Google sniffer captured no cookies: {parsed}"
+    );
+
+    // 7. The async endpoint itself, not just the document. This mirrors the
+    //    user's DevTools cURL for Google AI Mode: discover the live URL,
+    //    capture that exact XHR's request context, and replay it over HTTP.
+    eprintln!("[browser-inspect] Google async endpoint transport sniff ...");
+    let google_async = run_script_step(
+        7,
+        r#"
+        let requests = browser_network("/async/folwr");
+        let async_url = "";
+        for request in requests { if request.url.len() > 0 { async_url = request.url; } }
+        if async_url.len() == 0 { fail("Google AI Mode folwr request was not observed"); }
+        let sniff = browser_sniff(async_url);
+        let response = http_get_sniffed(async_url);
+        let body = response.body;
+        #{"stage": "sniffed-http", "url": async_url, "status": response.status, "bytes": body.len(), "challenge": is_challenge_page(body), "cookieCount": sniff.cookieCount, "headerCount": sniff.headerCount, "has_automation": text_contains(body, "automation") || text_contains(body, "Automation")}
+        "#,
+        "google_async_sniff",
+    );
+    eprintln!("[browser-inspect] google async sniff output: {google_async}");
+    let parsed: serde_json::Value =
+        serde_json::from_str(&google_async).expect("google async sniff JSON");
+    assert_eq!(
+        parsed["status"], 200,
+        "Google async sniffer status: {parsed}"
+    );
+    assert!(
+        parsed["bytes"].as_u64().unwrap_or(0) > 1_000,
+        "Google async sniffer body too small: {parsed}"
+    );
+    assert!(
+        parsed["cookieCount"].as_u64().unwrap_or(0) > 0,
+        "Google async sniffer captured no cookies: {parsed}"
+    );
+    assert_eq!(
+        parsed["has_automation"], true,
+        "Google async body did not contain the query content: {parsed}"
+    );
+
+    let _ = sessions.close_session(&sess.session_id);
+    println!("[browser-inspect] ALL GREEN: Nairaland browser check, HTTP-first sniff fallback, Google AI Mode answer, page sniff, and async XHR sniff");
 }

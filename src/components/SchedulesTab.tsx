@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { CalendarClock, ListPlus, Play } from "lucide-react";
+import { CalendarClock, Cloud, ListPlus, Play, Trash2 } from "lucide-react";
 
 import { formatRun, scheduleSummary } from "../lib/scheduleFormat";
 import { useTaskStore } from "../stores/taskStore";
+import { cloudCopyFor, copyTaskToCloud } from "../services/cloud";
 import type { TaskDefinition } from "../types";
-import { Badge, Button, Card } from "./ui";
+import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
 import { ScheduleEditor } from "./ScheduleEditor";
 
@@ -17,6 +18,7 @@ import { ScheduleEditor } from "./ScheduleEditor";
 export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   const tasks = useTaskStore((state) => state.tasks);
   const busyId = useTaskStore((state) => state.busyId);
+  const [deleteTarget, setDeleteTarget] = useState<TaskDefinition | null>(null);
 
   const scheduled = useMemo(() => tasks.filter((task) => task.schedule != null), [tasks]);
 
@@ -28,7 +30,7 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
         description="Create a task with a schedule — daily, weekly, or once — right here."
         action={
           <Button size="sm" variant="secondary" onClick={onNewTask}>
-            <ListPlus size={12} aria-hidden="true" /> New task
+            <ListPlus size={12} aria-hidden="true" /> New schedule
           </Button>
         }
       />
@@ -38,20 +40,72 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   return (
     <div className="space-y-3" data-testid="schedules-tab">
       <p className="px-1 text-xs text-muted">
-        Every task that runs on its own. Switch one off, run it now, or change when it fires right
-        here.
+        Your schedules on this computer. Pause one, run it now, or change when it fires. Delete
+        removes the schedule only.
       </p>
       <ul className="space-y-2">
         {scheduled.map((task) => (
-          <ScheduleRow key={task.id} task={task} busy={busyId === task.id} />
+          <ScheduleRow
+            key={task.id}
+            task={task}
+            busy={busyId === task.id}
+            onDelete={() => setDeleteTarget(task)}
+          />
         ))}
       </ul>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (!target) return;
+          void useTaskStore
+            .getState()
+            .remove(target.id)
+            .then((ok) => {
+              if (!ok) {
+                toast("error", useTaskStore.getState().error ?? "Could not delete the task.");
+              }
+            });
+        }}
+        title={`Delete "${deleteTarget?.name ?? "task"}"?`}
+        confirmLabel="Delete task"
+        message={<>The task and its schedule will be removed. This cannot be undone.</>}
+      />
     </div>
   );
 }
 
-function ScheduleRow({ task, busy }: { task: TaskDefinition; busy: boolean }) {
+function ScheduleRow({
+  task,
+  busy,
+  onDelete,
+}: {
+  task: TaskDefinition;
+  busy: boolean;
+  onDelete: () => void;
+}) {
   const store = useTaskStore.getState();
+  const allTasks = useTaskStore((state) => state.tasks);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const inCloud =
+    task.executionTarget === "cloud" || cloudCopyFor(allTasks, task.id, "schedule") !== undefined;
+  const copyCloud = async () => {
+    setCloudBusy(true);
+    try {
+      await copyTaskToCloud(task, "schedule");
+      await useTaskStore.getState().load();
+      toast(
+        "success",
+        `"${task.name}" copied to the cloud. The local schedule is off — start the cloud copy in Cloud → Schedules.`,
+      );
+    } catch (cause) {
+      toast("error", cause instanceof Error ? cause.message : "Could not copy to the cloud.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
   const [editing, setEditing] = useState(false);
   const paused = task.schedule?.paused ?? false;
   const nextRun = task.schedule?.nextRunAtMs ?? null;
@@ -97,6 +151,16 @@ function ScheduleRow({ task, busy }: { task: TaskDefinition; busy: boolean }) {
               <Play size={12} aria-hidden="true" /> Run now
             </Button>
             <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy || cloudBusy || inCloud}
+              onClick={() => void copyCloud()}
+              data-testid={`schedule-cloud-${task.id}`}
+              title={inCloud ? "Already copied to the cloud" : "Copy this schedule to the cloud"}
+            >
+              <Cloud size={12} aria-hidden="true" /> {inCloud ? "In cloud" : "Copy to cloud"}
+            </Button>
+            <Button
               variant="ghost"
               size="sm"
               onClick={() => setEditing((value) => !value)}
@@ -105,6 +169,16 @@ function ScheduleRow({ task, busy }: { task: TaskDefinition; busy: boolean }) {
               title="Change when this runs, right here"
             >
               <CalendarClock size={12} aria-hidden="true" /> {editing ? "Done" : "Change"}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={onDelete}
+              data-testid={`schedule-delete-${task.id}`}
+              title="Delete this task and schedule"
+            >
+              <Trash2 size={12} aria-hidden="true" /> Delete
             </Button>
           </div>
         </div>

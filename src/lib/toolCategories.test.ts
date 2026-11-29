@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   ADD_PICKER_KINDS,
   ADVANCED_TOOL_KINDS,
+  AGENT_STEP_KINDS,
   KIND_LABEL,
   LEGACY_HIDDEN_KINDS,
   LOGIC_PICKER_KINDS,
@@ -45,20 +46,22 @@ describe("add-step tools list", () => {
     }
   });
 
-  it("pickers only offer buildable tools, never dead ends", () => {
-    // Add sheet: Transform is promote-only (created by the promote pass,
-    // never by hand). AI decides, Conditions and Extract route to their
-    // dedicated editors from the picker — one entry point, no duplicates.
+  it("pickers only offer manual tools; Agent step owns Script and AI", () => {
+    // Add sheet: Transform is promote-only; Script/AI live behind Agent step.
     expect(ADD_PICKER_KINDS).not.toContain("transform");
-    for (const kind of ["ai", "if", "extract", "script", "runRecording"] as HumanStepKind[]) {
+    for (const kind of ["if", "extract", "runRecording"] as HumanStepKind[]) {
       expect(ADD_PICKER_KINDS).toContain(kind);
+    }
+    for (const kind of AGENT_STEP_KINDS) {
+      expect(ADD_PICKER_KINDS).not.toContain(kind);
+      expect(LOGIC_PICKER_KINDS).not.toContain(kind);
     }
     // Branch actions: repeats steer the top-level loop, nested checks no-op.
     for (const kind of ["if", "loop", "loopEnd", "transform"] as HumanStepKind[]) {
       expect(LOGIC_PICKER_KINDS).not.toContain(kind);
     }
-    // Everything new is in conditions: script, run flow, extract, upload.
-    for (const kind of ["script", "runRecording", "extract", "upload"] as HumanStepKind[]) {
+    // Run flow, extract and upload remain buildable branch actions.
+    for (const kind of ["runRecording", "extract", "upload"] as HumanStepKind[]) {
       expect(LOGIC_PICKER_KINDS).toContain(kind);
     }
     for (const kind of [...ADD_PICKER_KINDS, ...LOGIC_PICKER_KINDS]) {

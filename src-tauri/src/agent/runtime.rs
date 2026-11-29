@@ -413,12 +413,42 @@ impl AgentRuntime {
         // done flag; the map entry lingers until something sweeps).
         self.sweep_finished();
         let definition = self.store.load(agent_id)?;
+        let mut definition = definition;
+        // Fallback is resolved once, before preflight, so every downstream
+        // call (loop, summarization, repair, cost sealing) sees the provider
+        // that will actually answer. The stored definition is not rewritten.
+        let (provider, model) = self
+            .providers
+            .resolve_for_run(definition.provider_id, &definition.model)?;
+        if provider != definition.provider_id || model != definition.model {
+            log::warn!(
+                "agent {} run using fallback provider {} / model {} (bound: {} / {})",
+                definition.id,
+                provider.as_str(),
+                model,
+                definition.provider_id.as_str(),
+                definition.model
+            );
+        }
+        definition.provider_id = provider;
+        definition.model = model;
         self.preflight(&definition)?;
         self.spawn_worker(definition, goal.to_string(), None)
     }
 
+    /// Whether replay needs the model to finish generated content (for
+    /// example a recorded `write_file` carrying model-written summaries).
+    /// Scheduled tasks use this to hand off to the task agent before replay
+    /// fails with `REPLAY_INTELLIGENCE_REQUIRED`.
+    pub fn replay_requires_ai_handoff(
+        &self,
+        recording: &TaskRecording,
+    ) -> Result<bool, KeresError> {
+        Ok(self.compiled.compile_or_load(recording)?.requires_ai_handoff())
+    }
+
     /// Replays a completed task recording without any model: same tool
-    /// dispatch, same permission engine, same step/result pipeline — only the
+    /// dispatch, same permission engine, same step/result pipeline �?" only the
     /// "brain" is replaced by the recorded step stream. LLM-free by design.
     pub fn playback(
         &self,
@@ -489,6 +519,15 @@ impl AgentRuntime {
         definition.profile_id = recording.profile_id.clone();
         if let Some(profile_id) = profile_override {
             definition.profile_id = profile_id.to_string();
+        }
+        // Replay itself is LLM-free, but scoped repairs may call the model.
+        // Use a working provider when one exists; never block playback on it.
+        if let Ok((provider, model)) = self
+            .providers
+            .resolve_for_run(definition.provider_id, &definition.model)
+        {
+            definition.provider_id = provider;
+            definition.model = model;
         }
         self.spawn_worker(
             definition,
@@ -1511,6 +1550,7 @@ impl RunContext {
         compiled: &CompiledTask,
     ) -> Result<LoopOutcome, KeresError> {
         let max_tier = crate::mcp::preset::max_tool_tier(self.definition.permission_preset);
+        self.enter_phase(ExecutionPhase::Running);
         // recorded page_id -> live page_id (ephemeral ids never survive).
         let mut page_map: HashMap<String, String> = HashMap::new();
         // recorded dynamic value -> live value, resolved two ways and applied
@@ -1672,6 +1712,7 @@ impl RunContext {
             let mut attempts = 0u8;
             let mut nav_attempts = 0u8;
             let result = loop {
+                restore_static_file_path(&step.tool, &mut arguments, &step.arguments);
                 let call = NormalizedToolCall {
                     id: format!("replay-{}-{}", step.seq, attempts),
                     name: step.tool.clone(),
@@ -1683,7 +1724,7 @@ impl RunContext {
                 {
                     nav_attempts += 1;
                     let waiting = format!(
-                        "recording replay {} step {} ({}): navigation aborted (transient); retrying (attempt {} of {MAX_NAV_ATTEMPTS})",
+                        "recording replay {} step {} ({}): navigation transient failure; retrying (attempt {} of {MAX_NAV_ATTEMPTS})",
                         self.execution_id, step.seq, step.tool, nav_attempts + 1
                     );
                     log::info!("{waiting}");
@@ -2628,6 +2669,136 @@ impl RunContext {
         }
     }
 
+    fn handle_rhai_step(
+        &mut self,
+        call: &NormalizedToolCall,
+        max_tier: crate::mcp::preset::ToolTier,
+        remaining_ms: u64,
+    ) -> Result<String, KeresError> {
+        let tool = tools::find(&call.name).ok_or_else(|| {
+            KeresError::new(
+                "AGENT_INVALID",
+                crate::errors::ErrorCategory::Agent,
+                format!("unknown tool '{}'", call.name),
+            )
+        })?;
+        if tool.tier > max_tier {
+            return Err(KeresError::new(
+                "PERMISSION_DENIED",
+                crate::errors::ErrorCategory::Agent,
+                format!(
+                    "'{}' requires a permission level not granted to this agent",
+                    call.name
+                ),
+            ));
+        }
+        let profile = permission::classify(&call.name).ok_or_else(|| {
+            KeresError::agent_policy_denied(
+                call.name.as_str(),
+                "unclassified script action requires human review",
+            )
+        })?;
+        let evaluation = self.apply_execution_mode(
+            Some(profile),
+            self.definition.approval_policy.evaluate(&profile, None),
+        );
+        match evaluation.decision {
+            Decision::Deny => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_denied",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "deny".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+                return Err(KeresError::agent_policy_denied(
+                    call.name.as_str(),
+                    evaluation.reason,
+                ));
+            }
+            Decision::Ask => {
+                let hash = action_binding_hash(&call.name, &call.arguments);
+                let source = call
+                    .arguments
+                    .get("source")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let preview = source.chars().take(500).collect::<String>();
+                self.await_approval(
+                    call,
+                    Some(profile),
+                    None,
+                    remaining_ms,
+                    evaluation.reason,
+                    hash,
+                    Some(preview),
+                )?;
+            }
+            Decision::Allow => {
+                self.audit.record(PermissionAuditEvent {
+                    action: "agent.permission_allowed",
+                    agent_id: self.definition.id.clone(),
+                    execution_id: self.execution_id.clone(),
+                    outcome: "allow".to_string(),
+                    tool: Some(call.name.clone()),
+                    approval_id: None,
+                });
+            }
+        }
+        self.execute_rhai_step(&call.arguments)
+    }
+
+    fn execute_rhai_step(&mut self, arguments: &serde_json::Value) -> Result<String, KeresError> {
+        let source = arguments
+            .get("source")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|source| !source.is_empty())
+            .ok_or_else(|| KeresError::invalid_argument("rhai_step needs a source recipe"))?;
+        let (Some(session_id), Some(page_id)) = (&self.session_id, &self.page_id) else {
+            return Err(KeresError::new(
+                "SESSION_INTERRUPTED",
+                crate::errors::ErrorCategory::Session,
+                "rhai_step needs a live browser page",
+            ));
+        };
+        let mut vars = std::collections::BTreeMap::new();
+        if let Some(map) = arguments
+            .get("variables")
+            .and_then(|value| value.as_object())
+        {
+            for (key, value) in map {
+                if let Some(text) = value.as_str() {
+                    vars.insert(key.clone(), text.to_string());
+                }
+            }
+        }
+        let expected = arguments.get("expected").and_then(|value| value.as_str());
+        let files_root =
+            crate::agent::workspace::workspace_root(self.store.agents_dir(), &self.definition.id);
+        let browser = crate::human::script::BrowserContext::new(
+            Arc::clone(&self.automation),
+            session_id.clone(),
+            page_id.clone(),
+        );
+        let ctx = Arc::new(
+            crate::human::script::ScriptCtx::new(files_root, 0)
+                .with_browser(browser)
+                .with_browser_effects(),
+        );
+        let output = crate::human::script::verify_script(source, &vars, ctx, expected)
+            .map_err(|error| error)?;
+        let hash = crate::human::script::hash_output(&output);
+        let payload = serde_json::json!({
+            "output": output,
+            "hash": hash,
+            "version": crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+            "variable": arguments.get("variable").and_then(|value| value.as_str()),
+        });
+        self.last_tool_data = Some(payload.clone());
+        Ok(payload.to_string())
+    }
     /// Connector tools funnel through the same Permission Engine as every
     /// other action, then execute against Composio (Stage 25). The agent
     /// proposes; the policy decides; the manager resolves credentials
@@ -3560,6 +3731,32 @@ pub(crate) fn is_permission_denial(code: &str) -> bool {
 /// True when a replay step's action failed because the target element could
 /// not be located on the (possibly drifted) live page — the trigger for
 /// semantic locator regeneration.
+/// Local file paths are inputs, not page values. Replay may rewrite recorded
+/// strings that appear inside a path (a generated file name), which can empty
+/// or mangle the path and make the file tool fail. Keep the recorded path
+/// unless it is an explicit `{{variable}}`/`${variable}` template.
+fn restore_static_file_path(
+    tool: &str,
+    arguments: &mut serde_json::Value,
+    recorded: &serde_json::Value,
+) {
+    if !matches!(
+        tool,
+        "read_file" | "write_file" | "list_files" | "read_table" | "glob" | "search_files"
+    ) {
+        return;
+    }
+    let Some(recorded_path) = recorded.get("path").and_then(|value| value.as_str()) else {
+        return;
+    };
+    if recorded_path.contains("{{") || recorded_path.contains("${") {
+        return;
+    }
+    if let Some(path) = arguments.get_mut("path") {
+        *path = serde_json::Value::String(recorded_path.to_string());
+    }
+}
+
 fn is_element_not_found(result: &Result<String, KeresError>) -> bool {
     result.as_ref().is_err_and(|error| {
         error.code == "BROWSER_ACTION_FAILED" && error.message.contains("ELEMENT_NOT_FOUND")
@@ -3572,7 +3769,9 @@ fn is_element_not_found(result: &Result<String, KeresError>) -> bool {
 /// the next attempt.
 fn is_transient_navigation_failure(result: &Result<String, KeresError>) -> bool {
     result.as_ref().is_err_and(|error| {
-        error.message.contains("NAVIGATION_FAILED") && error.message.contains("ERR_ABORTED")
+        error.code == "NAVIGATION_TIMEOUT"
+            || (error.code == "NAVIGATION_FAILED"
+                && error.message.contains("ERR_ABORTED"))
     })
 }
 
@@ -3603,8 +3802,24 @@ fn classify_failure(error: &KeresError) -> FailureInfo {
     FailureInfo {
         category,
         code: Some(error.code.to_string()),
-        message: error.message.clone(),
+        message: provider_failure_message(error),
     }
+}
+
+/// Provider request rejections carry the provider's explanation in
+/// `with_context` (for example an unsupported tool-schema keyword). Keep the
+/// top 300 characters so cloud run history explains the failure instead of
+/// only saying "rejected"; never attach context to unrelated errors.
+fn provider_failure_message(error: &KeresError) -> String {
+    if error.code.starts_with("PROVIDER") {
+        if let Some(context) = &error.context {
+            let detail: String = context.trim().chars().take(300).collect();
+            if !detail.is_empty() {
+                return format!("{} - {detail}", error.message);
+            }
+        }
+    }
+    error.message.clone()
 }
 
 // --- context construction ---------------------------------------------------
@@ -3848,6 +4063,9 @@ impl RunContext {
         }
         if call.name == crate::agent::memory::MEMORY_SAVE_TOOL {
             return self.handle_memory_save(call, max_tier);
+        }
+        if call.name == tools::RHAI_STEP_TOOL {
+            return self.handle_rhai_step(call, max_tier, remaining_ms);
         }
         // Workspace tools run on the host beside the loop — but they are
         // RISKY, so unlike memory they pass through the Permission Engine
@@ -6069,6 +6287,33 @@ mod tests {
     }
 
     // --- lifecycle -----------------------------------------------------------
+
+    #[test]
+    fn replay_restores_recorded_file_path_after_substitution() {
+        let recorded = serde_json::json!({"path": "todays_topics_clean.csv", "max_rows": 20});
+        let mut arguments = serde_json::json!({"path": "", "max_rows": 20});
+        restore_static_file_path("read_table", &mut arguments, &recorded);
+        assert_eq!(arguments["path"], "todays_topics_clean.csv");
+        assert_eq!(arguments["max_rows"], 20);
+    }
+
+    #[test]
+    fn navigation_timeout_is_treated_as_transient() {
+        let timeout = Err(KeresError::navigation_timeout("page_1"));
+        assert!(is_transient_navigation_failure(&timeout));
+        let aborted = Err(KeresError::navigation_failed("net::ERR_ABORTED"));
+        assert!(is_transient_navigation_failure(&aborted));
+        let permanent = Err(KeresError::navigation_failed("ERR_NAME_NOT_RESOLVED"));
+        assert!(!is_transient_navigation_failure(&permanent));
+    }
+
+    #[test]
+    fn replay_keeps_explicit_file_path_templates() {
+        let recorded = serde_json::json!({"path": "{{file}}.csv"});
+        let mut arguments = serde_json::json!({"path": "live.csv"});
+        restore_static_file_path("read_table", &mut arguments, &recorded);
+        assert_eq!(arguments["path"], "live.csv");
+    }
 
     #[test]
     fn navigate_then_finish_completes_with_valid_phases() {

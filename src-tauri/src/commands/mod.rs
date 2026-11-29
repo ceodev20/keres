@@ -1,13 +1,13 @@
 pub mod app;
 pub mod automation;
 pub mod backup;
+pub mod cloud;
 pub mod config;
 pub mod engine;
 pub mod enterprise;
 pub mod environment;
 pub mod files;
 pub mod gateway;
-pub mod koofr;
 pub mod mcp;
 pub mod metrics;
 pub mod network;
@@ -16,6 +16,7 @@ pub mod profile;
 pub mod runtime;
 pub mod session;
 pub mod updates;
+pub mod workflow;
 
 // Stage 19 module (kept separate for a focused review diff).
 pub mod agent;

@@ -35,7 +35,9 @@ run-on-recovery (single catch-up); overlapping occurrences are skipped.
 
 Recording tasks (`executionTarget: "recording"` + `recordingId`) replay a
 captured flow LLM-free and schedule exactly like agent tasks — the primary
-way to automate a human recording on a cadence.
+way to automate a human recording on a cadence. Canonical workflow tasks
+(`executionTarget: "workflow"` + `workflowId`/`workflowRevision`) replay the
+same way and need no agent; `recordingId` remains a compatibility alias.
 
 ---
 
@@ -80,7 +82,9 @@ All requests/responses use camelCase; errors serialize as `KeresErrorDto`
   "instructions": "",                  // optional task-only rules
   "priority": "low" | "normal" | "high" | "critical",
   "outputPolicy": "save_result",
-  "executionTarget": "auto" | "desktop" | "recording",
+  "executionTarget": "auto" | "desktop" | "workflow" | "recording",
+  "workflowId": "wf_...",              // canonical workflow (ADR-074)
+  "workflowRevision": 1,
   "recordingId": "rec_…",               // required iff executionTarget = "recording"
   "constraints": { "timeoutMs": 600000, "requiredEngine": "chromium" },
   "retry": { "maxAttempts": 3, "backoffMs": 5000 },

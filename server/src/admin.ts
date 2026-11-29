@@ -2,7 +2,7 @@
 //
 // Narrow by design: account lookup, device inspection + revoke, suspend /
 // unsuspend, audit tail. No bulk actions, no plan editing (billing owns
-// plans via webhooks — manual flips would desync Lemon Squeezy), no data
+// plans via webhooks  -  manual flips would desync Lemon Squeezy), no data
 // export (the backend holds no workspace data to export).
 //
 // Access: a single operator key (`ADMIN_API_KEY` env secret) sent as
@@ -32,15 +32,27 @@ export interface AdminAccount {
   deviceActive: number;
   devicePending: number;
   subscriptionStatus: string;
-  /** High + normal anomaly signals (fleet/country/burst/churn) — 0 is quiet. */
+  /** High + normal anomaly signals (fleet/country/burst/churn)  -  0 is quiet. */
   anomalyCount: number;
+  cloudPack: string;
+  computeMinutesUsed: number;
+  computeMinutesLimit: number;
+  cloudFilesBytesUsed: number;
+  cloudFilesQuotaBytes: number;
+  cloudMachineCount: number;
+  cloudScheduleCount: number;
+  monthlyRecurringCents: number;
+  /** List-price value of compute consumed this period (100h add-on = $9.99). */
+  computeValueCents: number;
+  /** Recurring + consumed compute value; a useful operator cost view. */
+  estimatedUsageCents: number;
 }
 
 /** Single-account anomaly signals (Stage 31). Computed from device rows,
  * never from audit noise: the exact "one account on 5 devices" case is a
  * fleet-size signal, geo-spread and registration bursts catch sharing and
  * resale, churn and staleness catch the rest. Routine auto-approval is NOT
- * an anomaly — every legitimate device produces one. */
+ * an anomaly  -  every legitimate device produces one. */
 export interface AccountAnomaly {
   key: string;
   severity: "high" | "normal" | "low";
@@ -67,20 +79,20 @@ export function accountAnomalies(
     out.push({
       key: "over-free-cap",
       severity: "high",
-      message: `${live.length} active devices on a Free plan (covers 2) — likely sharing`,
+      message: `${live.length} active devices on a Free plan (covers 2)  -  likely sharing`,
     });
   }
   if (live.length >= 5) {
     out.push({
       key: "fleet-five",
       severity: "high",
-      message: `${live.length} active devices — possible account sharing`,
+      message: `${live.length} active devices  -  possible account sharing`,
     });
   } else if (live.length >= 3) {
     out.push({
       key: "fleet-three",
       severity: "normal",
-      message: `${live.length} active devices — worth a glance`,
+      message: `${live.length} active devices  -  worth a glance`,
     });
   }
   const fresh = live.filter((d) => nowMs - d.registeredAtMs < day).length;
@@ -106,7 +118,7 @@ export function accountAnomalies(
     out.push({
       key: "revoke-churn",
       severity: "normal",
-      message: `${revoked} revoked devices — churn or cleanup`,
+      message: `${revoked} revoked devices  -  churn or cleanup`,
     });
   }
   if (live.length > 0 && live.every((d) => nowMs - d.lastSeenMs > 30 * day)) {
@@ -209,21 +221,45 @@ export async function listAdminAccounts(
       return [];
     }
   };
-  const [accounts, ents, devs, subs] = await Promise.all([
+  const [accounts, ents, devs, subs, usage, machines, schedules] = await Promise.all([
     get(
       `keres_accounts?select=id,display_label,created_at_ms,suspended,suspended_reason,suspended_message,suspended_at_ms&order=id&limit=${cap}`,
     ) as Promise<AccountRow[]>,
-    get(`keres_entitlements?select=account_id,plan,pro_expires_at_ms&limit=1000`),
+    get(
+      `keres_entitlements?select=account_id,plan,pro_expires_at_ms,cloud_pack,addon_compute_quantity,addon_storage_quantity,compute_minutes_limit,cloud_files_quota_bytes&limit=1000`,
+    ),
     get(
       `keres_devices?select=account_id,status,last_seen_ms,registered_at_ms,last_country&limit=2000`,
     ),
     get(`keres_subscriptions?select=account_id,status&limit=1000`),
+    get(`keres_cloud_usage?select=account_id,seconds&limit=5000`),
+    get(`keres_cloud_machines?select=account_id&limit=2000`),
+    get(`keres_cloud_schedules?select=account_id&limit=2000`),
   ]);
   const planOf = new Map(ents.map((e) => [String(e.account_id), String(e.plan)]));
   const expiryOf = new Map(
     ents.map((e) => [String(e.account_id), Number(e.pro_expires_at_ms) || 0]),
   );
   const subOf = new Map(subs.map((s) => [String(s.account_id), String(s.status)]));
+  const entOf = new Map(ents.map((e) => [String(e.account_id), e]));
+  const usageOf = new Map<string, number>();
+  for (const u of usage) {
+    const key = String(u.account_id);
+    usageOf.set(key, (usageOf.get(key) ?? 0) + (Number(u.seconds) || 0));
+  }
+  const machineCountOf = new Map<string, number>();
+  for (const m of machines) {
+    const key = String(m.account_id);
+    machineCountOf.set(key, (machineCountOf.get(key) ?? 0) + 1);
+  }
+  const scheduleCountOf = new Map<string, number>();
+  for (const s of schedules) {
+    const key = String(s.account_id);
+    scheduleCountOf.set(key, (scheduleCountOf.get(key) ?? 0) + 1);
+  }
+  const MONTHLY_BASE_CENTS = 2900;
+  const COMPUTE_ADDON_CENTS = 999;
+  const STORAGE_ADDON_CENTS = 499;
   const devRows = new Map<string, Array<{ status: string; lastSeen: number }>>();
   const anomalyDevices = new Map<string, AnomalyDevice[]>();
   for (const d of devs) {
@@ -252,6 +288,17 @@ export async function listAdminAccounts(
     const rows = devRows.get(a.id) ?? [];
     const plan = planOf.get(a.id) ?? "free";
     const anomalies = accountAnomalies(anomalyDevices.get(a.id) ?? [], plan, Date.now());
+    const ent = entOf.get(a.id);
+    const monthlyCompute = Number(ent?.addon_compute_quantity) || 0;
+    const monthlyStorage = Number(ent?.addon_storage_quantity) || 0;
+    const monthlyRecurringCents =
+      plan === "pro"
+        ? MONTHLY_BASE_CENTS +
+          monthlyCompute * COMPUTE_ADDON_CENTS +
+          monthlyStorage * STORAGE_ADDON_CENTS
+        : 0;
+    const computeMinutesUsed = Math.floor((usageOf.get(a.id) ?? 0) / 60);
+    const computeValueCents = Math.ceil((computeMinutesUsed / (100 * 60)) * COMPUTE_ADDON_CENTS);
     return {
       id: a.id,
       displayLabel: a.display_label ?? "",
@@ -268,6 +315,16 @@ export async function listAdminAccounts(
       devicePending: rows.filter((d) => d.status === "pending").length,
       subscriptionStatus: subOf.get(a.id) ?? "inactive",
       anomalyCount: anomalies.filter((item) => item.severity !== "low").length,
+      cloudPack: String(ent?.cloud_pack ?? "balanced"),
+      computeMinutesUsed,
+      computeMinutesLimit: Number(ent?.compute_minutes_limit) || 0,
+      cloudFilesBytesUsed: 0,
+      cloudFilesQuotaBytes: Number(ent?.cloud_files_quota_bytes) || 0,
+      cloudMachineCount: machineCountOf.get(a.id) ?? 0,
+      cloudScheduleCount: scheduleCountOf.get(a.id) ?? 0,
+      monthlyRecurringCents,
+      computeValueCents,
+      estimatedUsageCents: monthlyRecurringCents + computeValueCents,
     };
   });
 }
@@ -321,7 +378,7 @@ export async function setSuspended(
 
 /**
  * Operator plan grant (Stage 31): lift an account to Pro for a fixed
- * window — or indefinitely (days 0) — or drop it back to Free. Billing
+ * window  -  or indefinitely (days 0)  -  or drop it back to Free. Billing
  * still owns paid plans: a webhook purchase clears the grant window, and
  * flipping to Free clears it too. Expiry is evaluated on read
  * (fetchEntitlement), so no cron is needed.
@@ -373,7 +430,7 @@ export async function setAccountPlan(
 /**
  * Operator deletes (Stage 31). Accounts cascade in the schema (devices,
  * entitlements, subscriptions, audit rows go with the account; installs
- * keep their row with account_id nulled) — the deletes below are explicit
+ * keep their row with account_id nulled)  -  the deletes below are explicit
  * per table so the operation stays correct even if a constraint is ever
  * relaxed, and each step is best-effort independent. Returns what was
  * removed for the console's confirmation line.
@@ -402,7 +459,7 @@ export async function deleteAdminAccount(
   try {
     const res = await fetch(
       `${restBase(env)}/keres_accounts?id=eq.${encodeURIComponent(accountId)}`,
-      { method: "DELETE", headers: serviceHeaders(env), Prefer: "return=representation" },
+      { method: "DELETE", headers: { ...serviceHeaders(env), Prefer: "return=representation" } },
     );
     if (res.ok) {
       const rows = (await res.json()) as unknown[];
@@ -419,7 +476,7 @@ export async function deleteAdminInstall(env: Env, installId: string): Promise<b
   try {
     const res = await fetch(
       `${restBase(env)}/keres_installs?install_id=eq.${encodeURIComponent(installId)}`,
-      { method: "DELETE", headers: serviceHeaders(env), Prefer: "return=representation" },
+      { method: "DELETE", headers: { ...serviceHeaders(env), Prefer: "return=representation" } },
     );
     if (!res.ok) return false;
     const rows = (await res.json()) as unknown[];

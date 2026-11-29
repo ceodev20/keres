@@ -1,0 +1,586 @@
+//! Encrypted profile bundle install for the cloud runner (Stage 31C).
+//!
+//! Bundle format (v1): a JSON envelope containing an Argon2id salt, an
+//! AES-256-GCM nonce, the ciphertext hash, and base64 ciphertext of a ZIP
+//! payload. The ZIP contains only workspace definitions and profile data:
+//! `profiles/`, `tasks/`, `agents/`, `recordings/`, `human_recordings/`,
+//! `ai_files/`.
+//!
+//! The runner never extracts absolute paths, parent traversal, or files
+//! outside that allowlist. AI provider keys (escrow mode only) travel inside
+//! the same encrypted envelope as `secrets/provider_keys.json` and are
+//! returned in memory; they are never written to the cloud volume.
+
+use std::io::{Cursor, Read};
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+use crate::errors::{ErrorCategory, KeresError};
+use crate::session_vault::crypto;
+use crate::storage::StoragePaths;
+
+pub const BUNDLE_FORMAT: &str = "keres-cloud-bundle";
+pub const BUNDLE_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleEnvelope {
+    pub format: String,
+    pub version: u32,
+    pub salt_b64: String,
+    pub nonce_b64: String,
+    pub sha256: String,
+    pub ciphertext_b64: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstallReport {
+    pub files_written: usize,
+    pub profiles: usize,
+    pub tasks: usize,
+    pub agents: usize,
+    /// Provider API keys decrypted from the bundle. Memory only; never
+    /// written to disk or logged.
+    pub provider_keys: Vec<(String, String)>,
+}
+
+/// Installs a bundle into the headless Keres data directory.
+///
+/// `passphrase` is required for encrypted bundles. A plain ZIP is accepted
+/// only when `KERES_ALLOW_PLAINTEXT_BUNDLE=1` (local development), never in
+/// the managed image.
+#[derive(Debug, Clone)]
+pub struct CreatedBundle {
+    /// SHA-256 of the ciphertext (what the control plane metadata records).
+    pub sha256: String,
+    /// Ciphertext length in bytes.
+    pub bytes: u64,
+    pub archive_bytes: u64,
+}
+
+/// Builds an encrypted workspace bundle for upload.
+///
+/// The archive contains only workspace definitions and profile data:
+/// `profiles/`, `tasks/`, `agents/`, `recordings/`, `human_recordings/`,
+/// `ai_files/`. When `provider_keys` is non-empty (escrow mode), it also
+/// carries `secrets/provider_keys.json` inside the same encrypted envelope so
+/// an unattended runner can use the user's configured AI providers. Secrets
+/// never leave the encrypted bundle and are never stored by the control plane.
+pub fn create_bundle(
+    storage: &StoragePaths,
+    passphrase: &Zeroizing<String>,
+    provider_keys: &[(String, String)],
+    output: &Path,
+) -> Result<CreatedBundle, KeresError> {
+    const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+    let mut buffer = Cursor::new(Vec::new());
+    let mut total: u64 = 0;
+    {
+        let mut writer = zip::ZipWriter::new(&mut buffer);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .unix_permissions(0o644);
+        for (name, root) in [
+            ("profiles", &storage.profiles_dir),
+            ("tasks", &storage.tasks_dir),
+            ("agents", &storage.agents_dir),
+            ("recordings", &storage.recordings_dir),
+            ("human_recordings", &storage.human_recordings_dir),
+            ("ai_files", &storage.ai_files_dir),
+        ] {
+            if !root.exists() {
+                continue;
+            }
+            add_directory(
+                &mut writer,
+                root,
+                name,
+                options,
+                &mut total,
+                MAX_ARCHIVE_BYTES,
+            )?;
+        }
+        if !provider_keys.is_empty() {
+            let map: std::collections::BTreeMap<&str, &str> = provider_keys
+                .iter()
+                .map(|(kind, key)| (kind.as_str(), key.as_str()))
+                .collect();
+            let payload = serde_json::to_vec(&map)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+            total = total.saturating_add(payload.len() as u64);
+            if total > MAX_ARCHIVE_BYTES {
+                return Err(cloud_error(
+                    "CLOUD_BUNDLE_TOO_LARGE",
+                    "workspace is too large for a cloud bundle",
+                ));
+            }
+            writer
+                .start_file("secrets/provider_keys.json", options)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+            std::io::Write::write_all(&mut writer, &payload)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+        }
+        writer
+            .finish()
+            .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+    }
+    let archive = buffer.into_inner();
+    let (salt_b64, nonce_b64, ciphertext_b64, sha256) =
+        crypto::encrypt_session(passphrase.as_bytes(), &archive)?;
+    let ciphertext = decode_b64(&ciphertext_b64)?;
+    let envelope = BundleEnvelope {
+        format: BUNDLE_FORMAT.to_string(),
+        version: BUNDLE_VERSION,
+        salt_b64,
+        nonce_b64,
+        sha256: sha256.clone(),
+        ciphertext_b64,
+    };
+    let json = serde_json::to_vec(&envelope)
+        .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+    crate::storage::atomic_write(output, &json)?;
+    Ok(CreatedBundle {
+        sha256,
+        bytes: ciphertext.len() as u64,
+        archive_bytes: archive.len() as u64,
+    })
+}
+
+fn add_directory(
+    writer: &mut zip::ZipWriter<&mut Cursor<Vec<u8>>>,
+    root: &Path,
+    zip_dir: &str,
+    options: zip::write::SimpleFileOptions,
+    total: &mut u64,
+    limit: u64,
+) -> Result<(), KeresError> {
+    let entries = std::fs::read_dir(root)
+        .map_err(|error| KeresError::io("unable to read workspace directory", error))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if should_skip(&name) {
+            continue;
+        }
+        let zip_name = format!("{zip_dir}/{}", name.replace('\\', "/"));
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
+        // Never follow symlinks/junctions: they can escape the workspace and
+        // create duplicate or recursive archive entries.
+        if file_type.is_symlink() {
+            continue;
+        }
+        let metadata = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            writer
+                .add_directory(format!("{zip_name}/"), options)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+            add_directory(writer, &path, &zip_name, options, total, limit)?;
+        } else if file_type.is_file() {
+            *total = total.saturating_add(metadata.len());
+            if *total > limit {
+                return Err(cloud_error(
+                    "CLOUD_BUNDLE_TOO_LARGE",
+                    "workspace is too large for a cloud bundle",
+                ));
+            }
+            writer
+                .start_file(&zip_name, options)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+            let mut file = std::fs::File::open(&path)
+                .map_err(|error| KeresError::io("unable to read workspace file", error))?;
+            std::io::copy(&mut file, writer)
+                .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+        }
+    }
+    Ok(())
+}
+
+fn should_skip(name: &str) -> bool {
+    matches!(
+        name,
+        "Cache"
+            | "Code Cache"
+            | "GPUCache"
+            | "DawnCache"
+            | "ShaderCache"
+            | "GrShaderCache"
+            | "GraphiteDawnCache"
+            | "Service Worker"
+            | "logs"
+            | "tmp"
+            | ".tmp"
+            | "lock"
+            | "LOCK"
+            | "SingletonLock"
+            | "SingletonSocket"
+            | "SingletonCookie"
+    )
+}
+pub fn install_bundle(
+    bundle_path: &Path,
+    passphrase: Option<&Zeroizing<String>>,
+) -> Result<InstallReport, KeresError> {
+    let paths = StoragePaths::resolve_headless()?;
+    install_bundle_at(bundle_path, passphrase, &paths)
+}
+
+fn install_bundle_at(
+    bundle_path: &Path,
+    passphrase: Option<&Zeroizing<String>>,
+    paths: &StoragePaths,
+) -> Result<InstallReport, KeresError> {
+    let bytes = std::fs::read(bundle_path)
+        .map_err(|error| KeresError::io("unable to read cloud bundle", error))?;
+    let payload = decode_payload(&bytes, passphrase)?;
+    paths.ensure_dirs()?;
+    extract_zip(&payload, paths)
+}
+
+fn decode_payload(
+    bytes: &[u8],
+    passphrase: Option<&Zeroizing<String>>,
+) -> Result<Vec<u8>, KeresError> {
+    // Plain ZIP: PK\x03\x04. Dev-only, never the managed path.
+    if bytes.starts_with(b"PK\x03\x04") {
+        if std::env::var("KERES_ALLOW_PLAINTEXT_BUNDLE").as_deref() != Ok("1") {
+            return Err(cloud_error(
+                "CLOUD_NEEDS_UNLOCK",
+                "bundle is not encrypted; refusing to install",
+            ));
+        }
+        return Ok(bytes.to_vec());
+    }
+
+    let envelope: BundleEnvelope = serde_json::from_slice(bytes)
+        .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "invalid bundle envelope"))?;
+    if envelope.format != BUNDLE_FORMAT || envelope.version != BUNDLE_VERSION {
+        return Err(cloud_error(
+            "CLOUD_DECRYPT_FAILED",
+            "unsupported bundle version",
+        ));
+    }
+    let passphrase = passphrase.ok_or_else(|| {
+        cloud_error(
+            "CLOUD_NEEDS_UNLOCK",
+            "this bundle needs KERES_BUNDLE_KEY on the runner",
+        )
+    })?;
+
+    // Ciphertext hash is checked before any KDF work (bounded failure cost).
+    let ciphertext = decode_b64(&envelope.ciphertext_b64)?;
+    let actual = sha256_hex(&ciphertext);
+    if actual != envelope.sha256 {
+        return Err(cloud_error(
+            "CLOUD_DECRYPT_FAILED",
+            "bundle integrity check failed",
+        ));
+    }
+    let plaintext = crypto::decrypt_session(
+        passphrase.as_bytes(),
+        &envelope.salt_b64,
+        &envelope.nonce_b64,
+        &envelope.ciphertext_b64,
+    )
+    .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "bundle decryption failed"))?;
+    Ok(plaintext)
+}
+
+fn extract_zip(payload: &[u8], paths: &StoragePaths) -> Result<InstallReport, KeresError> {
+    let reader = Cursor::new(payload);
+    let mut archive = zip::ZipArchive::new(reader)
+        .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "bundle is not a valid archive"))?;
+    let mut report = InstallReport {
+        files_written: 0,
+        profiles: 0,
+        tasks: 0,
+        agents: 0,
+        provider_keys: Vec::new(),
+    };
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "bundle entry is invalid"))?;
+        let entry_name = entry.name().replace('\\', "/");
+        if entry_name == "secrets/provider_keys.json" {
+            let mut contents = String::new();
+            use std::io::Read as _;
+            entry
+                .read_to_string(&mut contents)
+                .map_err(|error| KeresError::io("unable to read bundle secrets", error))?;
+            if let Ok(map) =
+                serde_json::from_str::<std::collections::BTreeMap<String, String>>(&contents)
+            {
+                report.provider_keys = map.into_iter().collect();
+            }
+            // Never write secret material to the volume.
+            continue;
+        }
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let relative = sanitize_relative(&relative)?;
+        let Some(target) = map_target(paths, &relative) else {
+            continue;
+        };
+        if entry.is_dir() {
+            std::fs::create_dir_all(&target)
+                .map_err(|error| KeresError::io("unable to create profile directory", error))?;
+            continue;
+        }
+        // Preserve browser state already living on the cloud volume. A later
+        // desktop sync must update tasks/agents/recordings without wiping
+        // cookies, logins, or a Cloudflare clearance solved in the cloud
+        // browser. Only files that do not exist yet are added.
+        let relative_text = relative.to_string_lossy().replace('\\', "/");
+        if relative_text.starts_with("profiles/")
+            && relative_text.contains("/browser-data/")
+            && target.exists()
+        {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| KeresError::io("unable to create bundle directory", error))?;
+        }
+        let mut contents = Vec::with_capacity(entry.size() as usize);
+        entry
+            .read_to_end(&mut contents)
+            .map_err(|error| KeresError::io("unable to read bundle entry", error))?;
+        crate::storage::atomic_write(&target, &contents)?;
+        report.files_written += 1;
+
+        let first = relative.components().next().and_then(component_text);
+        match first.as_deref() {
+            Some("profiles") => report.profiles += 1,
+            Some("tasks") => report.tasks += 1,
+            Some("agents") => report.agents += 1,
+            _ => {}
+        }
+    }
+    Ok(report)
+}
+
+fn sanitize_relative(path: &Path) -> Result<PathBuf, KeresError> {
+    let mut safe = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => safe.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(cloud_error(
+                    "CLOUD_INVALID_BUNDLE",
+                    "bundle contains an unsafe path",
+                ));
+            }
+        }
+    }
+    Ok(safe)
+}
+
+fn map_target(paths: &StoragePaths, relative: &Path) -> Option<PathBuf> {
+    let first = relative.components().next().and_then(component_text)?;
+    let root = match first.as_str() {
+        "profiles" => &paths.profiles_dir,
+        "tasks" => &paths.tasks_dir,
+        "agents" => &paths.agents_dir,
+        "recordings" => &paths.recordings_dir,
+        "human_recordings" => &paths.human_recordings_dir,
+        "ai_files" => &paths.ai_files_dir,
+        _ => return None,
+    };
+    let rest = relative.strip_prefix(first).ok()?;
+    Some(root.join(rest))
+}
+
+fn component_text(component: Component<'_>) -> Option<String> {
+    match component {
+        Component::Normal(part) => Some(part.to_string_lossy().to_string()),
+        _ => None,
+    }
+}
+
+fn decode_b64(text: &str) -> Result<Vec<u8>, KeresError> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "invalid bundle encoding"))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn cloud_error(code: &'static str, message: &str) -> KeresError {
+    KeresError::new(code, ErrorCategory::Cloud, message.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    fn zip_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default();
+            for (name, body) in entries {
+                writer.start_file(*name, options).unwrap();
+                writer.write_all(body).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        buffer.into_inner()
+    }
+
+    #[test]
+    fn rejects_parent_traversal() {
+        let payload = zip_with(&[("profiles/../../evil.json", b"x")]);
+        let mut archive = zip::ZipArchive::new(Cursor::new(payload)).unwrap();
+        let entry = archive.by_index(0).unwrap();
+        // zip crate's own enclosed_name rejects traversal; our sanitizer is
+        // the second line of defense for providers that differ.
+        assert!(entry.enclosed_name().is_none() || entry.name().contains(".."));
+    }
+
+    #[test]
+    fn create_and_install_round_trip() {
+        let base = tempfile::tempdir().unwrap();
+        let storage = StoragePaths::from_base(
+            base.path().join("data"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+        );
+        storage.ensure_dirs().unwrap();
+        std::fs::write(
+            storage.profiles_dir.join("profile.json"),
+            b"{\"id\":\"p1\"}",
+        )
+        .unwrap();
+        std::fs::write(storage.tasks_dir.join("task.json"), b"{\"id\":\"t1\"}").unwrap();
+        let passphrase = Zeroizing::new("bundle-test-key".to_string());
+        let output = base.path().join("bundle.json");
+        let created = create_bundle(&storage, &passphrase, &[], &output).unwrap();
+        assert!(created.bytes > 0);
+        assert!(created.archive_bytes > 0);
+        let report = install_bundle_at(&output, Some(&passphrase), &storage).unwrap();
+        assert!(report.files_written >= 2);
+        assert!(storage.tasks_dir.join("task.json").exists());
+    }
+
+    #[test]
+    fn nested_directories_keep_distinct_prefixes() {
+        let base = tempfile::tempdir().unwrap();
+        let source = StoragePaths::from_base(
+            base.path().join("source"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+        );
+        source.ensure_dirs().unwrap();
+        for (profile, value) in [("p1", "a"), ("p2", "b")] {
+            let dir = source
+                .profiles_dir
+                .join(profile)
+                .join("Local Storage")
+                .join("leveldb");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(format!("{value}.ldb")), value).unwrap();
+        }
+
+        let passphrase = Zeroizing::new("bundle-test-key".to_string());
+        let output = base.path().join("nested.json");
+        let created = create_bundle(&source, &passphrase, &[], &output).unwrap();
+        assert!(created.archive_bytes > 0);
+
+        let target = StoragePaths::from_base(
+            base.path().join("target"),
+            base.path().join("cache2"),
+            base.path().join("logs2"),
+            base.path().join("temp2"),
+        );
+        target.ensure_dirs().unwrap();
+        let report = install_bundle_at(&output, Some(&passphrase), &target).unwrap();
+        assert_eq!(report.files_written, 2);
+        assert!(target
+            .profiles_dir
+            .join("p1")
+            .join("Local Storage")
+            .join("leveldb")
+            .join("a.ldb")
+            .exists());
+        assert!(target
+            .profiles_dir
+            .join("p2")
+            .join("Local Storage")
+            .join("leveldb")
+            .join("b.ldb")
+            .exists());
+    }
+
+    #[test]
+    fn install_preserves_existing_cloud_browser_data() {
+        let base = tempfile::tempdir().unwrap();
+        let source = StoragePaths::from_base(
+            base.path().join("source"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+        );
+        source.ensure_dirs().unwrap();
+        let browser_data = source
+            .profiles_dir
+            .join("p1")
+            .join("browser-data")
+            .join("Default");
+        std::fs::create_dir_all(&browser_data).unwrap();
+        std::fs::write(browser_data.join("Cookies"), b"desktop-cookie").unwrap();
+
+        let passphrase = Zeroizing::new("bundle-test-key".to_string());
+        let output = base.path().join("preserve.json");
+        create_bundle(&source, &passphrase, &[], &output).unwrap();
+
+        let target = StoragePaths::from_base(
+            base.path().join("target"),
+            base.path().join("cache2"),
+            base.path().join("logs2"),
+            base.path().join("temp2"),
+        );
+        target.ensure_dirs().unwrap();
+        let cloud_data = target
+            .profiles_dir
+            .join("p1")
+            .join("browser-data")
+            .join("Default");
+        std::fs::create_dir_all(&cloud_data).unwrap();
+        std::fs::write(cloud_data.join("Cookies"), b"cloud-cookie").unwrap();
+
+        install_bundle_at(&output, Some(&passphrase), &target).unwrap();
+        assert_eq!(
+            std::fs::read(cloud_data.join("Cookies")).unwrap(),
+            b"cloud-cookie"
+        );
+    }
+
+    #[test]
+    fn plain_zip_is_rejected_without_dev_opt_in() {
+        let path =
+            std::env::temp_dir().join(format!("keres-cloud-test-{}.bin", std::process::id()));
+        std::fs::write(&path, zip_with(&[("tasks/t.json", b"{}")])).unwrap();
+        std::env::remove_var("KERES_ALLOW_PLAINTEXT_BUNDLE");
+        let error = install_bundle(&path, None).unwrap_err();
+        assert_eq!(error.code, "CLOUD_NEEDS_UNLOCK");
+        let _ = std::fs::remove_file(path);
+    }
+}

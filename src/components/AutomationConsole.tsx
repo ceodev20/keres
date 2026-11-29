@@ -1,5 +1,8 @@
 import { useState } from "react";
 
+import { writeBytesFile } from "../services/files";
+import { toast } from "./ui";
+
 import { initAutomationEvents, useAutomationStore } from "../stores/automationStore";
 import type {
   ActionResult,
@@ -98,6 +101,19 @@ export function AutomationConsole({
 
   function handleScreenshot() {
     void screenshot(session.sessionId, page.pageId);
+  }
+
+  async function handleSaveScreenshot() {
+    if (!pageScreenshot) return;
+    try {
+      const ext = pageScreenshot.format === "JPEG" ? "jpg" : "png";
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const rel = `screenshots/console/screenshot-${stamp}.${ext}`;
+      await writeBytesFile(rel, pageScreenshot.base64);
+      toast("success", `Screenshot saved to ${rel}`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
   }
 
   function handleClickRef(refId: string) {
@@ -199,6 +215,16 @@ export function AutomationConsole({
             >
               Screenshot
             </button>
+            {pageScreenshot ? (
+              <button
+                type="button"
+                onClick={() => void handleSaveScreenshot()}
+                className="rounded-md border border-line px-2.5 py-1 text-xs font-medium text-text hover:bg-surface2"
+                data-testid="automation-save-screenshot"
+              >
+                Save
+              </button>
+            ) : null}
             <p className="text-xs text-muted">{resultSummary(pageResult)}</p>
           </div>
 

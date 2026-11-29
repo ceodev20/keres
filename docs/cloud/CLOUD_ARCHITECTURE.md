@@ -1668,3 +1668,83 @@ The Keres experience should not be.
 The fundamental cloud promise is:
 
 «Keres turns remote infrastructure into a simple execution choice while leaving infrastructure ownership, billing, and provider responsibility with the infrastructure provider.»
+---
+
+## 65. Addendum - Managed Wake-on-Schedule Execution (ADR-060)
+
+This section narrows §2.2 for the managed execution product. It does not
+authorize general infrastructure resale.
+
+### 65.1 Two models, one runtime
+
+```text
+Keres Desktop / CLI
+        |
+Keres Cloud Control Plane
+        |
+  +-----+------------------+
+  |                        |
+ManagedProvider       EnrolledNodeProvider
+(Keres-operated)      (user-operated)
+  |                        |
+FlyProvider (first)   Bring-your-own server
+  |                        |
+  +-----------+------------+
+              |
+       keres-runner
+       (same binary, same job contract)
+```
+
+Managed execution is a Keres product feature. The user does not create or see a
+provider account. Bring-your-own-server preserves the original ownership model
+for users who prefer it.
+
+### 65.2 Sleeping execution
+
+```text
+Schedule due at T
+      |
+wake_at = T - 60s
+      |
+Central cron starts the machine
+      |
+Runner boots (pre-baked image), decrypts bundle
+      |
+Xvfb + Chromium/Camoufox + task
+      |
+Runner exits(0)
+      |
+Provider stops billing
+```
+
+A stopped machine never wakes itself. The central scheduler is the only wake
+authority.
+
+### 65.3 Cost and abuse boundary
+
+- Exit-on-complete is mandatory; idle machines are a defect.
+- Per-task watchdog (default 15 minutes) and per-day wake cap are mandatory.
+- Monthly cloud minutes are tracked in the control plane, not inferred from
+  provider invoices.
+- A global kill switch can stop all managed machines.
+- Keres may include a fair-use allowance in Pro or sell a Cloud Add-On; it must
+  not sell arbitrary VM hosting.
+
+### 65.4 Data boundary
+
+The control plane stores identifiers, job metadata, usage, and encrypted
+bundle references only. Profile bundles are encrypted client-side and stored in
+object storage. Key handling is defined in ADR-061.
+
+### 65.5 Interaction with the original rules
+
+| Rule | Managed mode | BYO mode |
+|---|---|---|
+| Provider billing | Keres to provider | User to provider |
+| Provider account | Keres-operated | User-owned |
+| Runtime contracts | Unchanged | Unchanged |
+| Profiles | Encrypted, isolated | Encrypted, isolated |
+| No SSH workflow | Yes | Yes (container + token) |
+| No general infrastructure resale | Enforced | N/A |
+
+All other cloud rules in this document remain in force.

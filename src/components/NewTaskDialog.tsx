@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { ListPlus, Video } from "lucide-react";
 
-import { useAgentStore } from "../stores/agentStore";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useTaskStore } from "../stores/taskStore";
-import { isProviderLive, preferredProvider } from "../lib/providers";
-import type { HumanRecording, ScheduleRequest } from "../types";
+import { resolveRecordingOwner } from "../services/recordingTask";
+import type { DeliveryChannel, HumanRecording, ScheduleRequest } from "../types";
 import { Button, Field, Input, Modal, Select, Switch } from "./ui";
 import { WhenPicker } from "./WhenPicker";
+import { ScheduleAlertEditor } from "./ScheduleAlertEditor";
 
 /**
  * One dialog for making a task: name it, attach the recording it replays
@@ -19,6 +19,8 @@ export function NewTaskDialog({
   onClose,
   onCreated,
   onRecordNew,
+  startScheduled = false,
+  initialRecordingId = "",
 }: {
   open: boolean;
   onClose: () => void;
@@ -26,13 +28,13 @@ export function NewTaskDialog({
   onCreated: (taskId: string) => void;
   /** The user wants to record first: the parent opens the recorder. */
   onRecordNew: () => void;
+  /** Opened from Schedules: start with scheduling enabled. */
+  startScheduled?: boolean;
+  /** Preselect a task flow when scheduling from an existing recording. */
+  initialRecordingId?: string;
 }) {
   const recordings = useHumanRecordingStore((state) => state.recordings);
   const loadRecordings = useHumanRecordingStore((state) => state.load);
-  const agents = useAgentStore((state) => state.agents);
-  const providers = useAgentStore((state) => state.providers);
-  const loadAgents = useAgentStore((state) => state.load);
-  const loadProviders = useAgentStore((state) => state.loadProviders);
 
   const [name, setName] = useState("");
   const [recordingId, setRecordingId] = useState("");
@@ -40,58 +42,48 @@ export function NewTaskDialog({
   const [when, setWhen] = useState<ScheduleRequest | null>(null);
   const [saving, setSaving] = useState(false);
   const [doneId, setDoneId] = useState<string | null>(null);
+  const [remoteAlerts, setRemoteAlerts] = useState(true);
+  const [alertChannels, setAlertChannels] = useState<DeliveryChannel[]>([]);
 
   useEffect(() => {
     if (open) {
       void loadRecordings();
-      void loadAgents();
-      void loadProviders();
-      setName("");
-      setRecordingId("");
-      setScheduled(false);
+
+      const initial = useHumanRecordingStore
+        .getState()
+        .recordings.find((entry) => entry.recordingId === initialRecordingId);
+      setName(initial?.name ?? "");
+      setRecordingId(initial?.recordingId ?? "");
+      setScheduled(startScheduled);
       setSaving(false);
       setDoneId(null);
+      setRemoteAlerts(true);
+      setAlertChannels([]);
     }
-  }, [open, loadRecordings, loadAgents, loadProviders]);
+  }, [open, startScheduled, initialRecordingId, loadRecordings]);
+
+  useEffect(() => {
+    if (!open || !initialRecordingId || recordingId) return;
+    const initial = recordings.find((entry) => entry.recordingId === initialRecordingId);
+    if (initial) {
+      setRecordingId(initial.recordingId);
+      setName((current) => current || initial.name);
+    }
+  }, [open, initialRecordingId, recordingId, recordings]);
 
   const recording: HumanRecording | undefined = recordings.find(
     (entry) => entry.recordingId === recordingId,
   );
-  // A saved-but-unreachable provider (Ollama not running, a rejected key)
-  // can't mint the quiet runner: require a live one, and auto-pick the
-  // live one first.
-  const needsProvider = agents.length === 0 && !providers.some(isProviderLive);
-  const canSave = name.trim().length > 0 && recording !== undefined && !saving && !needsProvider;
+  // Pure replays need no AI provider: when no agent exists, a local replay
+  // owner is used. AI steps inside the workflow still need one at run time.
+  const canSave = name.trim().length > 0 && recording !== undefined && !saving;
   const error = useTaskStore((state) => state.error);
-
-  // Quiet replay owner: an existing runner on the recording's profile, else
-  // set one up from the first connected provider.
-  const resolveOwnerId = async (entry: HumanRecording): Promise<string> => {
-    const store = useAgentStore.getState();
-    const existing =
-      store.agents.find((agent) => agent.profileId === entry.profileId) ?? store.agents[0];
-    if (existing) return existing.id;
-    const provider = preferredProvider(store.providers);
-    const model = provider?.models[0]?.id;
-    if (!provider || !model) return "";
-    const created = await store.create({
-      name: `${entry.name} runner`,
-      profileId: entry.profileId,
-      providerId: provider.providerId,
-      model,
-      permissionPreset: "browse_and_interact",
-    });
-    if (!created) return "";
-    return (
-      useAgentStore.getState().agents.find((agent) => agent.profileId === entry.profileId)?.id ?? ""
-    );
-  };
 
   const save = async () => {
     if (!recording || !canSave) return;
     setSaving(true);
     try {
-      const ownerId = await resolveOwnerId(recording);
+      const ownerId = await resolveRecordingOwner(recording);
       if (!ownerId) return;
       const tasks = useTaskStore.getState();
       const task =
@@ -101,6 +93,10 @@ export function NewTaskDialog({
               agentId: ownerId,
               recordingId: recording.recordingId,
               schedule: when,
+              delivery: {
+                channels: alertChannels,
+                remote: remoteAlerts,
+              },
             })
           : await tasks.createRecordingReplay({
               name: name.trim(),
@@ -120,13 +116,13 @@ export function NewTaskDialog({
       title={
         <span className="flex items-center gap-2">
           <ListPlus size={15} className="text-brand-500" aria-hidden="true" />
-          New task
+          {startScheduled ? "New schedule" : "New task"}
         </span>
       }
       footer={
         doneId ? (
           <Button size="sm" onClick={() => onCreated(doneId)}>
-            Show the task
+            {startScheduled ? "Show the schedule" : "Show the task"}
           </Button>
         ) : (
           <div className="flex gap-2">
@@ -139,7 +135,7 @@ export function NewTaskDialog({
               onClick={() => void save()}
               data-testid="new-task-save"
             >
-              {saving ? "Creating..." : "Create task"}
+              {saving ? "Creating..." : startScheduled ? "Create schedule" : "Create task"}
             </Button>
           </div>
         )
@@ -148,11 +144,13 @@ export function NewTaskDialog({
       <div className="space-y-3" data-testid="new-task-dialog">
         {doneId ? (
           <p className="text-sm text-text">
-            Task created. Find it under Tasks — run it now or change when it fires.
+            {startScheduled
+              ? "Schedule created. Find it under Schedules to run it now or change when it fires."
+              : "Task created. Find it under Tasks to run it now."}
           </p>
         ) : (
           <>
-            <Field label="Name" htmlFor="new-task-name">
+            <Field label={startScheduled ? "Schedule name" : "Name"} htmlFor="new-task-name">
               <Input
                 id="new-task-name"
                 value={name}
@@ -161,10 +159,26 @@ export function NewTaskDialog({
                 data-testid="new-task-name"
               />
             </Field>
+            {startScheduled ? (
+              <div className="rounded-xl border border-line bg-surface2/60 px-3 py-2.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted">
+                  Schedule summary
+                </p>
+                <p className="mt-1 text-sm font-medium text-text">
+                  {recording?.name ?? "Choose a task flow below"}
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                  {remoteAlerts ? "Keres Remote alerts on" : "Keres Remote alerts off"}
+                  {alertChannels.length > 0
+                    ? ` · ${alertChannels.length} connected app${alertChannels.length === 1 ? "" : "s"}`
+                    : " · no other apps yet"}
+                </p>
+              </div>
+            ) : null}
             <Field
-              label="Recording to replay"
+              label="Task flow"
               htmlFor="new-task-recording"
-              hint="A task replays a recording. Pick one, or record a new one first."
+              hint="A task runs a browser flow. Flows can include recorded actions, scripts, and AI decisions."
             >
               <div className="flex gap-2">
                 <Select
@@ -173,7 +187,7 @@ export function NewTaskDialog({
                   onChange={(event) => setRecordingId(event.target.value)}
                   data-testid="new-task-recording"
                 >
-                  <option value="">Choose a recording...</option>
+                  <option value="">Choose a saved flow...</option>
                   {recordings.map((entry) => (
                     <option key={entry.recordingId} value={entry.recordingId}>
                       {entry.name} · {entry.steps.length} steps
@@ -191,20 +205,28 @@ export function NewTaskDialog({
                 </Button>
               </div>
             </Field>
-            <div className="flex items-center gap-3">
-              <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
-              <span className="text-sm text-text">Run on a schedule</span>
-            </div>
-            {scheduled ? (
-              <div>
-                <p className="mb-1 block text-xs font-medium text-muted">When</p>
-                <WhenPicker onChange={setWhen} testIdPrefix="new-task" />
+            {!startScheduled ? (
+              <div className="flex items-center gap-3">
+                <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
+                <span className="text-sm text-text">Run on a schedule</span>
               </div>
             ) : null}
-            {needsProvider ? (
-              <p className="text-xs text-muted">
-                Connect an AI provider first (Workflows → AI providers), then create the task.
-              </p>
+            {scheduled ? (
+              <div className="space-y-3">
+                <div>
+                  <p className="mb-1 block text-xs font-medium text-muted">When</p>
+                  <WhenPicker onChange={setWhen} testIdPrefix="new-task" />
+                </div>
+                <div>
+                  <p className="mb-1 block text-xs font-medium text-muted">Alert destinations</p>
+                  <ScheduleAlertEditor
+                    remote={remoteAlerts}
+                    onRemoteChange={setRemoteAlerts}
+                    channels={alertChannels}
+                    onChannelsChange={setAlertChannels}
+                  />
+                </div>
+              </div>
             ) : null}
             {error ? <p className="text-xs text-danger">{error}</p> : null}
           </>

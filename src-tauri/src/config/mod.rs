@@ -100,6 +100,10 @@ pub struct AppConfig {
     /// reports. The preset changes prompting, never permissions.
     #[serde(default)]
     pub autonomy: AutonomySettings,
+    /// External app integrations (ADR-072). `auto` keeps pre-existing BYO
+    /// keys working while new installs use Keres-managed integrations.
+    #[serde(default)]
+    pub integrations: IntegrationsSettings,
 }
 
 /// Global autonomy preset (ADR-037 D6). One choice, no per-task overrides:
@@ -256,7 +260,32 @@ impl GatewaySettings {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeveloperAccessSettings {
+    /// Agency-first default (ADR-070): developer surfaces are not rendered
+    /// until the user opts in. Disclosure only — permissions are unchanged.
+    /// `default` so existing configs (which predate the field) load with the
+    /// safe agency-first surface.
+    #[serde(default)]
+    pub developer_mode: bool,
     pub show_endpoints: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationMode {
+    /// Legacy BYO key if one is saved, otherwise Keres-managed.
+    #[default]
+    Auto,
+    /// Keres' platform account, proxied by the backend. No key on device.
+    Managed,
+    /// The user's own Composio project key (Developer Mode).
+    Byo,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrationsSettings {
+    #[serde(default)]
+    pub mode: IntegrationMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -338,6 +367,7 @@ impl Default for AppConfig {
             developer_access: DeveloperAccessSettings::default(),
             account: AccountSettings::default(),
             autonomy: AutonomySettings::default(),
+            integrations: IntegrationsSettings::default(),
         }
     }
 }
@@ -473,10 +503,32 @@ mod tests {
         // MCP settings carried over untouched.
         assert!(!migrated.mcp.enabled);
         assert_eq!(migrated.mcp.default_preset, McpAccessPreset::ObserveOnly);
-        // Gateway defaults on; developer-access disclosure defaults off.
+        // Gateway defaults on; developer surfaces default off (ADR-070).
         assert!(migrated.gateway.enabled);
         assert_eq!(migrated.gateway.port, GATEWAY_DEFAULT_PORT);
         assert!(!migrated.developer_access.show_endpoints);
+        assert!(!migrated.developer_access.developer_mode);
+    }
+
+    #[test]
+    fn developer_mode_defaults_off_and_loads_without_the_field() {
+        // Default is the agency-first surface (ADR-070).
+        assert!(!DeveloperAccessSettings::default().developer_mode);
+
+        // A pre-ADR-070 config has no `developerMode` key: it must load with
+        // the safe default instead of failing deserialization.
+        let json = serde_json::json!({
+            "schemaVersion": CONFIG_SCHEMA_VERSION,
+            "application": { "windowTitle": "Keres", "theme": "system", "language": "en" },
+            "runtime": { "runtimeDir": "runtimes" },
+            "storage": {},
+            "logging": { "level": "info", "maxFileSizeBytes": 5242880, "maxFiles": 10 },
+            "update": { "enabled": true, "channel": "stable", "checkOnStartup": true },
+            "developerAccess": { "showEndpoints": true }
+        });
+        let config: AppConfig = serde_json::from_value(json).unwrap();
+        assert!(!config.developer_access.developer_mode);
+        assert!(config.developer_access.show_endpoints);
     }
 
     #[test]

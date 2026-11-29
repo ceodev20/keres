@@ -7,12 +7,17 @@ import type {
   BackupPeek,
   BackupRestoreReport,
   BackupRestoreRequest,
+  BackupUsage,
   BackupVerifyReport,
   SingleRestoreReport,
 } from "../types";
 
 export function createBackup(request: BackupCreateRequest): Promise<BackupHistoryEntry> {
   return invoke("backup_create", { request });
+}
+
+export function backupUsage(): Promise<BackupUsage> {
+  return invoke("backup_usage");
 }
 
 export function peekBackup(path: string): Promise<BackupPeek> {

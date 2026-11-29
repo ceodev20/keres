@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use super::model::{
     AccountStatus, AuthConfig, AuthField, AuthMethod, ConnectedAccount, ExecuteRequest,
-    ExecuteResult, LinkSession, ToolActionClass, ToolInfo, ToolkitAuth, ToolkitInfo,
+    ExecuteResult, LinkSession, ToolActionClass, ToolInfo, ToolkitAuth, ToolkitInfo, UploadedFile,
 };
 use crate::errors::KeresError;
 
@@ -28,10 +28,19 @@ const MAX_TOOLKIT_PAGES: usize = 5;
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Catalog fetch ceiling: discovery may page.
 pub const CATALOG_TIMEOUT: Duration = Duration::from_secs(45);
+/// Large attachments get more room than a normal tool call, but still a
+/// hard ceiling.
+pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// Gmail caps a message near 25 MB after encoding; 20 MB keeps a local
+/// attachment safely under it and bounds everything else too.
+pub const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 
 /// Transport boundary for all Composio calls. The trait keeps the manager
 /// testable without network access and lets tests inject scripted responses.
 pub trait ComposioClient: Send + Sync {
+    /// Switch between direct calls (BYO key) and the Keres backend proxy
+    /// (managed mode, ADR-072). No-op for in-memory test clients.
+    fn set_remote(&self, _remote: Option<RemoteConfig>) {}
     fn list_toolkits(&self, api_key: &str) -> Result<Vec<ToolkitInfo>, KeresError>;
     fn list_tools(
         &self,
@@ -51,6 +60,22 @@ pub trait ComposioClient: Send + Sync {
         user_id: Option<&str>,
         request: &ExecuteRequest,
     ) -> Result<ExecuteResult, KeresError>;
+    /// Stages a local file for a `FileUploadable` tool input and returns the
+    /// opaque reference. Default: unsupported, so test doubles need no new
+    /// ceremony; the HTTP client implements the real two-step presigned flow.
+    fn upload_file(
+        &self,
+        _api_key: &str,
+        _toolkit_slug: &str,
+        _tool_slug: &str,
+        _filename: &str,
+        _mimetype: &str,
+        _bytes: &[u8],
+    ) -> Result<UploadedFile, KeresError> {
+        Err(KeresError::connector_provider_error(
+            "file uploads are not available in this client",
+        ))
+    }
     fn list_accounts(
         &self,
         api_key: &str,
@@ -130,17 +155,79 @@ pub trait ComposioClient: Send + Sync {
 /// Production transport over `ureq`.
 pub struct HttpComposioClient {
     base_url: String,
+    /// When set, every call is proxied through the Keres backend (ADR-072)
+    /// and the platform key never reaches this machine. The `api_key`
+    /// argument is ignored in that mode.
+    remote: std::sync::RwLock<Option<RemoteConfig>>,
+}
+
+/// Backend-managed integration transport. `token` is a Keres session access
+/// token (desktop) or a machine token plus job headers (cloud runner).
+#[derive(Debug, Clone)]
+pub struct RemoteConfig {
+    pub base_url: String,
+    pub token: String,
+    pub extra_headers: Vec<(String, String)>,
+}
+
+/// Either an upstream HTTP response (direct Composio) or an already-parsed
+/// JSON body (backend proxy). Both paths share the existing parsers.
+enum TransportResponse {
+    Http(ureq::Response),
+    Json(serde_json::Value),
 }
 
 impl HttpComposioClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
+            remote: std::sync::RwLock::new(None),
         }
+    }
+
+    fn remote(&self) -> Option<RemoteConfig> {
+        self.remote.read().ok().and_then(|guard| guard.clone())
     }
 
     fn agent(&self, timeout: Duration) -> ureq::Agent {
         ureq::AgentBuilder::new().timeout(timeout).build()
+    }
+
+    fn call_remote(
+        &self,
+        remote: &RemoteConfig,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+        timeout: Duration,
+    ) -> Result<TransportResponse, KeresError> {
+        let url = format!(
+            "{}/v1/integrations/call",
+            remote.base_url.trim_end_matches('/')
+        );
+        let payload = serde_json::json!({
+            "method": method,
+            "path": path,
+            "body": body,
+        });
+        let mut request = self
+            .agent(timeout)
+            .post(&url)
+            .set("authorization", &format!("Bearer {}", remote.token))
+            .set("content-type", "application/json");
+        for (name, value) in &remote.extra_headers {
+            request = request.set(name, value);
+        }
+        match request.send_json(payload) {
+            Ok(response) => Ok(TransportResponse::Json(read_json_http(response)?)),
+            Err(ureq::Error::Status(402, response)) => {
+                let _ = response.into_string();
+                // The managed monthly allowance is an entitlement moment, not
+                // a provider failure: the UI opens the single upgrade modal.
+                Err(KeresError::entitlement_required("App integrations"))
+            }
+            Err(error) => Err(map_transport_error(error, "using app integrations")),
+        }
     }
 
     fn get(
@@ -148,13 +235,17 @@ impl HttpComposioClient {
         api_key: &str,
         path: &str,
         timeout: Duration,
-    ) -> Result<ureq::Response, KeresError> {
+    ) -> Result<TransportResponse, KeresError> {
+        if let Some(remote) = self.remote() {
+            return self.call_remote(&remote, "GET", path, None, timeout);
+        }
         let url = format!("{}{}", self.base_url, path);
         self.agent(timeout)
             .get(&url)
             .set("x-api-key", api_key)
             .set("Accept", "application/json")
             .call()
+            .map(TransportResponse::Http)
             .map_err(|error| map_transport_error(error, "listing data from Composio"))
     }
 
@@ -164,23 +255,31 @@ impl HttpComposioClient {
         path: &str,
         body: serde_json::Value,
         timeout: Duration,
-    ) -> Result<ureq::Response, KeresError> {
+    ) -> Result<TransportResponse, KeresError> {
+        if let Some(remote) = self.remote() {
+            return self.call_remote(&remote, "POST", path, Some(body), timeout);
+        }
         let url = format!("{}{}", self.base_url, path);
         self.agent(timeout)
             .post(&url)
             .set("x-api-key", api_key)
             .set("Accept", "application/json")
             .send_json(body)
+            .map(TransportResponse::Http)
             .map_err(|error| map_transport_error(error, "sending data to Composio"))
     }
 
-    fn delete(&self, api_key: &str, path: &str) -> Result<ureq::Response, KeresError> {
+    fn delete(&self, api_key: &str, path: &str) -> Result<TransportResponse, KeresError> {
+        if let Some(remote) = self.remote() {
+            return self.call_remote(&remote, "DELETE", path, None, CALL_TIMEOUT);
+        }
         let url = format!("{}{}", self.base_url, path);
         self.agent(CALL_TIMEOUT)
             .delete(&url)
             .set("x-api-key", api_key)
             .set("Accept", "application/json")
             .call()
+            .map(TransportResponse::Http)
             .map_err(|error| map_transport_error(error, "deleting Composio data"))
     }
 
@@ -189,18 +288,28 @@ impl HttpComposioClient {
         api_key: &str,
         path: &str,
         body: serde_json::Value,
-    ) -> Result<ureq::Response, KeresError> {
+    ) -> Result<TransportResponse, KeresError> {
+        if let Some(remote) = self.remote() {
+            return self.call_remote(&remote, "PATCH", path, Some(body), CALL_TIMEOUT);
+        }
         let url = format!("{}{}", self.base_url, path);
         self.agent(CALL_TIMEOUT)
             .request("PATCH", &url)
             .set("x-api-key", api_key)
             .set("Accept", "application/json")
             .send_json(body)
+            .map(TransportResponse::Http)
             .map_err(|error| map_transport_error(error, "updating Composio data"))
     }
 }
 
 impl ComposioClient for HttpComposioClient {
+    fn set_remote(&self, remote: Option<RemoteConfig>) {
+        if let Ok(mut guard) = self.remote.write() {
+            *guard = remote;
+        }
+    }
+
     fn list_toolkits(&self, api_key: &str) -> Result<Vec<ToolkitInfo>, KeresError> {
         // Dedicated endpoint (`GET /toolkits`, limit 1000/page) — distilling
         // from one `/tools` page silently drops toolkits past the page
@@ -282,6 +391,82 @@ impl ComposioClient for HttpComposioClient {
         let response = self.post(api_key, &path, body, CALL_TIMEOUT)?;
         let body = read_json(response)?;
         Ok(parse_execute_result(&body))
+    }
+
+    fn upload_file(
+        &self,
+        api_key: &str,
+        toolkit_slug: &str,
+        tool_slug: &str,
+        filename: &str,
+        mimetype: &str,
+        bytes: &[u8],
+    ) -> Result<UploadedFile, KeresError> {
+        validate_slug(toolkit_slug)?;
+        validate_slug(tool_slug)?;
+        let filename = filename.trim();
+        let mimetype = mimetype.trim();
+        if filename.is_empty() || filename.len() > 255 {
+            return Err(KeresError::connector_invalid_request(
+                "the attachment name is invalid",
+            ));
+        }
+        if mimetype.is_empty() || !mimetype.contains('/') {
+            return Err(KeresError::connector_invalid_request(
+                "the attachment type is not a valid MIME type",
+            ));
+        }
+        if bytes.is_empty() {
+            return Err(KeresError::connector_invalid_request(
+                "the attachment is empty",
+            ));
+        }
+        if bytes.len() > MAX_UPLOAD_BYTES {
+            return Err(KeresError::connector_invalid_request(format!(
+                "the attachment is too large (max {} MB)",
+                MAX_UPLOAD_BYTES / (1024 * 1024)
+            )));
+        }
+        use md5::{Digest, Md5};
+        let md5 = format!("{:x}", Md5::digest(bytes));
+        let body = serde_json::json!({
+            "toolkit_slug": toolkit_slug,
+            "tool_slug": tool_slug,
+            "filename": filename,
+            "mimetype": mimetype,
+            "md5": md5,
+        });
+        let response = self.post(api_key, "/files/upload/request", body, CALL_TIMEOUT)?;
+        let body = read_json(response)?;
+        let key = string_field(&body, &["key"]).ok_or_else(|| {
+            KeresError::connector_provider_error("Composio did not return a file key")
+        })?;
+        let url =
+            string_field(&body, &["new_presigned_url", "newPresignedUrl"]).ok_or_else(|| {
+                KeresError::connector_provider_error("Composio did not return an upload URL")
+            })?;
+        let azure = body
+            .get("metadata")
+            .and_then(|metadata| metadata.get("storage_backend"))
+            .and_then(|value| value.as_str())
+            .is_some_and(|backend| backend == "azure_blob_storage");
+        let mut upload = self
+            .agent(UPLOAD_TIMEOUT)
+            .put(&url)
+            .set("Content-Type", mimetype);
+        if azure {
+            upload = upload.set("x-ms-blob-type", "BlockBlob");
+        }
+        // Presigned URLs contain signatures: never put the transport error's
+        // URL in the returned text.
+        upload
+            .send_bytes(bytes)
+            .map_err(|_| KeresError::connector_provider_error("the attachment upload failed"))?;
+        Ok(UploadedFile {
+            name: filename.to_string(),
+            mimetype: mimetype.to_string(),
+            s3key: key,
+        })
     }
 
     fn list_accounts(
@@ -533,14 +718,23 @@ fn accounts_path(user_id: Option<&str>) -> String {
 
 // --- parsing (lenient: multiple upstream shapes) ------------------------------
 
-fn read_json(response: ureq::Response) -> Result<serde_json::Value, KeresError> {
+fn read_json(response: TransportResponse) -> Result<serde_json::Value, KeresError> {
+    match response {
+        TransportResponse::Http(response) => read_json_http(response),
+        TransportResponse::Json(value) => Ok(value),
+    }
+}
+
+fn read_json_http(response: ureq::Response) -> Result<serde_json::Value, KeresError> {
     response.into_json::<serde_json::Value>().map_err(|error| {
         KeresError::connector_provider_error(format!("unreadable response from Composio ({error})"))
     })
 }
 
-fn drain(response: ureq::Response) {
-    let _ = response.into_string();
+fn drain(response: TransportResponse) {
+    if let TransportResponse::Http(response) = response {
+        let _ = response.into_string();
+    }
 }
 
 /// Accepts `{items: [...]}`, `{data: [...]}`, or a bare array.

@@ -95,6 +95,9 @@ export interface GatewaySettings {
 }
 
 export interface DeveloperAccessSettings {
+  /** One persisted switch (ADR-070) that reveals developer surfaces:
+   * MCP/AI access, SDK/Playwright gateway, endpoints, Diagnostics. */
+  developerMode: boolean;
   /** Disclosure toggle for raw CDP/BiDi connection details. Default off. */
   showEndpoints: boolean;
 }
@@ -143,6 +146,7 @@ export interface AppConfig {
   developerAccess: DeveloperAccessSettings;
   account: AccountSettings;
   autonomy: AutonomySettings;
+  integrations: { mode: IntegrationMode };
 }
 
 /** Which account server sign-in is verified against. Blank = local-only. */
@@ -356,6 +360,7 @@ export interface SessionPermissions {
   automationStorage: boolean;
   automationDownloads: boolean;
   automationNetworkObserve: boolean;
+  automationNetworkBody: boolean;
 }
 
 export interface SessionCapabilities {
@@ -1361,6 +1366,7 @@ export type HumanStepKind =
   | "upload"
   | "screenshot"
   | "ai"
+  | "app"
   | "read"
   | "write"
   | "delete"
@@ -1447,6 +1453,16 @@ export interface ScriptSpec {
   source: string;
   version?: number;
   verifiedOutputHash?: string | null;
+  batch?: ScriptBatchSpec | null;
+}
+
+export interface ScriptBatchSpec {
+  filePath: string;
+  format?: string;
+  rowVar?: string;
+  columnMap?: Record<string, string>;
+  limit?: number | null;
+  outputPath?: string | null;
 }
 
 /** Explicit sub-flow call: run another saved recording inline (cycle-guarded). */
@@ -1494,6 +1510,65 @@ export interface HumanRecording {
   aiFixBudget?: number | null;
   /** Fidelity notes from capture pipelines (e.g. MCP auto-record): state-changing ops with no replayable form. Non-empty means replay may diverge where listed ops mattered. */
   warnings?: string[];
+}
+
+// --- Canonical workflows (ADR-074) ---------------------------------------
+
+export type WorkflowSourceKind = "human" | "agent" | "template" | "import";
+
+export interface WorkflowSource {
+  kind: WorkflowSourceKind;
+  /** The hrec_* / rec_* id this workflow was migrated from, when any. */
+  legacyRecordingId?: string | null;
+  agentId?: string | null;
+  sourceExecutionId?: string | null;
+}
+
+export interface WorkflowVariable {
+  name: string;
+  description?: string;
+  secret?: boolean;
+}
+
+export interface WorkflowSettings {
+  aiFixBudget?: number | null;
+}
+
+export interface WorkflowRequirements {
+  engine?: string | null;
+}
+
+/** The authoritative authoring artifact: what a task does. */
+export interface WorkflowDefinition {
+  schemaVersion: number;
+  workflowId: string;
+  revision: number;
+  name: string;
+  goal: string;
+  source: WorkflowSource;
+  /** Existing recorder step JSON; native, condition, Smart (Rhai), and AI. */
+  steps: HumanStep[];
+  variables?: WorkflowVariable[];
+  settings?: WorkflowSettings;
+  requirements?: WorkflowRequirements;
+  defaultProfileId?: string | null;
+  warnings?: string[];
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface WorkflowMigrationFailure {
+  source: string;
+  id: string;
+  error: string;
+}
+
+export interface WorkflowMigrationReport {
+  dryRun: boolean;
+  humanCreated: number;
+  agentCreated: number;
+  existing: number;
+  failed: WorkflowMigrationFailure[];
 }
 
 export interface HumanPlaybackAssist {
@@ -1679,6 +1754,8 @@ export interface AdapterStatus {
   /** Model id the user chose for this provider. `null` means the runtime falls
    * back to the catalog's first entry. */
   selectedModel: string | null;
+  /** True for the user's default provider (fallback target). */
+  isDefault?: boolean;
   error: string | null;
 }
 
@@ -1791,7 +1868,7 @@ export type AttemptStatus = "running" | "completed" | "failed" | "cancelled" | "
 
 export type TaskPriority = "low" | "normal" | "high" | "critical";
 export type OutputPolicy = "save_result";
-export type ExecutionTarget = "auto" | "desktop" | "recording";
+export type ExecutionTarget = "auto" | "desktop" | "cloud" | "workflow" | "recording";
 
 export interface TaskRetryPolicy {
   maxAttempts: number;
@@ -1814,6 +1891,8 @@ export interface DeliveryChannel {
 }
 
 export interface TaskDelivery {
+  /** Keres Remote push/in-app alerts for this task. */
+  remote?: boolean;
   channels: DeliveryChannel[];
 }
 
@@ -1845,9 +1924,16 @@ export interface TaskDefinition {
   /** Stage 25 external delivery. Absent = Keres-only. */
   delivery?: TaskDelivery | null;
   executionTarget: ExecutionTarget;
+  /** Cloud copy (ADR-071): id of the desktop task this copy came from. */
+  cloudCopyOf?: string | null;
+  /** Canonical workflow reference (ADR-074). */
+  workflowId?: string | null;
+  workflowRevision?: number | null;
   constraints: TaskConstraints;
   retry: TaskRetryPolicy;
   dependsOn: string[];
+  /** Saved recording replayed LLM-free when `executionTarget` is recording or cloud. */
+  recordingId?: string | null;
   /** Stage 24 schedule (embedded). Absent = manual run-now task. */
   schedule?: TaskSchedule | null;
   status: TaskStatus;
@@ -1954,6 +2040,9 @@ export interface TaskCreateRequest {
   dependsOn?: string[] | null;
   /** Compiled task-recording id for `executionTarget = "recording"` (LLM-free replay). */
   recordingId?: string | null;
+  /** Canonical workflow reference (ADR-074). */
+  workflowId?: string | null;
+  workflowRevision?: number | null;
 }
 
 /** Task lifecycle events (`task://event`). Ids/statuses only — never goals,
@@ -2031,7 +2120,13 @@ export interface IntegrationsStatus {
   accountCount: number;
   /** Saved-key length (truncated-paste diagnostic). Never the key. */
   keyLen?: number | null;
+  /** "managed" = Keres platform via backend; "byo" = own key (ADR-072). */
+  mode?: IntegrationTransportMode;
 }
+
+/** Stored transport preference; `auto` resolves to BYO when a key exists. */
+export type IntegrationMode = "auto" | "managed" | "byo";
+export type IntegrationTransportMode = "managed" | "byo";
 
 /** Free-trial meter (ADR-039): pro/grandfathered are unlimited (no meter),
  * trial counts down the monthly runs, unenrolled means no doc yet. */
@@ -2226,6 +2321,13 @@ export interface BackupCreateRequest extends BackupScopeSelection {
   password?: string | null;
 }
 
+export interface BackupUsage {
+  created: number;
+  limit: number | null;
+  remaining: number | null;
+  isPro: boolean;
+}
+
 export interface BackupHistoryEntry {
   backupId: string;
   createdAtMs: number;
@@ -2306,28 +2408,6 @@ export interface BackupPeek {
   integrity: boolean;
 }
 
-// ---- Koofr backup sync (manual; Stage 29 setup surface) ----
-
-export interface KoofrStatus {
-  connected: boolean;
-  email: string | null;
-}
-
-export interface KoofrRemoteFile {
-  name: string;
-  size: number;
-}
-
-export interface KoofrTestReport {
-  ok: boolean;
-  remoteFiles: number;
-}
-
-export interface KoofrUploadResult {
-  name: string;
-  bytes: number;
-}
-
 // ---- Operator broadcasts (Stage 31) ----
 
 export type BroadcastPriority = "low" | "normal" | "high";
@@ -2343,4 +2423,166 @@ export interface BroadcastFeedItem {
   createdAtMs: number;
   seen: boolean;
   dismissed: boolean;
+}
+
+// --- Keres Cloud (Stage 31, ADR-060) ---------------------------------------
+
+export interface CloudMachineSpecs {
+  cpu: string;
+  memoryMb: number;
+  storageGb: number;
+  region: string;
+}
+
+export type CloudPack = "efficient" | "balanced" | "power";
+
+export interface CloudMachine {
+  machineId: string;
+  provider: string;
+  profileGroupId: string;
+  region: string;
+  size: string;
+  volumeGb?: number;
+  keyMode: "device" | "escrow";
+  state: "stopped" | "waking" | "running" | "idle" | "stopping" | "error";
+  imageVersion: string;
+  lastWakeAtMs: number;
+  lastSleepAtMs: number;
+  specs?: CloudMachineSpecs;
+}
+
+export interface CloudFileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  updatedMs: number;
+  contentType: string | null;
+}
+
+export interface CloudFilesList {
+  path: string;
+  entries: CloudFileEntry[];
+  usageBytes: number;
+  quotaBytes: number;
+}
+
+export interface CloudJob {
+  jobId: string;
+  machineId: string;
+  taskId: string;
+  taskName?: string;
+  scheduleLabel?: string;
+  occurrenceId: string;
+  kind: "scheduled" | "manual" | "interactive";
+  state:
+    | "queued"
+    | "waking"
+    | "claimed"
+    | "running"
+    | "completed"
+    | "failed"
+    | "needs_login"
+    | "needs_unlock"
+    | "cancelled"
+    | "missed";
+  errorCode: string | null;
+  summary: string;
+  createdAtMs: number;
+  notBeforeMs?: number;
+  finishedAtMs: number | null;
+}
+
+export interface CloudSchedule {
+  scheduleId: string;
+  taskId: string;
+  taskName?: string;
+  scheduleLabel?: string;
+  profileGroupId: string;
+  recurrence: string;
+  periodMs: number;
+  runAtMs: number;
+  wakeAtMs: number;
+  endAtMs: number | null;
+  timezone: string;
+  missedPolicy: string;
+  state: string;
+  lastFiredAtMs?: number;
+  lastError?: string;
+  missedCount?: number;
+}
+
+export interface CloudCaps {
+  monthlyMinutes: number;
+  maxJobMinutes: number;
+  wakeBufferMs: number;
+  bootDeadlineMs: number;
+  volumeGb?: number;
+  cloudFilesQuotaBytes?: number;
+}
+
+export interface CloudAddons {
+  pack?: CloudPack;
+  includedComputeMinutes?: number;
+  monthlyComputeQuantity: number;
+  addonComputeMinutes?: number;
+  oneTimeComputeMinutes: number;
+  oneTimeExpiresAtMs: number;
+  monthlyStorageQuantity?: number;
+  monthlyStorage: boolean;
+  storageAddonGb?: number;
+  oneTimeStorageUntilMs: number;
+  periodStartMs?: number;
+  periodEndMs: number;
+  cloudFilesUsageBytes?: number;
+  cloudFilesQuotaBytes?: number;
+}
+
+export interface CloudUsageBreakdown {
+  jobMinutes: number;
+  interactiveMinutes: number;
+  remainingMinutes: number;
+}
+
+export interface CloudStatus {
+  enabled: boolean;
+  machines: CloudMachine[];
+  jobs: CloudJob[];
+  schedules?: CloudSchedule[];
+  usageMinutes: number;
+  usage?: CloudUsageBreakdown;
+  periodStartMs?: number;
+  caps: CloudCaps;
+  addons?: CloudAddons;
+}
+
+export interface CloudSyncResult {
+  bundleId: string;
+  bytes: number;
+  keyMode: "device" | "escrow";
+}
+
+export interface CloudEnrollResult {
+  machineId: string;
+  token: string;
+  controlUrl: string;
+  runCommand: string;
+}
+
+export interface CloudRemotePasskey {
+  id: string;
+  label: string;
+  passkey?: string;
+  deviceId?: string;
+  deviceName?: string;
+  createdAt?: string;
+  lastUsedAt?: string | null;
+}
+
+export interface CloudRemoteLogin {
+  sessionId: string;
+  viewUrl: string;
+  websocketUrl?: string;
+  token: string;
+  expiresAtMs: number;
 }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content"
+    />
+    <meta name="theme-color" content="#f6f2f4" />
+    <meta
+      name="description"
+      content="Keres Remote — control your cloud browser, manage schedules, receive alerts, and browse Cloud Files from your phone."
+    />
+    <meta property="og:title" content="Keres Remote" />
+    <meta
+      property="og:description"
+      content="Remote browser control, schedule management, and alerts for Keres."
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/mobile/apple-touch-icon.png" />
+    <link rel="manifest" href="/mobile/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Keres" />
+    <title>Keres Remote</title>
+  </head>
+  <body>
+    <script>
+      try {
+        const theme = localStorage.getItem("keres.pwa.theme");
+        if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+      } catch {}
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

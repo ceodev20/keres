@@ -2578,3 +2578,12 @@ Approve / Reject / Modify
 Keres continues
 
 That distinction is fundamental to Keres as an autonomous-agent platform.
+---
+
+## Implementation note (Nov 2026)
+
+Keres Remote adds run-scoped operational alerts alongside operator broadcasts.
+Schedule alerts carry schedule/run/task context; the next occurrence supersedes
+the previous run's alerts into Past runs (no deletion). Successful runs resolve
+prior operational alerts. Web Push is best-effort and VAPID-backed; the
+authenticated feed remains authoritative. See ADR-066/067 and `api/PWA_API.md`.

@@ -302,3 +302,54 @@ A feature is test-complete when:
 - Acceptance criteria are satisfied.
 
 > **Tests must verify real behavior, not simply confirm that code executes without errors.**
+
+---
+
+## Stage 31 Addendum - Cloud Test Matrix
+
+Hermetic (server):
+- duplicate cron ticks never duplicate an occurrence
+- overlapping schedules queue on the running machine
+- missed occurrences follow SKIP
+- lease expiry fails the job and stops the machine
+- entitlement gate rejects Free accounts
+
+Runner (Linux CI):
+- bundle install rejects traversal and plaintext without dev opt-in
+- runner exits after an empty claim
+- forced termination leaves no orphan browser
+- SIGTERM reports or leaves a recoverable lease
+
+End-to-end (staging):
+- one managed account, one profile, one scheduled task, one wake
+- machine stops after the run
+- usage ledger matches wall-clock minutes
+- remote login flushes cookies and sleeps the machine
+
+## Playwright UI E2E — Create task → Describe it (ADR-073)
+
+Command:
+
+```powershell
+npm run e2e:describe
+```
+
+What it proves: the real React app is booted with the guide harness's stubbed
+Tauri bridge, the Workflows page opens the **Describe it** dialog, a prompt runs
+against a simulated agent, the captured recording is reviewed, and **Save as
+task** creates and activates a replay task. A screenshot lands in
+`artifacts/e2e/describe-task.png`.
+
+Requirements:
+
+- system Google Chrome (override with `KERES_E2E_CHROME`), or set
+  `KERES_E2E_HEADLESS=0` to watch it;
+- the `describe` fixture variant in `scripts/guide-shots/harness.mjs`
+  (`agent_run`, `agent_running`, `agent_execution_get`, `recording_list`,
+  `task_create`, `task_activate`).
+- The harness fails the run if any Tauri command is missing from the fixtures,
+  so UI drift cannot pass silently.
+
+Unit-level coverage remains in `DescribeTaskDialog.test.tsx` (success, no
+provider, failed run) and `NewTaskDialog.test.tsx` (local replay with no
+provider).

@@ -12,12 +12,6 @@ export interface BrowserChoice {
  * undetectability claims. */
 export const BROWSER_CHOICES: BrowserChoice[] = [
   {
-    id: "automatic",
-    label: "Recommended",
-    tagline: "Let Keres choose",
-    description: "Keres picks the best installed browser for this profile.",
-  },
-  {
     id: "chromium",
     label: "Chromium",
     tagline: "Fast and widely compatible",

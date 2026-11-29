@@ -64,8 +64,8 @@ pub enum Command {
     Mcp(McpCmd),
     Gateway(GatewayCmd),
     Connectors(ConnectorsCmd),
+    Cloud(CloudCmd),
     Backup(BackupCmd),
-    Koofr(KoofrCmd),
     Server(ServerCmd),
     Update(UpdateCmd),
     /// DWIM: launch a profile (creating it with defaults if missing).
@@ -518,34 +518,62 @@ pub enum BackupCmd {
     },
 }
 
-/// Koofr backup sync (Stage 29 setup surface): manual upload / download /
-/// backup-now of `.kbackup` files against the user's own Koofr storage.
-/// Paths are positional (upload FILE, download NAME); secrets never travel
-/// as flags — the app password arrives via `KOOFR_APP_PASSWORD` or stdin.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KoofrCmd {
+pub enum CloudCmd {
     Status,
-    Connect {
-        email: String,
+    Api {
+        method: String,
+        path: String,
+        body: Option<String>,
     },
-    Disconnect,
-    Test,
-    List,
-    Upload {
-        file: String,
+    Enable {
+        profile: Option<String>,
+        pack: String,
     },
-    Download {
-        name: String,
+    Disable,
+    Remove,
+    Sync {
+        profile: Option<String>,
+    },
+    Run {
+        task: String,
+        profile: Option<String>,
+    },
+    Schedules,
+    Jobs,
+    Clear,
+    FilesList {
+        path: Option<String>,
+    },
+    FilesUpload {
+        local: String,
+        path: Option<String>,
+    },
+    FilesDownload {
+        path: String,
         output: Option<String>,
     },
-    Delete {
-        name: String,
+    FilesMkdir {
+        path: String,
     },
-    BackupNow {
-        encrypt: bool,
+    FilesDelete {
+        path: String,
+    },
+    FilesCopy {
+        from: String,
+        to: String,
+    },
+    FilesMove {
+        from: String,
+        to: String,
+    },
+    Browser {
+        profile: Option<String>,
+    },
+    Enroll {
+        profile: Option<String>,
     },
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerCmd {
     Status,
@@ -822,8 +850,8 @@ pub fn parse(argv: Vec<String>) -> Result<Parsed, String> {
         "mcp" => parse_mcp(&lexed)?,
         "gateway" => parse_gateway(&lexed)?,
         "connectors" => parse_connectors(&lexed)?,
+        "cloud" => parse_cloud(&lexed)?,
         "backup" => parse_backup(&lexed)?,
-        "koofr" => parse_koofr(&lexed)?,
         "server" => parse_server(&lexed)?,
         "update" => parse_update(&lexed)?,
         other => {
@@ -1408,6 +1436,78 @@ fn parse_connectors(lexed: &Lexed) -> Result<Command, String> {
     }))
 }
 
+fn parse_cloud(lexed: &Lexed) -> Result<Command, String> {
+    let raw = lexed
+        .positionals
+        .get(1)
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let action = action_at(lexed, "cloud")?;
+    let profile = || lexed.profile_selector();
+    Ok(Command::Cloud(match action.as_str() {
+        "status" => CloudCmd::Status,
+        "api" => CloudCmd::Api {
+            method: required_positional(lexed, 2, "HTTP method")?,
+            path: required_positional(lexed, 3, "cloud API path (/v1/cloud/...)")?,
+            body: lexed.get("body").map(str::to_string),
+        },
+        "enable" => CloudCmd::Enable {
+            profile: profile(),
+            pack: lexed
+                .get("pack")
+                .map(str::to_string)
+                .unwrap_or_else(|| "balanced".to_string()),
+        },
+        "disable" => CloudCmd::Disable,
+        "remove" | "delete" => CloudCmd::Remove,
+        "sync" => CloudCmd::Sync { profile: profile() },
+        "run" => CloudCmd::Run {
+            task: required_positional(lexed, 2, "task name or id")?,
+            profile: profile(),
+        },
+        "schedules" => CloudCmd::Schedules,
+        "jobs" => CloudCmd::Jobs,
+        "clear" => CloudCmd::Clear,
+        "files" => {
+            let sub = lexed
+                .positionals
+                .get(2)
+                .map(|s| s.to_lowercase())
+                .unwrap_or_else(|| "list".to_string());
+            match sub.as_str() {
+                "list" | "ls" => CloudCmd::FilesList {
+                    path: lexed.positionals.get(3).cloned(),
+                },
+                "upload" | "put" => CloudCmd::FilesUpload {
+                    local: required_positional(lexed, 3, "local file")?,
+                    path: lexed.get("path").map(str::to_string),
+                },
+                "download" | "get" => CloudCmd::FilesDownload {
+                    path: required_positional(lexed, 3, "cloud path")?,
+                    output: lexed.get("output").map(str::to_string),
+                },
+                "mkdir" | "folder" => CloudCmd::FilesMkdir {
+                    path: required_positional(lexed, 3, "folder path")?,
+                },
+                "delete" | "rm" => CloudCmd::FilesDelete {
+                    path: required_positional(lexed, 3, "cloud path")?,
+                },
+                "copy" | "cp" => CloudCmd::FilesCopy {
+                    from: required_positional(lexed, 3, "source path")?,
+                    to: required_positional(lexed, 4, "destination path")?,
+                },
+                "move" | "mv" => CloudCmd::FilesMove {
+                    from: required_positional(lexed, 3, "source path")?,
+                    to: required_positional(lexed, 4, "destination path")?,
+                },
+                other => return Err(format!("unknown `cloud files` action `{other}`")),
+            }
+        }
+        "browser" => CloudCmd::Browser { profile: profile() },
+        "enroll" => CloudCmd::Enroll { profile: profile() },
+        _ => return Err(format!("unknown `cloud` action `{raw}`")),
+    }))
+}
 fn parse_backup(lexed: &Lexed) -> Result<Command, String> {
     // Backup verbs collide with global action aliases (`inspect` → `get`),
     // so the raw word wins here; canonical matching covers the rest
@@ -1461,40 +1561,6 @@ fn parse_backup(lexed: &Lexed) -> Result<Command, String> {
             dir: lexed.get("dir").map(str::to_string),
         },
         other => return Err(format!("unknown `backup` action `{other}`")),
-    }))
-}
-
-fn parse_koofr(lexed: &Lexed) -> Result<Command, String> {
-    let action = action_at(lexed, "koofr")?;
-    Ok(Command::Koofr(match action.as_str() {
-        "status" => KoofrCmd::Status,
-        "connect" => KoofrCmd::Connect {
-            email: lexed
-                .get("email")
-                .or_else(|| lexed.positionals.get(2).map(String::as_str))
-                .map(str::to_string)
-                .ok_or_else(|| {
-                    "missing email — `keres koofr connect you@example.com` or `--email E`"
-                        .to_string()
-                })?,
-        },
-        "disconnect" => KoofrCmd::Disconnect,
-        "test" => KoofrCmd::Test,
-        "list" => KoofrCmd::List,
-        "upload" => KoofrCmd::Upload {
-            file: required_positional(lexed, 2, "local .kbackup file")?,
-        },
-        "download" => KoofrCmd::Download {
-            name: required_positional(lexed, 2, "remote backup name")?,
-            output: lexed.get("output").map(str::to_string),
-        },
-        "delete" | "remove" | "rm" => KoofrCmd::Delete {
-            name: required_positional(lexed, 2, "remote backup name")?,
-        },
-        "backup-now" | "backup_now" => KoofrCmd::BackupNow {
-            encrypt: lexed.has("encrypt"),
-        },
-        other => return Err(format!("unknown `koofr` action `{other}`")),
     }))
 }
 
@@ -1557,10 +1623,10 @@ pub fn help_text(topic: Option<&str>) -> String {
         Some("gateway") => "keres gateway — developer (Playwright-compatible) access\n\n  status / rotate-token [--reveal] / token\n  token                           Show the current token (no rotation, no client is disconnected)\n  serve                           Run the gateway headless (no window) until Ctrl+C\n".to_string(),
         Some("connectors") => "keres connectors — external apps via Composio (Slack, Gmail, …)\n\n  status / connect SERVICE [--account A] / tools [--toolkit K]\n  run TOOL --params '{\"to\":\"…\"}' / disconnect ID\n".to_string(),
         Some("backup") => "keres backup — your workspace, in files you own\n\n  create --profile NAME [--output FILE]            Single profile (.kprofile)\n  workspace [--profiles A,B] [--no-agents] [--no-tasks] [--no-config] [--no-enterprise]\n            [--include-recordings] [--output FILE] [--encrypt]\n                                                 Full workspace (.kbackup)\n  restore FILE [--as NAME] [--only kind:id,…] [--exclude kind:id,…] [--replace]\n  inspect FILE / verify FILE                     Look before restoring\n  history                                        Local backup log\n  list [--dir DIR]                               .kprofile + .kbackup files\n".to_string(),
-        Some("koofr") => "keres koofr — your Koofr storage, for .kbackup files (manual sync, no auto-upload)\n\n  status                                         Connection state\n  connect you@example.com                        Save the account (app password via KOOFR_APP_PASSWORD or prompt)\n  disconnect / test / list                       Forget, health-check, or list remote backups\n  upload FILE                                    Push a local .kbackup to Koofr\n  download NAME [--output FILE]                  Pull a remote backup down (restore it via `keres backup restore`)\n  delete NAME                                    Remove a remote backup from the shelf (asks first)\n  backup-now [--encrypt]                         Fresh full-workspace backup, straight to Koofr\n".to_string(),
         Some("server") => "keres server — headless Keres health\n\n  status   (start/stop are managed by the Desktop app in this build)\n".to_string(),
+        Some("cloud") => "keres cloud - Keres Cloud machines, schedules, jobs, and files\n\n  status / enable [--pack efficient|balanced|power] / disable / remove\n  sync [--profile NAME] / run TASK [--profile NAME]\n  schedules / jobs / clear / browser / enroll\n  files list|upload|download|mkdir|delete|copy|move\n  api METHOD /v1/cloud/PATH [--body JSON]\n".to_string(),
         Some("update") => "keres update — application updates\n\n  status / check / install\n".to_string(),
-        _ => "keres — the command line for Keres Browser\n\nMost useful first:\n  keres open \"Client A\"          Launch a profile (creates it if missing)\n  keres run my-task               Run a task by name\n  keres status                    Health + counts\n  keres doctor                    Diagnose problems\n\nEverything Keres can do:\n  auth        Sign in, devices, Pro entitlement      profile     Browser workspaces\n  session     Live browser connections              runtime     Browser processes\n  engine      Browser engine runtimes               env         Browser environment\n  network     Per-profile connectivity              agent       AI browser operators\n  task        Durable work for agents               schedule    When tasks run\n  provider    AI provider keys                      mcp         AI access\n  gateway     Developer access                      connectors  External apps\n  backup      Portable profile backups              server      Headless health\n  koofr       Koofr backup sync                     update      Application updates\n  logs        Recent logs\n  menu        Interactive menu (same as running keres with no arguments)\n\nGlobal flags: --output json|table   --yes (skip confirmations)   --dry-run\n\nRun `keres help <topic>` for details, e.g. `keres help schedule`.\n"
+        _ => "keres — the command line for Keres Browser\n\nMost useful first:\n  keres open \"Client A\"          Launch a profile (creates it if missing)\n  keres run my-task               Run a task by name\n  keres status                    Health + counts\n  keres doctor                    Diagnose problems\n\nEverything Keres can do:\n  auth        Sign in, devices, Pro entitlement      profile     Browser workspaces\n  session     Live browser connections              runtime     Browser processes\n  engine      Browser engine runtimes               env         Browser environment\n  network     Per-profile connectivity              agent       AI browser operators\n  task        Durable work for agents               schedule    When tasks run\n  provider    AI provider keys                      mcp         AI access\n  gateway     Developer access                      connectors  External apps\n  backup      Portable profile backups              server      Headless health\n  update      Application updates\n  logs        Recent logs\n  menu        Interactive menu (same as running keres with no arguments)\n\nGlobal flags: --output json|table   --yes (skip confirmations)   --dry-run\n\nRun `keres help <topic>` for details, e.g. `keres help schedule`.\n"
             .to_string(),
     }
 }

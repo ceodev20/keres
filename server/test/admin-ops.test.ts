@@ -244,7 +244,7 @@ describe("timed Pro grants", () => {
   it("grants Pro for 30 days and the lease reads Pro until expiry", async () => {
     const { world, admin } = adminWorld();
     // Expiry is evaluated against the wall clock (no injected clock in
-    // fetchEntitlement — production reads are always real-time), so this
+    // fetchEntitlement â€” production reads are always real-time), so this
     // world runs on real time.
     const realNow = Date.now();
     const broadcasts = createMemoryBroadcastStore();
@@ -280,7 +280,7 @@ describe("timed Pro grants", () => {
     world.entitlements[0] = {
       ...world.entitlements[0],
       plan: "pro",
-      profile_cap: null,
+      profile_cap: null as unknown as number,
       pro_expires_at_ms: NOW - 1000,
     };
     const restore = stubSupabase(world);
@@ -295,7 +295,7 @@ describe("timed Pro grants", () => {
     world.entitlements[0] = {
       ...world.entitlements[0],
       plan: "pro",
-      profile_cap: null,
+      profile_cap: null as unknown as number,
       pro_expires_at_ms: NOW + 30 * DAY,
     };
     const restore = stubSupabase(world);
@@ -315,7 +315,7 @@ describe("timed Pro grants", () => {
 
 describe("operator deletes", () => {
   it("deletes an install and 404s unknown ones", async () => {
-    const { world, call, admin } = adminWorld();
+    const { world, call } = adminWorld();
     const restore = stubSupabase(world);
     const del = await call(
       new Request("https://test/v1/admin/installs/install_old", {
@@ -377,7 +377,7 @@ describe("account-targeted broadcasts", () => {
       }),
     );
     expect(created.status).toBe(201);
-    // Public feeds never carry targeted items — not even undeclared.
+    // Public feeds never carry targeted items â€” not even undeclared.
     for (const query of ["", "?audience=pro", "?audience=free"]) {
       const feed = await call(new Request(`https://test/v1/notifications${query}`));
       expect(((await feed.json()) as { notifications: unknown[] }).notifications).toEqual([]);

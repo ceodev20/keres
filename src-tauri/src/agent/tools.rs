@@ -24,6 +24,8 @@ pub const COMPOSIO_LIST_TOOLS_TOOL: &str = "composio_list_tools";
 /// Always High risk (see policy classification): sending effects outside
 /// the browser asks under every preset except Autonomous.
 pub const COMPOSIO_EXECUTE_TOOL: &str = "composio_execute";
+/// One verified Rhai recipe authored by the agent (token-efficient compound work).
+pub const RHAI_STEP_TOOL: &str = "rhai_step";
 
 /// Declares one agent-invocable browser action.
 #[derive(Debug, Clone)]
@@ -55,8 +57,8 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "screenshot",
-            description: "Capture a PNG screenshot of the current viewport.",
-            parameters: serde_json::json!({"type": "object", "properties": {}}),
+            description: "Capture a PNG screenshot. Pass target {ref/selector} to capture only that element (smaller context, token saver); omit it for the viewport.",
+            parameters: serde_json::json!({"type": "object", "properties": {"target": {"type": "object", "description": "Optional element target: {ref: el_..} or {selector: ...}"}}}),
             tier: ToolTier::Safe,
         },
         AgentTool {
@@ -242,7 +244,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "upload_file",
-            description: "Attach a file to an <input type=\"file\">. Pass a workspace file name from list_files (e.g. {\"target\": {\"ref\": \"el_1\"}, \"path\": \"resume.pdf\"}) — it resolves inside your private workspace. Never invent paths.",
+            description: "Attach a file to an <input type=\"file\">. Pass a workspace file name from list_files (e.g. {\"target\": {\"ref\": \"el_1\"}, \"path\": \"resume.pdf\"}) — it resolves inside the Files workspace. Never invent paths.",
             parameters: serde_json::json!({"type": "object", "properties": {"target": target_schema(), "path": {"type": "string", "description": "Workspace file name from list_files"}}}),
             tier: ToolTier::Advanced,
         },
@@ -308,7 +310,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "list_files",
-            description: "List files in your own private workspace directory (per-agent sandbox on this machine). Returns names, sizes and types.",
+            description: "List files in the user Files workspace. Returns names, sizes and types.",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {"subdir": {"type": "string", "description": "optional subdirectory inside the workspace"}},
@@ -318,7 +320,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "read_file",
-            description: "Read a UTF-8 text file from your workspace. Binary formats are refused; use read_table for csv/xlsx.",
+            description: "Read a UTF-8 text file from the Files workspace. Binary formats are refused; use read_table for csv/xlsx.",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {"path": {"type": "string"}},
@@ -328,7 +330,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "write_file",
-            description: "Create or overwrite a UTF-8 text file inside your workspace (never outside it).",
+            description: "Create or overwrite a UTF-8 text file inside the Files workspace (never outside it).",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
@@ -338,7 +340,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "read_table",
-            description: "Parse a CSV or XLSX file from your workspace into columns and rows (capped; totals included).",
+            description: "Parse a CSV or XLSX file from the Files workspace into columns and rows (capped; totals included).",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -352,7 +354,7 @@ pub fn catalog() -> Vec<AgentTool> {
         },
         AgentTool {
             name: "write_table",
-            description: "Write rows to a CSV or XLSX file in your workspace. Rows are arrays of strings/numbers/booleans.",
+            description: "Write rows to a CSV or XLSX file in the Files workspace. Rows are arrays of strings/numbers/booleans.",
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -441,6 +443,20 @@ pub fn catalog() -> Vec<AgentTool> {
             tier: ToolTier::Standard,
         },
         AgentTool {
+            name: RHAI_STEP_TOOL,
+            description: "Run ONE verified Rhai recipe with the full Keres browser/data primitive set. Use this instead of many click/fill/evaluate calls for compound work (wait for text, then click a matching link; parse and clean a page; file transforms). Source must be Rhai, not JavaScript. Browser primitives include browser_wait_text, browser_wait_selector, browser_click, browser_click_text, browser_fill, browser_press, browser_get_text, browser_get_attr, browser_visit, browser_page_source. Return the final value; it is stored as a deterministic Script step that replays with zero model calls.",
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "description": "Complete Rhai recipe. Use the registered Keres primitives."},
+                    "variable": {"type": "string", "description": "Optional workflow variable name for the result."},
+                    "variables": {"type": "object", "description": "Optional input values visible by name inside the recipe."},
+                    "expected": {"type": "string", "description": "Optional expected output for proof."}
+                },
+                "required": ["source"]
+            }),
+            tier: ToolTier::Advanced,
+        },        AgentTool {
             name: FINISH_TOOL,
             description: "Declare the goal finished and report the final answer to the user.",
             parameters: serde_json::json!({
@@ -585,14 +601,28 @@ pub fn build_operation(
                 visible_only: false,
             }),
         },
-        "screenshot" => AutomationOperation::Screenshot {
-            page_id: page,
-            options: crate::automation::model::ScreenshotOptions::default(),
-        },
+        "screenshot" => {
+            if obj.contains_key("target") {
+                AutomationOperation::ScreenshotElement {
+                    page_id: page,
+                    target: parse_target(obj)?,
+                    format: crate::automation::model::ScreenshotFormat::Png,
+                    quality: None,
+                }
+            } else {
+                AutomationOperation::Screenshot {
+                    page_id: page,
+                    options: crate::automation::model::ScreenshotOptions::default(),
+                }
+            }
+        }
         "navigate" => AutomationOperation::Navigate {
             page_id: page,
             url: normalize_navigate_url(&get_str("url")?),
-            wait_until: Some(crate::automation::model::NavigationWaitUntil::Load),
+            // Replay and agents only need a usable DOM. Waiting for every ad
+            // and tracker to finish (`Load`) made ordinary news pages time out.
+            // Callers that truly need a full load can call `wait_for_load`.
+            wait_until: Some(crate::automation::model::NavigationWaitUntil::DomContentLoaded),
         },
         "wait_for_load" => AutomationOperation::WaitForLoadState {
             page_id: page,
@@ -776,11 +806,7 @@ pub fn build_operation(
 /// https. Anything with a scheme, whitespace, or empty passes through to the
 /// URL policy untouched (which fails closed on genuinely bad input).
 pub fn normalize_navigate_url(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.contains("://") || trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
-        return trimmed.to_string();
-    }
-    format!("https://{trimmed}")
+    crate::automation::waits::normalize_navigation_url(raw)
 }
 
 /// Keys a small model may use to mean "a snapshot ref id".
@@ -1236,10 +1262,18 @@ mod tests {
         let build = |url: &str| {
             build_operation("navigate", "p", &serde_json::json!({ "url": url })).unwrap()
         };
-        let AutomationOperation::Navigate { url, .. } = build("google.com") else {
+        let AutomationOperation::Navigate {
+            url, wait_until, ..
+        } = build("google.com")
+        else {
             panic!("navigate");
         };
         assert_eq!(url, "https://google.com");
+        assert_eq!(
+            wait_until,
+            Some(crate::automation::model::NavigationWaitUntil::DomContentLoaded),
+            "replay needs the DOM, not every ad/tracker"
+        );
         let AutomationOperation::Navigate { url, .. } = build("https://example.test/x") else {
             panic!("navigate");
         };

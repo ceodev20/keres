@@ -4,6 +4,8 @@
  * from here so they cannot drift. Mirrors `opencode_input.txt`.
  */
 export const PRO_PRICE = "$29/mo";
+export const CLOUD_COMPUTE_ADDON_PRICE = "$9.99/mo";
+export const CLOUD_STORAGE_ADDON_PRICE = "$4.99/mo";
 
 export interface PricingRow {
   feature: string;
@@ -14,26 +16,20 @@ export interface PricingRow {
 export const PRICING_ROWS: PricingRow[] = [
   { feature: "Browser profiles", free: "3", pro: "Unlimited" },
   { feature: "Devices", free: "2", pro: "Unlimited" },
-  { feature: "Desktop app", free: "Yes", pro: "Yes" },
-  { feature: "CLI", free: "Yes", pro: "Yes" },
-  { feature: "Automation API", free: "Yes", pro: "Yes" },
-  { feature: "MCP server", free: "Yes", pro: "Yes" },
-  { feature: "Playwright adapter", free: "Yes", pro: "Yes" },
-  { feature: "Agents, tasks, scheduler", free: "Yes", pro: "Yes" },
-  { feature: "Agent memory", free: "Yes", pro: "Yes" },
-  { feature: "Permission engine + review", free: "Yes", pro: "Yes" },
-  { feature: "Local backup", free: "Yes", pro: "Yes" },
-  { feature: "Chromium engine", free: "Yes", pro: "Yes" },
-  { feature: "Gecko engine", free: "Yes", pro: "Yes" },
-  { feature: "Camoufox hardening", free: "—", pro: "Yes" },
-  { feature: "App integrations", free: "10 runs/mo", pro: "Unlimited" },
-  { feature: "Cross-device sync", free: "—", pro: "Yes" },
+  { feature: "Everyday browsers", free: "Yes", pro: "Yes" },
+  { feature: "Camoufox (hardened browser)", free: "—", pro: "Yes" },
+  { feature: "App integrations (Gmail, Slack…)", free: "10 actions/mo", pro: "Unlimited" },
+  { feature: "Local backups", free: "3", pro: "Unlimited" },
+  { feature: "Run schedules in the Cloud", free: "—", pro: "Yes" },
+  { feature: "Cloud storage", free: "—", pro: "Yes" },
   { feature: "Priority support", free: "—", pro: "Yes" },
 ];
 
-/** The three paywalled surfaces, in plain user language. */
+/** The paywalled surfaces, in plain user language. */
 export const PRO_FEATURES = [
+  "Unlimited profiles and devices",
   "Camoufox hardened browser",
-  "App integrations",
-  "Cross-device sync",
+  "Unlimited app actions",
+  "Run tasks in the Cloud",
+  "Unlimited backups",
 ] as const;

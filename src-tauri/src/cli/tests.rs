@@ -5,8 +5,7 @@
 use super::exec_agent_task::{days_from_civil, parse_days, parse_hhmm, parse_once_at};
 use super::output::{CliError, ExitCode};
 use super::parser::{
-    parse, AgentCmd, AuthCmd, BackupCmd, Command, GatewayCmd, KoofrCmd, ProfileCmd, ScheduleCmd,
-    TaskCmd,
+    parse, AgentCmd, AuthCmd, BackupCmd, Command, GatewayCmd, ProfileCmd, ScheduleCmd, TaskCmd,
 };
 use super::resolve::resolve_id;
 use crate::errors::{ErrorCategory, KeresError};
@@ -379,7 +378,6 @@ fn help_lists_every_resource() {
         "gateway",
         "connectors",
         "backup",
-        "koofr",
         "server",
         "update",
         "logs",
@@ -484,79 +482,6 @@ fn backup_inspect_verify_history_parse() {
             .command,
         Command::Backup(BackupCmd::Create { .. })
     ));
-}
-
-#[test]
-fn koofr_actions_parse_with_paths() {
-    // Connect takes the email positionally or via --email; the app password
-    // is never a flag (env or prompt at execution).
-    match parse(argv(&["koofr", "connect", "you@example.com"]))
-        .unwrap()
-        .command
-    {
-        Command::Koofr(KoofrCmd::Connect { email }) => {
-            assert_eq!(email, "you@example.com");
-        }
-        other => panic!("unexpected command: {other:?}"),
-    }
-    match parse(argv(&["koofr", "connect", "--email", "you@example.com"]))
-        .unwrap()
-        .command
-    {
-        Command::Koofr(KoofrCmd::Connect { email }) => {
-            assert_eq!(email, "you@example.com");
-        }
-        other => panic!("unexpected command: {other:?}"),
-    }
-    assert!(parse(argv(&["koofr", "connect"])).is_err());
-    // Paths stay positional: upload FILE, download NAME [--output FILE].
-    match parse(argv(&["koofr", "upload", "w.kbackup"]))
-        .unwrap()
-        .command
-    {
-        Command::Koofr(KoofrCmd::Upload { file }) => {
-            assert_eq!(file, "w.kbackup");
-        }
-        other => panic!("unexpected command: {other:?}"),
-    }
-    match parse(argv(&[
-        "koofr",
-        "download",
-        "w.kbackup",
-        "--output",
-        "local.kbackup",
-    ]))
-    .unwrap()
-    .command
-    {
-        Command::Koofr(KoofrCmd::Download { name, output }) => {
-            assert_eq!(name, "w.kbackup");
-            assert_eq!(output.as_deref(), Some("local.kbackup"));
-        }
-        other => panic!("unexpected command: {other:?}"),
-    }
-    assert!(matches!(
-        parse(argv(&["koofr", "backup-now", "--encrypt"]))
-            .unwrap()
-            .command,
-        Command::Koofr(KoofrCmd::BackupNow { encrypt: true })
-    ));
-    // The shelf can be pruned: a remote backup can be removed.
-    match parse(argv(&["koofr", "delete", "old.kbackup"]))
-        .unwrap()
-        .command
-    {
-        Command::Koofr(KoofrCmd::Delete { name }) => assert_eq!(name, "old.kbackup"),
-        other => panic!("unexpected command: {other:?}"),
-    }
-    assert!(parse(argv(&["koofr", "delete"])).is_err());
-    for action in ["status", "disconnect", "test", "list"] {
-        assert!(
-            parse(argv(&["koofr", action])).is_ok(),
-            "`koofr {action}` should parse"
-        );
-    }
-    assert!(parse(argv(&["koofr", "frobnicate"])).is_err());
 }
 
 #[test]

@@ -242,3 +242,21 @@ The threat model must be reviewed whenever Keres introduces major changes to:
 ```
 
 ```
+
+---
+
+## Stage 31 Addendum - Cloud Security Controls (ADR-060/061)
+
+- Machine tokens: 2-hour TTL, machine-scoped, hashed at rest.
+- Job tokens: single-use, issued at claim, checked on heartbeat/result.
+- Remote-login tokens: 5-minute TTL, single-use, account + machine bound.
+- Fly API token: Worker secret only; never in desktop, runner, logs, or git.
+- Provider debugging ports and VNC ports are never publicly exposed; remote
+  login uses an outbound bridge.
+- Bundle integrity is checked before KDF work; tampering and wrong keys share
+  `CLOUD_DECRYPT_FAILED`.
+- No plaintext profile fallback. Missing key -> `CLOUD_NEEDS_UNLOCK`.
+- Per-task timeout, boot deadline, monthly minute cap, and a global kill switch
+  bound runaway cost.
+- Logs record identifiers and outcomes only, never tokens, cookies, passwords,
+  or key material.

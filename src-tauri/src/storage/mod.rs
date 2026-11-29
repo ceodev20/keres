@@ -46,6 +46,64 @@ pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<(), KeresError> {
     })
 }
 
+/// Splits `name` into `(stem, extension)` without treating a leading dot as
+/// an extension separator (`.env` is a stem, `report.tar.gz` keeps `.gz`).
+fn split_file_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(index) if index > 0 => (&name[..index], &name[index..]),
+        _ => (name, ""),
+    }
+}
+
+/// If a stem already ends in ` (N)`, continue from N+1 instead of producing
+/// `name (1) (1)`. Directories use the same rule without extension handling.
+fn split_numeric_suffix(stem: &str) -> (&str, u32) {
+    if let Some(close) = stem.rfind(')') {
+        if let Some(open) = stem[..close].rfind(" (") {
+            let digits = &stem[open + 2..close];
+            if !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()) {
+                if let Ok(value) = digits.parse::<u32>() {
+                    return (&stem[..open], value.saturating_add(1));
+                }
+            }
+        }
+    }
+    (stem, 1)
+}
+
+/// Returns a name that does not collide inside `dir`, using
+/// `name (1).ext`, `name (2).ext`, ... and preserving the extension.
+/// `is_dir` keeps dots in folder names intact. Pure over the filesystem.
+pub fn unique_child_name(dir: &Path, name: &str, is_dir: bool) -> String {
+    if !dir.join(name).exists() {
+        return name.to_string();
+    }
+    let (stem, ext) = if is_dir {
+        (name, "")
+    } else {
+        split_file_extension(name)
+    };
+    let (base, start) = split_numeric_suffix(stem);
+    for number in start..start.saturating_add(10_000) {
+        let candidate = format!("{base} ({number}){ext}");
+        if !dir.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    // Extremely unlikely: fall back to a timestamped name rather than
+    // overwriting an existing file.
+    format!("{base} ({}){ext}", crate::runtime::model::now_millis())
+}
+
+/// `unique_child_name` for an already-joined path.
+pub fn unique_path(path: &Path, is_dir: bool) -> PathBuf {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("file");
+    parent.join(unique_child_name(parent, name, is_dir))
+}
 /// Resolved application storage locations.
 ///
 /// The foundation is engine-agnostic: it never assumes Chromium or Gecko.
@@ -62,6 +120,9 @@ pub struct StoragePaths {
     pub tasks_dir: PathBuf,
     pub recordings_dir: PathBuf,
     pub human_recordings_dir: PathBuf,
+    /// Canonical workflow definitions (ADR-074). Legacy recording stores stay
+    /// readable during the migration window; canonical files live here.
+    pub workflows_dir: PathBuf,
     /// The ONE saved-files sandbox: the tree the Files page browses, the
     /// recorder stages uploads into, the agent reads, and Script steps write
     /// into. One root, one resolver — a script that saves a file must land
@@ -177,6 +238,7 @@ impl StoragePaths {
         let tasks_dir = data_dir.join("tasks");
         let recordings_dir = data_dir.join("recordings");
         let human_recordings_dir = data_dir.join("human_recordings");
+        let workflows_dir = data_dir.join("workflows");
         let ai_files_dir = data_dir.join("ai_files");
         let config_dir = data_dir.join("config");
         let config_file = config_dir.join("config.json");
@@ -191,6 +253,7 @@ impl StoragePaths {
             tasks_dir,
             recordings_dir,
             human_recordings_dir,
+            workflows_dir,
             ai_files_dir,
             config_dir,
             config_file,
@@ -208,6 +271,7 @@ impl StoragePaths {
             &self.tasks_dir,
             &self.recordings_dir,
             &self.human_recordings_dir,
+            &self.workflows_dir,
             &self.ai_files_dir,
             &self.config_dir,
         ] {
@@ -231,6 +295,7 @@ impl StoragePaths {
             ("tasks", &self.tasks_dir),
             ("recordings", &self.recordings_dir),
             ("human_recordings", &self.human_recordings_dir),
+            ("workflows", &self.workflows_dir),
             ("ai_files", &self.ai_files_dir),
             ("config", &self.config_dir),
             ("config_file", &self.config_file),
@@ -312,6 +377,48 @@ mod tests {
         assert!(!config_file.exists);
     }
 
+    #[test]
+    fn unique_names_increment_and_preserve_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            unique_child_name(dir.path(), "report.txt", false),
+            "report.txt"
+        );
+        std::fs::write(dir.path().join("report.txt"), b"x").unwrap();
+        assert_eq!(
+            unique_child_name(dir.path(), "report.txt", false),
+            "report (1).txt"
+        );
+        std::fs::write(dir.path().join("report (1).txt"), b"x").unwrap();
+        assert_eq!(
+            unique_child_name(dir.path(), "report.txt", false),
+            "report (2).txt"
+        );
+        assert_eq!(
+            unique_child_name(dir.path(), "report (2).txt", false),
+            "report (3).txt"
+        );
+        assert_eq!(unique_child_name(dir.path(), ".env", false), ".env");
+        assert_eq!(
+            unique_child_name(dir.path(), "archive.tar.gz", false),
+            "archive.tar.gz"
+        );
+    }
+
+    #[test]
+    fn unique_names_keep_folder_dots_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("v1.2")).unwrap();
+        assert_eq!(unique_child_name(dir.path(), "v1.2", true), "v1.2 (1)");
+    }
+
+    #[test]
+    fn unique_path_uses_the_same_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"x").unwrap();
+        let next = unique_path(&dir.path().join("a.txt"), false);
+        assert_eq!(next.file_name().unwrap(), "a (1).txt");
+    }
     #[test]
     fn atomic_write_replaces_content() {
         let paths = temp_paths();

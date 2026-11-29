@@ -46,7 +46,7 @@ interface TaskStore {
   previewSchedule: (schedule: ScheduleRequest, count?: number) => Promise<number[] | null>;
   /**
    * Creates an LLM-free replay task for a human recording and arms it on a
-   * schedule: create → activate → schedule. Returns the task, or null with
+   * schedule: create Ã¢â€ ’ activate Ã¢â€ ’ schedule. Returns the task, or null with
    * `error` set when any step fails.
    */
   scheduleRecordingReplay: (request: {
@@ -54,16 +54,28 @@ interface TaskStore {
     agentId: string;
     recordingId: string;
     schedule: ScheduleRequest;
+    delivery?: TaskDelivery | null;
   }) => Promise<TaskDefinition | null>;
   /**
    * Creates an LLM-free replay task for a human recording without a schedule:
-   * create → activate, ready for manual runs. Returns the task, or null with
+   * create Ã¢â€ ’ activate, ready for manual runs. Returns the task, or null with
    * `error` set when any step fails.
    */
   createRecordingReplay: (request: {
     name: string;
     agentId: string;
     recordingId: string;
+  }) => Promise<TaskDefinition | null>;
+  /**
+   * Creates a canonical workflow task (ADR-074) and arms it for manual runs.
+   * No AI agent is required; the reserved `local` owner replays the verified
+   * workflow deterministically.
+   */
+  createWorkflowTask: (request: {
+    name: string;
+    workflowId: string;
+    workflowRevision?: number | null;
+    goal?: string;
   }) => Promise<TaskDefinition | null>;
   loadAttempts: (taskId: string, force?: boolean) => Promise<void>;
   loadDeliveries: (taskId: string, force?: boolean) => Promise<void>;
@@ -74,6 +86,8 @@ interface TaskStore {
    * round-trip through the generic request).
    */
   updateDelivery: (taskId: string, delivery: TaskDelivery | null) => Promise<boolean>;
+  /** Move a task between desktop and cloud execution. */
+  updateExecutionTarget: (taskId: string, target: "desktop" | "cloud") => Promise<boolean>;
   clearError: () => void;
 
   initTaskEvents: () => Promise<void>;
@@ -300,7 +314,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
-  scheduleRecordingReplay: async ({ name, agentId, recordingId, schedule }) => {
+  scheduleRecordingReplay: async ({ name, agentId, recordingId, schedule, delivery }) => {
     set({ busyId: "new", error: null });
     try {
       const task = await api.createTask({
@@ -310,9 +324,10 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         goal: `Replay "${name}"`,
         instructions: "",
         executionTarget: "recording",
+        delivery: delivery ?? null,
         recordingId,
       });
-      // Draft → Ready (arming), then attach the schedule. No run is queued.
+      // Draft Ã¢â€ ’ Ready (arming), then attach the schedule. No run is queued.
       await api.activateTask(task.id);
       const armed = await api.setSchedule(task.id, schedule);
       await get().load();
@@ -336,7 +351,30 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         executionTarget: "recording",
         recordingId,
       });
-      // Draft → Ready (arming). No schedule, no run queued.
+      // Draft A�A�A��,� �?T Ready (arming). No schedule, no run queued.
+      await api.activateTask(task.id);
+      await get().load();
+      set({ busyId: null });
+      return task;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return null;
+    }
+  },
+
+  createWorkflowTask: async ({ name, workflowId, workflowRevision, goal }) => {
+    set({ busyId: "new", error: null });
+    try {
+      const task = await api.createTask({
+        name,
+        description: "",
+        agentId: "local",
+        goal: goal?.trim() || `Run "${name}"`,
+        instructions: "",
+        executionTarget: "workflow",
+        workflowId,
+        workflowRevision: workflowRevision ?? 1,
+      });
       await api.activateTask(task.id);
       await get().load();
       set({ busyId: null });
@@ -375,7 +413,8 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
 
   updateDelivery: async (taskId, delivery) => {
     const task = get().tasks.find((item) => item.id === taskId);
-    if (!task || task.executionTarget === "recording") return false;
+    if (!task || task.executionTarget === "recording" || task.executionTarget === "workflow")
+      return false;
     set({ busyId: taskId, error: null });
     try {
       await api.updateTask(taskId, {
@@ -386,7 +425,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         instructions: task.instructions,
         priority: task.priority,
         outputPolicy: task.outputPolicy,
-        delivery: delivery && delivery.channels.length > 0 ? delivery : null,
+        delivery: delivery && (delivery.channels.length > 0 || delivery.remote) ? delivery : null,
         executionTarget: task.executionTarget,
         constraints: task.constraints,
         retry: task.retry,
@@ -401,10 +440,39 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
+  updateExecutionTarget: async (taskId, target) => {
+    const task = get().tasks.find((item) => item.id === taskId);
+    if (!task) return false;
+    set({ busyId: taskId, error: null });
+    try {
+      await api.updateTask(taskId, {
+        name: task.name,
+        description: task.description,
+        agentId: task.agentId,
+        goal: task.goal,
+        instructions: task.instructions,
+        priority: task.priority,
+        outputPolicy: task.outputPolicy,
+        delivery: task.delivery ?? null,
+        executionTarget: target === "cloud" ? "cloud" : task.recordingId ? "recording" : "desktop",
+        constraints: task.constraints,
+        retry: task.retry,
+        dependsOn: task.dependsOn,
+        recordingId: task.recordingId ?? null,
+      });
+      await get().load();
+      set({ busyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, busyId: null });
+      return false;
+    }
+  },
+
   clearError: () => set({ error: null }),
 
   initTaskEvents: async () => {
-    // ONE pump for the webview lifetime — the bus has no unsubscribe
+    // ONE pump for the webview lifetime Ã¢â‚¬â€ the bus has no unsubscribe
     // (Stage 12 lesson; the Stage 22 double-feed bug came from exactly this).
     if (taskEventsInitialized) return;
     taskEventsInitialized = true;
@@ -421,8 +489,18 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         case "RESUMED":
         case "CANCELLING":
         case "CANCELLED":
+          void get().load();
+          break;
         case "COMPLETED":
+          void api.reportRemoteAlert(event.taskId, "completed").catch(() => undefined);
+          void get().load();
+          break;
         case "FAILED":
+          void api
+            .reportRemoteAlert(event.taskId, "failed", event.errorCode ?? undefined)
+            .catch(() => undefined);
+          void get().load();
+          break;
         case "RETRYING":
         case "SCHEDULE_SET":
         case "SCHEDULE_CLEARED":
@@ -430,8 +508,16 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         case "SCHEDULE_RESUMED":
         case "SCHEDULE_DISABLED":
         case "SCHEDULE_ENABLED":
+          void get().load();
+          break;
         case "SCHEDULE_TRIGGERED":
+          void api.reportRemoteAlert(event.taskId, "started").catch(() => undefined);
+          void get().load();
+          break;
         case "SCHEDULE_MISSED":
+          void api.reportRemoteAlert(event.taskId, "missed").catch(() => undefined);
+          void get().load();
+          break;
         case "SCHEDULE_SKIPPED":
         case "SCHEDULE_EXPIRED":
           // Status moved on the wire; refresh the authoritative list. Cheap:

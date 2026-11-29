@@ -226,6 +226,14 @@ pub struct ProviderSettingsDocument {
     /// parsing.
     #[serde(default)]
     pub models: std::collections::HashMap<String, String>,
+    /// Provider used when an agent's bound provider has no usable credentials.
+    /// `None` preserves the previous behaviour (first configured provider).
+    #[serde(default)]
+    pub default_provider: Option<String>,
+    /// Optional explicit fallback order after the default. Providers not
+    /// listed still participate last, in catalog order.
+    #[serde(default)]
+    pub fallback_order: Vec<String>,
 }
 
 impl Default for ProviderSettingsDocument {
@@ -234,6 +242,8 @@ impl Default for ProviderSettingsDocument {
             schema_version: AGENT_SCHEMA_VERSION,
             base_urls: std::collections::HashMap::new(),
             models: std::collections::HashMap::new(),
+            default_provider: None,
+            fallback_order: Vec::new(),
         }
     }
 }

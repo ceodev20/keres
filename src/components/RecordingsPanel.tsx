@@ -7,6 +7,7 @@ import {
   Loader2,
   Play,
   Trash2,
+  Workflow,
 } from "lucide-react";
 
 import { Badge, Card, ConfirmDialog, toast } from "./ui";
@@ -15,6 +16,7 @@ import { ReplayBadge, ReplayPathBreakdown } from "./ReplayPathBreakdown";
 import { describeRunCost } from "../lib/cost";
 import { getExecution, subscribeAgentEvents } from "../services/agent";
 import { useRecordingStore } from "../stores/recordingStore";
+import { openTaskRecordingAsWorkflow } from "../services/taskRecordingToWorkflow";
 import type { AgentSummary, ExecutionRecord, RecordingStatus, TaskRecording } from "../types";
 
 const STATUS_LABELS: Record<RecordingStatus, string> = {
@@ -280,6 +282,26 @@ function RecordingRow({
                 )}
                 {compiled && compiled.stats.intelligenceCount === 0 ? "Run free" : "Replay"}
               </button>
+              <IconAction
+                label="Edit as a workflow"
+                data-testid={`recording-to-workflow-${recording.recordingId}`}
+                onClick={() => {
+                  try {
+                    const conversion = openTaskRecordingAsWorkflow(recording);
+                    toast(
+                      "success",
+                      conversion.skipped > 0
+                        ? `Opened as a workflow — ${conversion.steps.length} steps converted, ${conversion.skipped} planning steps skipped.`
+                        : "Opened as a workflow — review and save it in the recorder.",
+                    );
+                  } catch (cause) {
+                    toast("error", cause instanceof Error ? cause.message : "Could not convert.");
+                  }
+                }}
+                disabled={busy}
+              >
+                <Workflow size={14} aria-hidden="true" />
+              </IconAction>
               <IconAction label="Delete compiled task" onClick={onDelete} disabled={busy}>
                 <Trash2 size={14} aria-hidden="true" />
               </IconAction>

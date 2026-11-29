@@ -87,9 +87,11 @@ describe("DeliveryEditor", () => {
     useTaskStore.setState({ tasks: [current] });
     taskMock.updateTask.mockResolvedValue({ ...current, delivery: { channels: [] } });
     render(<DeliveryEditor task={current} />);
-    fireEvent.click(screen.getByRole("button", { name: /notify somewhere else/i }));
+    const notifyButton = screen.getByRole("button", { name: /notify somewhere else/i });
+    await waitFor(() => expect(notifyButton).not.toBeDisabled());
+    fireEvent.click(notifyButton);
     fireEvent.change(screen.getByLabelText(/service/i), { target: { value: "slack" } });
-    fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "slack_send_message" } });
+    fireEvent.change(screen.getByLabelText(/channel/i), { target: { value: "#ops" } });
     fireEvent.click(screen.getByRole("button", { name: /add destination/i }));
     await waitFor(() => expect(taskMock.updateTask).toHaveBeenCalled());
     const [, request] = taskMock.updateTask.mock.calls[0] as [
@@ -107,19 +109,60 @@ describe("DeliveryEditor", () => {
     expect(request.delivery.channels).toHaveLength(1);
     expect(request.delivery.channels[0].toolkit).toBe("slack");
     expect(request.delivery.channels[0].toolSlug).toBe("SLACK_SEND_MESSAGE");
+    expect(request.delivery.channels[0].arguments["channel"]).toBe("#ops");
     expect(request.delivery.channels[0].arguments["text"]).toContain("{task}");
   });
 
-  it("rejects invalid extra-arguments JSON without calling the backend", async () => {
+  it("requires a destination without calling the backend", async () => {
     const current = task();
     useTaskStore.setState({ tasks: [current] });
     render(<DeliveryEditor task={current} />);
-    fireEvent.click(screen.getByRole("button", { name: /notify somewhere else/i }));
+    const notifyButton = screen.getByRole("button", { name: /notify somewhere else/i });
+    await waitFor(() => expect(notifyButton).not.toBeDisabled());
+    fireEvent.click(notifyButton);
     fireEvent.change(screen.getByLabelText(/service/i), { target: { value: "slack" } });
-    fireEvent.change(screen.getByLabelText(/action/i), { target: { value: "x" } });
-    fireEvent.change(screen.getByLabelText(/extra arguments/i), { target: { value: "{nope" } });
     fireEvent.click(screen.getByRole("button", { name: /add destination/i }));
-    expect(await screen.findByText(/valid json/i)).toBeInTheDocument();
+    expect(await screen.findByText(/enter the channel/i)).toBeInTheDocument();
     expect(taskMock.updateTask).not.toHaveBeenCalled();
+  });
+
+  it("shows service names instead of tool slugs", async () => {
+    const current = task({
+      delivery: {
+        channels: [
+          {
+            id: "ch_1",
+            toolkit: "slack",
+            toolSlug: "SLACK_SEND_MESSAGE",
+            connectedAccountId: "ca_1",
+            arguments: { channel: "#ops", text: "{task}" },
+          },
+        ],
+      },
+    });
+    useTaskStore.setState({
+      tasks: [current],
+      deliveriesByTask: {
+        task_1: [
+          {
+            deliveryId: "d1",
+            taskId: "task_1",
+            attemptId: "a1",
+            channelId: "ch_1",
+            toolSlug: "SLACK_SEND_MESSAGE",
+            status: "delivered",
+            attempts: 1,
+            idempotencyKey: "k1",
+            createdAtMs: 1,
+          },
+        ],
+      },
+    });
+
+    render(<DeliveryEditor task={current} />);
+
+    expect(await screen.findByTestId("delivery-history-task_1")).toBeInTheDocument();
+    expect(screen.queryByText("SLACK_SEND_MESSAGE")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Slack").length).toBeGreaterThan(0);
   });
 });

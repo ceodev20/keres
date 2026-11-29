@@ -4,6 +4,7 @@
 **Date:** September 2026
 **Stage:** 30
 **Supersedes:** none
+**Amended by:** ADR-062 (Koofr destination removed; Cloud Files backups replace it)
 **Related:** ADR-002 (profile system), ADR-008 (credential storage),
 ADR-031 (auth/licensing), `stages/STAGES.md` Stage 30,
 `docs/profile/PROFILE_PORTABILITY.md`, `api/BACKUP_API.md`

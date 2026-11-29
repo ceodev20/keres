@@ -58,6 +58,19 @@ pub trait TaskRunner: Send + Sync {
         ]))
     }
 
+    /// Starts a canonical workflow replay (ADR-074). Default refuses; the
+    /// recording-aware runner implements it through the same native loop.
+    fn start_workflow(
+        &self,
+        _workflow_id: &str,
+        _profile_override: Option<&str>,
+        _agent_id: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        Err(KeresError::task_validation_failed(&[
+            "this runner cannot replay workflows".to_string(),
+        ]))
+    }
+
     /// Cooperative cancellation of a live execution.
     fn cancel(&self, execution_id: &str) -> Result<(), KeresError>;
 
@@ -162,6 +175,7 @@ pub struct RecordingRunner {
     automation: std::sync::Arc<crate::automation::manager::AutomationManager>,
     storage: crate::storage::StoragePaths,
     composio: std::sync::Arc<crate::integrations::composio::ComposioManager>,
+    workflows: std::sync::Arc<crate::workflows::WorkflowStore>,
     finished: std::sync::Mutex<std::collections::HashMap<String, ExecutionRecord>>,
 }
 
@@ -176,6 +190,7 @@ impl RecordingRunner {
         automation: std::sync::Arc<crate::automation::manager::AutomationManager>,
         storage: crate::storage::StoragePaths,
         composio: std::sync::Arc<crate::integrations::composio::ComposioManager>,
+        workflows: std::sync::Arc<crate::workflows::WorkflowStore>,
     ) -> Self {
         Self {
             agent: AgentServiceRunner::new(
@@ -190,8 +205,47 @@ impl RecordingRunner {
             automation,
             storage,
             composio,
+            workflows,
             finished: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
+    }
+
+    /// Converts a canonical workflow into the transient human-recording shape
+    /// the existing playback loop consumes. This is a compatibility bridge;
+    /// the canonical definition remains the source of truth.
+    fn workflow_as_recording(
+        &self,
+        mut workflow: crate::workflows::WorkflowDefinition,
+    ) -> crate::human::recording::HumanRecording {
+        workflow.repair_legacy_save_variable_links();
+        crate::human::recording::HumanRecording {
+            schema_version: 2,
+            recording_id: workflow.workflow_id,
+            name: workflow.name,
+            profile_id: workflow.default_profile_id.unwrap_or_default(),
+            engine: workflow.requirements.engine,
+            status: "completed".to_string(),
+            created_at_ms: workflow.created_at_ms,
+            updated_at_ms: workflow.updated_at_ms,
+            duration_ms: 0,
+            steps: workflow.steps,
+            ai_fix_budget: workflow.settings.ai_fix_budget,
+            warnings: workflow.warnings,
+        }
+    }
+
+    fn start_workflow(
+        &self,
+        workflow_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        let workflow = self.workflows.load(workflow_id)?;
+        self.run_human_recording(
+            self.workflow_as_recording(workflow),
+            profile_override,
+            agent_id,
+        )
     }
 
     /// Replays a human (recorder) recording synchronously: launches the
@@ -205,10 +259,27 @@ impl RecordingRunner {
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         let recording = self.human.load(recording_id)?;
+        self.run_human_recording(recording, profile_override, agent_id)
+    }
+
+    fn run_human_recording(
+        &self,
+        recording: crate::human::recording::HumanRecording,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
         if recording.steps.is_empty() {
             return Err(KeresError::task_validation_failed(&[
                 "the recording has no steps and cannot be replayed".to_string(),
             ]));
+        }
+        let needs_browser =
+            crate::human::recording::recording_requires_live_page(&recording, &|id| {
+                self.human.load(id).ok()
+            });
+        if !needs_browser {
+            log::info!("scheduled replay: no live page needed - running locally");
+            return self.finish_local_human_recording(recording, agent_id);
         }
         // Profile: explicit override first, then the recording's own, then
         // the task agent's. A recording saved without a profile still runs
@@ -280,7 +351,8 @@ impl RecordingRunner {
             None => self.sessions.create_page(&session.session_id)?.page_id,
         };
         log::info!(
-            "scheduled replay: recording {recording_id} on session {} page {page_id}",
+            "scheduled replay: recording {} on session {} page {page_id}",
+            recording.recording_id,
             session.session_id
         );
         // Step-by-step history for this run (the same lines a manual replay
@@ -350,7 +422,10 @@ impl RecordingRunner {
                 recording.steps.len()
             ),
         };
-        log::info!("scheduled replay: recording {recording_id} finished: {summary}");
+        log::info!(
+            "scheduled replay: recording {} finished: {summary}",
+            recording.recording_id
+        );
         let run_log = run_log.lock().expect("scheduled run log lock").clone();
         let record = ExecutionRecord {
             execution_id: execution_id.clone(),
@@ -423,6 +498,109 @@ impl RecordingRunner {
             phase: "replay".to_string(),
         })
     }
+
+    /// Runs a local-only recording (scripts/files/variables/page-blind AI)
+    /// without a profile, session, page, or browser window. The result still
+    /// lands in the normal finished-record path.
+    fn finish_local_human_recording(
+        &self,
+        recording: crate::human::recording::HumanRecording,
+        agent_id: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        let started_ms = crate::runtime::model::now_millis();
+        let execution_id = format!("hrexec_{started_ms}");
+        let run_log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log_sink = std::sync::Arc::clone(&run_log);
+        let progress: crate::human::playback::PlaybackProgressSink =
+            std::sync::Arc::new(move |event: crate::human::playback::PlaybackProgress| {
+                let Some(marked) = scheduled_run_log_line(&event) else {
+                    return;
+                };
+                let mut log = log_sink.lock().expect("scheduled run log lock");
+                if log.len() < SCHEDULED_RUN_LOG_CAP {
+                    log.push(marked);
+                }
+            });
+        let options = crate::human::playback::PlaybackRunOptions {
+            run_id: execution_id.clone(),
+            cancel: Default::default(),
+            progress: Some(progress),
+            human_wait_secs: 0,
+        };
+        let outcome = crate::human::playback::playback_recording_with_ai(
+            &recording,
+            &self.automation,
+            &self.sessions,
+            "",
+            "",
+            Some(self.service.providers()),
+            &std::collections::HashMap::new(),
+            Some(std::sync::Arc::clone(&self.composio)),
+            Some(self.storage.clone()),
+            &options,
+        );
+        {
+            let mut log = run_log.lock().expect("scheduled run log lock");
+            for fix in &outcome.ai_fixes {
+                if log.len() >= SCHEDULED_RUN_LOG_CAP {
+                    break;
+                }
+                log.push(format!("AI {} step {}", fix.kind, fix.step_seq));
+            }
+        }
+        let failed = outcome.error.is_some();
+        let summary = match (&outcome.error, outcome.failed_step) {
+            (Some(message), Some(seq)) => format!("local replay stopped at step {seq}: {message}"),
+            (Some(message), None) => message.clone(),
+            (None, _) => format!(
+                "local replay completed {}/{} steps (no browser)",
+                outcome.completed,
+                recording.steps.len()
+            ),
+        };
+        let run_log = run_log.lock().expect("scheduled run log lock").clone();
+        self.finished
+            .lock()
+            .expect("finished replay records lock")
+            .insert(
+                execution_id.clone(),
+                ExecutionRecord {
+                    execution_id: execution_id.clone(),
+                    agent_id: agent_id.unwrap_or("scheduler").to_string(),
+                    agent_name: "Scheduled replay".to_string(),
+                    goal: recording.name.clone(),
+                    status: if failed {
+                        crate::agent::model::ExecutionStatus::Failed
+                    } else {
+                        crate::agent::model::ExecutionStatus::Completed
+                    },
+                    started_at_ms: started_ms,
+                    finished_at_ms: crate::runtime::model::now_millis(),
+                    steps: Vec::new(),
+                    result_summary: Some(summary),
+                    run_log,
+                    failure: outcome
+                        .error
+                        .map(|message| crate::agent::model::FailureInfo {
+                            category: crate::agent::model::FailureCategory::BrowserError,
+                            code: Some("HUMAN_REPLAY_FAILED".to_string()),
+                            message,
+                        }),
+                    limit_hit: None,
+                    usage: crate::agent::model::ModelUsage::default(),
+                    model: String::new(),
+                    provider: String::new(),
+                    cost_micro_usd: None,
+                    cost_exact: true,
+                },
+            );
+        Ok(ExecutionDescriptor {
+            execution_id,
+            agent_id: agent_id.unwrap_or("scheduler").to_string(),
+            status: "running".to_string(),
+            phase: "replay".to_string(),
+        })
+    }
 }
 
 impl TaskRunner for RecordingRunner {
@@ -436,10 +614,17 @@ impl TaskRunner for RecordingRunner {
         profile_override: Option<&str>,
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
-        // Human (recorder) recordings live in their own store and replay
-        // through the human playback loop — never through the compiled
-        // agent-recording path below (which would fail the load).
+        // Canonical workflows use `wf_*`. Migrated human recordings keep
+        // their `hrec_*` id and become canonical when present. Agent
+        // recordings (`rec_*`) stay on the compiled playback path for full
+        // fidelity.
+        if recording_id.starts_with("wf_") {
+            return self.start_workflow(recording_id, profile_override, agent_id);
+        }
         if recording_id.starts_with("hrec_") {
+            if self.workflows.exists(recording_id) {
+                return self.start_workflow(recording_id, profile_override, agent_id);
+            }
             return self.start_human_recording(recording_id, profile_override, agent_id);
         }
         let recording = self.recordings.load(recording_id)?;
@@ -450,10 +635,47 @@ impl TaskRunner for RecordingRunner {
                 "the recording is not completed and cannot be replayed".to_string(),
             ]));
         }
+        // A recording whose replay contains unreplayable generated content
+        // (the real case: `write_file` carrying model-written summaries) must
+        // not fail with REPLAY_INTELLIGENCE_REQUIRED. Hand the run to the
+        // task's agent so it produces fresh content; without an agent the
+        // playback path still reports the structured reason.
+        if self
+            .service
+            .runtime
+            .replay_requires_ai_handoff(&recording)?
+        {
+            if let Some(agent_id) = agent_id.filter(|id| !id.trim().is_empty()) {
+                let prompt = if recording.goal.trim().is_empty() {
+                    recording.agent_name.clone()
+                } else {
+                    recording.goal.clone()
+                };
+                log::info!(
+                    "scheduled replay: {} needs AI judgment; continuing with agent {}",
+                    recording_id,
+                    agent_id
+                );
+                return self.agent.start(agent_id, &prompt);
+            }
+            log::warn!(
+                "scheduled replay: {} needs AI judgment but the task has no agent; replay will report it",
+                recording_id
+            );
+        }
         self.agent
             .service
             .runtime
             .playback(recording_id, profile_override)
+    }
+
+    fn start_workflow(
+        &self,
+        workflow_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        RecordingRunner::start_workflow(self, workflow_id, profile_override, agent_id)
     }
 
     fn cancel(&self, execution_id: &str) -> Result<(), KeresError> {

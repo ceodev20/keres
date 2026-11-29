@@ -40,8 +40,9 @@ use crate::storage::atomic_write;
 /// v5 (ADR-027 Blueprint IR v2): locator regeneration prefers semantic live
 /// selectors (id / data-testid / aria-label hooks) over positional chains.
 /// v6 (ADR-037): value provenance + step modes + planning-read skipping.
-/// Stale v5 artifacts recompile automatically.
-pub const COMPILED_SCHEMA_VERSION: u32 = 6;
+/// v7: structural arguments (selectors, keys, local paths) never force AI
+/// judgment. Stale artifacts recompile automatically.
+pub const COMPILED_SCHEMA_VERSION: u32 = 7;
 
 /// Tool calls that are planning-time discovery, never replayed. Their
 /// results (catalog listings) describe the world at plan time; replay pins
@@ -229,6 +230,32 @@ pub struct CompileStats {
     pub intelligence_count: usize,
 }
 
+impl CompiledTask {
+    /// True when replay would hit an Intelligence step carrying generated
+    /// content that cannot be regenerated deterministically (for example the
+    /// summaries embedded in a `write_file` step). A scheduled task should
+    /// hand this run to its agent instead of failing with
+    /// `REPLAY_INTELLIGENCE_REQUIRED`.
+    pub fn requires_ai_handoff(&self) -> bool {
+        self.step_modes
+            .iter()
+            .filter(|entry| entry.mode == StepMode::Intelligence)
+            .any(|mode| {
+                self.provenance
+                    .iter()
+                    .filter(|entry| {
+                        entry.seq == mode.seq
+                            && entry.provenance == ValueProvenance::ModelInvented
+                            && !is_structural_arg(&entry.arg_path)
+                            && is_generated_content_arg(&entry.arg_path)
+                    })
+                    .any(|entry| {
+                        regenerate_value(entry.role.as_deref(), &entry.recorded_value).is_none()
+                    })
+            })
+    }
+}
+
 /// Pure compilation pass: `TaskRecording` → `CompiledTask`. No I/O, no side
 /// effects; deterministic for a given recording so re-compilation is safe.
 pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
@@ -363,7 +390,7 @@ pub fn compile_recording(recording: &TaskRecording) -> CompiledTask {
                 // Invented page addresses replay literally: a derived URL is
                 // stable by nature, not a judgment call (locator regeneration
                 // never applied to addresses anyway).
-                if role.as_deref() == Some("link") {
+                if role.as_deref() == Some("link") || is_structural_arg(&arg_path) {
                     (ValueProvenance::ModelInvented, role)
                 } else {
                     has_invented = true;
@@ -765,6 +792,36 @@ fn decode_entity_name(name: &str) -> Option<char> {
 
 /// Conservative semantic role inference from the produced value's path and
 /// shape. Soft signal — replay falls back to exact/path matching regardless.
+/// Structural arguments locate or shape an action; they are not generated
+/// content. A selector the model chose (`body`, `#email`, ...) must replay
+/// literally, with the normal not-found repair path, instead of making the
+/// whole step require AI judgment.
+pub(crate) fn is_structural_arg(path: &str) -> bool {
+    matches!(
+        path,
+        "selector"
+            | "target.selector"
+            | "target.role"
+            | "target.name"
+            | "target.text"
+            | "target.testId"
+            | "target.testid"
+            | "target.tag"
+            | "target.placeholder"
+            | "target.frameSelector"
+            | "frameSelector"
+            | "tag"
+            | "role"
+            | "attribute"
+            | "key"
+            | "path"
+    )
+}
+
+fn is_generated_content_arg(path: &str) -> bool {
+    path == "content" || path.starts_with("content.") || path.ends_with(".content")
+}
+
 pub(crate) fn infer_role(path: &str, value: &str) -> Option<String> {
     let normalized_path = path.to_lowercase();
     let normalized_value = value.to_lowercase();
@@ -1705,6 +1762,43 @@ mod tests {
             "https://www.nairaland.com/register?email=digos.chris.ti.ann%40googlemail.com&validcode=Oym1pRT6Gz7qLZOnnYRvhzgQWYKE5TKq".into(),
             "https://www.nairaland.com/register?email=new.fresh%40googlemail.com&validcode=NEWTKNZYXWVU".into()
         )));
+    }
+
+    #[test]
+    fn structural_target_selector_does_not_force_intelligence() {
+        let recording = writer_for(vec![(
+            1,
+            "get_text".into(),
+            serde_json::json!({"target": {"selector": "body"}}),
+            Some(serde_json::json!("some page text")),
+        )]);
+        let compiled = compile_recording(&recording);
+        assert_eq!(mode_of(&compiled, 1), StepMode::Deterministic);
+    }
+
+    #[test]
+    fn generated_write_content_requires_ai_handoff_but_passwords_do_not() {
+        let write = writer_for(vec![(
+            1,
+            "write_file".into(),
+            serde_json::json!({
+                "path": "report.json",
+                "content": "A generated summary of the article that must be regenerated."
+            }),
+            Some(serde_json::json!({"bytes": 64, "path": "report.json"})),
+        )]);
+        assert!(compile_recording(&write).requires_ai_handoff());
+
+        let password = writer_for(vec![(
+            1,
+            "fill".into(),
+            serde_json::json!({
+                "target": {"selector": "#password"},
+                "value": "Qz7!vR4$mN9@xL2p"
+            }),
+            Some(serde_json::json!({"ok": true})),
+        )]);
+        assert!(!compile_recording(&password).requires_ai_handoff());
     }
 
     fn provenance_recording() -> TaskRecording {

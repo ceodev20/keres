@@ -1,16 +1,59 @@
+export function Files() {
+  const [mode, setModeState] = useState<"local" | "cloud">(() =>
+    new URLSearchParams(window.location.search).get("tab") === "cloud" ? "cloud" : "local",
+  );
+  const setMode = (next: "local" | "cloud") => {
+    setModeState(next);
+    const url = new URL(window.location.href);
+    if (next === "cloud") url.searchParams.set("tab", "cloud");
+    else url.searchParams.delete("tab");
+    window.history.replaceState({}, "", url);
+  };
+  return (
+    <div className="space-y-4" data-testid="files-page">
+      <div className="inline-flex rounded-xl border border-line bg-surface p-1 text-xs">
+        <button
+          type="button"
+          onClick={() => setMode("local")}
+          className={`rounded-lg px-3 py-1.5 font-medium ${
+            mode === "local" ? "bg-surface2 text-text" : "text-muted hover:text-text"
+          }`}
+          data-testid="files-tab-local"
+        >
+          This device
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode("cloud")}
+          className={`rounded-lg px-3 py-1.5 font-medium ${
+            mode === "cloud" ? "bg-surface2 text-text" : "text-muted hover:text-text"
+          }`}
+          data-testid="files-tab-cloud"
+        >
+          Cloud
+        </button>
+      </div>
+      {mode === "local" ? <LocalFiles /> : <CloudFilesPanel />}
+    </div>
+  );
+}
 import { useCallback, useEffect, useState } from "react";
 import {
   ChevronRight,
   Copy,
+  Download,
   Folder,
+  FolderOpen,
   FolderPlus,
   Home,
+  Loader2,
   Move,
   Pencil,
   Trash2,
   Upload,
 } from "lucide-react";
 
+import { CloudFilesPanel } from "../components/CloudFilesPanel";
 import { EmptyState } from "../components/EmptyState";
 import { FileKindIcon } from "../components/FileKindIcon";
 import { ConfirmDialog, Modal, toast } from "../components/ui";
@@ -19,16 +62,20 @@ import { stageUploadFile } from "../services/humanRecording";
 import {
   copyFile,
   deleteFile,
+  exportFile,
   formatSize,
   joinRel,
   listFiles,
   mkdir,
   moveFile,
+  openPdf,
   readBytesFile,
   readDocxText,
+  readPdfFile,
   readSheetPreview,
   readTextFile,
   renameFile,
+  revealFile,
   viewKind,
   type FileEntry,
 } from "../services/files";
@@ -39,7 +86,7 @@ import {
  * preview, upload). Everything here is also reachable to recorder steps by
  * file name — what you see is what the AI sees.
  */
-export function Files() {
+function LocalFiles() {
   const [rel, setRel] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,10 +99,18 @@ export function Files() {
   const [previewing, setPreviewing] = useState<
     | { name: string; kind: "text"; content: string }
     | { name: string; kind: "media"; mime: string; base64: string }
+    | {
+        name: string;
+        kind: "pdf";
+        pages: number;
+        content: string;
+        truncated: boolean;
+      }
     | { name: string; kind: "sheet"; headers: string[]; rows: string[][]; note: string }
     | null
   >(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadingName, setUploadingName] = useState("");
   // Copy/move: the entry plus which operation, then a folder picker.
   const [relocating, setRelocating] = useState<{
     entry: FileEntry;
@@ -133,6 +188,15 @@ export function Files() {
       if (kind === "media") {
         const res = await readBytesFile(path);
         setPreviewing({ name: entry.name, kind: "media", mime: res.mime, base64: res.base64 });
+      } else if (kind === "pdf") {
+        const res = await readPdfFile(path);
+        setPreviewing({
+          name: entry.name,
+          kind: "pdf",
+          pages: res.pages,
+          content: res.content,
+          truncated: res.truncated,
+        });
       } else if (kind === "sheet") {
         const res = await readSheetPreview(path);
         setPreviewing({
@@ -159,6 +223,42 @@ export function Files() {
       } else {
         toast("info", `${entry.name}: no inline viewer — recorder and AI steps can still use it.`);
       }
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleOpenPdf = async (name: string) => {
+    try {
+      await openPdf(joinRel(rel, name));
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleExport = async (entry: FileEntry) => {
+    try {
+      const mod: unknown = await import("@tauri-apps/plugin-dialog");
+      const dlg = mod as {
+        save: (opts: unknown) => Promise<string | null>;
+      };
+      const key = "keres.files.lastExportDir";
+      const last = window.localStorage.getItem(key) ?? "";
+      const defaultPath = last ? `${last}/${entry.name}` : entry.name;
+      const picked = await dlg.save({ defaultPath });
+      if (!picked) return;
+      await exportFile(joinRel(rel, entry.name), picked, true);
+      const slash = Math.max(picked.lastIndexOf("/"), picked.lastIndexOf("\\"));
+      if (slash > 0) window.localStorage.setItem(key, picked.slice(0, slash));
+      toast("success", `Saved a copy of ${entry.name}`);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 160));
+    }
+  };
+
+  const handleReveal = async (entry: FileEntry) => {
+    try {
+      await revealFile(joinRel(rel, entry.name));
     } catch (e) {
       toast("error", String((e as Error)?.message ?? e).slice(0, 160));
     }
@@ -221,7 +321,11 @@ export function Files() {
       const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
       if (!paths.length) return;
       setUploading(true);
-      for (const p of paths) {
+      for (let index = 0; index < paths.length; index += 1) {
+        const p = paths[index];
+        setUploadingName(
+          `Uploading ${index + 1} of ${paths.length}: ${p.split(/[/\\\\]/).pop() ?? p}`,
+        );
         try {
           await stageUploadFile(p);
         } catch {
@@ -231,11 +335,12 @@ export function Files() {
       await load(rel);
     } finally {
       setUploading(false);
+      setUploadingName("");
     }
   };
 
   return (
-    <div className="space-y-4" data-testid="files-page">
+    <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold text-text">Saved files</h1>
@@ -266,6 +371,13 @@ export function Files() {
           </button>
         </div>
       </div>
+
+      {uploading ? (
+        <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs text-muted">
+          <Loader2 size={14} className="animate-spin text-brand-500" aria-hidden="true" />
+          <span className="truncate">{uploadingName || "Uploading files..."}</span>
+        </div>
+      ) : null}
 
       <nav aria-label="Location" className="flex flex-wrap items-center gap-1 text-xs">
         <button
@@ -399,6 +511,28 @@ export function Files() {
                     <Copy size={14} />
                   </button>
                 )}
+                {entry.isDir ? null : (
+                  <button
+                    type="button"
+                    onClick={() => void handleExport(entry)}
+                    className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                    aria-label={`Save a copy of ${entry.name}`}
+                    title="Save a copy to your computer"
+                    data-testid={`files-export-${entry.name}`}
+                  >
+                    <Download size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleReveal(entry)}
+                  className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text"
+                  aria-label={`Open the location of ${entry.name}`}
+                  title="Open file location"
+                  data-testid={`files-reveal-${entry.name}`}
+                >
+                  <FolderOpen size={14} />
+                </button>
                 <button
                   type="button"
                   onClick={() => setRelocating({ entry, mode: "move" })}
@@ -499,6 +633,33 @@ export function Files() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          ) : previewing.kind === "pdf" ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-faint">
+                  {previewing.pages > 0
+                    ? `${previewing.pages} page${previewing.pages === 1 ? "" : "s"}`
+                    : "PDF document"}
+                  {previewing.truncated ? " — showing the first part" : ""}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenPdf(previewing.name)}
+                  className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-text hover:bg-surface2"
+                >
+                  Open in viewer
+                </button>
+              </div>
+              {previewing.content.trim() ? (
+                <pre className="max-h-[60vh] overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] text-muted">
+                  {previewing.content}
+                </pre>
+              ) : (
+                <p className="rounded-lg border border-line bg-surface2/50 px-3 py-2 text-xs text-muted">
+                  This PDF has no extractable text. Use “Open in viewer” to see the pages.
+                </p>
+              )}
             </div>
           ) : previewing.mime.startsWith("image/") ? (
             <img

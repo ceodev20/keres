@@ -314,7 +314,7 @@ describe("Diagnostics", () => {
     mock.sessionState.sessions = [];
     mock.listProfiles.mockResolvedValue([]);
     mock.getConfig.mockResolvedValue({
-      developerAccess: { showEndpoints: false },
+      developerAccess: { developerMode: false, showEndpoints: false },
     });
   });
 
@@ -352,11 +352,11 @@ describe("Diagnostics", () => {
 
   it("loads and applies the log level from the logging card", async () => {
     mock.getConfig.mockResolvedValue({
-      developerAccess: { showEndpoints: false },
+      developerAccess: { developerMode: false, showEndpoints: false },
       logging: { level: "warn" },
     });
     mock.updateConfig.mockImplementation(async (updates: unknown) => ({
-      developerAccess: { showEndpoints: false },
+      developerAccess: { developerMode: false, showEndpoints: false },
       logging: { level: (updates as { logLevel: string }).logLevel },
     }));
     renderPage();
@@ -555,7 +555,9 @@ describe("Diagnostics", () => {
   });
 
   it("discloses raw endpoints only behind the developer-access toggle", async () => {
-    mock.getConfig.mockResolvedValue({ developerAccess: { showEndpoints: true } });
+    mock.getConfig.mockResolvedValue({
+      developerAccess: { developerMode: true, showEndpoints: true },
+    });
     mock.state.runtimes = [mock.runningGeckoRuntime];
 
     renderPage();

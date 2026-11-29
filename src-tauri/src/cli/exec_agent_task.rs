@@ -750,6 +750,9 @@ pub fn task(ctx: &Ctx, action: &TaskCmd) -> Result<(), CliError> {
                 } else {
                     ExecutionTarget::default()
                 },
+                cloud_copy_of: None,
+                workflow_id: None,
+                workflow_revision: None,
                 constraints: TaskConstraints::sanitized(*timeout_ms, None),
                 retry: TaskRetryPolicy::default(),
                 depends_on: Vec::new(),

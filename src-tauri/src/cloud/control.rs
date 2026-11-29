@@ -1,0 +1,959 @@
+//! Desktop control-plane client for Keres Cloud (Stage 31D).
+//!
+//! The desktop never talks to Fly or the provider. It presents the user's
+//! Keres session token to the backend, which owns machine/job orchestration.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::errors::{ErrorCategory, KeresError};
+
+#[derive(Debug, Clone)]
+pub struct ControlClient {
+    base_url: String,
+    session_token: String,
+    agent: ureq::Agent,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMachineSpecsDto {
+    pub cpu: String,
+    pub memory_mb: u64,
+    pub storage_gb: u64,
+    pub region: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudMachineDto {
+    pub machine_id: String,
+    pub provider: String,
+    pub profile_group_id: String,
+    pub region: String,
+    pub size: String,
+    #[serde(default)]
+    pub volume_gb: u64,
+    pub key_mode: String,
+    pub state: String,
+    pub image_version: String,
+    #[serde(default)]
+    pub last_wake_at_ms: u64,
+    #[serde(default)]
+    pub last_sleep_at_ms: u64,
+    #[serde(default)]
+    pub specs: Option<CloudMachineSpecsDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudJobDto {
+    pub job_id: String,
+    pub machine_id: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub task_name: String,
+    #[serde(default)]
+    pub schedule_label: String,
+    pub occurrence_id: String,
+    pub kind: String,
+    pub state: String,
+    #[serde(default)]
+    pub error_code: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub created_at_ms: u64,
+    #[serde(default)]
+    pub not_before_ms: u64,
+    #[serde(default)]
+    pub finished_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudCapsDto {
+    pub monthly_minutes: u64,
+    pub max_job_minutes: u64,
+    pub wake_buffer_ms: u64,
+    pub boot_deadline_ms: u64,
+    #[serde(default)]
+    pub volume_gb: Option<u64>,
+    #[serde(default)]
+    pub cloud_files_quota_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudScheduleDto {
+    pub schedule_id: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub task_name: String,
+    #[serde(default)]
+    pub schedule_label: String,
+    pub profile_group_id: String,
+    pub recurrence: String,
+    pub period_ms: u64,
+    pub run_at_ms: u64,
+    pub wake_at_ms: u64,
+    #[serde(default)]
+    pub end_at_ms: Option<u64>,
+    pub timezone: String,
+    pub missed_policy: String,
+    pub state: String,
+    #[serde(default)]
+    pub last_fired_at_ms: u64,
+    #[serde(default)]
+    pub last_error: String,
+    #[serde(default)]
+    pub missed_count: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAddonsDto {
+    #[serde(default)]
+    pub pack: String,
+    #[serde(default)]
+    pub included_compute_minutes: u64,
+    #[serde(default)]
+    pub monthly_compute_quantity: u64,
+    #[serde(default)]
+    pub addon_compute_minutes: u64,
+    #[serde(default)]
+    pub one_time_compute_minutes: u64,
+    #[serde(default)]
+    pub one_time_expires_at_ms: u64,
+    #[serde(default)]
+    pub monthly_storage_quantity: u64,
+    #[serde(default)]
+    pub monthly_storage: bool,
+    #[serde(default)]
+    pub storage_addon_gb: u64,
+    #[serde(default)]
+    pub one_time_storage_until_ms: u64,
+    #[serde(default)]
+    pub period_start_ms: u64,
+    #[serde(default)]
+    pub period_end_ms: u64,
+    #[serde(default)]
+    pub cloud_files_usage_bytes: u64,
+    #[serde(default)]
+    pub cloud_files_quota_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudUsageBreakdownDto {
+    #[serde(default)]
+    pub job_minutes: u64,
+    #[serde(default)]
+    pub interactive_minutes: u64,
+    #[serde(default)]
+    pub remaining_minutes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudStatusDto {
+    pub enabled: bool,
+    pub machines: Vec<CloudMachineDto>,
+    pub jobs: Vec<CloudJobDto>,
+    #[serde(default)]
+    pub schedules: Vec<CloudScheduleDto>,
+    pub usage_minutes: u64,
+    #[serde(default)]
+    pub usage: Option<CloudUsageBreakdownDto>,
+    #[serde(default)]
+    pub period_start_ms: u64,
+    pub caps: CloudCapsDto,
+    #[serde(default)]
+    pub addons: Option<CloudAddonsDto>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnableCloudRequest {
+    pub mode: &'static str,
+    pub profile_group_id: String,
+    pub region: String,
+    pub size: String,
+    pub cloud_pack: String,
+    pub key_mode: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RunNowRequest<'a> {
+    task_id: &'a str,
+    task_name: &'a str,
+    profile_group_id: &'a str,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudEnrollDto {
+    pub machine_id: String,
+    pub token: String,
+    pub control_url: String,
+    pub run_command: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncTaskCatalogRequest<'a> {
+    tasks: Vec<SyncTaskCatalogEntry<'a>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncTaskCatalogEntry<'a> {
+    task_id: &'a str,
+    task_name: &'a str,
+    profile_group_id: &'a str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncProfileCatalogRequest<'a> {
+    profiles: Vec<SyncProfileCatalogEntry<'a>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncProfileCatalogEntry<'a> {
+    profile_id: &'a str,
+    profile_name: &'a str,
+    engine: &'a str,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemotePasskeyDto {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub passkey: String,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub last_used_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemotePasskeyList {
+    #[serde(default)]
+    passkeys: Vec<RemotePasskeyDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLoginDto {
+    pub session_id: String,
+    #[serde(default)]
+    pub websocket_url: String,
+    pub view_url: String,
+    pub token: String,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncBundleRequest<'a> {
+    profile_group_id: &'a str,
+    revision: u64,
+    sha256: &'a str,
+    bytes: u64,
+    key_mode: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_key_b64: Option<&'a str>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncedBundleResponse {
+    bundle_id: String,
+    upload_path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadStartResponse {
+    upload_id: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UploadPartResponse {
+    part_number: u32,
+    etag: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFileEntryDto {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    pub size: u64,
+    pub updated_ms: u64,
+    #[serde(default)]
+    pub content_type: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFilesListDto {
+    pub path: String,
+    pub entries: Vec<CloudFileEntryDto>,
+    pub usage_bytes: u64,
+    pub quota_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudScheduleDefinitionDto {
+    pub kind: String,
+    pub timezone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub utc_offset_minutes: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hour: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minute: Option<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub days_of_week: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub day_of_month: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub month_policy: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interval_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron_expr: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_at_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncScheduleRequest<'a> {
+    pub task_id: &'a str,
+    pub task_name: &'a str,
+    pub schedule_label: &'a str,
+    pub profile_group_id: &'a str,
+    pub recurrence: &'a str,
+    pub period_ms: u64,
+    pub run_at_ms: u64,
+    pub end_at_ms: Option<u64>,
+    pub timezone: &'a str,
+    pub missed_policy: &'a str,
+    pub definition: CloudScheduleDefinitionDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_policy: Option<serde_json::Value>,
+}
+impl ControlClient {
+    pub fn new(base_url: &str, session_token: &str) -> Result<Self, KeresError> {
+        let base_url = base_url.trim().trim_end_matches('/');
+        if base_url.is_empty() {
+            return Err(cloud_error(
+                "CLOUD_NOT_CONFIGURED",
+                "The Keres account server is not configured.",
+            ));
+        }
+        if session_token.trim().is_empty() {
+            return Err(cloud_error(
+                "AUTH_SIGN_IN_REQUIRED",
+                "Sign in to Keres to use cloud execution.",
+            ));
+        }
+        let agent = ureq::AgentBuilder::new()
+            .timeout_connect(Duration::from_secs(10))
+            .timeout_read(Duration::from_secs(30))
+            .timeout_write(Duration::from_secs(30))
+            .build();
+        Ok(Self {
+            base_url: base_url.to_string(),
+            session_token: session_token.to_string(),
+            agent,
+        })
+    }
+
+    fn request(&self, method: &str, path: &str) -> ureq::Request {
+        self.agent
+            .request(method, &format!("{}{}", self.base_url, path))
+            .set("authorization", &format!("Bearer {}", self.session_token))
+            .set("content-type", "application/json")
+    }
+
+    /// Developer/CLI escape hatch over the same authenticated cloud API.
+    /// Restricted to `/v1/cloud/` so it cannot become a generic backend
+    /// proxy; every call still passes the normal session and entitlement
+    /// checks on the server.
+    pub fn call_cloud_api(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let method = method.trim().to_ascii_uppercase();
+        if !matches!(method.as_str(), "GET" | "POST" | "DELETE" | "PUT" | "PATCH") {
+            return Err(cloud_error(
+                "CLOUD_INVALID_REQUEST",
+                "method must be GET, POST, PUT, PATCH, or DELETE",
+            ));
+        }
+        if !path.starts_with("/v1/cloud/") {
+            return Err(cloud_error(
+                "CLOUD_INVALID_REQUEST",
+                "path must start with /v1/cloud/",
+            ));
+        }
+        let response = match body {
+            Some(body) => self
+                .request(&method, path)
+                .send_json(body)
+                .map_err(transport)?,
+            None => self.request(&method, path).call().map_err(transport)?,
+        };
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+    /// Registers an encrypted bundle and uploads its bytes. Returns the bundle
+    /// id on success. In escrow mode the data key is sent over TLS so the
+    /// control plane can wrap it with the escrow secret (ADR-061).
+    pub fn sync_bundle(
+        &self,
+        profile_group_id: &str,
+        revision: u64,
+        sha256: &str,
+        bytes: u64,
+        key_mode: &str,
+        data_key_b64: Option<&str>,
+        bundle_bytes: &[u8],
+    ) -> Result<String, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/profiles/sync")
+            .send_json(SyncBundleRequest {
+                profile_group_id,
+                revision,
+                sha256,
+                bytes,
+                key_mode,
+                data_key_b64,
+            })
+            .map_err(transport)?;
+        let synced: SyncedBundleResponse = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        if bundle_bytes.len() > 10_000_000 {
+            let start: UploadStartResponse = self
+                .request(
+                    "POST",
+                    &format!("{}/start", synced.upload_path.trim_end_matches('/')),
+                )
+                .send_json(serde_json::json!({}))
+                .map_err(transport)?
+                .into_json()
+                .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+            let mut parts = Vec::new();
+            for (index, chunk) in bundle_bytes.chunks(20_000_000).enumerate() {
+                let part_number = (index + 1) as u32;
+                let part: UploadPartResponse = self
+                    .request(
+                        "PUT",
+                        &format!(
+                            "{}/part?uploadId={}&partNumber={}",
+                            synced.upload_path.trim_end_matches('/'),
+                            encode_component(&start.upload_id),
+                            part_number
+                        ),
+                    )
+                    .timeout(Duration::from_secs(300))
+                    .set("content-type", "application/octet-stream")
+                    .send_bytes(chunk)
+                    .map_err(transport)?
+                    .into_json()
+                    .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+                parts.push(serde_json::json!({
+                    "partNumber": part.part_number,
+                    "etag": part.etag,
+                }));
+            }
+            self.request(
+                "POST",
+                &format!("{}/complete", synced.upload_path.trim_end_matches('/')),
+            )
+            .timeout(Duration::from_secs(120))
+            .send_json(serde_json::json!({
+                "uploadId": start.upload_id,
+                "parts": parts,
+            }))
+            .map_err(transport)?;
+        } else {
+            self.agent
+                .request("POST", &format!("{}{}", self.base_url, synced.upload_path))
+                .timeout(Duration::from_secs(300))
+                .set("authorization", &format!("Bearer {}", self.session_token))
+                .set("content-type", "application/octet-stream")
+                .send_bytes(bundle_bytes)
+                .map_err(transport)?;
+        }
+        Ok(synced.bundle_id)
+    }
+
+    pub fn create_remote_passkey(&self, label: &str) -> Result<RemotePasskeyDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/pwa/passkeys")
+            .send_json(serde_json::json!({ "label": label }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn list_remote_passkeys(&self) -> Result<Vec<RemotePasskeyDto>, KeresError> {
+        let response = self
+            .request("GET", "/v1/pwa/passkeys")
+            .call()
+            .map_err(transport)?;
+        let body: RemotePasskeyList = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(body.passkeys)
+    }
+
+    pub fn revoke_remote_passkey(&self, id: &str) -> Result<(), KeresError> {
+        self.request("DELETE", &format!("/v1/pwa/passkeys/{id}"))
+            .call()
+            .map_err(transport)?;
+        Ok(())
+    }
+    pub fn report_schedule_event(&self, body: &serde_json::Value) -> Result<(), KeresError> {
+        self.request("POST", "/v1/pwa/events")
+            .send_json(body)
+            .map_err(transport)?;
+        Ok(())
+    }
+    pub fn sync_task_catalog(
+        &self,
+        profile_group_id: &str,
+        tasks: &[(String, String)],
+    ) -> Result<u64, KeresError> {
+        let entries = tasks
+            .iter()
+            .take(500)
+            .map(|(task_id, task_name)| SyncTaskCatalogEntry {
+                task_id,
+                task_name,
+                profile_group_id,
+            })
+            .collect();
+        let response = self
+            .request("POST", "/v1/cloud/tasks/sync")
+            .send_json(SyncTaskCatalogRequest { tasks: entries })
+            .map_err(transport)?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(body
+            .get("synced")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
+    pub fn sync_profile_catalog(
+        &self,
+        profiles: &[(String, String, String)],
+    ) -> Result<u64, KeresError> {
+        let entries = profiles
+            .iter()
+            .take(500)
+            .map(
+                |(profile_id, profile_name, engine)| SyncProfileCatalogEntry {
+                    profile_id,
+                    profile_name,
+                    engine,
+                },
+            )
+            .collect();
+        let response = self
+            .request("POST", "/v1/cloud/profiles/catalog/sync")
+            .send_json(SyncProfileCatalogRequest { profiles: entries })
+            .map_err(transport)?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(body
+            .get("synced")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0))
+    }
+
+    pub fn sync_schedule(&self, request: &SyncScheduleRequest<'_>) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/schedules/sync")
+            .send_json(request)
+            .map_err(transport)?;
+        Ok(())
+    }
+    pub fn enroll_byo(&self, profile_group_id: &str) -> Result<CloudEnrollDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/enroll")
+            .send_json(serde_json::json!({ "profileGroupId": profile_group_id }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn close_remote_login(&self, session_id: &str) -> Result<(), KeresError> {
+        self.request(
+            "POST",
+            &format!("/v1/cloud/remote-login/{session_id}/close"),
+        )
+        .send_json(serde_json::json!({}))
+        .map_err(transport)?;
+        Ok(())
+    }
+    pub fn list_cloud_files(&self, path: &str) -> Result<CloudFilesListDto, KeresError> {
+        let response = self
+            .request(
+                "GET",
+                &format!("/v1/cloud/files?path={}", encode_query(path)),
+            )
+            .call()
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn upload_cloud_file(
+        &self,
+        path: &str,
+        local_path: &str,
+    ) -> Result<CloudFileEntryDto, KeresError> {
+        let bytes = std::fs::read(local_path)
+            .map_err(|error| KeresError::io("unable to read the local file", error))?;
+        let response = self
+            .request(
+                "POST",
+                &format!("/v1/cloud/files/upload?path={}", encode_query(path)),
+            )
+            .timeout(Duration::from_secs(300))
+            .set("content-type", "application/octet-stream")
+            .send_bytes(&bytes)
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn download_cloud_file(&self, path: &str, destination: &str) -> Result<u64, KeresError> {
+        if destination.trim().is_empty() {
+            return Err(cloud_error(
+                "CLOUD_INVALID_REQUEST",
+                "A destination path is required.",
+            ));
+        }
+        let response = self
+            .request(
+                "GET",
+                &format!("/v1/cloud/files/download?path={}", encode_query(path)),
+            )
+            .timeout(Duration::from_secs(300))
+            .call()
+            .map_err(transport)?;
+        let mut reader = response.into_reader();
+        let mut file = std::fs::File::create(destination)
+            .map_err(|error| KeresError::io("unable to create the destination file", error))?;
+        let bytes = std::io::copy(&mut reader, &mut file)
+            .map_err(|error| KeresError::io("unable to write the downloaded file", error))?;
+        Ok(bytes)
+    }
+
+    pub fn delete_cloud_path(&self, path: &str) -> Result<(), KeresError> {
+        self.request(
+            "DELETE",
+            &format!("/v1/cloud/files?path={}", encode_query(path)),
+        )
+        .call()
+        .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn create_cloud_folder(&self, path: &str) -> Result<CloudFileEntryDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/files/folder")
+            .send_json(serde_json::json!({ "path": path }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn copy_cloud_path(&self, from: &str, to: &str) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/files/copy")
+            .send_json(serde_json::json!({ "from": from, "to": to }))
+            .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn move_cloud_path(&self, from: &str, to: &str) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/files/move")
+            .send_json(serde_json::json!({ "from": from, "to": to }))
+            .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn checkout(
+        &self,
+        account_id: &str,
+        product_key: &str,
+        quantity: u64,
+    ) -> Result<String, KeresError> {
+        let response = self
+            .request("POST", "/v1/billing/checkout")
+            .send_json(serde_json::json!({
+                "accountId": account_id,
+                "productKey": product_key,
+                "quantity": quantity,
+            }))
+            .map_err(transport)?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        body.get("url")
+            .and_then(|value| value.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| cloud_error("CLOUD_PROTOCOL_ERROR", "Checkout URL missing"))
+    }
+
+    pub fn set_schedule_state(
+        &self,
+        schedule_id: &str,
+        action: &str,
+    ) -> Result<CloudScheduleDto, KeresError> {
+        let response = self
+            .request(
+                "POST",
+                &format!(
+                    "/v1/cloud/schedules/{}/{}",
+                    encode_query(schedule_id),
+                    action
+                ),
+            )
+            .send_json(serde_json::json!({}))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn delete_schedule(&self, schedule_id: &str) -> Result<(), KeresError> {
+        self.request(
+            "DELETE",
+            &format!("/v1/cloud/schedules/{}", encode_query(schedule_id)),
+        )
+        .call()
+        .map_err(transport)?;
+        Ok(())
+    }
+
+    /// Removes one cloud task's server-side footprint (schedules, jobs,
+    /// catalog row). Used by the desktop "delete cloud copy" flow (ADR-071);
+    /// the task definition itself is later deleted from the local copy.
+    pub fn delete_task(&self, task_id: &str) -> Result<(), KeresError> {
+        self.request(
+            "POST",
+            &format!("/v1/cloud/tasks/{}/delete", encode_query(task_id)),
+        )
+        .call()
+        .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn cancel_job(&self, job_id: &str) -> Result<CloudJobDto, KeresError> {
+        let response = self
+            .request(
+                "POST",
+                &format!("/v1/cloud/jobs/{}/cancel", encode_query(job_id)),
+            )
+            .send_json(serde_json::json!({}))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn delete_job(&self, job_id: &str) -> Result<(), KeresError> {
+        self.request(
+            "DELETE",
+            &format!("/v1/cloud/jobs/{}", encode_query(job_id)),
+        )
+        .call()
+        .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn clear_jobs(&self) -> Result<u64, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/jobs/clear")
+            .send_json(serde_json::json!({}))
+            .map_err(transport)?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(body
+            .get("cleared")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0))
+    }
+
+    pub fn status(&self) -> Result<CloudStatusDto, KeresError> {
+        let response = self
+            .request("GET", "/v1/cloud/status")
+            .call()
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn enable(&self, request: &EnableCloudRequest) -> Result<CloudMachineDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/enable")
+            .send_json(request)
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn disable(&self, machine_id: &str) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/disable")
+            .send_json(serde_json::json!({ "machineId": machine_id }))
+            .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn remove(&self, machine_id: &str) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/remove")
+            .send_json(serde_json::json!({ "machineId": machine_id }))
+            .map_err(transport)?;
+        Ok(())
+    }
+
+    pub fn run_now(
+        &self,
+        task_id: &str,
+        task_name: &str,
+        profile_group_id: &str,
+    ) -> Result<CloudJobDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/run-now")
+            .send_json(RunNowRequest {
+                task_id,
+                task_name,
+                profile_group_id,
+            })
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn remote_login(
+        &self,
+        machine_id: &str,
+        profile_id: &str,
+        login_url: &str,
+    ) -> Result<RemoteLoginDto, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/remote-login")
+            .send_json(serde_json::json!({
+                "machineId": machine_id,
+                "profileId": profile_id,
+                "reason": "session_expired",
+                "loginUrl": login_url,
+            }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+}
+
+fn encode_query(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(*byte as char)
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+fn encode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn transport(error: ureq::Error) -> KeresError {
+    match error {
+        ureq::Error::Status(status, response) => {
+            let body: serde_json::Value = response.into_json().unwrap_or_default();
+            let code = body
+                .get("code")
+                .and_then(|value| value.as_str())
+                .unwrap_or("CLOUD_REQUEST_FAILED");
+            let message = body
+                .get("message")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Cloud request was rejected.");
+            // Codes are stable API values; map them into the static taxonomy
+            // used by the UI without leaking a provider response body.
+            let static_code = match code {
+                "UPGRADE_REQUIRED" => "UPGRADE_REQUIRED",
+                "CLOUD_QUOTA_EXCEEDED" => "CLOUD_QUOTA_EXCEEDED",
+                "CLOUD_NOT_CONFIGURED" => "CLOUD_NOT_CONFIGURED",
+                "AUTH_FORBIDDEN" => "AUTH_SIGN_IN_REQUIRED",
+                _ => "CLOUD_REQUEST_FAILED",
+            };
+            cloud_error(static_code, message).with_context(format!("HTTP {status}"))
+        }
+        ureq::Error::Transport(error) => cloud_error(
+            "CLOUD_CONTROL_UNAVAILABLE",
+            &format!("Cloud service is unreachable: {error}"),
+        ),
+    }
+}
+
+fn cloud_error(code: &'static str, message: &str) -> KeresError {
+    KeresError::new(code, ErrorCategory::Cloud, message.to_string())
+}

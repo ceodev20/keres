@@ -34,10 +34,10 @@ export function authSignOut(): Promise<void> {
 
 /**
  * Disconnects everything at once: the account session plus every
- * integration credential on this machine (Composio key, Koofr link, AI
+ * integration credential on this machine (Composio key, AI
  * provider keys). Best-effort sweep — check `failed`. Profiles, tasks,
  * recordings, and backups are never touched. Server-side grants (Composio
- * connections, the Koofr app password) stay valid at their providers until
+ * connections) stay valid at their providers until
  * revoked there.
  */
 export function authDisconnectAll(): Promise<DisconnectAllReport> {

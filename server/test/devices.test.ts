@@ -18,7 +18,7 @@ function input(deviceId: string, client = "desktop") {
 }
 
 describe("MemoryDeviceRegistry", () => {
-  it("auto-activates every email-proofed device — no approval queue", async () => {
+  it("auto-activates every email-proofed device â€” no approval queue", async () => {
     const reg = new MemoryDeviceRegistry();
     const first = await reg.register("acct_1", input("dev_a"), NOW);
     expect(first.status).toBe("active");
@@ -36,7 +36,14 @@ describe("MemoryDeviceRegistry", () => {
     await reg.register("acct_1", input("dev_b"), NOW);
     const again = await reg.register(
       "acct_1",
-      { deviceId: "dev_b", name: "Renamed", platform: "linux/x86_64", client: "cli" },
+      {
+        deviceId: "dev_b",
+        name: "Renamed",
+        platform: "linux/x86_64",
+        client: "cli",
+        appVersion: "",
+        installId: "",
+      },
       NOW + 1,
     );
     expect(again.status).toBe("active");

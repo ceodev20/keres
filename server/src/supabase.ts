@@ -4,6 +4,7 @@
 // or workspace data to clients.
 
 import type { BackendDevice, BackendEntitlement, Env, Plan } from "./types.js";
+import { isCloudPack, limitsFor } from "./cloud/packs.js";
 import { entitlementForPlan, parsePlan } from "./entitlements.js";
 import type {
   ActivateOutcome,
@@ -33,7 +34,7 @@ export function configured(env: Env): boolean {
 /**
  * First-sign-in provisioning: a verified Supabase user gains their Keres
  * service identity (account row + default Free entitlement) exactly once.
- * Webhooks and entitlement reads never create identities — only this does,
+ * Webhooks and entitlement reads never create identities â€” only this does,
  * and only after email proof. Safe to call on every callback (upsert).
  */
 export async function ensureAccount(
@@ -65,7 +66,7 @@ export async function ensureAccount(
   );
   if (!existingEnt.ok) return false;
   const entRows = (await existingEnt.json()) as Array<{ account_id: string }>;
-  if (entRows.length > 0) return true; // Pro (or Free) row stands — never touch it here.
+  if (entRows.length > 0) return true; // Pro (or Free) row stands â€” never touch it here.
   const ent = await fetch(`${restBase(env)}/keres_entitlements`, {
     method: "POST",
     headers,
@@ -90,7 +91,7 @@ export async function fetchEntitlement(
 ): Promise<BackendEntitlement | null> {
   if (!configured(env)) return null;
   const res = await fetch(
-    `${restBase(env)}/keres_entitlements?account_id=eq.${encodeURIComponent(accountId)}&select=plan,plan_version,profile_cap,sync_enabled,cli_enabled,cloud_enabled,pro_expires_at_ms`,
+    `${restBase(env)}/keres_entitlements?account_id=eq.${encodeURIComponent(accountId)}&select=*`,
     { headers: serviceHeaders(env) },
   );
   if (!res.ok) return null;
@@ -102,27 +103,103 @@ export async function fetchEntitlement(
     cli_enabled: boolean;
     cloud_enabled: boolean;
     pro_expires_at_ms?: number | null;
+    cloud_pack?: string | null;
+    addon_compute_quantity?: number | null;
+    addon_storage_active?: boolean | null;
+    addon_storage_quantity?: number | null;
+    addon_compute_once_minutes?: number | null;
+    addon_storage_once_until_ms?: number | null;
+    addon_once_expires_at_ms?: number | null;
+    cloud_period_start_ms?: number | null;
+    cloud_period_end_ms?: number | null;
   }>;
   const row = rows[0];
   if (!row) return null;
   const expiresAtMs = Number(row.pro_expires_at_ms) || 0;
   const plan: Plan = parsePlan(row.plan) ?? "free";
   // Operator grant window (migration 0008): past the window the lease
-  // reads Free — no cron, evaluated on every read. The row itself is
+  // reads Free â€” no cron, evaluated on every read. The row itself is
   // left for the console (and the next grant) to see.
   if (plan === "pro" && expiresAtMs > 0 && Date.now() >= expiresAtMs) {
     return { ...entitlementForPlan("free"), planVersion: row.plan_version, proExpiresAtMs: 0 };
   }
   const base = entitlementForPlan(plan);
+  const cloudPack = isCloudPack(row.cloud_pack) ? row.cloud_pack : (base.cloudPack ?? "balanced");
+  const addonComputeQuantity = Math.max(0, Number(row.addon_compute_quantity) || 0);
+  const addonStorageQuantity = Math.max(
+    Number(row.addon_storage_quantity) || 0,
+    row.addon_storage_active ? 1 : 0,
+  );
+  const addonStorageActive = addonStorageQuantity > 0;
+  const now = Date.now();
+  const addonOnceExpiresAtMs = Number(row.addon_once_expires_at_ms) || 0;
+  const onceValid = addonOnceExpiresAtMs > now;
+  const addonComputeOnceMinutes = onceValid
+    ? Math.max(0, Number(row.addon_compute_once_minutes) || 0)
+    : 0;
+  const addonStorageOnceUntilMs = Number(row.addon_storage_once_until_ms) || 0;
+  const addonStorageOnceActive = addonStorageOnceUntilMs > now;
+  const limits = limitsFor(
+    cloudPack,
+    addonComputeQuantity,
+    addonStorageQuantity,
+    addonComputeOnceMinutes,
+    addonStorageOnceActive,
+  );
   return {
     ...base,
-    planVersion: row.planVersion,
+    planVersion: row.plan_version,
     profileCap: row.profile_cap,
     syncEnabled: row.sync_enabled,
     cliEnabled: row.cli_enabled,
     cloudEnabled: row.cloud_enabled,
+    cloudPack,
+    addonComputeQuantity,
+    addonStorageActive,
+    addonStorageQuantity,
+    addonComputeOnceMinutes,
+    addonStorageOnceUntilMs,
+    addonOnceExpiresAtMs,
+    cloudPeriodStartMs: Number(row.cloud_period_start_ms) || 0,
+    cloudPeriodEndMs: Number(row.cloud_period_end_ms) || 0,
+    computeMinutesLimit: limits.computeMinutes,
+    volumeGb: limits.volumeGb,
+    cloudFilesQuotaBytes: limits.cloudFilesBytes,
     proExpiresAtMs: plan === "pro" ? expiresAtMs : 0,
   };
+}
+
+export async function updateCloudPack(
+  env: Env,
+  accountId: string,
+  pack: "efficient" | "balanced" | "power",
+): Promise<BackendEntitlement | null> {
+  if (!configured(env)) return null;
+  const current = await fetchEntitlement(env, accountId);
+  if (!current) return null;
+  const limits = limitsFor(
+    pack,
+    current.addonComputeQuantity ?? 0,
+    current.addonStorageQuantity ?? (current.addonStorageActive ? 1 : 0),
+    current.addonComputeOnceMinutes ?? 0,
+    (current.addonStorageOnceUntilMs ?? 0) > Date.now(),
+  );
+  const res = await fetch(
+    `${restBase(env)}/keres_entitlements?account_id=eq.${encodeURIComponent(accountId)}`,
+    {
+      method: "PATCH",
+      headers: serviceHeaders(env),
+      body: JSON.stringify({
+        cloud_pack: pack,
+        compute_minutes_limit: limits.computeMinutes,
+        volume_gb: limits.volumeGb,
+        cloud_files_quota_bytes: limits.cloudFilesBytes,
+        updated_at_ms: Date.now(),
+      }),
+    },
+  );
+  if (!res.ok) return null;
+  return fetchEntitlement(env, accountId);
 }
 
 export async function listDevices(
@@ -252,7 +329,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
       return toRegistry({ ...row, name: input.name || row.name });
     }
     // Email proof bootstraps trust (ADR-040 D8): every completing device is
-    // the owner — active immediately, first or tenth. No approval queue.
+    // the owner â€” active immediately, first or tenth. No approval queue.
     const status: DeviceStatus = "active";
     const payload = {
       device_id: input.deviceId,
@@ -294,7 +371,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
     // Exactly one lifecycle event per device per account: audit only when
     // THIS call created the row (its registered stamp is fresh). Re-reports
     // refresh descriptors silently, heartbeats never audit, and a failed
-    // insert audits nothing — the error above is the signal, not the audit.
+    // insert audits nothing â€” the error above is the signal, not the audit.
     if (inserted && created.length > 0 && created[0].registered_at_ms >= nowMs - 5000) {
       await recordAudit(this.env, accountId, "device.auto_approved", input.deviceId, nowMs);
     }
@@ -427,7 +504,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
   ): Promise<void> {
     // Read-modify-write on a per-device counter. Sign-ins are rare per
     // machine (one per session start), so a lost increment under true
-    // concurrency is acceptable — presence (last_seen) never races.
+    // concurrency is acceptable â€” presence (last_seen) never races.
     const found = await this.rows(accountId, deviceId);
     const current = found.length > 0 ? (found[0].sign_in_count ?? 0) : 0;
     const body: Record<string, unknown> = {

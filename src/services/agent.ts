@@ -196,6 +196,11 @@ export function setProviderModel(
   return invoke("ai_provider_set_model", { request: { providerId, model } });
 }
 
+/** Marks a provider as the default fallback target (null clears it). */
+export function setProviderDefault(providerId: AgentProviderKind | null): Promise<void> {
+  return invoke("ai_provider_set_default", { providerId });
+}
+
 /** Subscribes to `agent://event`; returns an unsubscribe function. */
 export async function subscribeAgentEvents(
   handler: (event: AgentEventPayload) => void,

@@ -6,7 +6,7 @@
 //! strings (TASK_ARCHITECTURE §138) alongside the structured error.
 
 use crate::errors::KeresError;
-use crate::tasks::model::{TaskDefinition, MAX_TASK_TEXT_CHARS};
+use crate::tasks::model::{TaskDefinition, LOCAL_REPLAY_AGENT_ID, MAX_TASK_TEXT_CHARS};
 use crate::tasks::runner::TaskRunner;
 
 /// Validates everything the task store cannot know: that the agent exists,
@@ -22,26 +22,34 @@ pub fn validate_task(
 ) -> Vec<String> {
     let mut issues = Vec::new();
 
-    // The agent must exist and be usable.
-    match runner.agent_info(&definition.agent_id) {
-        Ok(agent) => {
-            if let Some(required) = definition.constraints.required_engine.as_deref() {
-                match runner.profile_engine(&agent.profile_id) {
-                    Ok(engine) => {
-                        if !engine.eq_ignore_ascii_case(required.trim()) {
-                            issues.push(format!(
-                                "the selected agent uses the {engine} browser, but this task requires {required}"
-                            ));
+    // Deterministic local replays need no agent or provider: the profile
+    // travels with the recording. Canonical workflow tasks are the same class
+    // (ADR-074). Real agents must still exist and be usable.
+    let deterministic_replay =
+        definition.recording_id.is_some() || definition.workflow_id.is_some();
+    let local_replay = deterministic_replay
+        && (definition.agent_id == LOCAL_REPLAY_AGENT_ID || definition.agent_id.trim().is_empty());
+    if !local_replay {
+        match runner.agent_info(&definition.agent_id) {
+            Ok(agent) => {
+                if let Some(required) = definition.constraints.required_engine.as_deref() {
+                    match runner.profile_engine(&agent.profile_id) {
+                        Ok(engine) => {
+                            if !engine.eq_ignore_ascii_case(required.trim()) {
+                                issues.push(format!(
+                                    "the selected agent uses the {engine} browser, but this task requires {required}"
+                                ));
+                            }
                         }
+                        Err(_) => issues.push(
+                            "the agent's browser profile could not be checked; fix the agent first"
+                                .to_string(),
+                        ),
                     }
-                    Err(_) => issues.push(
-                        "the agent's browser profile could not be checked; fix the agent first"
-                            .to_string(),
-                    ),
                 }
             }
+            Err(_) => issues.push("the selected agent does not exist".to_string()),
         }
-        Err(_) => issues.push("the selected agent does not exist".to_string()),
     }
 
     // Schedule references (Stage 24): a present schedule must be internally
@@ -117,12 +125,18 @@ pub fn preflight_for_dispatch(
     definition: &TaskDefinition,
     runner: &dyn TaskRunner,
 ) -> Result<(), KeresError> {
-    if runner.agent_info(&definition.agent_id).is_err() {
+    let deterministic_replay =
+        definition.recording_id.is_some() || definition.workflow_id.is_some();
+    let local_replay = deterministic_replay
+        && (definition.agent_id == LOCAL_REPLAY_AGENT_ID || definition.agent_id.trim().is_empty());
+    if !local_replay && runner.agent_info(&definition.agent_id).is_err() {
         return Err(KeresError::task_validation_failed(&[
             "the selected agent no longer exists".to_string(),
         ]));
     }
-    if definition.goal.trim().is_empty() || definition.goal.len() > MAX_TASK_TEXT_CHARS {
+    if (definition.goal.trim().is_empty() && definition.workflow_id.is_none())
+        || definition.goal.len() > MAX_TASK_TEXT_CHARS
+    {
         return Err(KeresError::task_invalid(
             "the task goal must be present and within the size limit",
         ));
@@ -204,6 +218,9 @@ mod tests {
             output_policy: OutputPolicy::SaveResult,
             delivery: None,
             execution_target: ExecutionTarget::Auto,
+            cloud_copy_of: None,
+            workflow_id: None,
+            workflow_revision: None,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
@@ -230,6 +247,41 @@ mod tests {
         let issues = validate_task(&def, &FakeRunner, &[]);
         assert_eq!(issues.len(), 1);
         assert!(issues[0].contains("does not exist"));
+    }
+
+    #[test]
+    fn local_replay_owner_skips_the_agent_requirement() {
+        let mut def = sample();
+        def.agent_id = LOCAL_REPLAY_AGENT_ID.into();
+        def.recording_id = Some("hrec_1".into());
+        def.execution_target = ExecutionTarget::Recording;
+        assert!(validate_task(&def, &FakeRunner, &[]).is_empty());
+        assert!(preflight_for_dispatch(&def, &FakeRunner).is_ok());
+
+        // The sentinel is only valid for recording replays.
+        let mut plain = sample();
+        plain.agent_id = LOCAL_REPLAY_AGENT_ID.into();
+        assert!(!validate_task(&plain, &FakeRunner, &[]).is_empty());
+    }
+
+    #[test]
+    fn workflow_tasks_need_no_agent_and_preflight_skips_the_agent_lookup() {
+        let mut def = sample();
+        def.agent_id = String::new();
+        def.goal = String::new();
+        def.workflow_id = Some("wf_1".into());
+        def.workflow_revision = Some(1);
+        def.execution_target = ExecutionTarget::Workflow;
+        assert!(validate_task(&def, &FakeRunner, &[]).is_empty());
+        assert!(preflight_for_dispatch(&def, &FakeRunner).is_ok());
+        def.validate().unwrap();
+    }
+
+    #[test]
+    fn workflow_target_without_a_workflow_id_is_refused() {
+        let mut def = sample();
+        def.execution_target = ExecutionTarget::Workflow;
+        assert!(def.validate().is_err());
     }
 
     #[test]

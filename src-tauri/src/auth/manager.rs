@@ -833,6 +833,15 @@ impl AuthManager {
         log::info!("auth session window rolled forward");
     }
 
+    /// Account id for the signed-in session, if any. Service-data only.
+    pub fn account_id(&self) -> Option<String> {
+        self.store
+            .load_account()
+            .ok()
+            .flatten()
+            .map(|(account, _)| account.id)
+    }
+
     pub fn status(&self) -> AuthStatusDto {
         let now = self.now();
         let stored = self.store.load_account().ok().flatten();

@@ -16,8 +16,9 @@
   `api.keresruntime.com` as `custom_domain` routes per env; deploy
   provisions cert + DNS automatically. The workers.dev hosts are disabled
   for these workers — the custom domains are the ONLY serving hosts.
-  Magic-link URLs derive from the request host, so sign-in emails already
-  point at the custom domain with no code change.
+  Magic-link URLs prefer `PUBLIC_ORIGIN` (set per env in `wrangler.toml`),
+  so sign-in emails use the custom domain even when a request arrives via a
+  legacy workers.dev host.
 - Secrets set per env: `SUPABASE_URL`, `ENTITLEMENT_WEBHOOK_SECRET`
   (generated 32-byte hex, handed to owner once — Cloudflare never reveals
   values again). `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` NOT set:
@@ -90,6 +91,11 @@ AUTH_SESSION_INVALID`. Nothing test-related remains in the database.
   returned for variant 2129567); webhook signature unit-tested; event→plan
   mapping (active/on_trial/past_due→Pro, else Free) applied via upserts that
   never clobber existing rows.
+
+- Status (Nov 2026): Supabase `SITE_URL` = `https://api.keresruntime.com`; the
+  allow-list covers `api.keresruntime.com` and `staging-api.keresruntime.com`; Worker
+  `PUBLIC_ORIGIN` pins email, checkout, and cloud URLs. The workers.dev
+  fallback is closed.
 
 ## Email redirect fix (Sept 2026 — the broken localhost link)
 
@@ -261,26 +267,26 @@ Live diagnosis showed two real issues, both fixed and redeployed:
 - Wrangler (`npx wrangler --version`), run from `server/`
 - Tokens in env (PowerShell shown; values from `opencode_input.txt`):
 
-```powershell
+`powershell
 $env:SUPABASE_ACCESS_TOKEN = "<sbp_...>"
 $env:SUPABASE_DB_PASSWORD = "<db password>"
 $env:CLOUDFLARE_API_TOKEN = "<cfut_...>"
-```
+`
 
 Verify without printing secrets:
 
-```powershell
+`powershell
 if (-not $env:SUPABASE_ACCESS_TOKEN) { throw "missing SUPABASE_ACCESS_TOKEN" }
 if (-not $env:CLOUDFLARE_API_TOKEN) { throw "missing CLOUDFLARE_API_TOKEN" }
-```
+`
 
 ## 1. Link + push the service-data schema
 
-```powershell
+`powershell
 Set-Location server
 supabase link --project-ref fxjblbllhnhetqjepnli
 supabase db push   # applies supabase/migrations/0001_service_schema.sql
-```
+`
 
 Expected: only `keres_*` service tables; RLS enabled; device-cap trigger
 present. Roll back with `supabase migration repair` / down-migration — never
@@ -288,25 +294,27 @@ hand-edit production tables.
 
 ## 2. Configure Worker secrets (never in wrangler.toml)
 
-```powershell
+`powershell
 Set-Location server
 $env:SUPABASE_URL = "https://fxjblbllhnhetqjepnli.supabase.co"
 npx wrangler secret put SUPABASE_URL
 npx wrangler secret put SUPABASE_ANON_KEY
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY
 npx wrangler secret put ENTITLEMENT_WEBHOOK_SECRET
-```
+`
 
 ## 3. Deploy (staging first)
 
-```powershell
+``powershell
 Set-Location server
 npx wrangler deploy --env staging
+
 # smoke:
+
 Invoke-RestMethod https://<staging-host>/health
 Invoke-RestMethod https://<staging-host>/version
 npx wrangler deploy --env production
-```
+``
 
 ## 4. Smoke the contract (no secrets in output)
 
@@ -350,3 +358,88 @@ npx wrangler deploy --env production
   Fixed live + added 0009 `keres_devices_account_device_unique`.
   Lesson: `register` now audits ONLY on confirmed creation and logs
   insert failures loudly instead of returning phantom rows.
+
+## Stage 31 cloud control plane (Nov 2026)
+
+Apply migration `0010_cloud_control_plane.sql` to staging first. Create the R2
+buckets named in `wrangler.toml` (`keres-cloud-bundles-staging` and
+`keres-cloud-bundles-production`). Set these Worker secrets per environment:
+
+- `FLY_API_TOKEN` - a scoped Fly token for the managed app
+- `FLY_APP_NAME` - e.g. `keres-cloud-runner`
+- `KERES_CLOUD_IMAGE` - e.g. `registry.fly.io/keres-cloud-runner:v0.1.3`
+- `KERES_CLOUD_CONTROL_URL` - e.g. `https://api.keresruntime.com`
+- optional `KERES_CLOUD_VOLUME_GB` (default 3)
+- optional `CLOUD_MONTHLY_MINUTES` (default 600)
+- optional `CLOUD_MAX_JOB_MINUTES` (default 15)
+
+The cron trigger (`* * * * *`) is declared in `wrangler.toml`. Smoke first
+with one staging account: enable cloud, sync a bundle, schedule one task one
+minute ahead, verify the machine wakes, completes, and stops. Never point the
+desktop at staging with a production profile.
+
+## Stage 31 staging deployment record (Nov 2026)
+
+Live staging control plane:
+
+- Supabase project `keclopuyzcfpndstejll`: migration 0010 applied via the
+  Management API query endpoint (6 `keres_cloud_*` tables + atomic claim
+  function verified).
+- R2 buckets created: `keres-cloud-bundles-staging`,
+  `keres-cloud-bundles-production`.
+- Worker `keres-backend-staging` deployed at
+  `https://staging-api.keresruntime.com`; health/version green, cloud status
+  returns 401 without a session, cron trigger `* * * * *` active.
+- Worker secrets set: Supabase URL/anon/service-role, `FLY_API_TOKEN`,
+  `FLY_APP_NAME=keres-cloud-runner-staging`,
+  `KERES_CLOUD_IMAGE=registry.fly.io/keres-cloud-runner-staging:v0.1.4`,
+  `KERES_CLOUD_CONTROL_URL`, `KERES_CLOUD_VOLUME_GB=3`,
+  `CLOUD_MONTHLY_MINUTES=600`, `CLOUD_MAX_JOB_MINUTES=15`.
+- Fly app `keres-cloud-runner-staging` created under org `onilude-shina`.
+  Runner image v0.1.4 built on Fly's remote builder and pushed; it includes
+  Xvfb, Chromium, noVNC tools, and the Tauri runtime libraries (`ldd` check in
+  the Dockerfile fails the build if a shared library is missing).
+- Proven live: a throwaway Pro account enabled cloud, created a Fly machine +
+  volume, a one-time schedule woke the machine ~60s early, the runner claimed
+  the job, reported `TASK_NOT_FOUND` (no bundle was synced yet), and the
+  machine stopped. Machine, volume, account, and auth user were deleted after
+  the test; cloud tables are empty.
+
+Known boundary: desktop bundle creation/escrow upload and interactive noVNC
+are still Stage 31E work. The control plane, Fly provisioning, wake, runner
+execution path, encrypted bundle storage, and usage ledger are live on staging.
+
+## Production rollout (Nov 2026)
+
+- Fly app `keres-cloud-runner-production` created; image
+  `registry.fly.io/keres-cloud-runner-production:v0.1.6` built and pushed.
+- Production Worker secrets set for cloud (`FLY_API_TOKEN`, `FLY_APP_NAME`,
+  `KERES_CLOUD_IMAGE`, control URL, volume, caps, `CLOUD_ESCROW_KEY`).
+- Worker `keres-backend-production` deployed with the cloud routes, R2 binding
+  `keres-cloud-bundles-production`, and the one-minute cron trigger.
+- Production `/health` and `/version` green; `/v1/cloud/status` returns 401
+  without a session.
+- Existing auth/billing/device routes were not modified by the cloud work.
+
+## Managed integrations + cloud copies deploy record (Nov 2026)
+
+- Worker secret `COMPOSIO_API_KEY` set on `keres-backend-staging` and
+  `keres-backend-production` (value from gitignored opencode_input.txt, never
+  logged).
+- Migration `0017_integration_usage.sql` applied to Supabase project
+  `keclopuyzcfpndstejll` via the Management API `database/query` endpoint,
+  one statement at a time (comments stripped first; the endpoint 400s on
+  multi-statement bodies).
+- `npx wrangler deploy --env staging` -> staging-api.keresruntime.com, then
+  `--env production` -> api.keresruntime.com. Smoke: `/health` and `/version`
+  green; `GET /v1/integrations/status` returns 401 without a session (expected).
+- Direct Composio probe with the platform key: `GET /toolkits?limit=1` 200.
+- Rollback: delete the Worker secret (managed mode then 503s honestly) and
+  drop `keres_integration_usage`; desktop BYO mode keeps working without the
+  backend.
+
+## Follow-up redeploy (Nov 2026)
+
+- Worker proxy body fix deployed: staging version `3d505c58`, production
+  `e634a52a`; `/health` green, `/v1/integrations/status` 401 unauthenticated.
+- Desktop binary rebuilt with the new duplicate/catalog/managed-mode changes.

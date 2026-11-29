@@ -1905,3 +1905,13 @@ The following rules are mandatory:
               Chromium           Gecko
 
 The key architectural decision is that Keres remote control behaves like a secure control plane, not like remote desktop software. Users can control agents, tasks, schedules, profiles, connectors, and runtime operations from anywhere they are authorized to do so, while the actual browser and profile execution remains isolated on the Keres instance.
+---
+
+## Implementation note (Nov 2026)
+
+The mobile remote surface is Keres Remote (`app.keresruntime.com/mobile`).
+Remote Passkeys and opaque device sessions are implemented in
+`server/src/pwa/`. PWA devices are separate from the desktop/CLI device trust
+registry. Operational alerts are run-scoped: a new schedule occurrence archives
+the previous run's alerts into Past runs, while security alerts remain until
+resolved. See ADR-066.

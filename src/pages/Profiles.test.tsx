@@ -151,7 +151,7 @@ describe("Profiles", () => {
     expect(screen.getByTestId("open-wizard")).toBeInTheDocument();
   });
 
-  it("walks the wizard happy path with defaults", async () => {
+  it("walks the wizard happy path with an explicit browser", async () => {
     mock.state.create.mockResolvedValue(mock.profile);
 
     renderPage();
@@ -167,49 +167,51 @@ describe("Profiles", () => {
     });
     advance();
 
-    // Step 2 — browser choice presents all four options including Camoufox.
+    // Step 2 — browser choice (three real engines, no automatic option).
     expect(within(dialog).getByTestId("wizard-step-browser")).toBeInTheDocument();
     expect(within(dialog).getByText("Camoufox")).toBeInTheDocument();
     expect(within(dialog).getByText("Hardened Firefox variant")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("browser-automatic")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByTestId("browser-chromium"));
     advance();
 
-    // Steps 3–5 — identity, device, appearance all keep their defaults.
-    expect(within(dialog).getByTestId("wizard-step-identity")).toBeInTheDocument();
-    advance();
-    expect(within(dialog).getByTestId("wizard-step-device")).toBeInTheDocument();
-    advance();
-    expect(within(dialog).getByTestId("wizard-step-appearance")).toBeInTheDocument();
-    advance();
-
-    // Step 6 — review.
+    // Step 3 — review (device/system are Developer Mode only).
     expect(within(dialog).getByTestId("wizard-step-review")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("wizard-step-device")).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Create profile" }));
 
     await waitFor(() =>
       expect(mock.state.create).toHaveBeenCalledWith({
         name: "Personal",
-        engine: "automatic",
+        engine: "chromium",
         environment: "standard",
+        appearance: undefined,
+        device: undefined,
         network: { mode: "direct", proxy: null, dnsMode: "automatic" },
       }),
     );
   });
 
-  it("selecting Private suggests Camoufox pairing hint", async () => {
+  it("derives a private environment when Camoufox is chosen", async () => {
+    mock.state.create.mockResolvedValue(mock.profile);
+    mock.engineState.descriptors.camoufox = { source: "managed" };
+
     renderPage();
     fireEvent.click(screen.getByTestId("open-wizard"));
-
     const dialog = screen.getByTestId("modal");
     fireEvent.change(within(dialog).getByTestId("wizard-name"), {
       target: { value: "Client A" },
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
-    // Browser step keeps the default (Recommended); identity is next.
+    fireEvent.click(within(dialog).getByTestId("browser-camoufox"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Continue" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create profile" }));
 
-    fireEvent.click(within(dialog).getByTestId("identity-private"));
-    expect(within(dialog).getByTestId("identity-private")).toHaveAttribute("aria-pressed", "true");
-    expect(within(dialog).getByText(/pairing this with the Camoufox/i)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mock.state.create).toHaveBeenCalledWith(
+        expect.objectContaining({ engine: "camoufox", environment: "private" }),
+      ),
+    );
   });
 
   it("warns in review when the chosen browser is not installed", async () => {
@@ -226,9 +228,6 @@ describe("Profiles", () => {
     advance();
     fireEvent.click(within(dialog).getByTestId("browser-camoufox"));
     expect(within(dialog).getByTestId("browser-camoufox")).toHaveAttribute("aria-pressed", "true");
-    advance();
-    advance();
-    advance();
     advance();
 
     expect(within(dialog).getByTestId("wizard-engine-missing")).toHaveTextContent(

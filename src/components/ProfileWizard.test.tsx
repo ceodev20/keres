@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProfileWizard } from "./ProfileWizard";
@@ -7,9 +7,16 @@ import { useEngineStore } from "../stores/engineStore";
 import { resetUpgradeStore, useUpgradeStore } from "../stores/upgradeStore";
 import type { AuthStatus } from "../types";
 
+const dev = vi.hoisted(() => ({ value: true }));
+const createMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../hooks/useDeveloperMode", () => ({
+  useDeveloperMode: () => dev.value,
+}));
+
 vi.mock("../stores/profileStore", () => ({
   useProfileStore: (selector?: (state: Record<string, unknown>) => unknown) => {
-    const state = { create: vi.fn() };
+    const state = { create: createMock };
     return selector ? selector(state) : state;
   },
 }));
@@ -31,8 +38,19 @@ function toBrowserStep() {
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 }
 
+function chooseChromium() {
+  fireEvent.click(screen.getByTestId("browser-chromium"));
+}
+
+function advance(times: number) {
+  for (let i = 0; i < times; i += 1) {
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  }
+}
+
 describe("ProfileWizard camoufox gate", () => {
   beforeEach(() => {
+    dev.value = true;
     resetUpgradeStore();
     useEngineStore.setState({ descriptors: {} });
   });
@@ -76,27 +94,29 @@ describe("ProfileWizard camoufox gate", () => {
     expect(useUpgradeStore.getState().feature).toBeNull();
     expect(screen.getByTestId("browser-camoufox")).toHaveAttribute("aria-pressed", "true");
   });
+
+  it("offers exactly three browsers and no Recommended/automatic option", () => {
+    useAuthStore.setState({ status: FREE });
+    toBrowserStep();
+    expect(screen.queryByTestId("browser-automatic")).not.toBeInTheDocument();
+    expect(screen.getByTestId("browser-chromium")).toBeInTheDocument();
+    expect(screen.getByTestId("browser-gecko")).toBeInTheDocument();
+    expect(screen.getByTestId("browser-camoufox")).toBeInTheDocument();
+  });
 });
 
-describe("ProfileWizard device and appearance", () => {
+describe("ProfileWizard developer-mode steps", () => {
   beforeEach(() => {
+    dev.value = true;
     resetUpgradeStore();
     useEngineStore.setState({ descriptors: {} });
     useAuthStore.setState({ status: FREE });
   });
 
-  function advance(times: number) {
-    for (let i = 0; i < times; i += 1) {
-      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    }
-  }
-
-  it("walks one question per step: browser, identity, device, system, review", () => {
+  it("walks browser, device, system, then review", () => {
     toBrowserStep();
     expect(screen.getByTestId("wizard-step-browser")).toBeInTheDocument();
-    advance(1);
-    expect(screen.getByTestId("wizard-step-identity")).toBeInTheDocument();
-    expect(screen.queryByTestId("wizard-step-device")).not.toBeInTheDocument();
+    chooseChromium();
     advance(1);
     expect(screen.getByTestId("wizard-step-device")).toBeInTheDocument();
     expect(screen.queryByTestId("wizard-step-appearance")).not.toBeInTheDocument();
@@ -108,7 +128,8 @@ describe("ProfileWizard device and appearance", () => {
 
   it("renders device and appearance pickers with desktop defaults", () => {
     toBrowserStep();
-    advance(2);
+    chooseChromium();
+    advance(1);
     expect(screen.getByTestId("device-desktop")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("device-mobile")).toHaveAttribute("aria-pressed", "false");
     advance(1);
@@ -117,7 +138,8 @@ describe("ProfileWizard device and appearance", () => {
 
   it("picking Mobile selects Android until iOS is chosen", () => {
     toBrowserStep();
-    advance(2);
+    chooseChromium();
+    advance(1);
     fireEvent.click(screen.getByTestId("device-mobile"));
     expect(screen.getByTestId("device-mobile")).toHaveAttribute("aria-pressed", "true");
     advance(1);
@@ -128,7 +150,8 @@ describe("ProfileWizard device and appearance", () => {
 
   it("picking a desktop OS while Mobile yields a desktop device", () => {
     toBrowserStep();
-    advance(2);
+    chooseChromium();
+    advance(1);
     fireEvent.click(screen.getByTestId("device-mobile"));
     advance(1);
     fireEvent.click(screen.getByTestId("appearance-windows"));
@@ -139,7 +162,8 @@ describe("ProfileWizard device and appearance", () => {
 
   it("summarizes device and appearance on the review step", () => {
     toBrowserStep();
-    advance(2);
+    chooseChromium();
+    advance(1);
     fireEvent.click(screen.getByTestId("device-tablet"));
     advance(1);
     fireEvent.click(screen.getByTestId("appearance-linux"));
@@ -149,8 +173,6 @@ describe("ProfileWizard device and appearance", () => {
   });
 
   it("disables Mobile while Camoufox is selected", () => {
-    // Installed runtime set BEFORE render so the gate lets the pick through
-    // (a post-render setState would leave the click handler on stale state).
     useEngineStore.setState({
       descriptors: {
         camoufox: {
@@ -176,9 +198,55 @@ describe("ProfileWizard device and appearance", () => {
     });
     toBrowserStep();
     fireEvent.click(screen.getByTestId("browser-camoufox"));
-    expect(screen.getByTestId("browser-camoufox")).toHaveAttribute("aria-pressed", "true");
-    advance(2);
+    advance(1);
     expect(screen.getByTestId("device-mobile")).toBeDisabled();
     expect(screen.getByTestId("device-tablet")).not.toBeDisabled();
+  });
+});
+
+describe("ProfileWizard agency-first flow", () => {
+  beforeEach(() => {
+    dev.value = false;
+    resetUpgradeStore();
+    createMock.mockReset();
+    createMock.mockResolvedValue({ id: "p1", name: "Work" });
+    useEngineStore.setState({ descriptors: {} });
+    useAuthStore.setState({ status: FREE });
+  });
+
+  it("goes browser straight to review with no device or system steps", () => {
+    toBrowserStep();
+    chooseChromium();
+    advance(1);
+    expect(screen.getByTestId("wizard-step-review")).toBeInTheDocument();
+    expect(screen.queryByTestId("wizard-step-identity")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("wizard-step-device")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("wizard-step-appearance")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("wizard-review-device")).not.toBeInTheDocument();
+  });
+
+  it("derives the environment from the chosen browser and sends no device pins", async () => {
+    toBrowserStep();
+    chooseChromium();
+    advance(1);
+    fireEvent.click(screen.getByRole("button", { name: "Create profile" }));
+
+    await waitFor(() =>
+      expect(createMock).toHaveBeenCalledWith({
+        name: "Work",
+        engine: "chromium",
+        environment: "standard",
+        appearance: undefined,
+        device: undefined,
+        network: { mode: "direct", proxy: null, dnsMode: "automatic" },
+      }),
+    );
+  });
+
+  it("cannot continue from the browser step without choosing a browser", () => {
+    toBrowserStep();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeDisabled();
+    chooseChromium();
+    expect(screen.getByRole("button", { name: "Continue" })).not.toBeDisabled();
   });
 });

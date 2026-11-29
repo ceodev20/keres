@@ -1,8 +1,18 @@
 import { useEffect, useState } from "react";
-import { ArchiveRestore, DatabaseBackup, FolderOpen, ShieldCheck, Upload } from "lucide-react";
+import {
+  ArchiveRestore,
+  Cloud,
+  DatabaseBackup,
+  Download,
+  FolderOpen,
+  RefreshCw,
+  ShieldCheck,
+  Upload,
+} from "lucide-react";
 
 import { toKeresError } from "../lib/errors";
 import {
+  backupUsage,
   createBackup,
   inspectBackup,
   listBackupHistory,
@@ -10,13 +20,17 @@ import {
   restoreProfileBackup,
   verifyBackup,
 } from "../services/backup";
+import { downloadCloudFile, listCloudFiles, uploadCloudFile } from "../services/cloud";
 import { listProfiles } from "../services/profile";
 import { logError, logInfo } from "../services/logger";
+import { useAuthStore } from "../stores/authStore";
 import { useProfileStore } from "../stores/profileStore";
 import type {
   BackupHistoryEntry,
   BackupInspectReport,
   BackupRestoreReport,
+  BackupUsage,
+  CloudFileEntry,
   ProfileDescriptor,
   SingleRestoreReport,
 } from "../types";
@@ -118,15 +132,74 @@ export function Backups() {
     message: string;
   } | null>(null);
 
+  const plan = useAuthStore((state) => state.status?.plan);
+  const [cloudBackups, setCloudBackups] = useState<CloudFileEntry[]>([]);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudNote, setCloudNote] = useState<string | null>(null);
+  const [usage, setUsage] = useState<BackupUsage | null>(null);
+
+  async function refreshCloudBackups() {
+    if (plan !== "pro") return;
+    try {
+      const list = await listCloudFiles("backups");
+      setCloudBackups(list.entries.filter((entry) => !entry.isDir));
+      setCloudNote(null);
+    } catch (cause) {
+      setCloudNote(toKeresError(cause).message);
+    }
+  }
+
+  async function handleCloudUpload() {
+    const picked = await pickBackupFile().catch(() => null);
+    if (!picked) return;
+    setCloudBusy(true);
+    setCloudNote(null);
+    try {
+      const name = picked.split(/[\\/]/).pop() || "keres-backup.kbackup";
+      await uploadCloudFile(`backups/${name}`, picked);
+      await refreshCloudBackups();
+      setCloudNote(`Uploaded ${name} to Cloud Files.`);
+    } catch (cause) {
+      setCloudNote(toKeresError(cause).message);
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  async function handleCloudDownload(file: CloudFileEntry) {
+    const destination = await pickSaveFile(file.name).catch(() => null);
+    if (!destination) return;
+    setCloudBusy(true);
+    setCloudNote(null);
+    try {
+      await downloadCloudFile(file.path, destination);
+      setCloudNote(`Downloaded ${file.name}. Restore it from this page.`);
+    } catch (cause) {
+      setCloudNote(toKeresError(cause).message);
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    void refreshCloudBackups();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [plan]);
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       try {
-        const [listed, hist] = await Promise.all([listProfiles(), listBackupHistory()]);
+        const [listed, hist, quota] = await Promise.all([
+          listProfiles(),
+          listBackupHistory(),
+          backupUsage(),
+        ]);
         if (!cancelled) {
           setProfiles(listed);
           setHistory(hist);
+          setUsage(quota);
         }
       } catch (cause) {
         if (!cancelled) logError("failed to load backups page", toKeresError(cause).code);
@@ -170,6 +243,7 @@ export function Backups() {
       });
       setPassword("");
       setHistory(await listBackupHistory());
+      setUsage(await backupUsage());
       setCreateStatus({
         kind: "success",
         message: `Backed up ${entry.profiles} profile(s), ${entry.files} files (${formatBytes(entry.totalPlainBytes)}) to ${entry.destination}.`,
@@ -313,8 +387,78 @@ export function Backups() {
     <div className="space-y-6">
       <SectionHeader
         title="Backups"
-        description="Your workspace, in files you own. Backups live wherever you put them — Keres never uploads them anywhere."
+        description="Your workspace, in files you own. Keep copies anywhere; optionally upload them to Keres Cloud Files."
       />
+
+      <Card data-testid="cloud-backups-section">
+        <CardHeader
+          title={
+            <span className="flex items-center gap-2">
+              <Cloud size={14} className="text-brand-500" aria-hidden="true" />
+              Cloud backups <Badge>Optional</Badge>
+            </span>
+          }
+          description="Manual copies in Cloud Files. Keres never uploads on its own."
+          actions={
+            plan === "pro" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void refreshCloudBackups()}
+                disabled={cloudBusy}
+              >
+                <RefreshCw size={13} aria-hidden="true" /> Refresh
+              </Button>
+            ) : undefined
+          }
+        />
+        <CardBody className="space-y-3">
+          {plan !== "pro" ? (
+            <p className="text-sm text-muted">
+              Cloud backups are part of Keres Pro. Upgrade from the Cloud page to store backups in
+              Cloud Files.
+            </p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={() => void handleCloudUpload()} disabled={cloudBusy}>
+                  <Upload size={13} aria-hidden="true" /> Upload a backup
+                </Button>
+                <p className="text-xs text-muted">
+                  Files land in the <code>backups</code> folder in Cloud Files.
+                </p>
+              </div>
+              {cloudBackups.length === 0 ? (
+                <p className="text-xs text-muted">
+                  No cloud backups yet. Upload a .kbackup file you created above.
+                </p>
+              ) : (
+                <ul className="divide-y divide-line">
+                  {cloudBackups.map((file) => (
+                    <li key={file.path} className="flex flex-wrap items-center gap-2 py-2 text-xs">
+                      <span className="font-medium text-text">{file.name}</span>
+                      <span className="text-muted">{formatBytes(file.size)}</span>
+                      <span className="text-faint">
+                        {new Date(file.updatedMs).toLocaleString()}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="ml-auto"
+                        disabled={cloudBusy}
+                        onClick={() => void handleCloudDownload(file)}
+                      >
+                        <Download size={12} aria-hidden="true" /> Download
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          {cloudNote ? <p className="text-xs text-muted">{cloudNote}</p> : null}
+        </CardBody>
+      </Card>
 
       <Card data-testid="backup-create-section">
         <CardHeader
@@ -363,7 +507,7 @@ export function Backups() {
                 ["Tasks & schedules", includeTasks, setIncludeTasks],
                 ["App settings", includeConfig, setIncludeConfig],
                 ["Organization & policies", includeEnterprise, setIncludeEnterprise],
-                ["Recordings (large)", includeRecordings, setIncludeRecordings],
+                ["Tasks (large)", includeRecordings, setIncludeRecordings],
               ] as const
             ).map(([label, value, setValue]) => (
               <label key={label} className="flex cursor-pointer items-center gap-2">
@@ -398,7 +542,12 @@ export function Backups() {
           </div>
 
           <div className="flex items-center gap-3">
-            <Button onClick={() => void handleCreate()} disabled={creating}>
+            <Button
+              onClick={() => void handleCreate()}
+              disabled={
+                creating || (usage !== null && usage.remaining !== null && usage.remaining <= 0)
+              }
+            >
               {creating ? "Backing up…" : "Choose location & back up"}
             </Button>
             {createStatus ? (
@@ -410,6 +559,15 @@ export function Backups() {
               </p>
             ) : null}
           </div>
+          {usage ? (
+            <p className="text-xs text-muted" data-testid="backup-usage">
+              {usage.isPro
+                ? "Pro plan: unlimited local backups."
+                : usage.remaining === 0
+                  ? `Free backups used: ${usage.created} of ${usage.limit}. Upgrade to Pro for unlimited local backups.`
+                  : `Free backups: ${usage.remaining} of ${usage.limit} left (${usage.created} used). Cloud backups require Pro.`}
+            </p>
+          ) : null}
         </CardBody>
       </Card>
 

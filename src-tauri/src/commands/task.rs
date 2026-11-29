@@ -56,6 +56,11 @@ pub struct CreateTaskRequest {
     /// (LLM-free replay).
     #[serde(default)]
     pub recording_id: Option<String>,
+    /// Canonical workflow reference (ADR-074).
+    #[serde(default)]
+    pub workflow_id: Option<String>,
+    #[serde(default)]
+    pub workflow_revision: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -169,8 +174,11 @@ impl From<CreateTaskRequest> for TaskDefinition {
             output_policy: request.output_policy.unwrap_or_default(),
             delivery: request
                 .delivery
-                .filter(|delivery| !delivery.channels.is_empty()),
+                .filter(|delivery| !delivery.channels.is_empty() || delivery.remote),
             execution_target: request.execution_target.unwrap_or_default(),
+            cloud_copy_of: None,
+            workflow_id: request.workflow_id,
+            workflow_revision: request.workflow_revision,
             constraints: request
                 .constraints
                 .map_or_else(TaskConstraints::default, |c| {
@@ -516,10 +524,15 @@ pub async fn task_resume(
 /// scheduled source stays scheduled). Registration in the ownership
 /// registry happens on success (idempotent) — without it the copy is
 /// listed but every guarded operation denies with "does not exist".
+///
+/// `target` (ADR-071) lets the copy-to-cloud flow create the copy directly
+/// as a cloud task, so it is never armed for desktop dispatch.
 #[tauri::command]
 pub async fn task_duplicate(
     state: State<'_, AppState>,
     task_id: String,
+    target: Option<ExecutionTarget>,
+    include_schedule: Option<bool>,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
     let tasks = state.tasks.clone();
@@ -527,7 +540,7 @@ pub async fn task_duplicate(
     tauri::async_runtime::spawn_blocking(move || {
         let copy =
             enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
-                tasks.duplicate(&task_id)
+                tasks.duplicate_with_target(&task_id, target, include_schedule.unwrap_or(true))
             })?;
         let _ = enterprise.register_resource(ResourceKind::Task, &copy.id);
         Ok::<_, KeresError>(copy)

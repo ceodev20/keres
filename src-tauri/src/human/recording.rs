@@ -1,4 +1,4 @@
-﻿//! Human interactive recording — the "human compiler" replacement for agent recordings.
+//! Human interactive recording — the "human compiler" replacement for agent recordings.
 //!
 //! The human recorder captures what a person did in a Keres browser session
 //! (click/fill/navigate/extract + optional `If` waits) and replays it
@@ -276,6 +276,10 @@ pub enum HumanStepKind {
     Screenshot,
     /// AI intercept — runs a model with the prompt and stores result in `variable`
     Ai,
+    /// Explicit external-app action through Keres integrations (ADR-074).
+    /// Configuration lives in `meta`: toolSlug, arguments (JSON), optional
+    /// allowDestructive and connectedAccountId. No model calls at replay.
+    App,
     /// Read page or selected/highlighted area into a variable
     Read,
     /// Write a variable (or rendered value) to a file with format choice
@@ -423,6 +427,191 @@ pub(crate) fn template_vars(template: &str) -> Vec<String> {
     vars
 }
 
+/// Whether replaying this recording needs a live browser page at all.
+///
+/// The point is to avoid opening a profile for local-only work (file
+/// transforms, Rhai scripts over saved data, plain variable steps). The
+/// predicate is conservative: anything uncertain asks for the browser, so a
+/// false negative can never strand a browser step mid-run. `resolve` loads a
+/// nested RunRecording target; a missing target asks for the browser because
+/// playback itself will fail honestly on the missing flow.
+pub fn recording_requires_live_page(
+    recording: &HumanRecording,
+    resolve: &dyn Fn(&str) -> Option<HumanRecording>,
+) -> bool {
+    let mut visiting = std::collections::HashSet::new();
+    recording_requires_live_page_inner(recording, resolve, &mut visiting)
+}
+
+fn recording_requires_live_page_inner(
+    recording: &HumanRecording,
+    resolve: &dyn Fn(&str) -> Option<HumanRecording>,
+    visiting: &mut std::collections::HashSet<String>,
+) -> bool {
+    if !visiting.insert(recording.recording_id.clone()) {
+        return true;
+    }
+    let required = recording
+        .steps
+        .iter()
+        .any(|step| step_requires_live_page_inner(step, resolve, visiting));
+    visiting.remove(&recording.recording_id);
+    required
+}
+
+/// Public single-step form of the browser-need predicate, used by tests and
+/// by callers that already hold a target resolver.
+#[allow(dead_code)]
+pub fn step_requires_live_page(
+    step: &HumanStep,
+    resolve: &dyn Fn(&str) -> Option<HumanRecording>,
+) -> bool {
+    step_requires_live_page_inner(step, resolve, &mut std::collections::HashSet::new())
+}
+
+fn condition_requires_live_page(condition: &HumanCondition) -> bool {
+    matches!(
+        condition.source,
+        ConditionSource::Element | ConditionSource::PageUrl | ConditionSource::PageTitle
+    )
+}
+
+fn branch_actions_require_live_page(
+    actions: &[HumanStep],
+    resolve: &dyn Fn(&str) -> Option<HumanRecording>,
+    visiting: &mut std::collections::HashSet<String>,
+) -> bool {
+    actions
+        .iter()
+        .any(|step| step_requires_live_page_inner(step, resolve, visiting))
+}
+
+fn ai_prompt_requires_live_page(step: &HumanStep) -> bool {
+    let prompt = step.value.as_deref().unwrap_or("").to_ascii_lowercase();
+    if prompt.trim().is_empty() {
+        return false;
+    }
+    if ["http://", "https://", "www."]
+        .iter()
+        .any(|needle| prompt.contains(needle))
+    {
+        return true;
+    }
+    [
+        "browser",
+        "click",
+        "double-click",
+        "fill ",
+        "type ",
+        "navigate",
+        "visit ",
+        "scroll",
+        "hover",
+        "select option",
+        "screenshot",
+        "log in",
+        "login",
+        "sign in",
+        "upload",
+        "download",
+        "switch tab",
+        "new tab",
+        "close tab",
+        "page source",
+        "current page",
+        "web page",
+        "website",
+        "snapshot",
+    ]
+    .iter()
+    .any(|needle| prompt.contains(needle))
+}
+
+fn step_requires_live_page_inner(
+    step: &HumanStep,
+    resolve: &dyn Fn(&str) -> Option<HumanRecording>,
+    visiting: &mut std::collections::HashSet<String>,
+) -> bool {
+    match step.kind {
+        // Local data steps never touch the page.
+        HumanStepKind::Write
+        | HumanStepKind::Delete
+        | HumanStepKind::SetVariable
+        | HumanStepKind::Transform
+        | HumanStepKind::Wait
+        | HumanStepKind::EndLoop => false,
+        HumanStepKind::Read => step.meta.get("source").map(String::as_str) != Some("file"),
+        HumanStepKind::Loop => step
+            .condition
+            .as_ref()
+            .is_none_or(condition_requires_live_page),
+        HumanStepKind::Script => step
+            .script
+            .as_ref()
+            .is_some_and(|spec| crate::human::script::script_requires_browser(&spec.source)),
+        HumanStepKind::Ai => ai_prompt_requires_live_page(step),
+        HumanStepKind::If => {
+            if step
+                .condition
+                .as_ref()
+                .is_some_and(condition_requires_live_page)
+            {
+                return true;
+            }
+            if let Some(raw) = step.condition.as_ref().and_then(|c| c.then_do.as_deref()) {
+                if serde_json::from_str::<Vec<HumanStep>>(raw)
+                    .map(|actions| branch_actions_require_live_page(&actions, resolve, visiting))
+                    .unwrap_or(true)
+                {
+                    return true;
+                }
+            }
+            for key in ["elseActions", "branches"] {
+                let Some(raw) = step.meta.get(key) else {
+                    continue;
+                };
+                if key == "branches" {
+                    #[derive(serde::Deserialize)]
+                    struct Branch {
+                        condition: HumanCondition,
+                        #[serde(default)]
+                        actions: Vec<HumanStep>,
+                    }
+                    let Ok(branches) = serde_json::from_str::<Vec<Branch>>(raw) else {
+                        return true;
+                    };
+                    if branches.iter().any(|branch| {
+                        condition_requires_live_page(&branch.condition)
+                            || branch_actions_require_live_page(&branch.actions, resolve, visiting)
+                    }) {
+                        return true;
+                    }
+                } else {
+                    let Ok(actions) = serde_json::from_str::<Vec<HumanStep>>(raw) else {
+                        return true;
+                    };
+                    if branch_actions_require_live_page(&actions, resolve, visiting) {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        HumanStepKind::RunRecording => {
+            let Some(spec) = step.run_recording.as_ref() else {
+                return true;
+            };
+            match resolve(spec.recording_id.trim()) {
+                Some(target) => recording_requires_live_page_inner(&target, resolve, visiting),
+                None => true,
+            }
+        }
+        // Every remaining kind acts on the live page (navigation, input,
+        // tabs, screenshots, extraction, clipboard, restart, ...).
+        _ => true,
+    }
+}
+
 impl HumanRecording {
     /// Lowers this recording onto the unified compiled IR (ADR-037 D1).
     /// Human recordings have explicit variables, so provenance is known by
@@ -568,6 +757,14 @@ impl HumanRecording {
 }
 
 /// Versioned persistence for human recordings. Lives at `human_recordings/<id>.json`.
+fn strip_bom(bytes: &[u8]) -> &[u8] {
+    if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        bytes
+    }
+}
+
 pub struct HumanRecordingStore {
     dir: PathBuf,
 }
@@ -618,7 +815,7 @@ impl HumanRecordingStore {
                 KeresError::storage("unable to read human recording").with_context(e.to_string())
             }
         })?;
-        serde_json::from_slice(&bytes).map_err(|e| {
+        serde_json::from_slice(strip_bom(&bytes)).map_err(|e| {
             KeresError::storage("human recording is unreadable").with_context(e.to_string())
         })
     }
@@ -646,7 +843,7 @@ impl HumanRecordingStore {
                         .with_context(e.to_string())
                 })
                 .and_then(|b| {
-                    serde_json::from_slice::<HumanRecording>(&b).map_err(|e| {
+                    serde_json::from_slice::<HumanRecording>(strip_bom(&b)).map_err(|e| {
                         KeresError::storage("human recording unreadable")
                             .with_context(e.to_string())
                     })
@@ -912,5 +1109,115 @@ mod tests {
         let raw2 = r#"{"source":"element","operator":"notEquals","expected":"y"}"#;
         let c2: HumanCondition = serde_json::from_str(raw2).unwrap();
         assert_eq!(c2.operator, ConditionOperator::NotEquals);
+    }
+
+    fn recording_with(steps: Vec<HumanStep>) -> HumanRecording {
+        let mut recording = HumanRecording::new("browser need", "profile_1");
+        recording.steps = steps;
+        recording
+    }
+
+    fn script_step(seq: u32, source: &str) -> HumanStep {
+        let mut step = hstep(seq, HumanStepKind::Script);
+        step.script = Some(crate::human::script::ScriptSpec {
+            source: source.to_string(),
+            version: crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+            batch: None,
+            verified_output_hash: None,
+        });
+        step
+    }
+
+    #[test]
+    fn local_only_recordings_do_not_need_a_browser() {
+        let mut read = hstep(1, HumanStepKind::Read);
+        read.meta.insert("source".into(), "file".into());
+        let mut set = hstep(2, HumanStepKind::SetVariable);
+        set.variable = Some("x".into());
+        set.value = Some("1".into());
+        let mut ai = hstep(3, HumanStepKind::Ai);
+        ai.value = Some("summarize the saved notes".into());
+        let recording = recording_with(vec![
+            read,
+            set,
+            hstep(4, HumanStepKind::Wait),
+            script_step(
+                5,
+                "let response = http_get(\"https://example.test\"); response.body",
+            ),
+            ai,
+        ]);
+        assert!(!recording_requires_live_page(&recording, &|_| None));
+    }
+
+    #[test]
+    fn page_scripts_and_page_reads_need_a_browser() {
+        let recording = recording_with(vec![script_step(1, "page_source.len()")]);
+        assert!(recording_requires_live_page(&recording, &|_| None));
+        let recording = recording_with(vec![hstep(1, HumanStepKind::Read)]);
+        assert!(recording_requires_live_page(&recording, &|_| None));
+    }
+
+    #[test]
+    fn ai_browser_intent_is_detected_without_treating_every_prompt_as_browser() {
+        let mut local = hstep(1, HumanStepKind::Ai);
+        local.value = Some("summarize the saved page notes".into());
+        assert!(!recording_requires_live_page(
+            &recording_with(vec![local]),
+            &|_| None
+        ));
+        let mut browser = hstep(1, HumanStepKind::Ai);
+        browser.value = Some("open https://example.test and click Sign in".into());
+        assert!(recording_requires_live_page(
+            &recording_with(vec![browser]),
+            &|_| None
+        ));
+    }
+
+    #[test]
+    fn condition_branches_are_checked_recursively() {
+        let mut variable = HumanCondition {
+            source: ConditionSource::Variable,
+            selector: None,
+            locator: None,
+            frame_selector: None,
+            attribute: None,
+            operator: ConditionOperator::Equals,
+            expected: "yes".into(),
+            timeout_ms: 0,
+            else_action: None,
+            then_do: None,
+        };
+        let mut step = hstep(1, HumanStepKind::If);
+        step.condition = Some(variable.clone());
+        assert!(!recording_requires_live_page(
+            &recording_with(vec![step]),
+            &|_| None
+        ));
+        variable.then_do =
+            Some(serde_json::to_string(&vec![hstep(1, HumanStepKind::Click)]).unwrap());
+        let mut step = hstep(1, HumanStepKind::If);
+        step.condition = Some(variable);
+        assert!(recording_requires_live_page(
+            &recording_with(vec![step]),
+            &|_| None
+        ));
+    }
+
+    #[test]
+    fn run_recording_uses_the_nested_recording_need() {
+        let mut target = HumanRecording::new("local child", "profile_1");
+        target.recording_id = "hrec_child".into();
+        target.steps = vec![script_step(1, "1 + 1")];
+        let mut step = hstep(1, HumanStepKind::RunRecording);
+        step.run_recording = Some(RunRecordingSpec {
+            recording_id: target.recording_id.clone(),
+            recording_name: target.name.clone(),
+        });
+        let parent = recording_with(vec![step.clone()]);
+        assert!(!recording_requires_live_page(&parent, &|id| {
+            (id == target.recording_id).then(|| target.clone())
+        }));
+        assert!(recording_requires_live_page(&parent, &|_| None));
     }
 }

@@ -8,7 +8,7 @@
 //! the per-target session id, so navigation, input, evaluation, snapshots, and
 //! screenshots never leak CDP details into shared layers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -17,9 +17,9 @@ use tokio::sync::broadcast;
 
 use crate::automation::model::{
     CookieModel, DialogInfo, DialogKind, FrameInfo, NavigationResult, NavigationStatus,
-    NavigationWaitUntil, NetworkRequestSummary, PageSnapshot, RouteAction, ScreenshotData,
-    ScreenshotFormat, ScreenshotMode, ScreenshotOptions, SnapshotElement, SnapshotLimits,
-    StorageEntry, StorageType, UrlPattern,
+    NavigationWaitUntil, NetworkRequestSummary, PageRequestContext, PageSnapshot, RouteAction,
+    ScreenshotData, ScreenshotFormat, ScreenshotMode, ScreenshotOptions, SnapshotElement,
+    SnapshotLimits, StorageEntry, StorageType, UrlPattern,
 };
 use crate::automation::waits::url_matches;
 use crate::engines::chromium::cdp::status::probe_http;
@@ -405,14 +405,21 @@ impl CdpSession {
         // such actions evaluate inside the frame's isolated world.
         let (frame, selector) = parse_element_handle(handle);
         let selector_json = serde_json::to_string(selector).unwrap_or_default();
-        let mut parts = vec![selector_json];
+        // The selector may pierce open shadow roots (`host >>> inner`), so the
+        // element is resolved by the shared in-page helper and the function
+        // itself receives the element, never a raw selector.
+        let mut parts = vec![format!("__keresResolveEl({selector_json})")];
         if let Some(items) = args.as_array() {
             for item in items {
                 let inner = item.get("value").cloned().unwrap_or_else(|| item.clone());
                 parts.push(serde_json::to_string(&inner).unwrap_or_default());
             }
         }
-        let expression = format!("({function_declaration})({})", parts.join(", "));
+        let expression = format!(
+            "(function() {{ {helpers} return ({function_declaration})({args}); }})()",
+            helpers = js::shadow_query_helpers(),
+            args = parts.join(", ")
+        );
         match frame {
             Some(frame_id) => self.evaluate_value_in_world(target_id, frame_id, &expression),
             None => self.evaluate_value(target_id, &expression),
@@ -604,7 +611,8 @@ impl CdpSession {
     }
 
     fn wait_for_load(&self, target_id: &str, wait: NavigationWaitUntil) -> Result<(), KeresError> {
-        let deadline = crate::runtime::model::now_millis().saturating_add(30_000);
+        let deadline = crate::runtime::model::now_millis()
+            .saturating_add(crate::automation::model::timeouts::NAVIGATION_MS);
         loop {
             // A transient evaluate error (execution context destroyed during the
             // navigation transition) means "still navigating": retry rather than
@@ -835,10 +843,14 @@ impl CdpSession {
                                             .get("type")
                                             .and_then(|v| v.as_str())
                                             .map(str::to_string),
+                                        mime: None,
                                         status: None,
                                         started_at_ms: crate::runtime::model::now_millis(),
                                         completed_at_ms: None,
                                         failed: false,
+                                        request_headers: headers_from_json(
+                                            request.get("headers"),
+                                        ),
                                     };
                                     network
                                         .lock()
@@ -847,21 +859,50 @@ impl CdpSession {
                                         .or_default()
                                         .push(summary);
                                 }
+                                "Network.requestWillBeSentExtraInfo" => {
+                                    // Chrome splits the final network headers
+                                    // (including cookie-derived material) from
+                                    // the initial request event. Merge them into
+                                    // the existing summary for sniffing.
+                                    let request_id = params
+                                        .get("requestId")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or_default();
+                                    let extra = headers_from_json(params.get("headers"));
+                                    if !extra.is_empty() {
+                                        let mut map = network.lock().unwrap();
+                                        if let Some(summary) =
+                                            map.get_mut(&target).and_then(|list| {
+                                                list.iter_mut()
+                                                    .find(|s| s.request_id == request_id)
+                                            })
+                                        {
+                                            for (key, value) in extra {
+                                                summary.request_headers.insert(key, value);
+                                            }
+                                        }
+                                    }
+                                }
                                 "Network.responseReceived" => {
                                     let request_id = params
                                         .get("requestId")
                                         .and_then(|v| v.as_str())
                                         .unwrap_or_default();
-                                    let status = params
-                                        .get("response")
+                                    let response = params.get("response");
+                                    let status = response
                                         .and_then(|r| r.get("status"))
                                         .and_then(|v| v.as_u64())
                                         .map(|s| s as u16);
+                                    let mime = response
+                                        .and_then(|r| r.get("mimeType"))
+                                        .and_then(|v| v.as_str())
+                                        .map(str::to_string);
                                     let mut map = network.lock().unwrap();
                                     if let Some(summary) = map.get_mut(&target).and_then(|list| {
                                         list.iter_mut().find(|s| s.request_id == request_id)
                                     }) {
                                         summary.status = status;
+                                        summary.mime = mime;
                                     }
                                 }
                                 "Network.loadingFinished" => {
@@ -1574,20 +1615,7 @@ impl AutomationBackend for CdpSession {
     fn get_cookies(&self, target_id: &str) -> Result<Vec<CookieModel>, KeresError> {
         let url = self.evaluate_value(target_id, "location.href")?;
         let url = url.as_str().unwrap_or_default();
-        let result = self.command_on(
-            target_id,
-            "Network.getCookies",
-            serde_json::json!({ "urls": [url] }),
-        )?;
-        let cookies = result
-            .get("cookies")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        Ok(cookies
-            .into_iter()
-            .filter_map(|cookie| cdp_cookie_to_model(&cookie))
-            .collect())
+        self.cookies_for_url(target_id, url)
     }
 
     fn set_cookie(&self, target_id: &str, cookie: &CookieModel) -> Result<(), KeresError> {
@@ -1736,6 +1764,93 @@ impl AutomationBackend for CdpSession {
     ) -> Result<Vec<NetworkRequestSummary>, KeresError> {
         let network = self.network.lock().expect("network cache poisoned");
         Ok(network.get(target_id).cloned().unwrap_or_default())
+    }
+
+    fn inspect_request_context(
+        &self,
+        target_id: &str,
+        url: Option<&str>,
+    ) -> Result<PageRequestContext, KeresError> {
+        let requested = match url.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(url) => url.to_string(),
+            None => {
+                let value = self.evaluate_value(target_id, "location.href")?;
+                value.as_str().unwrap_or_default().to_string()
+            }
+        };
+        if requested.is_empty() {
+            return Err(KeresError::internal(
+                "cannot sniff a request context without a page URL",
+            ));
+        }
+        let requests = self.list_network_requests(target_id)?;
+        let requested_host = document_host(&requested);
+        let summary = requests
+            .iter()
+            .rev()
+            .find(|request| same_document_url(&request.url, &requested))
+            .or_else(|| {
+                requests
+                    .iter()
+                    .rev()
+                    .find(|request| same_request_path(&request.url, &requested))
+            })
+            .or_else(|| {
+                if url.is_none() {
+                    requests
+                        .iter()
+                        .rev()
+                        .find(|request| request.resource_type.as_deref() == Some("Document"))
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                requests.iter().rev().find(|request| {
+                    request.resource_type.as_deref() == Some("Document")
+                        && !requested_host.is_empty()
+                        && document_host(&request.url) == requested_host
+                })
+            })
+            .ok_or_else(|| {
+                KeresError::internal(format!(
+                    "no document request was observed for {requested}; refresh the page with browser_refresh_sniff(url) and retry"
+                ))
+            })?;
+        let cookies = self.cookies_for_url(target_id, &summary.url)?;
+        Ok(PageRequestContext {
+            url: summary.url.clone(),
+            method: summary.method.clone(),
+            request_headers: summary.request_headers.clone(),
+            cookies,
+            captured_at_ms: crate::runtime::model::now_millis(),
+        })
+    }
+
+    fn network_response_body(
+        &self,
+        target_id: &str,
+        request_id: &str,
+    ) -> Result<(String, bool), KeresError> {
+        let session_id = self.ensure_target(target_id)?;
+        let result = self
+            .client
+            .command_with_session(
+                "Network.getResponseBody",
+                serde_json::json!({ "requestId": request_id }),
+                &session_id,
+            )
+            .map_err(|error| self.automation_error("Network.getResponseBody", error))?;
+        let body = result
+            .get("body")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let base64_encoded = result
+            .get("base64Encoded")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
+        Ok((body, base64_encoded))
     }
 
     fn resolve_frame_element(
@@ -1924,6 +2039,23 @@ impl AutomationBackend for CdpSession {
 }
 
 impl CdpSession {
+    fn cookies_for_url(&self, target_id: &str, url: &str) -> Result<Vec<CookieModel>, KeresError> {
+        let result = self.command_on(
+            target_id,
+            "Network.getCookies",
+            serde_json::json!({ "urls": [url] }),
+        )?;
+        let cookies = result
+            .get("cookies")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(cookies
+            .into_iter()
+            .filter_map(|cookie| cdp_cookie_to_model(&cookie))
+            .collect())
+    }
+
     fn screenshot_geometry(
         &self,
         target_id: &str,
@@ -2126,6 +2258,71 @@ fn collect_cdp_frames(value: Value, parent_id: Option<String>, out: &mut Vec<Fra
     }
 }
 
+fn document_host(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .unwrap_or_default()
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn same_document_url(left: &str, right: &str) -> bool {
+    fn normalize(value: &str) -> String {
+        value
+            .split('#')
+            .next()
+            .unwrap_or(value)
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    }
+    normalize(left) == normalize(right)
+}
+
+/// Match an endpoint request when its dynamic query differs (the same path,
+/// different `srtst`/`vet`/`xsrf` tokens). Transport sniffing needs this for
+/// XHR/async endpoints such as Google's `/async/folwr`, not just Document
+/// navigations.
+fn same_request_path(left: &str, right: &str) -> bool {
+    fn normalize(value: &str) -> String {
+        let without_fragment = value.split('#').next().unwrap_or(value);
+        let without_query = without_fragment
+            .split('?')
+            .next()
+            .unwrap_or(without_fragment);
+        without_query.trim_end_matches('/').to_ascii_lowercase()
+    }
+    normalize(left) == normalize(right)
+}
+
+/// Normalizes a CDP header object into a map. Header names are lower-cased so
+/// the extra-info event can merge case-insensitively with the initial request.
+fn headers_from_json(value: Option<&Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let Some(object) = value.and_then(Value::as_object) else {
+        return out;
+    };
+    for (name, value) in object {
+        let name = name.trim();
+        if name.is_empty() || name.starts_with(':') {
+            continue;
+        }
+        let Some(value) = value.as_str() else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        out.insert(name.to_ascii_lowercase(), value.to_string());
+    }
+    out
+}
+
 fn cdp_cookie_to_model(value: &Value) -> Option<CookieModel> {
     let name = value.get("name")?.as_str()?.to_string();
     let value_str = value.get("value")?.as_str()?.to_string();
@@ -2235,6 +2432,33 @@ fn named_key(key: &str) -> Result<(String, String, i32), KeresError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_headers_are_normalized_for_internal_sniffing() {
+        let headers = headers_from_json(Some(&serde_json::json!({
+            "User-Agent": "Browser/1.0",
+            "Accept": "text/html",
+            ":authority": "example.com",
+            "Empty": "",
+            "Number": 1
+        })));
+        assert_eq!(
+            headers.get("user-agent").map(String::as_str),
+            Some("Browser/1.0")
+        );
+        assert_eq!(headers.get("accept").map(String::as_str), Some("text/html"));
+        assert!(!headers.contains_key(":authority"));
+        assert!(!headers.contains_key("empty"));
+        assert!(!headers.contains_key("number"));
+        assert!(same_document_url(
+            "https://example.com/path/#frag",
+            "https://example.com/path"
+        ));
+        assert_eq!(
+            document_host("https://www.example.com:443/a"),
+            "www.example.com"
+        );
+    }
 
     #[test]
     fn a_mouse_press_carries_the_buttons_bitmask() {

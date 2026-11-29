@@ -200,3 +200,32 @@ engine decides; this layer only transports), credential storage beyond the
 single keyring entry, workspace data (never sent to Keres servers — only to
 Composio per explicit user configuration), and inbound triggers
 (webhook/event → task is a later stage).
+
+---
+
+## 6. Managed integrations (ADR-072)
+
+The default transport is **managed**: no Composio key exists on the device.
+The desktop calls the Keres backend, which holds the platform key and proxies
+a strict operation allowlist (`server/src/integrations/proxy.ts`).
+
+- `integrations_status` gains `mode: "managed" | "byo"`.
+- `integrations_mode` returns `auto | managed | byo`; `auto` resolves to managed
+  (BYO is explicit, so a legacy key is never used silently).
+- `integrations_set_mode` persists the choice and switches immediately.
+- Managed errors: `INTEGRATION_NOT_CONFIGURED` (deployment),
+  `INTEGRATION_PATH_DENIED`, `INTEGRATION_ACCOUNT_NOT_FOUND`, and
+  `INTEGRATION_QUOTA_EXHAUSTED` (402, translated to the upgrade moment).
+- Identity is server-owned: the Keres account maps to `keres-<accountId>`.
+  A client-supplied `user_id` is ignored and account-scoped writes verify
+  ownership before forwarding.
+- Free accounts get 10 executions per UTC month; Pro is unlimited. Reads are
+  never metered.
+- Platform auth configs (`GET /auth_configs`) are surfaced as one-click
+  "Ready to connect" services in the desktop; adding a service on Composio
+  makes it appear automatically.
+- Cloud delivery uses the same proxy with the runner's machine token and
+  `x-keres-job-id` / `x-keres-job-token`; managed bundles carry no key.
+
+BYO mode keeps the original keyring flow and direct Composio calls. The key UI
+and mode switch exist only under Settings -> Advanced -> Developer tools.

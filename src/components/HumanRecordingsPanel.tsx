@@ -1,21 +1,25 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   CalendarClock,
   ChevronDown,
   ChevronRight,
   CircleCheck,
   Copy,
+  History,
   Play,
   Trash2,
   Loader2,
+  ScrollText,
   Video,
 } from "lucide-react";
 
-import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
+import { Badge, Button, Card, ConfirmDialog, Modal, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
 import { ReplayBadge, ReplayPathBreakdown } from "./ReplayPathBreakdown";
 import { ReplayProgressLog } from "./ReplayProgressLog";
-import { ScheduleRecordingDialog } from "./ScheduleRecordingDialog";
+import { NewTaskDialog } from "./NewTaskDialog";
+import { WorkflowHistoryDialog } from "./WorkflowHistoryDialog";
 import {
   adoptReplayFinalPage,
   promoteApply,
@@ -25,10 +29,10 @@ import {
 import { listSessions } from "../services/session";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
-import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 
 import { describeReplaySpend } from "../lib/cost";
 import { KIND_LABEL, formatLocator } from "../lib/humanFlow";
+import { renderWorkflowPlan } from "../lib/workflowPlan";
 import { useProfileStore } from "../stores/profileStore";
 import type { HumanRecording, PromotedCandidate } from "../types";
 
@@ -39,6 +43,7 @@ function formatDuration(ms: number): string {
 export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: string | null }) {
   const { recordings, loaded, load, error } = useHumanRecordingStore();
   const [deleteTarget, setDeleteTarget] = useState<HumanRecording | null>(null);
+  const [planRecording, setPlanRecording] = useState<HumanRecording | null>(null);
 
   useEffect(() => {
     void load();
@@ -48,16 +53,14 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
     ? recordings.filter((r) => r.profileId === filterProfileId)
     : recordings;
 
-  // Recording starts here, not on another page: unscoped (null) lets the
-  // floating recorder ask for a profile; a profile-scoped panel passes its
-  // own so capture starts in the right browser.
-  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
-  const handleRecord = () => openRecorder(filterProfileId ?? null);
+  // Capture starts in Task Studio, where the profile is chosen explicitly.
+  const navigate = useNavigate();
+  const handleRecord = () => navigate("/create");
 
   // Spinner only before the first fetch settles — an empty list renders
   // its empty state below, never a stuck "Loading...".
   if (!loaded) {
-    return <p className="px-1 text-sm text-muted">Loading recordings...</p>;
+    return <p className="px-1 text-sm text-muted">Loading tasks...</p>;
   }
 
   return (
@@ -66,15 +69,15 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
         <p className="text-xs text-muted">
           {visible.length === 0
             ? "No captures yet"
-            : `${visible.length} recording${visible.length === 1 ? "" : "s"}`}
+            : `${visible.length} task${visible.length === 1 ? "" : "s"}`}
         </p>
         <Button
           size="sm"
           onClick={handleRecord}
           data-testid="record-flow"
-          title="Capture a new flow in the live browser"
+          title="Create a task and capture steps in the browser"
         >
-          <Video size={12} aria-hidden="true" /> Record
+          <Video size={12} aria-hidden="true" /> Capture
         </Button>
       </div>
       {error ? (
@@ -86,7 +89,7 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
       {visible.length === 0 ? (
         <EmptyState
           icon={<Copy size={20} aria-hidden="true" />}
-          title="No human recordings yet"
+          title="No recorded tasks yet"
           description="Record a flow by using the browser — clicks, typing, and extracts are saved and replayable without the AI."
           action={
             <Button
@@ -95,7 +98,7 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
               onClick={handleRecord}
               data-testid="record-flow-empty"
             >
-              <Video size={12} aria-hidden="true" /> Record a flow
+              <Video size={12} aria-hidden="true" /> Capture steps
             </Button>
           }
         />
@@ -106,6 +109,7 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
               key={recording.recordingId}
               recording={recording}
               onDelete={() => setDeleteTarget(recording)}
+              onPlan={() => setPlanRecording(recording)}
             />
           ))}
         </ul>
@@ -118,10 +122,27 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
           if (deleteTarget) void useHumanRecordingStore.getState().remove(deleteTarget.recordingId);
           setDeleteTarget(null);
         }}
-        title="Delete recording?"
+        title="Delete task?"
         confirmLabel="Delete"
-        message={<>The human recording and its steps will be removed.</>}
+        message={<>The recorded task and its steps will be removed.</>}
       />
+
+      <Modal
+        open={planRecording !== null}
+        onClose={() => setPlanRecording(null)}
+        title={planRecording ? `Execution plan � ${planRecording.name}` : "Execution plan"}
+        wide
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-muted">
+            This is the exact plan Keres will follow. Native actions run directly; Smart steps run
+            as verified Rhai. It is a preview, not a standalone script.
+          </p>
+          <pre className="max-h-[60vh] overflow-auto rounded-xl border border-line bg-surface2 p-3 text-[11px] leading-relaxed text-text">
+            {planRecording ? renderWorkflowPlan(planRecording) : ""}
+          </pre>
+        </div>
+      </Modal>
     </div>
   );
 }
@@ -129,12 +150,15 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
 function HumanRecordingRow({
   recording,
   onDelete,
+  onPlan,
 }: {
   recording: HumanRecording;
   onDelete: () => void;
+  onPlan: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const busy = useHumanRecordingStore((s) => s.busyId) === recording.recordingId;
   const compiled = useHumanRecordingStore((s) => s.compiledById[recording.recordingId]);
   const compiledLoading =
@@ -293,9 +317,10 @@ function HumanRecordingRow({
         promotableAiSteps: result.promotableAiSteps ?? [],
       });
     } else {
+      const local = !result.finalPageId;
       toast(
         "success",
-        `Replay finished — ${result.completed}/${result.total} steps${suffix ? ` (${suffix})` : ""}.`,
+        `Replay finished ${local ? "locally — no browser opened" : ""} — ${result.completed}/${result.total} steps${suffix ? ` (${suffix})` : ""}.`,
       );
       setReplayResult({
         completed: result.completed,
@@ -418,11 +443,33 @@ function HumanRecordingRow({
                 onClick={() => setShowSchedule(true)}
                 disabled={busy}
                 className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
-                aria-label="Schedule replays"
-                title="Schedule replays"
+                aria-label="New schedule"
+                title="New schedule"
                 data-testid={`human-schedule-${recording.recordingId}`}
               >
                 <CalendarClock size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHistory(true)}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
+                aria-label="Workflow history"
+                title="Workflow history"
+                data-testid={`human-history-${recording.recordingId}`}
+              >
+                <History size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={onPlan}
+                disabled={busy}
+                className="rounded-lg p-1.5 text-faint hover:bg-surface2 hover:text-text disabled:opacity-40"
+                aria-label="Execution plan"
+                title="View the execution plan"
+                data-testid={`human-plan-${recording.recordingId}`}
+              >
+                <ScrollText size={14} />
               </button>
               <button
                 type="button"
@@ -526,10 +573,18 @@ function HumanRecordingRow({
           ) : null}
         </div>
       </Card>
-      <ScheduleRecordingDialog
-        recording={recording}
+      <WorkflowHistoryDialog
+        recordingId={recording.recordingId}
+        open={showHistory}
+        onClose={() => setShowHistory(false)}
+      />
+      <NewTaskDialog
         open={showSchedule}
+        startScheduled
+        initialRecordingId={recording.recordingId}
         onClose={() => setShowSchedule(false)}
+        onCreated={() => setShowSchedule(false)}
+        onRecordNew={() => setShowSchedule(false)}
       />
     </li>
   );

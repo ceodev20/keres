@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HumanRecordingsPanel } from "./HumanRecordingsPanel";
@@ -139,14 +140,22 @@ describe("HumanRecordingsPanel replay plan", () => {
   });
 
   it("fetches the compiled plan on expand and shows the free badge + breakdown", async () => {
-    const view = render(<HumanRecordingsPanel />);
+    const view = render(
+      <MemoryRouter>
+        <HumanRecordingsPanel />
+      </MemoryRouter>,
+    );
     fireEvent.click(screen.getByTestId("human-steps-toggle-hrec_test"));
     await waitFor(() => expect(mock.loadCompiled).toHaveBeenCalledWith("hrec_test"));
 
     expect(screen.getByTestId("human-replay-hrec_test")).toHaveTextContent("Replay");
 
     mock.compiledById = { hrec_test: compiled };
-    view.rerender(<HumanRecordingsPanel />);
+    view.rerender(
+      <MemoryRouter>
+        <HumanRecordingsPanel />
+      </MemoryRouter>,
+    );
     expect(screen.getByTestId("freereplay-hrec_test")).toHaveTextContent("Free replay");
     expect(screen.getByTestId("human-replay-hrec_test")).toHaveTextContent("Run free");
     const plan = screen.getByTestId("replaypath-hrec_test");
@@ -155,16 +164,30 @@ describe("HumanRecordingsPanel replay plan", () => {
     expect(screen.getByTestId("stepmode-hrec_test-1")).toHaveTextContent("Runs free");
   });
 
-  it("record buttons open the floating recorder unscoped", () => {
+  it("record buttons start capture in Task Studio", () => {
     mock.recordings = [];
-    render(<HumanRecordingsPanel />);
+    render(
+      <MemoryRouter initialEntries={["/agents"]}>
+        <Routes>
+          <Route path="/agents" element={<HumanRecordingsPanel />} />
+          <Route path="/create" element={<div data-testid="task-studio-route" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
     fireEvent.click(screen.getByTestId("record-flow-empty"));
-    expect(overlayMock.openFor).toHaveBeenCalledWith(null);
+    expect(screen.getByTestId("task-studio-route")).toBeInTheDocument();
   });
 
-  it("header record button opens the recorder scoped to the panel profile", () => {
-    render(<HumanRecordingsPanel filterProfileId="profile_1" />);
+  it("header capture button starts Task Studio too", () => {
+    render(
+      <MemoryRouter initialEntries={["/agents"]}>
+        <Routes>
+          <Route path="/agents" element={<HumanRecordingsPanel filterProfileId="profile_1" />} />
+          <Route path="/create" element={<div data-testid="task-studio-route" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
     fireEvent.click(screen.getByTestId("record-flow"));
-    expect(overlayMock.openFor).toHaveBeenCalledWith("profile_1");
+    expect(screen.getByTestId("task-studio-route")).toBeInTheDocument();
   });
 });

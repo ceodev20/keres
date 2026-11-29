@@ -82,14 +82,32 @@ fn keyring_entry(id: &str) -> Result<keyring::Entry, KeresError> {
     keyring::Entry::new(KEYRING_SERVICE, id).map_err(KeresError::network_credential_store_failed)
 }
 
-/// In-memory fake for tests and environments without a keyring. Never used in
-/// production: production always wires the OS keyring.
-#[cfg(test)]
+/// Credential ids that belonged to removed subsystems. Startup cleanup keeps
+/// stale secrets out of the OS keyring after a feature is removed.
+pub const LEGACY_CREDENTIAL_IDS: &[&str] = &["koofr::account"];
+
+/// Deletes legacy credentials left behind by removed features. Best-effort:
+/// a missing entry is a no-op and an unavailable keyring must not block
+/// startup.
+pub fn purge_legacy_credentials(store: &dyn CredentialStore) {
+    for id in LEGACY_CREDENTIAL_IDS {
+        match store.get(id) {
+            Ok(Some(_)) => match store.delete(id) {
+                Ok(()) => log::info!("removed legacy credential {id}"),
+                Err(error) => log::warn!("legacy credential cleanup failed for {id}: {error}"),
+            },
+            Ok(None) => {}
+            Err(error) => log::debug!("legacy credential lookup skipped for {id}: {error}"),
+        }
+    }
+}
+
+/// In-memory credential store. Used by hermetic tests and by the cloud runner
+/// for decrypted bundle secrets (memory only, never written to disk).
 pub struct InMemoryCredentialStore {
     entries: std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
 }
 
-#[cfg(test)]
 impl InMemoryCredentialStore {
     pub fn new() -> Self {
         Self {
@@ -98,14 +116,12 @@ impl InMemoryCredentialStore {
     }
 }
 
-#[cfg(test)]
 impl Default for InMemoryCredentialStore {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg(test)]
 impl CredentialStore for InMemoryCredentialStore {
     fn set(&self, id: &str, username: &str, password: &str) -> Result<(), KeresError> {
         self.entries
@@ -130,6 +146,43 @@ impl CredentialStore for InMemoryCredentialStore {
             .expect("credential store lock poisoned")
             .remove(id);
         Ok(())
+    }
+}
+
+/// Reads from `primary` first, then `fallback`. The cloud runner puts
+/// bundle-provided provider keys in front of the (usually unavailable) OS
+/// keyring, so a scheduled run can answer with the user's configured AI.
+pub struct LayeredCredentialStore {
+    primary: std::sync::Arc<dyn CredentialStore>,
+    fallback: std::sync::Arc<dyn CredentialStore>,
+}
+
+impl LayeredCredentialStore {
+    pub fn new(
+        primary: std::sync::Arc<dyn CredentialStore>,
+        fallback: std::sync::Arc<dyn CredentialStore>,
+    ) -> Self {
+        Self { primary, fallback }
+    }
+}
+
+impl CredentialStore for LayeredCredentialStore {
+    fn set(&self, id: &str, username: &str, password: &str) -> Result<(), KeresError> {
+        self.primary.set(id, username, password)
+    }
+
+    fn get(&self, id: &str) -> Result<Option<(String, String)>, KeresError> {
+        match self.primary.get(id) {
+            Ok(Some(value)) => Ok(Some(value)),
+            Ok(None) => self.fallback.get(id),
+            Err(_) => self.fallback.get(id),
+        }
+    }
+
+    fn delete(&self, id: &str) -> Result<(), KeresError> {
+        let primary = self.primary.delete(id);
+        let fallback = self.fallback.delete(id);
+        primary.and(fallback)
     }
 }
 
@@ -168,5 +221,22 @@ mod tests {
         store.delete("cred_1").unwrap();
         store.delete("cred_1").unwrap();
         assert_eq!(store.get("cred_1").unwrap(), None);
+    }
+
+    #[test]
+    fn legacy_credential_purge_removes_koofr_account() {
+        let store = InMemoryCredentialStore::new();
+        store
+            .set("koofr::account", "user@example.com", "app-password")
+            .unwrap();
+        store.set("cred_keep", "user", "secret").unwrap();
+
+        purge_legacy_credentials(&store);
+
+        assert_eq!(store.get("koofr::account").unwrap(), None);
+        assert_eq!(
+            store.get("cred_keep").unwrap(),
+            Some(("user".to_string(), "secret".to_string()))
+        );
     }
 }

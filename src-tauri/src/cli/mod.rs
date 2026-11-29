@@ -8,7 +8,7 @@
 //! Design notes (see `docs/core/CLI_ARCHITECTURE.md` and `api/CLI_API.md`):
 //!
 //! - Zero new dependencies: the argument parser below is hand-rolled and
-//!   fully unit-tested, keeping the binary small (AGENTS.md §26).
+//!   fully unit-tested, keeping the binary small (AGENTS.md Â§26).
 //! - `keres <resource> <action> [options]` is canonical; short DWIM verbs
 //!   (`open`, `run`, `stop`) are thin aliases over the same executors.
 //! - Human-readable tables by default, `--output json` for scripts.
@@ -17,9 +17,10 @@
 //!   domain (profiles, sessions, runtimes, engines, environments, networks,
 //!   agents, tasks, schedules, providers, MCP, gateway, connectors, backups).
 
-mod core;
+pub(crate) mod core;
 mod exec;
 mod exec_agent_task;
+mod exec_cloud;
 mod exec_system;
 mod exec_vault;
 mod exec_workspace;

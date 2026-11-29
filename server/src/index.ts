@@ -26,7 +26,8 @@ import {
 } from "./admin.js";
 import {
   applyBillingEvent,
-  createProCheckout,
+  billingProductForVariant,
+  createCloudCheckout,
   isProGrant,
   verifyWebhookSignature,
 } from "./billing.js";
@@ -71,10 +72,58 @@ import {
   verifyCaller,
 } from "./supabase-auth.js";
 import type { Env, PollResponse, SignInLinkResponse } from "./types.js";
+import { handleCloudRequest } from "./cloud/handlers.js";
+import { handleIntegrationsRequest } from "./integrations/proxy.js";
+import { FlyProvider } from "./cloud/provider.js";
+import { CloudService } from "./cloud/service.js";
+import { DEFAULT_CAPS } from "./cloud/model.js";
+import { SupabaseCloudStore } from "./cloud/store.js";
+import { createPwaGateway, pwaAccountId } from "./pwa/handlers.js";
+import { notifyBroadcast } from "./pwa/push.js";
+import { onRunStarted, onRunTerminal } from "./pwa/alerts.js";
 
 // --- minimal fixed-window rate limiting (per isolate) -----------------------
 
 const windows = new Map<string, { count: number; resetMs: number }>();
+
+function productionCloudService(env: Env): CloudService | null {
+  if (!configured(env)) return null;
+  if (!env.FLY_API_TOKEN || !env.FLY_APP_NAME || !env.KERES_CLOUD_IMAGE) return null;
+  const caps = {
+    ...DEFAULT_CAPS,
+    monthlyMinutes: Number(env.CLOUD_MONTHLY_MINUTES) || DEFAULT_CAPS.monthlyMinutes,
+    maxJobMinutes: Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes,
+  };
+  return new CloudService(
+    new SupabaseCloudStore(env),
+    new FlyProvider({
+      apiToken: env.FLY_API_TOKEN,
+      appName: env.FLY_APP_NAME,
+      image: env.KERES_CLOUD_IMAGE,
+      controlUrl: env.KERES_CLOUD_CONTROL_URL ?? "https://api.keresruntime.com",
+      volumeSizeGb: Number(env.KERES_CLOUD_VOLUME_GB) || 3,
+    }),
+    env.KERES_CLOUD_IMAGE,
+    caps,
+    Date.now,
+    env.CLOUD_ESCROW_KEY,
+    async (accountId) => {
+      const entitlement = await fetchEntitlement(env, accountId);
+      return {
+        computeMinutes: entitlement?.computeMinutesLimit ?? caps.monthlyMinutes,
+        volumeGb: entitlement?.volumeGb ?? 7,
+        cloudFilesBytes: entitlement?.cloudFilesQuotaBytes ?? 7 * 1024 * 1024 * 1024,
+        periodStartMs:
+          entitlement?.cloudPeriodStartMs ||
+          Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
+      };
+    },
+    {
+      onRunStarted: (input) => onRunStarted(env, input),
+      onRunTerminal: (input) => onRunTerminal(env, input),
+    },
+  );
+}
 
 function rateLimit(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
@@ -93,13 +142,21 @@ export function createApp(deps?: {
   devices?: DeviceRegistry;
   telemetry?: TelemetryStore;
   broadcasts?: BroadcastStore;
+  cloud?: CloudService;
+  /** Test seams for cloud routes. Production uses Supabase verification. */
+  cloudSession?: (req: Request, env: Env) => Promise<string | null>;
+  integrationsFetch?: typeof fetch;
+  cloudEntitlement?: (
+    env: Env,
+    accountId: string,
+  ) => Promise<import("./types.js").BackendEntitlement | null>;
 }) {
   const links: LinkStore = deps?.links ?? createMemoryLinkStore();
   const now = deps?.now ?? Date.now;
   // Device trust registry. Production uses Supabase (per-request instance,
   // stateless REST); local dev and hermetic tests share one in-memory
   // registry per app instance. Unconfigured deployments skip caller
-  // verification — that mode is dev/test only, never production.
+  // verification ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â that mode is dev/test only, never production.
   const memoryDevices = new MemoryDeviceRegistry();
   const registryFor = (env: Env): DeviceRegistry =>
     deps?.devices ?? (configured(env) ? new SupabaseDeviceRegistry(env) : memoryDevices);
@@ -113,7 +170,23 @@ export function createApp(deps?: {
   const broadcastsFor = (env: Env): BroadcastStore =>
     deps?.broadcasts ?? (env.LINKS ? createKvBroadcastStore(env.LINKS) : memoryBroadcasts);
 
+  const pwaDeps = {
+    now,
+    links,
+    broadcasts: broadcastsFor,
+    verifyCaller,
+    entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
+  };
+  const pwa = createPwaGateway(pwaDeps);
+
   /** 2-letter country from Cloudflare (no IP is ever read or stored). */
+  /** Canonical public origin for links shown to users (email, cloud VNC). */
+  const publicOrigin = (req: Request, env: Env): string => {
+    const configured = env.PUBLIC_ORIGIN?.trim().replace(/\/$/, "");
+    if (configured && /^https:\/\//i.test(configured)) return configured;
+    return new URL(req.url).origin;
+  };
+
   const requestCountry = (req: Request): string => {
     const raw = req.headers.get("cf-ipcountry") ?? "";
     return /^[A-Za-z]{2}$/.test(raw) ? raw.toUpperCase() : "";
@@ -139,7 +212,7 @@ export function createApp(deps?: {
         // the default names the way back.
         const notice =
           suspension.message.trim() ||
-          "This account has been suspended. Contact support if this is a mistake — your local data stays on your machines.";
+          "This account has been suspended. Contact support if this is a mistake ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â your local data stays on your machines.";
         return {
           ok: false,
           response: fail("ACCOUNT_SUSPENDED", notice, 403),
@@ -150,7 +223,7 @@ export function createApp(deps?: {
     const device = await registry.get(accountId, deviceId);
     if (!device) {
       // First contact (ADR-040 D8): email proof is the trust root, so an
-      // unknown device registers active immediately — the owner sees it in
+      // unknown device registers active immediately ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the owner sees it in
       // Devices, and caps + revocation bound sharing.
       await registry.register(
         accountId,
@@ -168,7 +241,7 @@ export function createApp(deps?: {
       };
     } else if (device.status === "pending") {
       // Legacy rows from the approval era (ADR-040 D8): heal on first
-      // contact — email proof already established this machine.
+      // contact ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â email proof already established this machine.
       await registry.activatePurchaser(accountId, deviceId, now());
     }
     await registry.heartbeat(accountId, deviceId, requestCountry(req), now());
@@ -211,7 +284,7 @@ export function createApp(deps?: {
     const normalizedEmail = (email as string).trim().toLowerCase();
     const linkId = newLinkId();
     const expiresAtMs = now() + LINK_TTL_MS;
-    const origin = new URL(req.url).origin;
+    const origin = publicOrigin(req, env);
     // link_id travels in the PATH (not the query): Supabase redirect
     // allow-list matching fails on dynamic query strings and silently falls
     // back to SITE_URL (previously localhost). Path form + `/*` allow-list
@@ -267,7 +340,7 @@ export function createApp(deps?: {
     const fullEntitlement =
       (await fetchEntitlement(env, link.accountId)) ?? entitlementForPlan("free");
     // Trust standing travels with the session (ADR-040): a pending device
-    // gets a Free-shaped lease — the buyer sees a working app with no Pro
+    // gets a Free-shaped lease ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the buyer sees a working app with no Pro
     // value until the owner approves. A revoked device is told plainly.
     const registry = registryFor(env);
     const standing =
@@ -285,7 +358,7 @@ export function createApp(deps?: {
         now(),
       ));
     // The poll runs on the app itself (unlike completion, which runs in a
-    // browser): this is the true sign-in moment — presence now, one more
+    // browser): this is the true sign-in moment ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â presence now, one more
     // sign-in counted. The console's "last sign-in" comes from here.
     await registry.noteSignIn(link.accountId, link.deviceId, requestCountry(req), now());
     const active = standing.status === "active";
@@ -312,7 +385,7 @@ export function createApp(deps?: {
 
   /**
    * Magic-link landing: Supabase redirects here with the verified session in
-   * the URL FRAGMENT (#access_token=…), which browsers never send to servers.
+   * the URL FRAGMENT (#access_token=ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦), which browsers never send to servers.
    * This serves the page that reads the fragment and posts it to
    * /v1/auth/complete (see below). Server-side verification happens there.
    */
@@ -338,8 +411,8 @@ export function createApp(deps?: {
    * Completes a sign-in from the callback/landing page. Two proof shapes:
    * fragment session tokens (the live Supabase flow) or query
    * token(_hash) + type (kept for compatibility). The proof is verified with
-   * Supabase FIRST; then the link is resolved directly by link_id, or — for
-   * provider-fallback clicks that carry no link context — by the verified
+   * Supabase FIRST; then the link is resolved directly by link_id, or ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â for
+   * provider-fallback clicks that carry no link context ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â by the verified
    * email address. Every live pending link for that email completes, so each
    * requesting device picks up its own session on poll.
    */
@@ -412,6 +485,9 @@ export function createApp(deps?: {
     const registry = registryFor(env);
     const telemetry = telemetryFor(env);
     for (const target of targets) {
+      // PWA sessions are a separate device graph. They must not consume the
+      // desktop/CLI device cap or appear as an installable Keres app.
+      if (target.client === "pwa") continue;
       await registry.register(
         session.accountId,
         {
@@ -463,7 +539,7 @@ export function createApp(deps?: {
     }
     // Strict: the token must belong to the account being read. Previously
     // any valid token could read any account's entitlement.
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (caller !== accountId) {
       return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
     }
@@ -514,9 +590,9 @@ export function createApp(deps?: {
         }
         return new Response(null, { status: 204 });
       }
-      // Strict: the caller acts only on their own account — the account is
+      // Strict: the caller acts only on their own account ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the account is
       // taken from the verified token, never from a client parameter.
-      const caller = await verifyCaller(env, token);
+      const caller = await verifyCaller(env, token ?? "");
       if (!caller) {
         return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
       }
@@ -531,7 +607,7 @@ export function createApp(deps?: {
     if (!accountId) {
       return fail("AUTH_INVALID_REQUEST", "account_id is required.", 400);
     }
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (caller !== accountId) {
       return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
     }
@@ -556,7 +632,7 @@ export function createApp(deps?: {
   /**
    * Device write path (backfill + heartbeat). The desktop reports its own
    * machine after sign-in and on every revalidation, so the server registry
-   * — and therefore the operator console — reflects reality even for
+   * ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â and therefore the operator console ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â reflects reality even for
    * accounts created before trust enforcement existed. New machines enter
    * active (ADR-040 D8 email proof); re-reports refresh descriptors and
    * heartbeat but never escalate standing, and audit exactly once.
@@ -575,7 +651,7 @@ export function createApp(deps?: {
     }
     const text = (value: unknown, max: number): string =>
       typeof value === "string" ? value.trim().slice(0, max) : "";
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (!caller) {
       return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
     }
@@ -604,7 +680,7 @@ export function createApp(deps?: {
 
   /**
    * Owner control (ADR-040 D8): deny still revokes a device; approve on an
-   * already-active device is a no-op (the approval queue is retired — email
+   * already-active device is a no-op (the approval queue is retired ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â email
    * proof activates). The caller's identity is verified live, and one
    * account can never touch another's devices.
    */
@@ -637,7 +713,7 @@ export function createApp(deps?: {
     if (!configured(env)) {
       return fail("BACKEND_NOT_CONFIGURED", "Backend is not configured.", 503);
     }
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (caller !== accountId) {
       return fail("AUTH_FORBIDDEN", "This session does not belong to that account.", 403);
     }
@@ -669,7 +745,7 @@ export function createApp(deps?: {
    * keeps one chatty machine from becoming a write firehose.
    *
    * Paid restore (ADR-041 D2f): a suspension is the operator's "go Pro"
-   * nudge, so paying must lift it — stranding a paying user behind a
+   * nudge, so paying must lift it ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â stranding a paying user behind a
    * stale flag would make the upgrade button a trap. When a banned
    * install beats and its claimed account is now Pro, the ban clears
    * here, server-side and verified (the client can never clear itself).
@@ -712,7 +788,7 @@ export function createApp(deps?: {
     if (standing.suspended) {
       // Paid restore: the install already reported itself banned; check
       // whether its claimed account has since gone Pro. Best-effort and
-      // silent on lookup failure — the ban simply stands until next beat.
+      // silent on lookup failure ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the ban simply stands until next beat.
       try {
         const row = await telemetry.get(installId);
         const accountId = row?.accountId ?? "";
@@ -723,7 +799,7 @@ export function createApp(deps?: {
               installId,
               false,
               "upgraded",
-              "Restored — Keres Pro is active on the linked account.",
+              "Restored ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Keres Pro is active on the linked account.",
               now(),
             );
             if (cleared) standing = { suspended: false, message: "" };
@@ -740,7 +816,7 @@ export function createApp(deps?: {
    * Operator console (ADR-041). All routes share one gate: the operator key
    * must be configured AND presented. No key configured = admin disabled
    * (503, never open). Wrong key = 403. Narrow by design: lookup, inspect,
-   * suspend/unsuspend — no bulk actions, no plan editing, no data export.
+   * suspend/unsuspend ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no bulk actions, no plan editing, no data export.
    */
   function adminGate(req: Request, env: Env): Response | null {
     if (!rateLimit("admin", 30, 60_000)) {
@@ -761,7 +837,7 @@ export function createApp(deps?: {
   /**
    * Operator broadcasts (Stage 31). The public feed every app instance
    * polls behind its bell icon: newest first, expired entries already
-   * gone. No auth — broadcasts are public announcements by design.
+   * gone. No auth ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â broadcasts are public announcements by design.
    */
   async function handleBroadcasts(req: Request, env: Env): Promise<Response> {
     if (!rateLimit("broadcasts", 60, 60_000)) {
@@ -769,7 +845,7 @@ export function createApp(deps?: {
     }
     // The app self-declares its slice: anonymous when signed out, its plan
     // when signed in. Untargeted broadcasts (empty set) reach everyone.
-    // Account-targeted items NEVER appear here — they surface only in the
+    // Account-targeted items NEVER appear here ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â they surface only in the
     // owning account's personal feed below.
     const slice = parseSlice(new URL(req.url).searchParams.get("audience"));
     const items = (await broadcastsFor(env).list(now())).filter(
@@ -782,7 +858,7 @@ export function createApp(deps?: {
   async function handleMyBroadcasts(req: Request, env: Env): Promise<Response> {
     const token = bearerToken(req);
     if (!token) return fail("AUTH_REQUIRED", "Sign in to view personal announcements.", 401);
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (!caller) {
       return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
     }
@@ -830,6 +906,17 @@ export function createApp(deps?: {
     const parsed = sanitizeBroadcast((body ?? {}) as Record<string, unknown>);
     if (!parsed.ok) return fail("AUTH_INVALID_REQUEST", parsed.message, 400);
     const item = await broadcastsFor(env).create({ ...parsed.value, nowMs: now() });
+    try {
+      await notifyBroadcast(env, {
+        title: item.title,
+        body: item.body,
+        priority: item.priority,
+        link: item.link,
+        accountIds: item.accountIds,
+      });
+    } catch {
+      // Push is best-effort; the authenticated feed still carries the notice.
+    }
     return json({ notification: item }, 201);
   }
 
@@ -950,7 +1037,11 @@ export function createApp(deps?: {
     }
     const days = typeof fields.days === "number" ? Math.floor(fields.days) : 0;
     if (!Number.isFinite(days) || days < 0 || days > 3650) {
-      return fail("AUTH_INVALID_REQUEST", "days must be 0–3650 (0 = no expiry).", 400);
+      return fail(
+        "AUTH_INVALID_REQUEST",
+        "days must be 0ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ3650 (0 = no expiry).",
+        400,
+      );
     }
     const ok = await setAccountPlan(env, accountId, plan, days, now());
     if (!ok) {
@@ -994,7 +1085,7 @@ export function createApp(deps?: {
 
   /**
    * Anonymous installs in the operator console (ADR-042): the free base
-   * made visible. Same narrow shape as accounts — lookup, inspect,
+   * made visible. Same narrow shape as accounts ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â lookup, inspect,
    * suspend/unsuspend with reason + user message. Installs have no
    * sessions to revoke; suspension is enforced by the desktop's saved
    * standing on its next heartbeat.
@@ -1150,7 +1241,7 @@ export function createApp(deps?: {
     // Session revocation executes against Supabase Auth in deployed
     // environments. Local keyring cleanup is always the desktop's job.
     // Behavior signal: stamp presence so the console shows when the machine
-    // was last active — signing out stays visible instead of going stale.
+    // was last active ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â signing out stays visible instead of going stale.
     // (Standing untouched: sign-out is not revocation; the machine may
     // return, and its row stays for the owner to manage.)
     await registryFor(env).heartbeat(accountId, deviceId as string, requestCountry(req), now());
@@ -1171,18 +1262,40 @@ export function createApp(deps?: {
     } catch {
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
-    const { accountId, email, deviceId, installId } =
-      (body as { accountId?: unknown; email?: unknown; deviceId?: unknown; installId?: unknown }) ??
-      {};
+    const { accountId, email, deviceId, installId, productKey, quantity } =
+      (body as {
+        accountId?: unknown;
+        email?: unknown;
+        deviceId?: unknown;
+        installId?: unknown;
+        productKey?: unknown;
+        quantity?: unknown;
+      }) ?? {};
     if (typeof accountId !== "string" || !accountId) {
       return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
     }
-    const origin = new URL(req.url).origin;
-    const checkout = await createProCheckout(
+    const key =
+      productKey === "compute" ||
+      productKey === "storage" ||
+      productKey === "compute_once" ||
+      productKey === "storage_once" ||
+      productKey === "base"
+        ? productKey
+        : "base";
+    if (key !== "base") {
+      const ent = await fetchEntitlement(env, accountId);
+      if (!ent?.cloudEnabled) {
+        return fail("UPGRADE_REQUIRED", "Choose a Base plan before adding cloud add-ons.", 403);
+      }
+    }
+    const origin = publicOrigin(req, env);
+    const checkout = await createCloudCheckout(
       env,
       accountId,
       typeof email === "string" ? email : null,
       origin,
+      key,
+      Math.max(1, Math.min(50, Number(quantity) || 1)),
       // Binds the buying device/install so the webhook can activate exactly
       // this machine when payment clears (paid restore). Plain strings only;
       // anything else is ignored, never trusted for identity.
@@ -1219,19 +1332,39 @@ export function createApp(deps?: {
     const event = body as {
       meta?: {
         event_name?: string;
+        webhook_id?: unknown;
+        event_id?: unknown;
         custom_data?: {
           account_id?: unknown;
+          product_key?: unknown;
           purchasing_device_id?: unknown;
           purchasing_install_id?: unknown;
         };
       };
-      data?: { attributes?: { status?: string }; id?: string };
+      data?: {
+        attributes?: {
+          status?: string;
+          variant_id?: string | number;
+          first_order_item?: {
+            id?: string | number;
+            variant_id?: string | number;
+            quantity?: number;
+          };
+          first_subscription_item?: { id?: string | number; quantity?: number };
+          renews_at?: string | null;
+        };
+        id?: string;
+      };
     };
     const eventName = event.meta?.event_name ?? "";
     const stored = await applyBillingEvent(
       env,
       eventName,
-      { custom_data: event.meta?.custom_data },
+      {
+        custom_data: event.meta?.custom_data,
+        webhook_id: event.meta?.webhook_id,
+        event_id: event.meta?.event_id,
+      },
       { attributes: event.data?.attributes, id: event.data?.id },
     );
     if (!stored) {
@@ -1240,9 +1373,17 @@ export function createApp(deps?: {
     // Paid restore: a Pro-granting event activates the buying device (named
     // in checkout custom data) and claims its install to the account, so the
     // buyer never lands on the owner-approval dead end. Best-effort after a
-    // durable entitlement write — a failure here retries with the webhook
+    // durable entitlement write ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a failure here retries with the webhook
     // (non-200) while the plan itself is already safe.
-    if (isProGrant(eventName, { attributes: event.data?.attributes, id: event.data?.id })) {
+    const purchasedProduct = billingProductForVariant(
+      env,
+      event.data?.attributes?.variant_id ?? event.data?.attributes?.first_order_item?.variant_id,
+    );
+    const isBaseGrant =
+      purchasedProduct === "base" ||
+      (purchasedProduct === null &&
+        isProGrant(eventName, { attributes: event.data?.attributes, id: event.data?.id }));
+    if (isBaseGrant) {
       const custom = event.meta?.custom_data ?? {};
       const accountId = typeof custom.account_id === "string" ? custom.account_id : "";
       const purchasingDevice =
@@ -1264,7 +1405,7 @@ export function createApp(deps?: {
    * binding, or where the webhook activation missed). Session-authenticated:
    * the caller proves account ownership with a live session (same strength
    * as the first-device email proof). Activates ONLY when the account is Pro,
-   * the device is pending on it, and NO active device exists to approve it —
+   * the device is pending on it, and NO active device exists to approve it ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
    * the exact dead end. Any other state gets an explicit code the app turns
    * into the right next step (upgrade button vs. ask-an-approved-device).
    */
@@ -1286,7 +1427,7 @@ export function createApp(deps?: {
     if (typeof deviceId !== "string" || !validDeviceId(deviceId)) {
       return fail("AUTH_INVALID_REQUEST", "deviceId is required.", 400);
     }
-    const caller = await verifyCaller(env, token);
+    const caller = await verifyCaller(env, token ?? "");
     if (!caller) {
       return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
     }
@@ -1309,7 +1450,7 @@ export function createApp(deps?: {
     if (!entitlement || entitlement.plan !== "pro") {
       return fail(
         "UPGRADE_REQUIRED",
-        "This account is not Pro yet — upgrade first, then check again.",
+        "This account is not Pro yet ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â upgrade first, then check again.",
         403,
       );
     }
@@ -1317,7 +1458,7 @@ export function createApp(deps?: {
     if (siblings.some((row) => row.status === "active")) {
       return fail(
         "NEEDS_APPROVAL",
-        "An approved device on this account must approve this one — open Devices to ask.",
+        "An approved device on this account must approve this one ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â open Devices to ask.",
         403,
       );
     }
@@ -1333,7 +1474,7 @@ export function createApp(deps?: {
         return json({ status: "ok", version: "v1" });
       }
       if (req.method === "GET" && path === "/version") {
-        // Informational only — no client gates on this. Pro has no device
+        // Informational only ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no client gates on this. Pro has no device
         // cap ("unlimited"); Free covers FREE_DEVICE_CAP machines.
         return json({
           api: "v1",
@@ -1370,7 +1511,7 @@ export function createApp(deps?: {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
-      // Operator console (ADR-041). The page itself holds no authority —
+      // Operator console (ADR-041). The page itself holds no authority ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
       // every call it makes re-presents the operator key.
       if (req.method === "GET" && path === "/admin") {
         return new Response(adminPage(), {
@@ -1416,7 +1557,7 @@ export function createApp(deps?: {
           const accountId = decodeURIComponent(match[1]);
           const action = match[3];
           // Supabase ids are uuids; keep the charset tight (no path tricks,
-          // no PostgREST operator injection — values still travel encoded).
+          // no PostgREST operator injection ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â values still travel encoded).
           if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) {
             return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
           }
@@ -1464,11 +1605,62 @@ export function createApp(deps?: {
         return handleBroadcastCreate(req, env);
       }
       {
-        // /v1/admin/notifications/<id> — broadcast ids are `bc_<base36>_<12>`.
+        // /v1/admin/notifications/<id> ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â broadcast ids are `bc_<base36>_<12>`.
         const notifMatch = /^\/v1\/admin\/notifications\/([^/]+)\/?$/.exec(path);
         if (notifMatch && req.method === "DELETE") {
           return handleBroadcastDelete(req, env, decodeURIComponent(notifMatch[1]));
         }
+      }
+      if (path.startsWith("/v1/pwa")) {
+        const pwaResponse = await pwa(req, env, path, url);
+        if (pwaResponse) return pwaResponse;
+      }
+      {
+        // Cloud control plane (Stage 31A, ADR-060). Session routes verify the
+        // Keres account; runner routes verify a short-lived machine token.
+        // Keres Remote presents the same account through its opaque cookie.
+        const cloudResponse = await handleCloudRequest(
+          {
+            service: deps?.cloud ?? productionCloudService(env),
+            verifySession:
+              deps?.cloudSession ??
+              (async (request, workerEnv) => {
+                const token = bearerToken(request);
+                if (token) return verifyCaller(workerEnv, token);
+                return pwaAccountId(request, workerEnv, pwaDeps);
+              }),
+            entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
+            now,
+          },
+          req,
+          env,
+          path,
+          url,
+        );
+        if (cloudResponse) return cloudResponse;
+      }
+      {
+        // Managed integrations (ADR-072): the platform Composio key lives
+        // only here; every user-scoped call is namespaced server-side.
+        const integrationsResponse = await handleIntegrationsRequest(
+          {
+            cloud: deps?.cloud ?? productionCloudService(env),
+            verifySession:
+              deps?.cloudSession ??
+              (async (request, workerEnv) => {
+                const token = bearerToken(request);
+                if (token) return verifyCaller(workerEnv, token);
+                return pwaAccountId(request, workerEnv, pwaDeps);
+              }),
+            entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
+            now,
+            fetchImpl: deps?.integrationsFetch,
+          },
+          req,
+          env,
+          path,
+        );
+        if (integrationsResponse) return integrationsResponse;
       }
       return fail("NOT_FOUND", "Unknown endpoint.", 404);
     } catch {
@@ -1487,5 +1679,14 @@ export default {
       return createApp({ links: createKvLinkStore(env.LINKS) })(req, env);
     }
     return app(req, env);
+  },
+  /**
+   * Cron trigger (every minute): wake due machines, queue overlapping jobs,
+   * and run the runaway-billing watchdog. Idempotent by occurrence id.
+   */
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    const cloud = productionCloudService(env);
+    if (!cloud) return;
+    await cloud.tick();
   },
 };

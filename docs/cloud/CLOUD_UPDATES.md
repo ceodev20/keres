@@ -1480,3 +1480,19 @@ Rollback:
         [ Update ]
 
 Everything else belongs underneath the architecture.
+---
+
+## Stage 31 Addendum - Image Updates On Wake (ADR-060)
+
+Cloud runtime updates use immutable image tags:
+
+1. CI publishes `keres-cloud-runner:<version>`.
+2. The control plane records the image version per machine.
+3. On the next wake, if the machine image is older and compatible, the
+   provider updates the machine image before start.
+4. The volume at `/data` is untouched.
+5. The runner reports its version; a mismatch fails closed with
+   `CLOUD_RUNNER_VERSION_MISMATCH`.
+
+A running job is never updated in place. Rollback is a pointer change to the
+previous image tag, applied on the next wake.

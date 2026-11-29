@@ -145,24 +145,35 @@ pub async fn gateway_reveal_token(state: State<'_, AppState>) -> Result<String, 
     result
 }
 
-/// Toggles developer-access disclosure (raw CDP/BiDi connection details in
-/// the Runtimes UI). A disclosure control only - see stage12.md Phase F.
+/// Toggles developer surfaces (ADR-070) and/or raw CDP/BiDi endpoint
+/// disclosure. A disclosure control only - see stage12.md Phase F and
+/// ADR-070. Both fields are optional so older frontends keep working.
 #[tauri::command]
 pub async fn dev_access_configure(
     state: State<'_, AppState>,
-    show_endpoints: bool,
+    show_endpoints: Option<bool>,
+    developer_mode: Option<bool>,
 ) -> Result<(), KeresErrorDto> {
     guard_security_action(state.inner(), "security.dev_access").map_err(KeresErrorDto::from)?;
     let result = (|| {
         {
             let mut config = state.config.write().map_err(|_| lock_poisoned())?;
-            config.developer_access.show_endpoints = show_endpoints;
+            if let Some(show_endpoints) = show_endpoints {
+                config.developer_access.show_endpoints = show_endpoints;
+            }
+            if let Some(developer_mode) = developer_mode {
+                config.developer_access.developer_mode = developer_mode;
+            }
             state
                 .config_manager
                 .save(&config)
                 .map_err(|error| error.to_dto())?;
         }
-        log::info!("developer access disclosure updated (show_endpoints={show_endpoints})");
+        log::info!(
+            "developer access updated (show_endpoints={:?}, developer_mode={:?})",
+            show_endpoints,
+            developer_mode
+        );
         Ok(())
     })();
     audit_outcome(state.inner(), "security.dev_access", &result);

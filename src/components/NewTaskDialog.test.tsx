@@ -105,6 +105,8 @@ const madeTask = (id: string): TaskDefinition =>
 
 describe("NewTaskDialog", () => {
   beforeEach(() => {
+    agentState.agents = [agent];
+    agentState.providers = [];
     taskState.createRecordingReplay.mockReset().mockResolvedValue(madeTask("task_new"));
     taskState.scheduleRecordingReplay.mockReset().mockResolvedValue(madeTask("task_new"));
   });
@@ -134,6 +136,21 @@ describe("NewTaskDialog", () => {
     expect(taskState.scheduleRecordingReplay).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(/Show the task/i));
     expect(onCreated).toHaveBeenCalledWith("task_new");
+  });
+
+  it("creates a local replay task with no AI provider or agent", async () => {
+    agentState.agents = [];
+    agentState.providers = [];
+    renderDialog();
+    fireEvent.change(screen.getByTestId("new-task-name"), { target: { value: "Morning check" } });
+    fireEvent.change(screen.getByTestId("new-task-recording"), { target: { value: "rec_1" } });
+    expect(screen.getByTestId("new-task-save")).toBeEnabled();
+    fireEvent.click(screen.getByTestId("new-task-save"));
+    await waitFor(() =>
+      expect(taskState.createRecordingReplay).toHaveBeenCalledWith(
+        expect.objectContaining({ agentId: "local", recordingId: "rec_1" }),
+      ),
+    );
   });
 
   it("creates a scheduled task when a schedule is set", async () => {

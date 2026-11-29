@@ -15,6 +15,7 @@ from ._errors import (
     UnsupportedCapabilityError,
     from_gateway_error,
 )
+from .cloud import CloudApiError, KeresCloudClient
 from .sync_api import keres
 
 __version__ = "0.1.0"

@@ -18,7 +18,7 @@ const mock = vi.hoisted(() => ({
     },
     health: null,
     paths: [],
-    config: null,
+    config: null as null | { developerAccess: { developerMode: boolean } },
     loading: false,
     error: null as string | null,
     load: vi.fn(),
@@ -82,6 +82,7 @@ vi.mock("../stores/humanRecorderOverlayStore", () => ({
 describe("AppShell", () => {
   beforeEach(() => {
     mock.state.error = null;
+    mock.state.config = null;
     mock.runtimeState.runtimes = [];
   });
 
@@ -93,15 +94,42 @@ describe("AppShell", () => {
     );
   }
 
-  it("renders the choices-first navigation", () => {
+  it("renders the agency-first navigation without developer entries", () => {
     renderShell();
 
     expect(screen.getByText("Home")).toBeInTheDocument();
     expect(screen.getByText("Profiles")).toBeInTheDocument();
+    expect(screen.getByText("Browsers")).toBeInTheDocument();
+    expect(screen.getByText("Tasks")).toBeInTheDocument();
     expect(screen.queryByText("Activity")).not.toBeInTheDocument();
-    expect(screen.getByText("Diagnostics")).toBeInTheDocument();
+    // Settings is a normal-user surface, never filed under "Developer".
     expect(screen.getByText("Settings")).toBeInTheDocument();
+    expect(screen.queryByText("Diagnostics")).not.toBeInTheDocument();
+    expect(screen.queryByText("Developer")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("developer-nav")).not.toBeInTheDocument();
     expect(screen.getByText("Keres v0.1.0")).toBeInTheDocument();
+  });
+
+  it("reveals Diagnostics in an Advanced tools group when Developer Mode is on", () => {
+    mock.state.config = { developerAccess: { developerMode: true } };
+
+    renderShell();
+
+    expect(screen.getByTestId("developer-nav")).toBeInTheDocument();
+    expect(screen.getByText("Advanced tools")).toBeInTheDocument();
+    expect(screen.getByText("Diagnostics")).toBeInTheDocument();
+  });
+
+  it("highlights Settings with the same active style as primary navigation", () => {
+    render(
+      <MemoryRouter initialEntries={["/settings"]}>
+        <AppShell />
+      </MemoryRouter>,
+    );
+
+    const link = screen.getByText("Settings").closest("a");
+    expect(link?.className).toContain("bg-brand-gradient");
+    expect(link?.className).toContain("text-white");
   });
 
   it("shows the activity rail by default and collapses it on demand", () => {

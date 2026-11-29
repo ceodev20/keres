@@ -15,7 +15,13 @@ use crate::agent::model::FailureInfo;
 use crate::tasks::delivery::TaskDelivery;
 use crate::tasks::schedule::Schedule;
 
-pub const TASK_SCHEMA_VERSION: u32 = 2;
+pub const TASK_SCHEMA_VERSION: u32 = 4;
+
+/// Reserved task owner for deterministic replays that need no AI agent. A
+/// recording task may be owned by "local": the profile comes from the
+/// recording, and no provider/agent is required to replay it. Real agents use
+/// generated `agent_*` ids, so this can never collide.
+pub const LOCAL_REPLAY_AGENT_ID: &str = "local";
 
 /// Bounds for user-editable retry behavior. Ceilings keep a misbehaving
 /// definition from producing unbounded work.
@@ -195,6 +201,11 @@ pub enum ExecutionTarget {
     #[default]
     Auto,
     Desktop,
+    /// Scheduled/executed by the Keres Cloud runner (Stage 31, ADR-060).
+    Cloud,
+    /// A canonical workflow replay (ADR-074). `Recording` remains as a legacy
+    /// alias for old tasks.
+    Workflow,
     Recording,
 }
 
@@ -227,6 +238,18 @@ pub struct TaskDefinition {
     pub delivery: Option<TaskDelivery>,
     #[serde(default)]
     pub execution_target: ExecutionTarget,
+    /// For a cloud copy (ADR-071): the id of the desktop task it was copied
+    /// from. `None` for normal tasks and for legacy cloud tasks that were
+    /// moved rather than copied. Set only on copies; never inherited by a
+    /// further desktop duplicate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_copy_of: Option<String>,
+    /// Canonical workflow reference (ADR-074). New workflow tasks set this;
+    /// `recording_id` remains as a compatibility mirror during migration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_revision: Option<u32>,
     #[serde(default)]
     pub constraints: TaskConstraints,
     #[serde(default)]
@@ -235,9 +258,10 @@ pub struct TaskDefinition {
     /// existence/cycles, never used to gate execution in this stage.
     #[serde(default)]
     pub depends_on: Vec<String>,
-    /// Optional compiled task-recording reference: when set with
-    /// `execution_target = Recording`, dispatch replays the recording
-    /// LLM-free instead of starting an agent (recording/playback stage).
+    /// Optional task-recording reference: when set with
+    /// `execution_target = Recording` or `Cloud`, dispatch replays the
+    /// recording LLM-free instead of starting an agent (recording/playback
+    /// stage, including scheduled cloud runs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_id: Option<String>,
     /// The Stage 24 schedule: WHAT stays here, WHEN lives here too, as one
@@ -283,12 +307,15 @@ impl TaskDefinition {
                 "the task description must be 500 characters or fewer",
             ));
         }
-        if self.agent_id.trim().is_empty() {
+        if self.agent_id.trim().is_empty()
+            && self.workflow_id.is_none()
+            && self.execution_target != ExecutionTarget::Workflow
+        {
             return Err(crate::errors::KeresError::task_invalid(
                 "a task needs an agent",
             ));
         }
-        if self.goal.trim().is_empty() {
+        if self.goal.trim().is_empty() && self.workflow_id.is_none() {
             return Err(crate::errors::KeresError::task_invalid(
                 "a task needs a goal — describe what Keres should do",
             ));
@@ -303,6 +330,18 @@ impl TaskDefinition {
                 "the task instructions are too long",
             ));
         }
+        if let Some(workflow_id) = self.workflow_id.as_deref() {
+            crate::workflows::validate_workflow_id(workflow_id.trim())?;
+            if self.workflow_revision == Some(0) {
+                return Err(crate::errors::KeresError::task_invalid(
+                    "a workflow revision must be at least 1",
+                ));
+            }
+        } else if self.execution_target == ExecutionTarget::Workflow {
+            return Err(crate::errors::KeresError::task_invalid(
+                "a Workflow task needs a workflow_id to replay",
+            ));
+        }
         if self.execution_target == ExecutionTarget::Recording
             && self
                 .recording_id
@@ -315,9 +354,13 @@ impl TaskDefinition {
                 "a Recording task needs a recording_id to replay",
             ));
         }
-        if self.execution_target != ExecutionTarget::Recording && self.recording_id.is_some() {
+        if self.execution_target != ExecutionTarget::Recording
+            && self.execution_target != ExecutionTarget::Cloud
+            && self.execution_target != ExecutionTarget::Workflow
+            && self.recording_id.is_some()
+        {
             return Err(crate::errors::KeresError::task_invalid(
-                "recording_id is only valid on a Recording task",
+                "recording_id is only valid on a Recording or Cloud task",
             ));
         }
         if let Some(delivery) = &self.delivery {
@@ -507,6 +550,9 @@ mod tests {
             output_policy: OutputPolicy::SaveResult,
             delivery: None,
             execution_target: ExecutionTarget::Auto,
+            cloud_copy_of: None,
+            workflow_id: None,
+            workflow_revision: None,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
@@ -556,6 +602,24 @@ mod tests {
         assert_eq!(parsed.version, 0); // pre-versioning documents parse as v0
         assert!(parsed.depends_on.is_empty());
         assert!(parsed.schedule.is_none());
+        assert!(parsed.cloud_copy_of.is_none());
+    }
+
+    #[test]
+    fn cloud_copy_link_round_trips_and_legacy_documents_load_without_it() {
+        let mut definition = sample();
+        definition.execution_target = ExecutionTarget::Cloud;
+        definition.cloud_copy_of = Some("task_origin".to_string());
+        let json = serde_json::to_value(&definition).unwrap();
+        assert_eq!(json["cloudCopyOf"], "task_origin");
+        let decoded: TaskDefinition = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded.cloud_copy_of.as_deref(), Some("task_origin"));
+
+        // A pre-ADR-071 definition has no `cloudCopyOf` key at all.
+        let mut legacy = json;
+        legacy.as_object_mut().unwrap().remove("cloudCopyOf");
+        let decoded: TaskDefinition = serde_json::from_value(legacy).unwrap();
+        assert!(decoded.cloud_copy_of.is_none());
     }
 
     #[test]

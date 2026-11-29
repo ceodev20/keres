@@ -504,12 +504,35 @@ impl TaskManager {
     /// Saved as a draft that never fires. Arming failures are loud: the
     /// Draft copy is left in place AND the error is returned.
     pub fn duplicate(&self, task_id: &str) -> Result<TaskDefinition, KeresError> {
+        self.duplicate_with_target(task_id, None, true)
+    }
+
+    /// Copy a task, optionally forcing the copy's execution target.
+    ///
+    /// Cloud copies (ADR-071) are always READY so the cloud runner can queue
+    /// them, carry `cloud_copy_of`, and are named "(Cloud)" so the desktop
+    /// list and the cloud list are distinguishable. `include_schedule`
+    /// decides whether a schedule travels: the Schedules surface copies it
+    /// (cloud schedule), the Tasks surface does not (cloud task only).
+    pub fn duplicate_with_target(
+        &self,
+        task_id: &str,
+        target: Option<ExecutionTarget>,
+        include_schedule: bool,
+    ) -> Result<TaskDefinition, KeresError> {
         let existing = self.store.load(task_id)?;
-        let carry_schedule =
-            matches!(existing.status, TaskStatus::Scheduled) && existing.schedule.is_some();
+        let cloud_copy = matches!(target, Some(ExecutionTarget::Cloud));
+        let carry_schedule = !cloud_copy
+            && include_schedule
+            && matches!(existing.status, TaskStatus::Scheduled)
+            && existing.schedule.is_some();
         let copy = TaskDefinition {
             id: String::new(), // assigned by create()
-            name: format!("{} (copy)", existing.name),
+            name: if cloud_copy {
+                format!("{} (Cloud)", existing.name)
+            } else {
+                format!("{} (copy)", existing.name)
+            },
             description: existing.description.clone(),
             agent_id: existing.agent_id.clone(),
             goal: existing.goal.clone(),
@@ -517,12 +540,23 @@ impl TaskManager {
             priority: existing.priority,
             output_policy: existing.output_policy,
             delivery: existing.delivery.clone(),
-            execution_target: existing.execution_target,
+            execution_target: target.unwrap_or(existing.execution_target),
+            cloud_copy_of: if cloud_copy {
+                Some(existing.id.clone())
+            } else {
+                None
+            },
+            workflow_id: existing.workflow_id.clone(),
+            workflow_revision: existing.workflow_revision,
             constraints: existing.constraints.clone(),
             retry: existing.retry.clone(),
             depends_on: existing.depends_on.clone(),
             recording_id: existing.recording_id.clone(),
-            schedule: existing.schedule.as_ref().map(reset_schedule_runtime),
+            schedule: if include_schedule {
+                existing.schedule.as_ref().map(reset_schedule_runtime)
+            } else {
+                None
+            },
             deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
@@ -531,6 +565,12 @@ impl TaskManager {
             schema_version: TASK_SCHEMA_VERSION,
         };
         let created = self.create(copy)?;
+        if cloud_copy {
+            // READY so the cloud runner can queue it. If it carries a
+            // schedule, that schedule is synced to the server by the caller
+            // and is never scanned locally for a Cloud target.
+            return self.activate(&created.id);
+        }
         if !carry_schedule {
             return Ok(created);
         }
@@ -790,18 +830,22 @@ impl TaskManager {
             .list()?
             .into_iter()
             .filter(|definition| {
-                definition.schedule.as_ref().is_some_and(|schedule| {
-                    schedule.is_scannable()
-                        && matches!(
-                            definition.status,
-                            TaskStatus::Scheduled
-                                | TaskStatus::Queued
-                                | TaskStatus::Running
-                                | TaskStatus::Paused
-                                | TaskStatus::Retrying
-                                | TaskStatus::Cancelling
-                        )
-                })
+                // Cloud-target tasks are dispatched by the Keres Cloud runner,
+                // never by the desktop scheduler (ADR-060). This prevents the
+                // same occurrence from running twice.
+                definition.execution_target != ExecutionTarget::Cloud
+                    && definition.schedule.as_ref().is_some_and(|schedule| {
+                        schedule.is_scannable()
+                            && matches!(
+                                definition.status,
+                                TaskStatus::Scheduled
+                                    | TaskStatus::Queued
+                                    | TaskStatus::Running
+                                    | TaskStatus::Paused
+                                    | TaskStatus::Retrying
+                                    | TaskStatus::Cancelling
+                            )
+                    })
             })
             .collect();
         for mut definition in candidates {
@@ -1102,12 +1146,27 @@ impl TaskManager {
         let now = crate::runtime::model::now_millis();
         let prompt = definition.compose_prompt();
         let timeout_ms = definition.constraints.timeout_ms;
-        // Recording tasks replay a compiled recording LLM-free; everything else
-        // runs the agent as before (Stage 24 scheduler routes recordings here).
-        let started = if definition.execution_target == ExecutionTarget::Recording {
-            let recording_id = definition.recording_id.as_deref().unwrap_or("").to_string();
+        // Saved recordings replay LLM-free on desktop and in the cloud. The
+        // execution target says WHERE it runs; workflow_id/recording_id says
+        // HOW. Canonical workflows take precedence (ADR-074).
+        let workflow_id = definition
+            .workflow_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty());
+        let recording_id = definition
+            .recording_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty());
+        let replay_agent = if definition.agent_id.trim().is_empty() {
+            None
+        } else {
+            Some(definition.agent_id.as_str())
+        };
+        let started = if let Some(workflow_id) = workflow_id {
+            self.runner.start_workflow(workflow_id, None, replay_agent)
+        } else if let Some(recording_id) = recording_id {
             self.runner
-                .start_recording(&recording_id, None, Some(&definition.agent_id))
+                .start_recording(recording_id, None, replay_agent)
         } else {
             self.runner.start(&definition.agent_id, &prompt)
         };
@@ -2111,6 +2170,9 @@ mod tests {
             output_policy: Default::default(),
             delivery: None,
             execution_target: Default::default(),
+            cloud_copy_of: None,
+            workflow_id: None,
+            workflow_revision: None,
             constraints: TaskConstraints::default(),
             retry: TaskRetryPolicy::default(),
             depends_on: Vec::new(),
@@ -2202,6 +2264,7 @@ mod tests {
 
         let mut request = sample_request("agent_1");
         request.delivery = Some(crate::tasks::delivery::TaskDelivery {
+            remote: false,
             channels: vec![crate::tasks::delivery::DeliveryChannel {
                 id: "del_ops".to_string(),
                 toolkit: "slack".to_string(),
@@ -2994,6 +3057,44 @@ mod tests {
         let copy = h.manager.duplicate(&task.id).unwrap();
         assert_eq!(copy.status, TaskStatus::Draft);
         assert!(copy.schedule.is_none());
+    }
+
+    #[test]
+    fn cloud_copy_keeps_the_original_intact_and_links_the_copy() {
+        use crate::tasks::model::ExecutionTarget;
+        let h = harness("cloud-copy");
+        let task = h.manager.create(sample_request("agent_1")).unwrap();
+        h.manager.activate(&task.id).unwrap();
+
+        let copy = h
+            .manager
+            .duplicate_with_target(&task.id, Some(ExecutionTarget::Cloud), true)
+            .unwrap();
+
+        assert_ne!(copy.id, task.id);
+        assert_eq!(copy.execution_target, ExecutionTarget::Cloud);
+        assert_eq!(copy.cloud_copy_of.as_deref(), Some(task.id.as_str()));
+        assert_eq!(copy.status, TaskStatus::Ready);
+        assert!(copy.name.ends_with("(Cloud)"));
+
+        let original = h.manager.get(&task.id).unwrap();
+        assert_eq!(original.execution_target, ExecutionTarget::Auto);
+        assert!(original.cloud_copy_of.is_none());
+        assert_eq!(original.status, TaskStatus::Ready);
+    }
+
+    #[test]
+    fn cloud_task_copy_can_drop_the_schedule() {
+        use crate::tasks::model::ExecutionTarget;
+        let h = harness("cloud-task-copy");
+        let task = h.manager.create(sample_request("agent_1")).unwrap();
+        h.manager.activate(&task.id).unwrap();
+        let copy = h
+            .manager
+            .duplicate_with_target(&task.id, Some(ExecutionTarget::Cloud), false)
+            .unwrap();
+        assert!(copy.schedule.is_none());
+        assert_eq!(copy.execution_target, ExecutionTarget::Cloud);
     }
 
     #[test]

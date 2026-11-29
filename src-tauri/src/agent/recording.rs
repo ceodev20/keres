@@ -382,6 +382,14 @@ impl RecordingWriter {
 
 /// Versioned persistence for recordings, separate from the task system so
 /// ad-hoc agent runs (not only tasks) can be captured.
+fn strip_bom(bytes: &[u8]) -> &[u8] {
+    if bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF {
+        &bytes[3..]
+    } else {
+        bytes
+    }
+}
+
 pub struct RecordingStore {
     dir: PathBuf,
 }
@@ -435,7 +443,7 @@ impl RecordingStore {
                 KeresError::storage("unable to read recording").with_context(error.to_string())
             }
         })?;
-        serde_json::from_slice(&bytes).map_err(|error| {
+        serde_json::from_slice(strip_bom(&bytes)).map_err(|error| {
             KeresError::storage("recording is unreadable").with_context(error.to_string())
         })
     }
@@ -470,7 +478,7 @@ impl RecordingStore {
                     KeresError::storage("unable to read recording").with_context(error.to_string())
                 })
                 .and_then(|bytes| {
-                    serde_json::from_slice::<TaskRecording>(&bytes).map_err(|error| {
+                    serde_json::from_slice::<TaskRecording>(strip_bom(&bytes)).map_err(|error| {
                         KeresError::storage("recording is unreadable")
                             .with_context(error.to_string())
                     })

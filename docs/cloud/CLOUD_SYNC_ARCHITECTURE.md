@@ -1786,3 +1786,22 @@ Run
 Execute on the Chosen Environment
 
 This separation keeps the architecture simple while leaving room for secure, enterprise-grade distributed execution later.
+---
+
+## Stage 31 Addendum - Encrypted Bundle Sync (ADR-061)
+
+Cloud sync transfers an encrypted workspace bundle, not a raw browser profile
+directory. The bundle is a ZIP of allowlisted workspace trees
+(`profiles/`, `tasks/`, `agents/`, `recordings/`, `human_recordings/`,
+`ai_files/`) wrapped in the established Argon2id + AES-256-GCM envelope.
+
+Rules:
+
+- The control plane stores bundle metadata and an encrypted key envelope only.
+- Bundle bytes live in R2 under the account/bundle id.
+- The runner extracts with a zip-slip guard and writes only allowlisted roots.
+- No key -> `CLOUD_NEEDS_UNLOCK`; never a plaintext fallback.
+- Device-key mode requires the desktop to release the key.
+- Escrow mode is explicit consent and is disclosed in the UI.
+- Provider keys and proxy credentials are not in the bundle; they arrive via
+  machine environment or require re-authentication.

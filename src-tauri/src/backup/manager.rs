@@ -25,6 +25,7 @@ use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::crypto;
@@ -139,6 +140,24 @@ struct Collected {
     size: u64,
 }
 
+/// Free/anonymous accounts may create at most this many local backups over
+/// the lifetime of the install. Counting creations (not retained files)
+/// closes the "back up 3, delete them, create 3 more profiles" loophole.
+pub const FREE_BACKUP_LIMIT: u32 = 3;
+const BACKUP_LEDGER: &str = "backup_ledger.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupLedger {
+    #[serde(default = "default_ledger_version")]
+    schema_version: u32,
+    #[serde(default)]
+    created: u32,
+}
+
+fn default_ledger_version() -> u32 {
+    1
+}
 pub struct BackupManager {
     storage: StoragePaths,
 }
@@ -175,7 +194,7 @@ impl BackupManager {
         self.create_workspace_inner(dest, options, live_profile_ids, password, true)
     }
 
-    /// Engine-internal staging (Koofr upload scratch): skips the user-facing
+    /// Engine-internal staging (cloud upload scratch): skips the user-facing
     /// destination guard. That guard exists to stop users from backing up
     /// into a folder the backup itself collects (self-inclusion) — an
     /// engine-created temp file that is uploaded and deleted immediately
@@ -689,6 +708,76 @@ impl BackupManager {
 
     // --- history ----------------------------------------------------------
 
+    fn ledger_file(&self) -> std::path::PathBuf {
+        self.storage.data_dir.join(BACKUP_LEDGER)
+    }
+
+    /// Number of backups this install has ever created. Missing ledger = 0;
+    /// a corrupt ledger fails closed so it cannot be used to reset the cap.
+    pub fn created_count(&self) -> Result<u32, KeresError> {
+        let path = self.ledger_file();
+        if !path.is_file() {
+            return Ok(0);
+        }
+        let bytes = std::fs::read(&path).map_err(|error| {
+            KeresError::storage("unable to read backup usage").with_context(error.to_string())
+        })?;
+        let ledger: BackupLedger = serde_json::from_slice(strip_bom(&bytes))
+            .map_err(|_| KeresError::backup_corrupted("backup usage ledger is invalid"))?;
+        Ok(ledger.created)
+    }
+
+    /// Records one successful backup creation. Called after the archive lands.
+    pub fn record_creation(&self) -> Result<u32, KeresError> {
+        let created = self.created_count()?.saturating_add(1);
+        let ledger = BackupLedger {
+            schema_version: 1,
+            created,
+        };
+        let bytes = serde_json::to_vec_pretty(&ledger).map_err(|error| {
+            KeresError::internal(format!("backup usage ledger failed: {error}"))
+        })?;
+        atomic_write(&self.ledger_file(), &bytes)?;
+        Ok(created)
+    }
+
+    /// Releases a reservation made before a backup that failed. Never below 0.
+    pub fn release_creation(&self) -> Result<u32, KeresError> {
+        let created = self.created_count()?.saturating_sub(1);
+        let ledger = BackupLedger {
+            schema_version: 1,
+            created,
+        };
+        let bytes = serde_json::to_vec_pretty(&ledger).map_err(|error| {
+            KeresError::internal(format!("backup usage ledger failed: {error}"))
+        })?;
+        atomic_write(&self.ledger_file(), &bytes)?;
+        Ok(created)
+    }
+
+    /// Free and anonymous users may create at most [`FREE_BACKUP_LIMIT`]
+    /// local backups over the install's lifetime. Pro is unlimited.
+    pub fn check_free_backup_allowed(&self, is_pro: bool) -> Result<(), KeresError> {
+        if is_pro {
+            return Ok(());
+        }
+        // Existing installs may predate the ledger: count retained history as
+        // a floor so a user with three old backups cannot add three more.
+        let history = self
+            .list_history()
+            .map(|entries| entries.len() as u32)
+            .unwrap_or(0);
+        if self.created_count()?.max(history) >= FREE_BACKUP_LIMIT {
+            return Err(KeresError::new(
+                "BACKUP_LIMIT_REACHED",
+                crate::errors::ErrorCategory::Storage,
+                format!(
+                    "Free backups are limited to {FREE_BACKUP_LIMIT} per install. Upgrade to Pro for unlimited local backups.",
+                ),
+            ));
+        }
+        Ok(())
+    }
     pub fn list_history(&self) -> Result<Vec<BackupHistoryEntry>, KeresError> {
         if !self.history_file().is_file() {
             return Ok(Vec::new());
@@ -1611,7 +1700,7 @@ mod tests {
         // the restored profile would come back without its data directory —
         // which the profile manager reads as a corrupt restore (and the CLI
         // then deletes every restored profile). Found live: a two-machine
-        // Koofr restore failed with "profile … has metadata but its browser
+        // A remote-storage restore failed with "profile … has metadata but its browser
         // data directory is missing".
         let (_tmp, storage) = test_storage();
         // A profile with metadata but NO browser data (never launched).
@@ -1886,13 +1975,13 @@ mod tests {
 
     #[test]
     fn internal_staging_accepts_temp_dir_while_user_guard_holds() {
-        // The Koofr upload path stages its scratch `.kbackup` under the
+        // The cloud upload path stages its scratch `.kbackup` under the
         // storage temp dir: engine-internal staging must allow it, while the
         // user-facing guard still refuses workspace-internal destinations.
         let (_tmp, storage) = test_storage();
         seed_profile(&storage, "alpha", false);
         let manager = BackupManager::new(storage);
-        let staged = manager.storage.temp_dir.join("koofr-scratch.kbackup");
+        let staged = manager.storage.temp_dir.join("upload-scratch.kbackup");
         assert!(
             manager
                 .create_workspace(&staged, &CreateOptions::all(), &[], None)

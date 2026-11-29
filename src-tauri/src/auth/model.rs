@@ -195,7 +195,7 @@ impl Feature {
     /// UI layers "coming soon" copy on top; kept public for those stages.
     #[allow(dead_code)]
     pub fn implemented_in_this_build(&self) -> bool {
-        matches!(self, Feature::UnlimitedProfiles)
+        matches!(self, Feature::UnlimitedProfiles | Feature::Cloud)
     }
 }
 

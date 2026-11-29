@@ -1,4 +1,4 @@
-Absolutely. The key architectural correction is that Keres Backend is not a user-data backend. Keres remains local-first, while Koofr and backup/restore provide user-controlled persistence and portability.
+Absolutely. The key architectural correction is that Keres Backend is not a user-data backend. Keres remains local-first, while Cloud Files backups and local backup/restore provide user-controlled persistence and portability.
 
 Keres Browser — Development Stages
 
@@ -39,7 +39,7 @@ Examples:
 - Gecko/Camoufox → browser engine
 - Playwright → compatibility layer
 - Composio → external SaaS integrations
-- Koofr → user-controlled cloud storage
+- Cloud Files → user-owned backups and workspace storage
 - Cloud providers → infrastructure for cloud execution
 - Supabase → authentication/database primitives
 - Cloudflare Workers → Keres API/backend boundary
@@ -83,11 +83,11 @@ Keres Desktop
  │
  ├──────────────► Local Storage
  │
- ├──────────────► User-Controlled Sync
- │                  (Koofr)
+ ├──────────────► Cloud Files Backups
+ │                  (Keres Cloud Files)
  │
  └──────────────► Backup / Restore
-                    (user-selected destination)
+                    (local or user-selected destination)
 
 Keres should therefore avoid collecting or storing user workspace data centrally.
 
@@ -157,12 +157,12 @@ Keres should not turn these into centrally stored cloud records merely for conve
                            │
              ┌─────────────┴─────────────┐
              │                           │
-       Local Workspace             User-Controlled
-             │                       Storage
-             │                           │
-             ▼                           ▼
-       Local Database                 Koofr
-       Local Files                Optional Sync
+       Local Workspace             Cloud Files
+              │                       Backups
+              │                           │
+              ▼                           ▼
+       Local Database                Cloud Files
+       Local Files                 Optional Backups
        Local Secrets                     │
              │                           │
              └─────────────┬─────────────┘
@@ -213,12 +213,12 @@ External services attach at defined boundaries:
        ┌───────────┼────────────┐
        │           │            │
        ▼           ▼            ▼
-   Composio      Koofr      Cloud Providers
- Integrations     Sync       Infrastructure
-                   │
-                   │
-              User-controlled
-                 storage
+   Composio     Cloud Files   Cloud Providers
+ Integrations     Backups      Infrastructure
+                    │
+                    │
+               Keres Cloud
+                  storage
 
 ---
 
@@ -1063,28 +1063,31 @@ The CLI is another interface to Keres, not another Keres.
 
 ---
 
-Stage 29 — User-Controlled Sync with Koofr
+Stage 29 — Cloud Files Backups
 
 Goal
 
-Allow users to synchronize their Keres workspace using storage they control.
+Let users keep a copy of their Keres workspace in Keres Cloud Files without
+depending on a third-party storage account.
 
 Keres Desktop
       │
       ▼
-Sync Layer
+Backup Engine
       │
       ▼
-Koofr
+Cloud Files
       │
       ▼
-User Storage
+Keres-managed storage (user's cloud quota)
 
-Keres should not store synchronized workspace data on Keres servers.
+Uploads and downloads are explicit user actions. Keres never uploads or
+syncs workspace data on its own; backups are ordinary `.kbackup` files the
+user can list, download, and restore.
 
 Scope
 
-Support synchronization of appropriate user-owned data such as:
+Support backup and restore of appropriate user-owned data such as:
 
 - Profiles
 - Identity configurations
@@ -1097,28 +1100,18 @@ Support synchronization of appropriate user-owned data such as:
 
 Sensitive credentials and secrets require separate protection and should not automatically be treated like ordinary workspace files.
 
-Scope
+Implemented in the Backups page:
 
-Implement:
-
-- Koofr authentication
-- User authorization
-- Sync configuration
-- Encryption strategy
-- Versioning
-- Conflict detection
-- Conflict resolution
-- Offline operation
-- Retry handling
-- Integrity verification
-- Sync status
-- Sync history
-- Deletion propagation
-- Recovery
+- Upload an existing `.kbackup` file to the `backups` folder in Cloud Files
+- List remote backups with size and timestamp
+- Download a remote backup
+- Restore a downloaded backup through the existing backup engine
+- Quota-aware errors that name Cloud Files
+- Pro-gated access using the user's Cloud Files quota
 
 Principle
 
-«Keres provides the sync mechanism. The user owns the storage.»
+«Keres provides the backup path. The user's Cloud Files quota holds the copy.»
 
 ---
 
@@ -1283,7 +1276,7 @@ After Stage 31, the product architecture should look like:
    Composio                 User Storage
    Integrations             │
                              ├── Local
-                             ├── Koofr
+                             ├── Cloud Files
                              └── Backup
                                  
        │
@@ -1354,13 +1347,15 @@ Entitlement
   ↓
 Keres Desktop
 
-Sync:
+Cloud backups:
 
 Keres Desktop
   ↓
-Koofr
+Backup Engine
   ↓
-User-Controlled Storage
+Cloud Files
+  ↓
+Keres-managed storage
 
 Backup:
 
@@ -1405,7 +1400,7 @@ Free
 Paid
  │
  ├── Expanded Profile Limits
- ├── User-Controlled Sync
+ ├── Cloud Backups
  ├── CLI
  ├── Advanced Automation
  └── Cloud Execution Features
@@ -1499,7 +1494,7 @@ Stage 25  Composio Integration
 Stage 26  Keres Authentication & Licensing
 Stage 27  Keres Backend Platform
 Stage 28  Keres CLI
-Stage 29  User-Controlled Sync with Koofr
+Stage 29  Cloud Files Backups
 Stage 30  Backup & Restore
 Stage 31  Cloud Execution
 
@@ -1540,7 +1535,7 @@ Permissions
 Tasks
 Scheduler
 Security
-User-Controlled Storage
+Cloud Files Storage
 Cloud Execution
 
 But the user should not need to understand those layers.
@@ -1562,3 +1557,104 @@ The central product principles remain:
 «Do not make Keres bigger for the sake of making it bigger.»
 
 «Build the smallest architecture that can support the actual product.»This version makes the data-ownership boundary explicit throughout the roadmap, especially in Stages 27, 29, 30, and 31.
+---
+
+## Stage 31 Implementation Breakdown (ADR-060 / ADR-061)
+
+The original Stage 31 remains the product goal. The work is split into six
+reviewable sub-stages.
+
+### Stage 31A - Managed Control Plane
+
+Deliverables:
+
+- `cloud_machines`, `cloud_jobs`, `cloud_usage`, `cloud_sessions`,
+  `cloud_key_envelopes` schema
+- Desktop endpoints in `api/CLOUD_API.md`
+- Cron trigger with wake buffer, overlap queueing, watchdog
+- Provider adapter interface and `FlyProvider`
+- Usage ledger and fair-use caps
+
+Acceptance:
+
+- Duplicate cron invocations never duplicate a run
+- A running machine queues overlapping jobs instead of starting a second machine
+- A watchdog stops a machine whose job exceeded its deadline
+
+### Stage 31B - Pre-Baked Runner
+
+Deliverables:
+
+- `keres-runner` binary from the same Rust crate
+- Linux image with Xvfb, Chromium, Camoufox dependencies, noVNC
+- `SCHEDULED`, `INTERACTIVE`, `SYNC` modes
+- Exit-on-complete and graceful SIGTERM
+- Per-task and global watchdog
+
+Acceptance:
+
+- Runner completes a task and exits
+- Forced termination leaves no orphan browser
+- No secrets in logs or diagnostics
+
+### Stage 31C - Encrypted Profile Sync
+
+Deliverables:
+
+- Encrypted bundle format and manifest
+- R2 signed upload/download
+- Device-key and escrow key modes (ADR-061)
+- Conflict detection and revision checks
+
+Acceptance:
+
+- Bundle tampering produces `CLOUD_DECRYPT_FAILED`
+- Device-key mode fails closed when the desktop cannot release the key
+- Escrow mode requires explicit consent
+
+### Stage 31D - Desktop Cloud UX
+
+Deliverables:
+
+- `Run in cloud` switch in the schedule editor
+- Cloud status page, usage meter, job history
+- `cloud_*` IPC commands
+- Local scheduler skips cloud-target tasks
+- Upgrade/add-on gate
+
+Acceptance:
+
+- A signed-in Pro user can enable cloud, sync a profile, and schedule a task in
+  three decisions
+- Cloud-target tasks never run twice locally and remotely
+
+### Stage 31E - Interactive Remote Login
+
+Deliverables:
+
+- `NEEDS_LOGIN` job state and notification
+- Outbound WebSocket relay
+- noVNC modal inside Keres
+- One-time session tokens and graceful cookie flush
+
+Acceptance:
+
+- Login happens entirely from the cloud IP
+- No public VNC or debugging port exists
+- Closing the modal flushes state and returns the machine to sleep
+
+### Stage 31F - BYO Node and Hardening
+
+Deliverables:
+
+- Published `keres/runner` image
+- Enrollment token flow
+- Image update on wake and rollback
+- Operator metrics, budget alerts, kill switch
+- CLI `keres cloud status/run/sync/login/usage`
+
+Acceptance:
+
+- A user-owned VPS completes the same job contract
+- Image updates preserve volume data
+- Kill switch stops all managed machines

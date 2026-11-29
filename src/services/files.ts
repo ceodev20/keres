@@ -58,9 +58,23 @@ export function readTextFile(rel: string): Promise<{ content: string; truncated:
   return invoke("human_files_read_text", { rel });
 }
 
-/** Media/PDF bytes as base64 for inline viewing. */
+/** Media bytes as base64 for inline viewing. */
 export function readBytesFile(rel: string): Promise<{ mime: string; base64: string }> {
   return invoke("human_files_read_bytes", { rel });
+}
+
+/** PDF text for the inline preview (WebView2 cannot render PDF embeds). */
+export function readPdfFile(rel: string): Promise<{
+  pages: number;
+  content: string;
+  truncated: boolean;
+}> {
+  return invoke("human_files_pdf_text", { rel });
+}
+
+/** Open a workspace PDF in the system viewer. Backend allows PDFs only. */
+export function openPdf(rel: string): Promise<void> {
+  return invoke("human_files_open_pdf", { rel });
 }
 
 /** First grid of a spreadsheet for table preview. */
@@ -78,10 +92,11 @@ export function readDocxText(rel: string): Promise<{ content: string; truncated:
   return invoke("human_files_docx_text", { rel });
 }
 
-/** How the Files page opens a file: inline media, sheet table, document
- * text, plain text, or not at all (honest). Pure. */
-export function viewKind(name: string): "media" | "sheet" | "docx" | "text" | "none" {
+/** How the Files page opens a file: inline media, PDF text + system viewer,
+ * sheet table, document text, plain text, or not at all (honest). Pure. */
+export function viewKind(name: string): "media" | "pdf" | "sheet" | "docx" | "text" | "none" {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf") return "pdf";
   if (
     [
       "png",
@@ -101,7 +116,6 @@ export function viewKind(name: string): "media" | "sheet" | "docx" | "text" | "n
       "mkv",
       "avi",
       "mov",
-      "pdf",
     ].includes(ext)
   )
     return "media";
@@ -126,5 +140,21 @@ export function joinRel(base: string, name: string): string {
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+/** Write base64 bytes into the saved-files workspace (new file by default). */
+export function writeBytesFile(rel: string, base64: string, overwrite = false): Promise<string> {
+  return invoke("human_files_write_bytes", { rel, base64, overwrite });
+}
+
+/** Copy a saved file to a user-chosen absolute destination. */
+export function exportFile(rel: string, destination: string, overwrite = false): Promise<void> {
+  return invoke("human_files_export", { rel, destination, overwrite });
+}
+
+/** Reveal a saved file's containing folder in the OS file explorer. */
+export function revealFile(rel: string): Promise<void> {
+  return invoke("human_files_reveal", { rel });
 }

@@ -1467,3 +1467,27 @@ to:
 The cloud provider remains responsible for the infrastructure and its billing.
 
 Keres remains responsible for the software environment, runtime orchestration, secure enrollment, and deployment experience.
+---
+
+## Stage 31 Addendum - Pre-Baked Image Bootstrap (ADR-060)
+
+Managed machines do not install Keres at boot. CI builds one image containing
+`keres-runner`, Xvfb, Chromium, Camoufox, and the remote-login tools. A machine
+is created with:
+
+- the shared read-only image
+- a dedicated volume mounted at `/data`
+- `restart.policy = "no"` so process exit stops the machine
+- a short-lived machine token and a job token
+
+Bootstrap phases become:
+
+1. Provider creates machine + volume.
+2. Runner starts as PID 1.
+3. Environment provides control URL, machine id, machine token, mode.
+4. Runner reports ready and claims a job.
+5. Runner installs the encrypted bundle on `/data`.
+6. Runner executes through the shared Core.
+
+No SSH, no Docker-in-VM, no runtime downloads. Image updates are lazy and
+happen before the next wake, never during a job.

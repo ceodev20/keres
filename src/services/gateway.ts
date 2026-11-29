@@ -19,7 +19,11 @@ export function revealGatewayToken(): Promise<string> {
   return invoke("gateway_reveal_token");
 }
 
-/** Developer-access disclosure toggle (raw CDP/BiDi connection details). */
-export function configureDevAccess(showEndpoints: boolean): Promise<void> {
-  return invoke("dev_access_configure", { showEndpoints });
+/** Developer-access disclosure controls (ADR-070). Either field may be
+ * sent independently; the backend applies only what is present. */
+export function configureDevAccess(updates: {
+  showEndpoints?: boolean;
+  developerMode?: boolean;
+}): Promise<void> {
+  return invoke("dev_access_configure", updates);
 }

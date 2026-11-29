@@ -77,6 +77,21 @@ pub struct LaunchSpec {
 pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     let mut command = Command::new(&spec.executable);
     command.args(CHROMIUM_LAUNCH_ARGS);
+    // The managed cloud runner is a container running Chromium as an
+    // unprivileged user without user-namespace privileges; the sandbox and
+    // /dev/shm defaults make launches fail there. Desktop keeps both.
+    if std::env::var_os("KERES_CLOUD_RUNNER").is_some() {
+        command.arg("--no-sandbox");
+        command.arg("--disable-dev-shm-usage");
+        // The container has no usable user-namespace sandbox, so
+        // `--no-sandbox` is required and Chromium shows an "unsupported
+        // command-line flag" infobar over every page. `--test-type` suppresses
+        // that automation infobar; it does not enable the sandbox.
+        command.arg("--test-type");
+    }
+    if std::env::var_os("KERES_INTERACTIVE_SESSION").is_some() {
+        command.arg("--restore-last-session");
+    }
     command
         .arg(format!("--user-data-dir={}", spec.user_data_dir.display()))
         .arg(format!("--remote-debugging-port={}", spec.port))
@@ -102,6 +117,13 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     }
     if let Some(environment) = &spec.environment {
         environment::apply_environment(&mut command, environment);
+    }
+    if std::env::var_os("KERES_INTERACTIVE_SESSION").is_some()
+        && std::env::var_os("KERES_CLOUD_RUNNER").is_some()
+    {
+        let (width, height) = crate::display::interactive_screen_size();
+        command.arg(format!("--window-size={width},{height}"));
+        command.arg("--force-device-scale-factor=1");
     }
     command
 }

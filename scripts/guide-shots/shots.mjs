@@ -185,12 +185,6 @@ const SHOTS = [
     wait: '[data-testid="trial-meter"]',
   },
   {
-    name: "guide-koofr-card",
-    route: "/settings",
-    element: '[data-testid="koofr-card"]',
-    wait: "text=user@example.com",
-  },
-  {
     name: "guide-account-card",
     route: "/settings",
     element: '[data-testid="account-card"]',

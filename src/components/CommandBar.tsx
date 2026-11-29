@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useProfileStore } from "../stores/profileStore";
+import { useDeveloperMode } from "../hooks/useDeveloperMode";
 
 interface Command {
   id: string;
@@ -25,6 +26,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
   const profiles = useProfileStore((state) => state.profiles);
   const launch = useProfileStore((state) => state.launch);
   const busyId = useProfileStore((state) => state.busyId);
+  const developerMode = useDeveloperMode();
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -57,17 +59,27 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
         icon: FolderOpen,
         run: () => navigate("/files"),
       },
-      {
-        id: "nav-diagnostics",
-        label: "Go to Diagnostics",
-        icon: TerminalSquare,
-        run: () => navigate("/diagnostics"),
-      },
+      ...(developerMode
+        ? [
+            {
+              id: "nav-diagnostics",
+              label: "Go to Diagnostics",
+              icon: TerminalSquare,
+              run: () => navigate("/diagnostics"),
+            },
+          ]
+        : []),
       {
         id: "nav-settings",
         label: "Go to Settings",
         icon: Settings2,
         run: () => navigate("/settings"),
+      },
+      {
+        id: "nav-browsers",
+        label: "Manage browsers",
+        icon: LayoutGrid,
+        run: () => navigate("/browsers"),
       },
       {
         id: "action-new-profile",
@@ -91,7 +103,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
       },
     }));
     return [...nav, ...profileCommands];
-  }, [navigate, profiles, launch, busyId]);
+  }, [navigate, profiles, launch, busyId, developerMode]);
 
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();

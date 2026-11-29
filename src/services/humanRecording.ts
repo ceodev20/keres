@@ -103,6 +103,18 @@ export function getClearCaptureScript(): Promise<string> {
   return invoke("human_recording_clear_capture_script");
 }
 
+/**
+ * Updates the in-page pill state (step count, paused/recording). The values
+ * are JSON-encoded primitives only; no user text or page data is injected.
+ */
+export function overlayStateScript(state: {
+  recording: boolean;
+  paused: boolean;
+  steps: number;
+}): string {
+  return `(() => { window.__keresRecorderState = ${JSON.stringify(state)}; try { if (window.__keresOverlayUpdate) window.__keresOverlayUpdate(); } catch (_) {} return "ok"; })()`;
+}
+
 export function getExtractPreviewScript(selector: string, attribute: string): Promise<string> {
   return invoke("human_recording_extract_preview_script", { selector, attribute });
 }
@@ -116,17 +128,57 @@ export function verifyScriptSource(
   source: string,
   vars?: Record<string, string>,
   expected?: string,
+  sessionId?: string | null,
+  pageId?: string | null,
 ): Promise<ScriptVerifyResult> {
-  return invoke("human_script_verify", { source, vars: vars ?? null, expected: expected ?? null });
+  return invoke("human_script_verify", {
+    source,
+    vars: vars ?? null,
+    expected: expected ?? null,
+    sessionId: sessionId ?? null,
+    pageId: pageId ?? null,
+  });
 }
 
 /** Plain English → Rhai draft (AI writes internally, user verifies after). */
+export interface ScriptGenerateContext {
+  currentSource?: string;
+  mode?: "create" | "refine";
+  history?: Array<{ prompt: string; status: string; error?: string }>;
+  lastError?: string;
+  batchMode?: boolean;
+  targetSelector?: string | null;
+  targetScope?: "element" | "page" | "none";
+  targetSnapshot?: import("./pagePicker").PickedElement | null;
+  liveBrowser?: boolean;
+}
+
+/** Plain English ? Rhai draft. Passing the current source makes this a refinement. */
 export function generateScriptSource(
   prompt: string,
   vars?: Record<string, string>,
+  sessionId?: string | null,
+  pageId?: string | null,
+  profileId?: string | null,
+  context?: ScriptGenerateContext,
 ): Promise<ScriptGenerateResult> {
   return invoke("human_script_generate", {
-    request: { prompt, variables: vars ?? {} },
+    request: {
+      prompt,
+      variables: vars ?? {},
+      sessionId: sessionId ?? null,
+      pageId: pageId ?? null,
+      profileId: profileId ?? null,
+      currentSource: context?.currentSource ?? null,
+      mode: context?.mode ?? null,
+      history: context?.history ?? [],
+      lastError: context?.lastError ?? null,
+      batchMode: context?.batchMode ?? false,
+      targetSelector: context?.targetSelector ?? null,
+      targetScope: context?.targetScope ?? null,
+      targetSnapshot: context?.targetSnapshot ?? null,
+      liveBrowser: context?.liveBrowser ?? false,
+    },
   });
 }
 

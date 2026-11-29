@@ -201,10 +201,11 @@ pub fn interpret(
         ));
     }
 
+    let (kind, model) = providers.resolve_for_run(kind, model)?;
     let adapter = providers.adapter(kind)?;
-    let connection = providers.connection_for_run(kind, model)?;
+    let connection = providers.connection_for_run(kind, &model)?;
     let request = ChatRequest {
-        model: model.to_string(),
+        model: model.clone(),
         system: interpreter_system(),
         messages: vec![ChatMessage::user(raw.to_string())],
         tools: vec![],

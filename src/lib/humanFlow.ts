@@ -66,7 +66,8 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   clipboardPaste: "Paste",
   upload: "Upload",
   screenshot: "Screenshot",
-  ai: "AI decides",
+  ai: "AI step",
+  app: "Use an app",
   read: "Read file",
   write: "Write file",
   delete: "Delete file",
@@ -75,7 +76,7 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   loop: "Repeat",
   loopEnd: "End repeat",
   transform: "Transform",
-  script: "Script",
+  script: "Smart step",
   runRecording: "Run another recording",
 };
 
@@ -121,6 +122,14 @@ export const TOOL_KINDS: HumanStepKind[] = [
 ];
 
 /**
+ * The AI-assisted steps are one user-facing concept: an Agent step chooses
+ * whether AI writes a verified script once or decides live on every replay.
+ * They stay in TOOL_KINDS for legacy labels/replay, but never appear in the
+ * manual Add/Conditions pickers.
+ */
+export const AGENT_STEP_KINDS: HumanStepKind[] = ["script", "ai"];
+
+/**
  * Standard tools: the everyday list every user sees. Advanced tools hide
  * behind one "Advanced tools" toggle in each picker so the default surface
  * stays calm while power stays one tap away. The split is enforced by test
@@ -164,20 +173,26 @@ export const ADVANCED_TOOL_KINDS: HumanStepKind[] = [
 /**
  * What each picker can actually build (a subset of TOOL_KINDS — the toggle
  * only reveals buildable advanced tools, never dead ends):
- * - Add sheet: everything except `if` (the Conditions button is its editor)
- *   and `transform` (created only by the promote pass, never by hand).
- * - Conditions sheet (branch actions): everything except `if`/`loop`/`loopEnd`
- *   (branch-unsafe: repeats steer the top-level loop, nested checks no-op)
- *   and `transform` (promote-only).
+ * - Add sheet: manual tools; Agent step owns `script`/`ai`.
+ * - Conditions sheet (branch actions): manual tools except
+ *   `if`/`loop`/`loopEnd` (branch-unsafe) and `transform` (promote-only);
+ *   Agent step owns `script`/`ai` there too.
  */
-export const ADD_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter((k) => k !== "transform");
+export const ADD_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
+  (k) => k !== "transform" && !AGENT_STEP_KINDS.includes(k),
+);
 export const LOGIC_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
-  (k) => k !== "if" && k !== "loop" && k !== "loopEnd" && k !== "transform",
+  (k) =>
+    k !== "if" &&
+    k !== "loop" &&
+    k !== "loopEnd" &&
+    k !== "transform" &&
+    !AGENT_STEP_KINDS.includes(k),
 );
 
 /** Step kinds kept out of the pickers: covered by Script for new flows,
  * but old recordings containing them still replay and edit. */
-export const LEGACY_HIDDEN_KINDS: HumanStepKind[] = ["read", "write", "delete"];
+export const LEGACY_HIDDEN_KINDS: HumanStepKind[] = ["read", "write", "delete", "app"];
 
 /**
  * Every variable name a recording makes available: step variables plus
@@ -417,6 +432,51 @@ export function splitVarToken(raw: string): { selectedVar: string; value: string
   return { selectedVar: "", value: raw };
 }
 
+/**
+ * Steps for the Rust boundary. The editor uses timestamp-like ids so list
+ * keys stay unique while editing; the backend's `seq` is a u32 and rejects
+ * those. Renumber every boundary payload (including nested If actions) so a
+ * draft can always be replayed or saved.
+ */
+export function normalizeStepsForIpc(steps: readonly DraftStep[]): HumanStep[] {
+  return steps.map((step, index) => {
+    const next: DraftStep = {
+      ...step,
+      seq: index + 1,
+      meta: { ...(step.meta ?? {}) },
+    };
+    const condition = step.condition;
+    if (condition?.thenDo) {
+      try {
+        const parsed = JSON.parse(condition.thenDo) as unknown;
+        if (Array.isArray(parsed)) {
+          next.condition = {
+            ...condition,
+            thenDo: JSON.stringify(normalizeStepsForIpc(parsed as DraftStep[])),
+          };
+        }
+      } catch {
+        /* Leave an unreadable branch untouched; replay reports it honestly. */
+      }
+    }
+    return next;
+  });
+}
+
+/** Normalizes an optional capture start URL; only http(s) is drivable. */
+export function normalizeHttpUrl(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (!url.hostname) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 export function newStep(kind: HumanStepKind, overrides: Partial<DraftStep> = {}): DraftStep {
   return {
     seq: Date.now(),
@@ -529,13 +589,20 @@ export function processDrainedEvents(
     const href = (ev["href"] as string | null) ?? null;
     let step: DraftStep | null = null;
     if (kind === "click") {
+      const linkTarget = (ev["target"] as string | null) ?? null;
+      const modifiers = (ev["modifiers"] as string | null) ?? null;
       step = newStep("click", {
         selector,
         tag,
         role,
         text: textVal,
         pageUrl,
-        meta: href ? { href } : {},
+        label: tag === "a" ? "Click link" : undefined,
+        meta: {
+          ...(href ? { href } : {}),
+          ...(linkTarget ? { target: linkTarget } : {}),
+          ...(modifiers ? { modifiers } : {}),
+        },
       });
     } else if (kind === "doubleClick") {
       step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });

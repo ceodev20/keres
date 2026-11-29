@@ -26,9 +26,13 @@ fn configure_tree_process(command: &mut Command) {
 /// Terminates a process tree (children included).
 #[cfg(unix)]
 fn terminate_tree(pid: u32) -> Result<(), KeresError> {
-    // A negative pid targets the process group created at spawn time.
+    // A negative pid targets the process group created at spawn time. The
+    // signal must be named explicitly: `kill -631` would be parsed as signal
+    // number 631, so the previous form never delivered SIGTERM and every
+    // browser was force-killed (losing Chromium's unflushed cookie state).
+    let group = format!("-{pid}");
     Command::new("kill")
-        .arg(format!("-{pid}"))
+        .args(["-TERM", "--", &group])
         .status()
         .map_err(|error| KeresError::process_termination_failed(pid, error))?;
     Ok(())
@@ -94,21 +98,33 @@ impl ManagedProcess {
         self.poll().is_none()
     }
 
-    /// Forced termination of the process and its tree, waiting for exit.
+    /// Graceful termination of the process tree: SIGTERM, a bounded wait for a
     ///
-    /// The whole tree is targeted first: `taskkill /T` can only find the group
-    /// while the parent is still alive, and Chromium's child processes exit
-    /// asynchronously once the browser process is gone.
+    /// normal exit (so browsers flush cookie/network state), then force-kill if
+    /// it ignored the signal. The whole tree is targeted first: `taskkill /T` can
+    /// only find the group while the parent is alive.
     pub fn terminate(&mut self) -> Result<(), KeresError> {
         if self.poll().is_some() {
             return Ok(());
         }
-        let Some(child) = self.child.as_mut() else {
+        if self.child.is_none() {
             return Ok(());
-        };
+        }
+        // Ask the whole process group to shut down first. Chromium flushes its
+        // cookie/network SQLite state during a normal exit; an immediate
+        // SIGKILL loses Cloudflare clearance and login cookies. Give the tree
+        // a bounded grace period, then force-kill if it ignored SIGTERM.
         let tree_result = terminate_tree(self.pid);
-        let _ = child.kill();
-        let _ = child.wait();
+        if self.wait_for_exit(Duration::from_secs(15)) {
+            return tree_result;
+        }
+        // A browser that ignores SIGTERM for this long is not shutting down
+        // cleanly; force it rather than leaving an orphan.
+        eprintln!("keres_runtime_forced_termination pid={}", self.pid);
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = self.poll();
         tree_result
     }

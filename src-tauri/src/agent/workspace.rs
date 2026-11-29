@@ -9,9 +9,11 @@
 //! Isolation contract (AGENT_PERMISSIONS §28–30):
 //!
 //! ```text
-//! <agents_dir>/<agent_id>/workspace/   ← the ONLY filesystem this tool
-//!                                        family can see, per agent
+//! <data_dir>/ai_files/   the ONLY filesystem this tool family can see
 //! ```
+//!
+//! These are the user's Files-page files: agent tasks read the same CSV/JSON
+//! the user uploaded and their outputs appear in Files (ADR-078).
 //!
 //! Paths are validated before any I/O: absolute paths, parent traversal and
 //! symlink escapes all refuse structurally. Size/count caps bound every
@@ -49,9 +51,11 @@ fn invalid(message: impl Into<String>) -> KeresError {
 
 // --- path safety -------------------------------------------------------------
 
-/// The per-agent sandbox root (colocated with agent.json and memory).
-pub fn workspace_root(agents_dir: &Path, agent_id: &str) -> PathBuf {
-    agents_dir.join(agent_id).join("workspace")
+/// The user-visible Files workspace (`<data>/ai_files`). Agent runs read and
+/// write the same files the Files page shows, so "read nairaland_topics.csv"
+/// and "save as topic1.json" work without a hidden per-agent copy.
+pub fn workspace_root(agents_dir: &Path, _agent_id: &str) -> PathBuf {
+    agents_dir.parent().unwrap_or(agents_dir).join("ai_files")
 }
 
 /// Resolves a user/model-supplied relative path INSIDE the sandbox.
@@ -216,10 +220,18 @@ pub fn read_file(root: &Path, path: &str) -> Result<Value, KeresError> {
     }))
 }
 
-/// Writes (or overwrites) a UTF-8 text file inside the sandbox. Parent
-/// directories are created as needed.
+/// Writes a UTF-8 text file inside the sandbox. Parent directories are
+/// created as needed. A colliding name is auto-versioned (`name (1).ext`)
+/// instead of overwriting: agents may retry a step, and a silent overwrite
+/// would destroy the earlier artifact. The returned `path` is the actual
+/// file written.
 pub fn write_file(root: &Path, path: &str, content: &str) -> Result<Value, KeresError> {
-    let target = resolve_sandboxed(root, path)?;
+    let requested = resolve_sandboxed(root, path)?;
+    let target = if requested.exists() {
+        crate::storage::unique_path(&requested, false)
+    } else {
+        requested
+    };
     if content.len() > MAX_FILE_BYTES {
         return Err(invalid(format!(
             "content exceeds the {} byte workspace limit",
@@ -232,7 +244,14 @@ pub fn write_file(root: &Path, path: &str, content: &str) -> Result<Value, Keres
     }
     std::fs::write(&target, content)
         .map_err(|error| KeresError::storage(format!("unable to write file: {error}")))?;
-    Ok(json!({ "path": path, "bytes": content.len() }))
+    Ok(json!({ "path": display_path(root, &target), "bytes": content.len() }))
+}
+
+fn display_path(root: &Path, target: &Path) -> String {
+    target
+        .strip_prefix(root)
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| target.to_string_lossy().to_string())
 }
 
 // --- tables ------------------------------------------------------------------
@@ -362,7 +381,12 @@ pub fn write_table(
     columns: Option<&[Value]>,
     rows: &[Value],
 ) -> Result<Value, KeresError> {
-    let target = resolve_sandboxed(root, path)?;
+    let requested = resolve_sandboxed(root, path)?;
+    let target = if requested.exists() {
+        crate::storage::unique_path(&requested, false)
+    } else {
+        requested
+    };
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| KeresError::storage(format!("unable to create folder: {error}")))?;
@@ -406,7 +430,7 @@ pub fn write_table(
             )))
         }
     }
-    Ok(json!({ "path": path, "rows": parsed_rows.len(), "columns": width }))
+    Ok(json!({ "path": display_path(root, &target), "rows": parsed_rows.len(), "columns": width }))
 }
 
 fn row_of(row: &Value) -> &Vec<Value> {
@@ -694,6 +718,15 @@ mod tests {
     }
 
     #[test]
+    fn agent_file_tools_share_the_user_files_workspace() {
+        let agents = Path::new("/data/agents");
+        assert_eq!(
+            workspace_root(agents, "agent_1"),
+            Path::new("/data/ai_files")
+        );
+    }
+
+    #[test]
     fn path_validation_refuses_traversal_absolute_and_empty() {
         let (_guard, root) = temp_root("paths");
         for bad in [
@@ -775,6 +808,12 @@ mod tests {
         write_file(&root, "notes/todo.md", "# todo\nbuy milk").unwrap();
         let read = read_file(&root, "notes/todo.md").unwrap();
         assert_eq!(read["content"], "# todo\nbuy milk");
+        let second = write_file(&root, "notes/todo.md", "second").unwrap();
+        assert_eq!(second["path"], "notes/todo (1).md");
+        assert_eq!(
+            read_file(&root, "notes/todo (1).md").unwrap()["content"],
+            "second"
+        );
 
         let huge = "x".repeat(MAX_FILE_BYTES + 1);
         let error = write_file(&root, "big.bin", &huge).unwrap_err();

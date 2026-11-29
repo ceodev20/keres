@@ -174,6 +174,145 @@ impl AiProviderManager {
         }
     }
 
+    fn provider_from_setting(value: &str) -> Option<ProviderKind> {
+        ProviderKind::USER_SELECTABLE
+            .iter()
+            .copied()
+            .find(|kind| kind.as_str() == value)
+    }
+
+    fn model_for_candidate(
+        &self,
+        kind: ProviderKind,
+        preferred: ProviderKind,
+        preferred_model: &str,
+    ) -> Option<String> {
+        if kind == preferred && !preferred_model.trim().is_empty() {
+            return Some(preferred_model.trim().to_string());
+        }
+        if let Ok(Some(model)) = self.model_for(kind) {
+            return Some(model);
+        }
+        if kind == preferred && !preferred_model.trim().is_empty() {
+            return Some(preferred_model.trim().to_string());
+        }
+        // Native adapters declare concrete catalogs; OpenAI-compatible
+        // providers declare only `*` until the user picks a model.
+        self.adapter(kind).ok().and_then(|adapter| {
+            adapter
+                .known_models()
+                .into_iter()
+                .find(|model| !model.id.is_empty() && model.id != "*")
+                .map(|model| model.id)
+        })
+    }
+
+    /// Resolves the provider actually used for a run. An explicit default is
+    /// the user's strongest signal, so it runs first; the agent's bound
+    /// provider follows. Then the configured fallback order, then every
+    /// remaining configured provider. This is what makes an old Google-bound
+    /// runner use the user's working Custom/DeepSeek default instead of
+    /// looping on Google rate limits.
+    pub fn resolve_for_run(
+        &self,
+        preferred: ProviderKind,
+        preferred_model: &str,
+    ) -> Result<(ProviderKind, String), KeresError> {
+        if preferred == ProviderKind::Mock {
+            return Ok((preferred, preferred_model.to_string()));
+        }
+        let settings = self.store.load_provider_settings()?;
+        // The cloud runner image has no loopback sidecar/LM Studio/vLLM, so a
+        // local provider can never answer there. Skip it rather than failing
+        // a run that a configured remote provider could serve.
+        let cloud_runner = std::env::var_os("KERES_CLOUD_RUNNER").is_some();
+        let default = settings
+            .default_provider
+            .as_deref()
+            .and_then(Self::provider_from_setting);
+        let mut candidates: Vec<ProviderKind> = Vec::new();
+        let mut push = |kind: ProviderKind| {
+            if !candidates.contains(&kind) {
+                candidates.push(kind);
+            }
+        };
+        if let Some(default) = default {
+            push(default);
+        }
+        push(preferred);
+        for value in &settings.fallback_order {
+            if let Some(kind) = Self::provider_from_setting(value) {
+                push(kind);
+            }
+        }
+        for kind in ProviderKind::USER_SELECTABLE {
+            push(kind);
+        }
+
+        let configured: Vec<&str> = candidates
+            .iter()
+            .filter(|kind| self.has_credentials(**kind))
+            .map(|kind| kind.as_str())
+            .collect();
+        for kind in candidates {
+            if kind == ProviderKind::Mock || kind.is_retired() {
+                continue;
+            }
+            if cloud_runner && kind.is_local() {
+                continue;
+            }
+            if !self.has_credentials(kind) {
+                continue;
+            }
+            let Some(model) = self.model_for_candidate(kind, preferred, preferred_model) else {
+                continue;
+            };
+            if kind != preferred {
+                log::info!(
+                    "provider fallback: {} ({}) is not configured; using {} with model {}",
+                    preferred.as_str(),
+                    preferred.display_name(),
+                    kind.as_str(),
+                    model
+                );
+            }
+            return Ok((kind, model));
+        }
+        Err(KeresError::new(
+            "PROVIDER_NOT_CONFIGURED",
+            crate::errors::ErrorCategory::Agent,
+            if configured.is_empty() {
+                "no AI provider is configured — connect one in Agents, then run again".to_string()
+            } else {
+                format!(
+                    "the AI provider {} is not configured and no fallback provider has a selected model (configured: {})",
+                    preferred.display_name(),
+                    configured.join(", ")
+                )
+            },
+        ))
+    }
+
+    pub fn default_provider(&self) -> Result<Option<ProviderKind>, KeresError> {
+        let settings = self.store.load_provider_settings()?;
+        Ok(settings
+            .default_provider
+            .as_deref()
+            .and_then(Self::provider_from_setting))
+    }
+
+    pub fn set_default_provider(&self, kind: Option<ProviderKind>) -> Result<(), KeresError> {
+        if kind == Some(ProviderKind::Mock) {
+            return Err(KeresError::invalid_argument(
+                "the mock provider cannot be the default",
+            ));
+        }
+        let mut settings = self.store.load_provider_settings()?;
+        settings.schema_version = AGENT_SCHEMA_VERSION;
+        settings.default_provider = kind.map(|kind| kind.as_str().to_string());
+        self.store.save_provider_settings(&settings)
+    }
+
     /// Resolves (and lazily starts) the loopback endpoint for the built-in
     /// sidecar. Exact model preferred; any installed model as fallback.
     fn sidecar_endpoint_for(&self, kind: ProviderKind, model: &str) -> Result<String, KeresError> {
@@ -285,6 +424,7 @@ impl AiProviderManager {
     /// Errors are reported per provider instead of failing the whole listing.
     pub fn status(&self) -> Vec<AdapterStatus> {
         let mut statuses = Vec::new();
+        let default = self.default_provider().unwrap_or(None);
         for kind in ProviderKind::USER_SELECTABLE {
             let Ok(adapter) = self.adapter(kind) else {
                 continue;
@@ -338,6 +478,7 @@ impl AiProviderManager {
                 configured,
                 models,
                 selected_model: self.model_for(kind).unwrap_or(None),
+                is_default: default == Some(kind),
                 error,
             });
         }

@@ -218,12 +218,57 @@ fn script_error_with_hint(
     message: String,
     scope_vars: &std::collections::BTreeMap<String, String>,
 ) -> String {
+    if let Some(hint) = script_function_hint(&message) {
+        return format!("{message}. {hint}");
+    }
     if !message.contains("Variable not found") || scope_vars.is_empty() {
         return message;
     }
     let mut names: Vec<&str> = scope_vars.keys().map(|name| name.as_str()).collect();
     names.sort();
     format!("{message}. Available variables: {}", names.join(", "))
+}
+
+/// Common model-language mistakes get the exact Rhai/Keres correction. The
+/// generator feeds this back to the model, so a type error becomes one precise
+/// repair instead of a provider roulette failure.
+fn script_function_hint(message: &str) -> Option<&'static str> {
+    if !message.contains("Function not found") {
+        return None;
+    }
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("to_float") || lower.contains("parsefloat") {
+        return Some(
+            "CSV/page values are strings. Use to_number(text) (forgiving: ₦ 174,499, (797), 4.1) or parse_float(text) before arithmetic.",
+        );
+    }
+    if lower.contains("to_int") || lower.contains("parseint") {
+        return Some(
+            "Use to_int(text) for a forgiving integer or parse_int(text) for a strict one.",
+        );
+    }
+    if lower.contains("function not found: *")
+        || lower.contains("function not found: +")
+        || lower.contains("function not found: -")
+        || lower.contains("function not found: /")
+    {
+        return Some(
+            "Arithmetic needs numbers, not strings. Convert CSV cells first: let price = to_number(row[\"price\"]); then multiply/compare.",
+        );
+    }
+    if lower.contains("function not found: ceil") {
+        return Some("Use ceiling(value); Keres also provides ceil(value) as an alias.");
+    }
+    if lower.contains("function not found: to_upper") {
+        return Some("Use text_upper(value); Keres also provides to_upper(value) as an alias.");
+    }
+    if lower.contains("function not found: to_lower") {
+        return Some("Use text_lower(value); Keres also provides to_lower(value) as an alias.");
+    }
+    if lower.contains("function not found: read_csv") {
+        return Some("Use parse_csv(path) — it returns an array of row maps keyed by the header.");
+    }
+    None
 }
 
 /// Runs a candidate recipe against live inputs and optionally demands a
@@ -239,20 +284,40 @@ pub async fn human_script_verify(
     vars: Option<HashMap<String, String>>,
     expected: Option<String>,
     seed: Option<u64>,
+    session_id: Option<String>,
+    page_id: Option<String>,
 ) -> Result<ScriptVerifyDto, KeresErrorDto> {
     use std::collections::BTreeMap;
     let storage = state.storage.clone();
     let composio = Arc::clone(&state.composio);
+    let sessions = Arc::clone(&state.sessions);
+    let automation = Arc::clone(&state.automation);
     let scope_vars: BTreeMap<String, String> = vars.unwrap_or_default().into_iter().collect();
     tauri::async_runtime::spawn_blocking(move || {
         // The saved-files sandbox — the same tree the Files page browses, so
         // a file a script writes is a file the user can open.
         let files_root = storage.ai_files_dir.clone();
         let sender = script_composio_sender(&composio);
-        let ctx = Arc::new(
-            crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0))
-                .with_composio(sender),
-        );
+        let browser = session_id.as_ref().and_then(|session_id| {
+            let page_id = page_id.clone().or_else(|| {
+                sessions
+                    .list_pages(session_id)
+                    .ok()
+                    .and_then(|pages| pages.into_iter().next().map(|page| page.page_id))
+            })?;
+            Some(crate::human::script::BrowserContext::new(
+                Arc::clone(&automation),
+                session_id.clone(),
+                page_id,
+            ))
+        });
+        let mut ctx = crate::human::script::ScriptCtx::new(files_root, seed.unwrap_or(0))
+            .with_composio(sender)
+            .with_dry_run();
+        if let Some(browser) = browser {
+            ctx = ctx.with_browser(browser);
+        }
+        let ctx = Arc::new(ctx);
         match crate::human::script::verify_script(&source, &scope_vars, ctx, expected.as_deref()) {
             Ok(output) => ScriptVerifyDto {
                 hash: Some(crate::human::script::hash_output(&output)),
@@ -278,6 +343,28 @@ pub async fn human_script_verify(
     })
 }
 
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetSnapshot {
+    #[serde(default)]
+    pub selector: Option<String>,
+    #[serde(default)]
+    pub locator: Option<crate::automation::model::Locator>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub href: Option<String>,
+    #[serde(default)]
+    pub html: Option<String>,
+    #[serde(default)]
+    pub page_url: Option<String>,
+}
 /// Plain-English request for an AI-authored recipe.
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,6 +376,82 @@ pub struct ScriptGenerateRequest {
     pub provider: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
+    /// Live recorder context. When present the connected page is available
+    /// to the recipe (`page_source`, browser_*), so Generate can prove a
+    /// visit/scrape draft instead of refusing for "no variable".
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub page_id: Option<String>,
+    /// Profile in context: generation may attach an already-running browser
+    /// for this profile without launching a new one.
+    #[serde(default)]
+    pub profile_id: Option<String>,
+    /// Refinement context: the code currently in the editor. When present the
+    /// model edits this draft instead of starting over.
+    #[serde(default)]
+    pub current_source: Option<String>,
+    /// Explicit create/refine intent from the editor.
+    #[serde(default)]
+    pub mode: Option<String>,
+    /// Recent plain-English authoring turns (bounded by the command).
+    #[serde(default)]
+    pub history: Vec<ScriptAuthoringTurn>,
+    /// Last proof error, so "fix this" works without pasting the error.
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// The editor is in per-row batch mode: generate one-row bodies only.
+    #[serde(default)]
+    pub batch_mode: bool,
+    /// Optional target element chosen in the composer.
+    #[serde(default)]
+    pub target_selector: Option<String>,
+    /// `element` | `page` | `none`; decides which evidence the author sees.
+    #[serde(default)]
+    pub target_scope: Option<String>,
+    /// Full picked-element snapshot (authoritative; replaces whole-page evidence).
+    #[serde(default)]
+    pub target_snapshot: Option<TargetSnapshot>,
+    /// Authoring may perform real page actions (waits/clicks/fills) while
+    /// file writes and external sends stay suppressed.
+    #[serde(default)]
+    pub live_browser: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptAuthoringTurn {
+    pub prompt: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Whether a prompt is likely to need the live page. Used only to decide
+/// whether to include page_source in the authoring catalog (avoid shipping a
+/// multi-MB document for a saved-file cleanup).
+fn prompt_wants_live_page(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    if crate::human::script::extract_authoring_url(prompt).is_some() {
+        return true;
+    }
+    [
+        "visit",
+        "go to ",
+        "navigate",
+        "website",
+        "web page",
+        "webpage",
+        "page source",
+        "scrape",
+        "browser",
+        "site",
+        "network response",
+        "json response",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// Generation outcome: always `Ok` at IPC (like verify) unless no
@@ -334,7 +497,7 @@ fn script_repair_message(
     failure: &str,
 ) -> String {
     format!(
-        "Request (plain English): {prompt}\nAvailable run variables (reference by name): {vars_json}\n{}\nSaved files — measured data analysis:\n{files_catalog}\nYour previous draft FAILED with this error:\n{failure}\nPrevious draft:\n{draft}\nReply with ONLY the corrected full Rhai script — no fences, no prose.",
+        "Request (plain English): {prompt}\nAvailable run variables (reference by name): {vars_json}\n{}\nMeasured data and page evidence — analysis:\n{files_catalog}\nYour previous draft FAILED with this error:\n{failure}\nPrevious draft:\n{draft}\nReply with ONLY the corrected full Rhai script — no fences, no prose.",
         crate::human::script::var_names_contract(&scope_names_from_json(vars_json))
     )
 }
@@ -355,7 +518,7 @@ fn scope_names_from_json(vars_json: &str) -> Vec<String> {
 fn empty_scope_note(scope_vars: &std::collections::BTreeMap<String, String>) -> Option<String> {
     if scope_vars.is_empty() {
         return Some(
-            "NO run variables are in scope. Do NOT reference any variable name. This request can still work from the saved files by exact name (e.g. parse_csv(\"data.csv\") or read_document(\"data.xlsx\")). Reply fail(\"need ...\") only when the request needs page data that no saved file holds."
+            "NO run variables are in scope. Do NOT reference any variable name. This request can still work from saved files by exact name (e.g. parse_csv(\"data.csv\") or read_document(\"data.xlsx\")), or from a website URL: use http_get(url) first and parse response.body. If the body is a challenge/wrong page, use browser_refresh_sniff(url) then http_get_sniffed(url); browser_fetch(url) is the final fallback. Never put cookie/header values in source. Reply fail(\"need ...\") only when the request needs data that neither a saved file nor HTTP/browser sniffing can provide."
                 .to_string(),
         );
     }
@@ -410,23 +573,303 @@ pub async fn human_script_generate(
         return Err(KeresError::invalid_argument("describe what the script should do").into());
     }
     let providers = state.agents.providers();
-    if !providers.status().iter().any(|s| s.configured) {
-        return Err(
-            KeresError::invalid_argument(crate::human::playback::AI_PROVIDER_REQUIRED_MSG).into(),
-        );
-    }
+    let provider_status = providers.status();
     let prompt = request.prompt.trim().to_string();
+    let current_source = request
+        .current_source
+        .as_deref()
+        .map(str::trim)
+        .filter(|source| !source.is_empty())
+        .unwrap_or("")
+        .to_string();
+    let refine_mode = request.mode.as_deref() == Some("refine")
+        || (!current_source.is_empty() && request.mode.as_deref() != Some("create"));
+    if current_source.len() > 64_000 {
+        return Ok(ScriptGenerateDto {
+            source: String::new(),
+            syntax_ok: false,
+            syntax_error: None,
+            provider_used: None,
+            error: Some(
+                "this draft is too large for AI refinement (over 64,000 characters). Edit it directly or start over."
+                    .to_string(),
+            ),
+            verified: false,
+            output: None,
+            hash: None,
+            attempts: 0,
+        });
+    }
+    let history: Vec<ScriptAuthoringTurn> = request
+        .history
+        .iter()
+        .rev()
+        .take(6)
+        .rev()
+        .cloned()
+        .map(|mut turn| {
+            turn.prompt = turn.prompt.chars().take(1_000).collect();
+            turn.error = turn.error.map(|error| error.chars().take(500).collect());
+            turn
+        })
+        .collect();
+    let last_error = request
+        .last_error
+        .as_deref()
+        .map(str::trim)
+        .filter(|error| !error.is_empty())
+        .map(|error| error.chars().take(2_000).collect::<String>())
+        .unwrap_or_default();
     let storage = state.storage.clone();
     let composio = Arc::clone(&state.composio);
+    let sessions = Arc::clone(&state.sessions);
+    let automation = Arc::clone(&state.automation);
+    let runtimes = Arc::clone(&state.runtime);
+    let requested_session = request.session_id.clone();
+    let requested_page = request.page_id.clone();
+    let target_selector = request.target_selector.clone();
+    let target_scope = request.target_scope.clone();
+    let mut target_snapshot = request.target_snapshot.clone();
+    let live_browser = request.live_browser;
     tauri::async_runtime::spawn_blocking(move || {
         use std::collections::BTreeMap;
         let candidates = crate::human::playback::ai_provider_candidates(
-            &providers.status(),
+            &provider_status,
             request.provider.as_deref(),
             request.model.as_deref(),
         );
-        let scope_vars: BTreeMap<String, String> =
-            request.variables.into_iter().collect();
+        let mut browser = requested_session.as_ref().and_then(|session_id| {
+            let page_id = requested_page.clone().or_else(|| {
+                sessions
+                    .list_pages(session_id)
+                    .ok()
+                    .and_then(|pages| pages.into_iter().next().map(|page| page.page_id))
+            })?;
+            Some(crate::human::script::BrowserContext::new(
+                Arc::clone(&automation),
+                session_id.clone(),
+                page_id,
+            ))
+        });
+        let scope_vars: BTreeMap<String, String> = request.variables.into_iter().collect();
+        let target_element = target_snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.selector.clone())
+            .or_else(|| {
+                target_selector
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            });
+        let target_scope = target_scope
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(if target_element.is_some() { "element" } else { "page" })
+            .to_string();
+        let page_task = prompt_wants_live_page(&prompt)
+            || target_element.is_some()
+            || target_scope == "page";
+        // Generation follows the same safe reuse policy as preview: if the
+        // editor did not send a valid page, attach the visible page of an
+        // already-running browser for this profile. Never launch or navigate.
+        if page_task && browser.is_none() {
+            let fallback = fallback_live_page(&runtimes, &sessions).or_else(|| {
+                provision_preview_page(&runtimes, &sessions, request.profile_id.as_deref())
+            });
+            if let Some((session_id, page_id)) = fallback {
+                log::info!(
+                    "human script generate: attached running page {} in session {}",
+                    page_id,
+                    session_id
+                );
+                browser = Some(crate::human::script::BrowserContext::new(
+                    Arc::clone(&automation),
+                    session_id,
+                    page_id,
+                ));
+            }
+        }
+        // A picked element is authoritative even when the composer sent only
+        // its selector (the in-page composer's legacy shape). Read the exact
+        // element now so the target recipe and the model both see its real
+        // text/HTML instead of guessing from the whole page.
+        if let (Some(selector), Some(browser)) = (target_element.as_deref(), browser.as_ref()) {
+            let missing_html = target_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.html.as_deref())
+                .map(str::trim)
+                .is_none_or(str::is_empty);
+            let missing_text = target_snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.text.as_deref())
+                .map(str::trim)
+                .is_none_or(str::is_empty);
+            if missing_html || missing_text {
+                if let Ok(html) = browser.page_source(Some(selector)) {
+                    let html = html.trim();
+                    if !html.is_empty() {
+                        let text = crate::human::script::normalize_text(
+                            &crate::human::script::strip_html_tags(html),
+                        );
+                        let url = browser.current_url_for_authoring().unwrap_or_default();
+                        let snapshot = target_snapshot.get_or_insert_with(TargetSnapshot::default);
+                        if snapshot.selector.is_none() {
+                            snapshot.selector = Some(selector.to_string());
+                        }
+                        if snapshot.page_url.is_none() && !url.is_empty() {
+                            snapshot.page_url = Some(url);
+                        }
+                        if snapshot.html.as_deref().map(str::trim).is_none_or(str::is_empty) {
+                            snapshot.html = Some(html.chars().take(16_000).collect());
+                        }
+                        if !text.is_empty()
+                            && snapshot.text.as_deref().map(str::trim).is_none_or(str::is_empty)
+                        {
+                            snapshot.text = Some(text.chars().take(2_000).collect());
+                        }
+                    }
+                }
+            }
+        }
+        // Page tasks are authored from ACTUAL content, never from a guessed
+        // URL. Prefer an in-scope HTML value, then the already-open matching
+        // recorder page, then plain public HTTP. Generation never launches a
+        // browser or navigates the user's tab; if the content cannot be seen,
+        // fail closed instead of producing a blind selector recipe.
+        let target_url = crate::human::script::extract_authoring_url(&prompt);
+        let snapshot_evidence = target_snapshot
+            .as_ref()
+            .and_then(|snapshot| {
+                let html = snapshot.html.as_deref()?.trim();
+                if html.is_empty() {
+                    return None;
+                }
+                Some(format!(
+                    "SELECTED ELEMENT SNAPSHOT (authoritative; do not read the whole page):\nselector: {}\ntag: {}\nrole: {}\nname: {}\ntext: {}\nhref: {}\nhtml:\n{}",
+                    snapshot.selector.as_deref().unwrap_or("none"),
+                    snapshot.tag.as_deref().unwrap_or(""),
+                    snapshot.role.as_deref().unwrap_or(""),
+                    snapshot.name.as_deref().unwrap_or(""),
+                    snapshot.text.as_deref().unwrap_or(""),
+                    snapshot.href.as_deref().unwrap_or(""),
+                    html.chars().take(16_000).collect::<String>()
+                ))
+            })
+            .unwrap_or_default();        let mut evidence = String::new();
+        if page_task {
+            if let (Some(browser), Some(selector)) = (browser.as_ref(), target_element.as_deref()) {
+                if let Ok(html) = browser.page_source(Some(selector)) {
+                    if !html.trim().is_empty() {
+                        let url = browser.current_url_for_authoring().unwrap_or_default();
+                        evidence = format!(
+                            "SELECTED ELEMENT ({}):\n{}\n{}",
+                            selector,
+                            html,
+                            crate::human::script::page_evidence(&html, &url)
+                        );
+                    }
+                }
+            }
+            if let Some(html) = scope_vars
+                .values()
+                .find(|value| {
+                    value.contains('<')
+                        && value.len() >= 100
+                        && crate::human::script::page_state_problem(value).is_none()
+                })
+            {
+                let url = target_url.clone().unwrap_or_else(|| "run variable".into());
+                evidence = crate::human::script::page_evidence(html, &url);
+            }
+            if evidence.is_empty() {
+                if let Some(browser) = browser.as_ref() {
+                    let current = browser.current_url_for_authoring().unwrap_or_default();
+                    let same_page = target_url.as_ref().is_none_or(|target| {
+                        let host = |value: &str| {
+                            crate::human::script::url_host(value)
+                                .trim_start_matches("www.")
+                                .to_ascii_lowercase()
+                        };
+                        host(&current) == host(target)
+                            && (crate::human::script::url_path(&current) == "/"
+                                || crate::human::script::url_path(&current)
+                                    .starts_with(&crate::human::script::url_path(target)))
+                    });
+                    if same_page {
+                        if let Ok(html) = browser.page_source(None) {
+                            if crate::human::script::page_state_problem(&html).is_none() {
+                                evidence = crate::human::script::page_evidence(&html, &current);
+                            }
+                        }
+                    }
+                }
+            }
+            if evidence.is_empty() {
+                // The requested page may be stale/blank even though the
+                // profile browser is running. Try the visible drivable page
+                // of that same profile before falling back to public HTTP.
+                let fallback = fallback_live_page(&runtimes, &sessions).or_else(|| {
+                    provision_preview_page(&runtimes, &sessions, request.profile_id.as_deref())
+                });
+                if let Some((session_id, page_id)) = fallback {
+                    browser = Some(crate::human::script::BrowserContext::new(
+                        Arc::clone(&automation),
+                        session_id,
+                        page_id,
+                    ));
+                    if let Some(browser) = browser.as_ref() {
+                        if let Ok(html) = browser.page_source(None) {
+                            if crate::human::script::page_state_problem(&html).is_none() {
+                                let current =
+                                    browser.current_url_for_authoring().unwrap_or_default();
+                                evidence = crate::human::script::page_evidence(&html, &current);
+                            }
+                        }
+                    }
+                }
+            }
+            if evidence.is_empty() {
+                if let Some(url) = target_url.as_ref() {
+                    if let Ok((status, html)) = crate::human::script::fetch_public_html(url) {
+                        if status < 400
+                            && crate::human::script::page_state_problem(&html).is_none()
+                            && html.contains('<')
+                        {
+                            evidence = crate::human::script::page_evidence(&html, url);
+                        }
+                    }
+                }
+            }
+            if evidence.is_empty() {
+                return ScriptGenerateDto {
+                    source: String::new(),
+                    syntax_ok: false,
+                    syntax_error: None,
+                    provider_used: None,
+                    error: Some(format!(
+                        "the AI needs to see the page's actual content before writing a reliable recipe. Open {} in the recorder (or add its HTML as a run variable) and generate again. Keres did not open or navigate a browser automatically.",
+                        target_url.as_deref().unwrap_or("the target page")
+                    )),
+                    verified: false,
+                    output: None,
+                    hash: None,
+                    attempts: 0,
+                };
+            }
+        }
+        if !snapshot_evidence.is_empty() {
+            evidence = snapshot_evidence;
+        }
+        let page_catalog = if page_task {
+            format!(
+                "PAGE EVIDENCE (authoring only; actual visible content and item samples):\nTARGET SCOPE: {target_scope}\nTARGET SELECTOR: {}\n{evidence}",
+                target_element.as_deref().unwrap_or("none")
+            )
+        } else {
+            String::new()
+        };
         let scope_note = empty_scope_note(&scope_vars).unwrap_or_default();
         let vars_json = crate::human::script::build_var_catalog(&scope_vars);
         let scope_names: Vec<String> = scope_vars.keys().cloned().collect();
@@ -442,11 +885,147 @@ pub async fn human_script_generate(
         let files_catalog = catalog.text;
         // File-cleaning repair needs a data hint, not a selector hint.
         let file_work = catalog.measured_files > 0;
+        let repair_catalog = format!("{files_catalog}\n{page_catalog}");
+        let history_text = if history.is_empty() {
+            "none".to_string()
+        } else {
+            history
+                .iter()
+                .enumerate()
+                .map(|(index, turn)| {
+                    format!(
+                        "{}. [{}] {}{}",
+                        index + 1,
+                        if turn.status.is_empty() {
+                            "draft"
+                        } else {
+                            turn.status.as_str()
+                        },
+                        turn.prompt,
+                        turn.error
+                            .as_deref()
+                            .filter(|error| !error.is_empty())
+                            .map(|error| format!("\n   error: {error}"))
+                            .unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let batch_note = if request.batch_mode {
+            "BATCH MODE: this recipe is the body of a per-row runtime loop. The rows file's mapped variables are already in scope (for example url). Return ONE row/object per invocation. Do NOT loop over the file, do NOT call parse_csv/read_document for the rows file, and do NOT include an aggregate output write; the runtime collects rows and writes the batch output.\n\n"
+        } else {
+            ""
+        };
+        let refine_context = if refine_mode {
+            format!(
+                "{batch_note}REFINE MODE - edit the CURRENT SCRIPT below. Apply ONLY the latest request; preserve all working selectors, fallback chains, output fields and verified behavior unless the request explicitly changes them. Return the COMPLETE updated script, not a patch.\n\nCURRENT SCRIPT:\n{current_source}\n\nRECENT AUTHORING REQUESTS:\n{history_text}\n\nLAST PROOF ERROR (empty means none):\n{last_error}\n\n"
+            )
+        } else {
+            batch_note.to_string()
+        };
         let first_user = format!(
-            "Request (plain English): {prompt}\n{scope_note}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nSaved files — measured data analysis (use the exact names/columns):\n{files_catalog}\nAnalyse this data FIRST, then write the recipe. Reply with ONLY the Rhai script."
+            "{refine_context}Request (plain English): {prompt}\n{scope_note}\n{}\n{page_catalog}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nIf the request asks you to enter a value that is already present in a run variable (email, username, code, link, password), use that variable directly. Do NOT read the same value from the current page, and do not ask the user to repeat it.\nMeasured data and page evidence — measured data analysis (use the exact names/columns):\n{files_catalog}\nAnalyse this data FIRST, then write the recipe. Reply with ONLY the Rhai script.",
+            if browser.is_some() {
+                "A connected browser is available ONLY for transport sniffing and final fallback. Fetch pages with http_get first and parse with parse_html/extract_items. If the response is a challenge, call browser_refresh_sniff(url), then http_get_sniffed(url); if that still fails, browser_fetch(url). Never put cookies or header values in the script. Do not use browser_visit for ordinary page scraping."
+            } else {
+                "No live browser is attached. Fetch public pages with http_get and parse with parse_html/extract_items. A browser-dependent fallback can be included for replay; it will run when the step is added to a live recording."
+            }
         );
         let mut attempts_total = 0u32;
         let mut failures: Vec<String> = Vec::new();
+        // A picked element is the source of truth. Try the exact primitive
+        // recipe before any provider: this is what makes "give me the text of
+        // this" deterministic and independent of provider rate limits.
+        let target_refine_ok = !refine_mode
+            || current_source.is_empty()
+            || [
+                "picked",
+                "selected",
+                "this element",
+                "that element",
+                "rhai",
+                "not all",
+                "text of this",
+            ]
+            .iter()
+            .any(|word| prompt.to_ascii_lowercase().contains(word));
+        if target_refine_ok {
+            if let (Some(selector), Some(browser)) =
+                (target_element.as_deref(), browser.as_ref())
+            {
+                if let Some(recipe) =
+                    crate::human::script::local_value_recipe(&prompt, selector, &scope_vars)
+                        .or_else(|| {
+                            crate::human::script::local_target_recipe(&prompt, selector)
+                        })
+                {
+                    let action = matches!(
+                        recipe.kind,
+                        crate::human::script::TargetRecipeKind::Click
+                            | crate::human::script::TargetRecipeKind::Fill
+                            | crate::human::script::TargetRecipeKind::Wait
+                    );
+                    if !action || live_browser {
+                        let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
+                            .with_dry_run()
+                            .with_browser(browser.clone());
+                        if live_browser {
+                            proof = proof.with_browser_effects();
+                        }
+                        match crate::human::script::verify_script(
+                            &recipe.source,
+                            &scope_vars,
+                            Arc::new(proof),
+                            None,
+                        ) {
+                            Ok(output) if !crate::human::script::is_empty_result(&output) => {
+                                let expected_text = target_snapshot
+                                    .as_ref()
+                                    .and_then(|snapshot| snapshot.text.as_deref())
+                                    .unwrap_or("")
+                                    .trim();
+                                let text_ok = recipe.kind
+                                    != crate::human::script::TargetRecipeKind::Text
+                                    || expected_text.is_empty()
+                                    || {
+                                        let want = crate::human::script::normalize_text(expected_text);
+                                        let got = crate::human::script::normalize_text(&output);
+                                        !want.is_empty()
+                                            && (got == want
+                                                || got.contains(&want)
+                                                || want.contains(&got))
+                                    };
+                                if text_ok {
+                                    return ScriptGenerateDto {
+                                        hash: Some(crate::human::script::hash_output(&output)),
+                                        output: Some(output),
+                                        verified: true,
+                                        source: recipe.source,
+                                        syntax_ok: true,
+                                        syntax_error: None,
+                                        provider_used: Some(recipe.label.to_string()),
+                                        error: None,
+                                        attempts: attempts_total,
+                                    };
+                                }
+                                failures.push(format!(
+                                    "{}: it read a different value than the picked element",
+                                    recipe.label
+                                ));
+                            }
+                            Ok(_) => failures.push(format!(
+                                "{}: the picked element returned no text",
+                                recipe.label
+                            )),
+                            Err(error) => {
+                                failures.push(format!("{}: {}", recipe.label, error.message))
+                            }
+                        }
+                    }
+                }
+            }
+        }
         for (kind, model) in &candidates {
             let (conn, adapter) = match (
                 providers.connection_for_run(*kind, model),
@@ -461,12 +1040,27 @@ pub async fn human_script_generate(
             let mut user = first_user.clone();
             let mut system = crate::human::script::SCRIPT_GENERATION_GUIDE.to_string();
             let mut last_failure = String::new();
+            let context_window = provider_status
+                .iter()
+                .find(|status| status.provider_id == *kind)
+                .and_then(|status| status.models.iter().find(|entry| entry.id == *model))
+                .and_then(|entry| entry.context_window);
+            // A reduced ceiling survives repair attempts: once a provider has
+            // refused a token budget, asking for the same budget again cannot
+            // help, but a smaller draft may still be accepted.
+            let mut output_ceiling = None;
             // A provider-level refusal (no credit, unreachable, 402/429) is
             // not a draft failure: reporting it as "last draft failed (no
             // reason given)" buried the real blocker in noise (observed live).
             let mut provider_blocked = false;
             for _ in 1..=SCRIPT_GENERATE_MAX_ATTEMPTS {
                 attempts_total += 1;
+                let input_chars = system.chars().count() + user.chars().count();
+                let budget = crate::human::script::generation_output_budget(
+                    context_window,
+                    input_chars,
+                );
+                let max_tokens = output_ceiling.map_or(budget, |ceiling| budget.min(ceiling));
                 let response = adapter.complete(
                     &conn,
                     ChatRequest {
@@ -474,7 +1068,7 @@ pub async fn human_script_generate(
                         system: system.clone(),
                         messages: vec![ChatMessage::user(user.clone())],
                         tools: Vec::new(),
-                        max_tokens: 4000,
+                        max_tokens,
                         temperature: Some(0.2),
                         timeout_secs: Some(90),
                     },
@@ -482,6 +1076,17 @@ pub async fn human_script_generate(
                 let answer = match response {
                     Ok(answer) => answer,
                     Err(error) => {
+                        if crate::human::script::is_token_limit_error(&error)
+                            && max_tokens
+                                > crate::human::script::SCRIPT_GENERATION_MIN_OUTPUT_TOKENS
+                        {
+                            output_ceiling = Some(
+                                (max_tokens / 2).max(
+                                    crate::human::script::SCRIPT_GENERATION_MIN_OUTPUT_TOKENS,
+                                ),
+                            );
+                            continue;
+                        }
                         failures.push(format!("{}: {}", kind.display_name(), error.message));
                         provider_blocked = true;
                         break;
@@ -502,7 +1107,19 @@ pub async fn human_script_generate(
                         "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                         crate::human::script::SCRIPT_GENERATION_GUIDE,
                     );
-                    user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
+                    user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
+                    continue;
+                }
+                // HTTP-first contract: http_get is the primary fetch and the
+                // browser is only a transport sniffer/fallback. Reject hardcoded
+                // cookies/headers and browser_visit-only scraping drafts.
+                if let Some(reason) = crate::human::script::http_first_recipe_problem(&prompt, &source) {
+                    last_failure = reason;
+                    system = format!(
+                        "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
+                        crate::human::script::SCRIPT_GENERATION_GUIDE,
+                    );
+                    user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                     continue;
                 }
                 // Invented variable name (the live script_test failure: the
@@ -524,19 +1141,36 @@ pub async fn human_script_generate(
                         "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                         crate::human::script::SCRIPT_GENERATION_GUIDE,
                     );
-                    user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
+                    user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                     continue;
                 }
-                // Parsed — now prove it against the live run variables, the
+                if let Some(reason) = crate::human::script::unstable_selector_problem(&source) {
+                    last_failure = reason;
+                    system = format!(
+                        "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
+                        crate::human::script::SCRIPT_GENERATION_GUIDE,
+                    );
+                    user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
+                    continue;
+                }
+                // Parsed �?" now prove it against the live run variables, the
                 // same execution the Verify button performs. A draft that
                 // runs here is verified on arrival.
                 let sender = script_composio_sender(&composio);
-                let ctx = Arc::new(
-                    crate::human::script::ScriptCtx::new(files_root.clone(), 0)
-                        .with_composio(sender),
-                );
+                let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
+                    .with_composio(sender)
+                    .with_dry_run();
+                if let Some(browser) = browser.clone() {
+                    proof = proof.with_browser(browser);
+                }
+                if live_browser {
+                    proof = proof.with_browser_effects();
+                }
+                let ctx = Arc::new(proof);
+                let capture = Arc::clone(&ctx);
                 match crate::human::script::verify_script(&source, &scope_vars, ctx, None) {
                     Ok(output) => {
+                        let captured_pages = capture.captured_html();
                         if crate::human::script::is_empty_result(&output) {
                             // Ran but found nothing: usually a missed
                             // selector or an over-tight filter, so repair it
@@ -554,7 +1188,7 @@ pub async fn human_script_generate(
                                 "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                                 crate::human::script::SCRIPT_GENERATION_GUIDE,
                             );
-                            user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
+                            user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                             continue;
                         }
                         // Ran and produced rows — but the rows can still
@@ -565,14 +1199,35 @@ pub async fn human_script_generate(
                         // never cosmetic, so a correct answer is never
                         // blocked.
                         if let Some(reason) =
-                            crate::human::script::link_result_problem(&source, &prompt, &scope_vars)
+                            crate::human::script::link_result_problem_with_pages(
+                                &source,
+                                &prompt,
+                                &scope_vars,
+                                &captured_pages,
+                            )
                         {
                             last_failure = reason;
                             system = format!(
                                 "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                                 crate::human::script::SCRIPT_GENERATION_GUIDE,
                             );
-                            user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
+                            user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
+                            continue;
+                        }
+                        if let Some(reason) =
+                            crate::human::script::output_grounding_problem_with_pages(
+                                &output,
+                                &prompt,
+                                &scope_vars,
+                                &captured_pages,
+                            )
+                        {
+                            last_failure = reason;
+                            system = format!(
+                                "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
+                                crate::human::script::SCRIPT_GENERATION_GUIDE,
+                            );
+                            user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                             continue;
                         }
                         return ScriptGenerateDto {
@@ -593,7 +1248,7 @@ pub async fn human_script_generate(
                             "{}\nREPAIR MODE: the previous draft failed (error given). Fix ONLY what the error names; keep everything else. Reply with ONLY the full corrected script.",
                             crate::human::script::SCRIPT_GENERATION_GUIDE,
                         );
-                        user = script_repair_message(&prompt, &vars_json, &files_catalog, &source, &last_failure);
+                        user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                         continue;
                     }
                 }
@@ -609,6 +1264,75 @@ pub async fn human_script_generate(
                     }
                 ));
             }
+        }
+        // Last resort: a deterministic local extractor. It needs no provider,
+        // no guessed class names, and no network - the same proof gate runs on
+        // it. This is what makes a listing page work when every AI provider is
+        // down, without weakening the "only a verified script" rule.
+        if let Some((source, _file_name)) =
+            crate::human::script::local_follow_recipe_with_source(&prompt, &current_source)
+                .or_else(|| crate::human::script::local_rendered_search_recipe(&prompt))
+                .or_else(|| crate::human::script::local_page_recipe(&prompt, &scope_vars))
+                .or_else(|| crate::human::script::local_http_page_recipe(&prompt, &scope_vars))
+                .or_else(|| {
+                    crate::human::script::local_image_edit_recipe(&prompt, &files_root)
+                })
+        {
+            let mut proof = crate::human::script::ScriptCtx::new(files_root.clone(), 0)
+                .with_dry_run();
+            if let Some(browser) = browser.clone() {
+                proof = proof.with_browser(browser);
+            }
+            if live_browser {
+                proof = proof.with_browser_effects();
+            }
+            let ctx = Arc::new(proof);
+            let capture = Arc::clone(&ctx);
+            match crate::human::script::verify_script(&source, &scope_vars, ctx, None) {
+                Ok(output) if !crate::human::script::is_empty_result(&output) => {
+                    let captured_pages = capture.captured_html();
+                    if let Some(reason) =
+                        crate::human::script::output_grounding_problem_with_pages(
+                            &output,
+                            &prompt,
+                            &scope_vars,
+                            &captured_pages,
+                        )
+                    {
+                        failures.push(format!("local page analysis: {reason}"));
+                    } else {
+                        return ScriptGenerateDto {
+                            hash: Some(crate::human::script::hash_output(&output)),
+                            output: Some(output),
+                            verified: true,
+                            source,
+                            syntax_ok: true,
+                            syntax_error: None,
+                            provider_used: Some("Local page analysis".to_string()),
+                            error: None,
+                            attempts: attempts_total,
+                        };
+                    }
+                }
+                Ok(_) => failures.push(
+                    "local page analysis: found no items (the page may need a custom selector)"
+                        .to_string(),
+                ),
+                Err(error) => failures.push(format!("local page analysis: {}", error.message)),
+            }
+        }
+        if failures.is_empty() {
+            return ScriptGenerateDto {
+                source: String::new(),
+                syntax_ok: false,
+                syntax_error: None,
+                provider_used: None,
+                error: Some(crate::human::playback::AI_PROVIDER_REQUIRED_MSG.to_string()),
+                verified: false,
+                output: None,
+                hash: None,
+                attempts: attempts_total,
+            };
         }
         ScriptGenerateDto {
             source: String::new(),
@@ -1691,8 +2415,12 @@ pub fn human_stage_upload_file(
     std::fs::create_dir_all(&dir).map_err(|e| {
         KeresError::storage("unable to create AI workspace").with_context(e.to_string())
     })?;
-    let candidate = dedup_staged_name(&dir, &safe_stem, &safe_ext)
-        .ok_or_else(|| KeresError::storage("workspace is full of staged files"))?;
+    let base_name = if safe_ext.is_empty() {
+        safe_stem
+    } else {
+        format!("{safe_stem}.{safe_ext}")
+    };
+    let candidate = crate::storage::unique_child_name(&dir, &base_name, false);
     let bytes = std::fs::read(&src).map_err(|e| {
         KeresError::storage("unable to read picked file").with_context(e.to_string())
     })?;
@@ -1737,30 +2465,6 @@ fn sanitize_staged_name(src: &std::path::Path) -> (String, String) {
         .take(8)
         .collect();
     (safe_stem, safe_ext)
-}
-
-/// Picks a non-colliding workspace name (`name_2.ext`, …). Returns `None`
-/// past a sane bound instead of looping forever. Pure, unit-tested.
-fn dedup_staged_name(dir: &std::path::Path, safe_stem: &str, safe_ext: &str) -> Option<String> {
-    let mut candidate = if safe_ext.is_empty() {
-        safe_stem.to_string()
-    } else {
-        format!("{safe_stem}.{safe_ext}")
-    };
-    if !dir.join(&candidate).exists() {
-        return Some(candidate);
-    }
-    for counter in 2u32..10_000 {
-        candidate = if safe_ext.is_empty() {
-            format!("{safe_stem}_{counter}")
-        } else {
-            format!("{safe_stem}_{counter}.{safe_ext}")
-        };
-        if !dir.join(&candidate).exists() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1840,6 +2544,108 @@ fn to_playback_dto(
     }
 }
 
+/// Opens/ensures the live target only for a recording that actually needs a
+/// page. Keeping this in one helper makes saved and draft replay agree, and
+/// makes the no-browser path impossible to accidentally launch a profile.
+async fn prepare_live_replay_target(
+    state: &AppState,
+    profile_id: &str,
+    label: &str,
+) -> Result<
+    (
+        String,
+        String,
+        Option<crate::session::model::SessionDescriptor>,
+        bool,
+    ),
+    KeresErrorDto,
+> {
+    let label = label.to_string();
+    let profile = state
+        .profiles
+        .get(profile_id)
+        .map_err(KeresErrorDto::from)?;
+    let runtime_id = if let Some(rid) = profile.runtime_id.clone() {
+        log::info!("{label}: profile already running (runtime {rid})");
+        rid
+    } else {
+        log::info!("{label}: launching profile {profile_id} ...");
+        let profiles = state.profiles.clone();
+        let pid = profile_id.to_string();
+        tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
+            .await
+            .map_err(|e| {
+                KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}")))
+            })?
+            .map_err(KeresErrorDto::from)?;
+        state
+            .profiles
+            .get(profile_id)
+            .map_err(KeresErrorDto::from)?
+            .runtime_id
+            .ok_or_else(|| KeresErrorDto::from(KeresError::internal("profile failed to launch")))?
+    };
+
+    let sessions = state.sessions.clone();
+    let runtime_id_clone = runtime_id.clone();
+    let sessions_for_lookup = sessions.clone();
+    let label_for_session = label.clone();
+    let (session, owns_session) = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(crate::session::model::SessionDescriptor, bool), KeresError> {
+            let existing = sessions_for_lookup.list_sessions().into_iter().find(|s| {
+                s.runtime_id == runtime_id_clone
+                    && !matches!(
+                        s.state,
+                        crate::session::model::SessionState::Closed
+                            | crate::session::model::SessionState::Failed
+                    )
+            });
+            if let Some(existing) = existing {
+                log::info!(
+                    "{label_for_session}: reusing existing session {}",
+                    existing.session_id
+                );
+                return Ok((existing, false));
+            }
+            log::info!("{label_for_session}: creating new session for runtime {runtime_id_clone}");
+            let created = sessions_for_lookup.create_session(
+                &runtime_id_clone,
+                crate::session::model::SessionOwner::User { id: None },
+            )?;
+            Ok((created, true))
+        },
+    )
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("session task failed: {e}"))))?
+    .map_err(KeresErrorDto::from)?;
+
+    let session_id_for_pages = session.session_id.clone();
+    let sessions_for_pages = sessions.clone();
+    let page_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, KeresError> {
+        let pages = sessions_for_pages.list_pages(&session_id_for_pages)?;
+        if let Some(p) = pages.first() {
+            return Ok(p.page_id.clone());
+        }
+        Ok(sessions_for_pages
+            .create_page(&session_id_for_pages)?
+            .page_id)
+    })
+    .await
+    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("page task failed: {e}"))))?
+    .map_err(KeresErrorDto::from)?;
+    log::info!(
+        "{label}: session {} page {} starting playback",
+        session.session_id,
+        page_id
+    );
+    Ok((
+        session.session_id.clone(),
+        page_id,
+        Some(session),
+        owns_session,
+    ))
+}
+
 #[tauri::command]
 #[allow(non_snake_case)]
 pub async fn human_recording_replay(
@@ -1855,10 +2661,6 @@ pub async fn human_recording_replay(
         .load(&recording_id)
         .map_err(KeresErrorDto::from)?;
     let profile_id = profile_id.unwrap_or_else(|| recording.profile_id.clone());
-    let profile = state
-        .profiles
-        .get(&profile_id)
-        .map_err(KeresErrorDto::from)?;
     log::info!(
         "human replay: recording '{}' ({} steps), profile {}",
         recording.name,
@@ -1866,104 +2668,33 @@ pub async fn human_recording_replay(
         profile_id
     );
 
-    // Validate that the recording has steps to replay
     if recording.steps.is_empty() {
         return Err(KeresErrorDto::from(KeresError::invalid_argument(
             "recording has no steps to replay",
         )));
     }
 
-    // Ensure profile is running — launch if needed
-    let runtime_id = if let Some(rid) = profile.runtime_id.clone() {
-        log::info!("human replay: profile already running (runtime {rid})");
-        rid
-    } else {
-        log::info!("human replay: launching profile {profile_id} ...");
-        // Launch synchronously (spawn_blocking)
-        let profiles = state.profiles.clone();
-        let pid = profile_id.clone();
-        tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
-            .await
-            .map_err(|e| {
-                KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}")))
-            })?
-            .map_err(KeresErrorDto::from)?;
-        // Re-fetch
-        let p = state
-            .profiles
-            .get(&profile_id)
-            .map_err(KeresErrorDto::from)?;
-        p.runtime_id
-            .ok_or_else(|| KeresErrorDto::from(KeresError::internal("profile failed to launch")))?
-    };
-
-    // Reuse an existing active session for this runtime when one is already open
-    // (e.g. the recorder's session), instead of always creating a new one. The
-    // runtime allows a single active session, so creating a second one fails with
-    // "already has an active session". Playback only closes a session it created.
+    // Only a recording with a real page step gets a browser. Script-only,
+    // file-only and page-blind AI flows run locally without launching or
+    // creating a session.
+    let needs_browser = crate::human::recording::recording_requires_live_page(&recording, &|id| {
+        state.human_recordings.load(id).ok()
+    });
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
-    let runtime_id_clone = runtime_id.clone();
-    let sessions_for_lookup = sessions.clone();
-    let (session, owns_session) = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(crate::session::model::SessionDescriptor, bool), KeresError> {
-            let existing = sessions_for_lookup.list_sessions().into_iter().find(|s| {
-                s.runtime_id == runtime_id_clone
-                    && !matches!(
-                        s.state,
-                        crate::session::model::SessionState::Closed
-                            | crate::session::model::SessionState::Failed
-                    )
-            });
-            if let Some(existing) = existing {
-                log::info!(
-                    "human replay: reusing existing session {}",
-                    existing.session_id
-                );
-                return Ok((existing, false));
-            }
-            log::info!("human replay: creating new session for runtime {runtime_id_clone}");
-            let created = sessions_for_lookup.create_session(
-                &runtime_id_clone,
-                crate::session::model::SessionOwner::User { id: None },
-            )?;
-            Ok((created, true))
-        },
-    )
-    .await
-    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("session task failed: {e}"))))?
-    .map_err(KeresErrorDto::from)?;
-
-    // Ensure at least one page. This resolves pages over the live protocol
-    // connection (a blocking CDP/BiDi round-trip), so it must run on a blocking
-    // worker — never directly on the async runtime thread (the CDP client's
-    // `command()` explicitly forbids that and it deadlocks the runtime, leaving
-    // playback stuck before the first step).
-    let session_id_for_pages = session.session_id.clone();
-    let sessions_for_pages = sessions.clone();
-    let page_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, KeresError> {
-        let pages = sessions_for_pages.list_pages(&session_id_for_pages)?;
-        if let Some(p) = pages.first() {
-            return Ok(p.page_id.clone());
-        }
-        let p = sessions_for_pages.create_page(&session_id_for_pages)?;
-        Ok(p.page_id.clone())
-    })
-    .await
-    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("page task failed: {e}"))))?
-    .map_err(KeresErrorDto::from)?;
-    log::info!(
-        "human replay: session {} page {} starting playback",
-        session.session_id,
-        page_id
-    );
-
+    let (session_id, page_id, owned_session, owns_session) = if needs_browser {
+        let (session_id, page_id, session, owns) =
+            prepare_live_replay_target(&state, &profile_id, "human replay").await?;
+        (session_id, page_id, session, owns)
+    } else {
+        log::info!("human replay: no live page needed - running locally");
+        (String::new(), String::new(), None, false)
+    };
     let total = recording.steps.len();
-
     let recording_clone = recording.clone();
     let automation_clone = automation.clone();
     let sessions_clone = sessions.clone();
-    let session_id_clone = session.session_id.clone();
+    let session_id_clone = session_id.clone();
     let page_id_clone = page_id.clone();
     let ai_manager = state.agents.providers();
     // "AI decides" steps can reach connected external services (Composio):
@@ -2005,13 +2736,15 @@ pub async fn human_recording_replay(
     // a pre-existing session (e.g. the recorder's) that the caller still owns.
     // Runs on a blocking worker: `close` does a blocking channel send.
     if owns_session {
-        let sessions_for_close = sessions.clone();
-        let session_id_for_close = session.session_id.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _ = sessions_for_close.close_session(&session_id_for_close);
-        })
-        .await
-        .ok();
+        if let Some(session) = owned_session {
+            let sessions_for_close = sessions.clone();
+            let session_id_for_close = session.session_id.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = sessions_for_close.close_session(&session_id_for_close);
+            })
+            .await
+            .ok();
+        }
     }
 
     if let Some(step) = result.failed_step {
@@ -2381,10 +3114,6 @@ pub async fn human_recording_replay_draft(
             "no steps to replay",
         )));
     }
-    let profile = state
-        .profiles
-        .get(&profile_id)
-        .map_err(KeresErrorDto::from)?;
     let draft_name = name.unwrap_or_else(|| "draft-play".to_string());
     let mut recording = crate::human::recording::HumanRecording {
         recording_id: format!("hrec_draft_{}", crate::runtime::model::now_millis()),
@@ -2410,81 +3139,24 @@ pub async fn human_recording_replay_draft(
     for (i, step) in recording.steps.iter_mut().enumerate() {
         step.seq = (i + 1) as u32;
     }
-    let runtime_id = if let Some(rid) = profile.runtime_id.clone() {
-        log::info!("human draft replay: profile already running (runtime {rid})");
-        rid
-    } else {
-        log::info!("human draft replay: launching profile {profile_id} ...");
-        let profiles = state.profiles.clone();
-        let pid = profile_id.clone();
-        tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
-            .await
-            .map_err(|e| {
-                KeresErrorDto::from(KeresError::internal(format!("launch task failed: {e}")))
-            })?
-            .map_err(KeresErrorDto::from)?;
-        let p = state
-            .profiles
-            .get(&profile_id)
-            .map_err(KeresErrorDto::from)?;
-        p.runtime_id
-            .ok_or_else(|| KeresErrorDto::from(KeresError::internal("profile failed to launch")))?
-    };
+    let needs_browser = crate::human::recording::recording_requires_live_page(&recording, &|id| {
+        state.human_recordings.load(id).ok()
+    });
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
-    let runtime_id_clone = runtime_id.clone();
-    let sessions_for_lookup = sessions.clone();
-    let (session, owns_session) = tauri::async_runtime::spawn_blocking(
-        move || -> Result<(crate::session::model::SessionDescriptor, bool), KeresError> {
-            let existing = sessions_for_lookup.list_sessions().into_iter().find(|s| {
-                s.runtime_id == runtime_id_clone
-                    && !matches!(
-                        s.state,
-                        crate::session::model::SessionState::Closed
-                            | crate::session::model::SessionState::Failed
-                    )
-            });
-            if let Some(existing) = existing {
-                log::info!(
-                    "human draft replay: reusing existing session {}",
-                    existing.session_id
-                );
-                return Ok((existing, false));
-            }
-            log::info!("human draft replay: creating new session for runtime {runtime_id_clone}");
-            let created = sessions_for_lookup.create_session(
-                &runtime_id_clone,
-                crate::session::model::SessionOwner::User { id: None },
-            )?;
-            Ok((created, true))
-        },
-    )
-    .await
-    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("session task failed: {e}"))))?
-    .map_err(KeresErrorDto::from)?;
-    let session_id_for_pages = session.session_id.clone();
-    let sessions_for_pages = sessions.clone();
-    let page_id = tauri::async_runtime::spawn_blocking(move || -> Result<String, KeresError> {
-        let pages = sessions_for_pages.list_pages(&session_id_for_pages)?;
-        if let Some(p) = pages.first() {
-            return Ok(p.page_id.clone());
-        }
-        let p = sessions_for_pages.create_page(&session_id_for_pages)?;
-        Ok(p.page_id.clone())
-    })
-    .await
-    .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("page task failed: {e}"))))?
-    .map_err(KeresErrorDto::from)?;
-    log::info!(
-        "human draft replay: session {} page {} starting playback",
-        session.session_id,
-        page_id
-    );
+    let (session_id, page_id, owned_session, owns_session) = if needs_browser {
+        let (session_id, page_id, session, owns) =
+            prepare_live_replay_target(&state, &profile_id, "human draft replay").await?;
+        (session_id, page_id, session, owns)
+    } else {
+        log::info!("human draft replay: no live page needed - running locally");
+        (String::new(), String::new(), None, false)
+    };
     let total = recording.steps.len();
     let recording_clone = recording.clone();
     let automation_clone = automation.clone();
     let sessions_clone = sessions.clone();
-    let session_id_clone = session.session_id.clone();
+    let session_id_clone = session_id.clone();
     let page_id_clone = page_id.clone();
     let ai_manager = state.agents.providers();
     // Same connector access as saved-recording replay: a draft's "AI
@@ -2512,13 +3184,15 @@ pub async fn human_recording_replay_draft(
     .map_err(|e| KeresErrorDto::from(KeresError::internal(format!("playback panicked: {e}"))))?;
     retire_replay_run(&cancels, &run_id);
     if owns_session {
-        let sessions_for_close = sessions.clone();
-        let session_id_for_close = session.session_id.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _ = sessions_for_close.close_session(&session_id_for_close);
-        })
-        .await
-        .ok();
+        if let Some(session) = owned_session {
+            let sessions_for_close = sessions.clone();
+            let session_id_for_close = session.session_id.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = sessions_for_close.close_session(&session_id_for_close);
+            })
+            .await
+            .ok();
+        }
     }
     if let Some(step) = result.failed_step {
         log::info!(
@@ -2613,8 +3287,8 @@ pub fn human_live_tabs(
 #[cfg(test)]
 mod tests {
     use super::{
-        dedup_staged_name, human_clipboard_write, prefer_live_page_id, preview_page_note,
-        sanitize_staged_name, script_error_with_hint,
+        human_clipboard_write, prefer_live_page_id, preview_page_note, sanitize_staged_name,
+        script_error_with_hint,
     };
 
     #[test]
@@ -2639,6 +3313,19 @@ mod tests {
         // Anything else passes through untouched.
         let same = script_error_with_hint("Function not found: frobnicate".to_string(), &scope);
         assert_eq!(same, "Function not found: frobnicate");
+        // The live Jumia failures get the exact conversion/type correction.
+        let float = script_error_with_hint(
+            "script failed: Function not found: to_float (string) (line 16, position 27)"
+                .to_string(),
+            &scope,
+        );
+        assert!(float.contains("to_number"), "{float}");
+        let multiply = script_error_with_hint(
+            "script failed: Function not found: * (string, string) (line 9, position 28)"
+                .to_string(),
+            &scope,
+        );
+        assert!(multiply.contains("Arithmetic needs numbers"), "{multiply}");
         let empty = script_error_with_hint(
             "script failed: Variable not found: x".to_string(),
             &BTreeMap::new(),
@@ -2911,18 +3598,22 @@ mod tests {
     fn staged_names_dedup_without_clobbering() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert_eq!(
-            dedup_staged_name(dir.path(), "resume", "pdf").as_deref(),
-            Some("resume.pdf")
+            crate::storage::unique_child_name(dir.path(), "resume.pdf", false),
+            "resume.pdf"
         );
         std::fs::write(dir.path().join("resume.pdf"), "x").unwrap();
         assert_eq!(
-            dedup_staged_name(dir.path(), "resume", "pdf").as_deref(),
-            Some("resume_2.pdf")
+            crate::storage::unique_child_name(dir.path(), "resume.pdf", false),
+            "resume (1).pdf"
         );
-        std::fs::write(dir.path().join("resume_2.pdf"), "x").unwrap();
+        std::fs::write(dir.path().join("resume (1).pdf"), "x").unwrap();
         assert_eq!(
-            dedup_staged_name(dir.path(), "resume", "pdf").as_deref(),
-            Some("resume_3.pdf")
+            crate::storage::unique_child_name(dir.path(), "resume.pdf", false),
+            "resume (2).pdf"
+        );
+        assert_eq!(
+            crate::storage::unique_child_name(dir.path(), "resume (2).pdf", false),
+            "resume (3).pdf"
         );
     }
 }

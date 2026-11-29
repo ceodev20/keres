@@ -71,7 +71,7 @@ export const useGatewayStore = create<GatewayStore>((set) => ({
   setShowEndpoints: async (show) => {
     set({ error: null });
     try {
-      await configureDevAccess(show);
+      await configureDevAccess({ showEndpoints: show });
       set({ showEndpoints: show });
       return true;
     } catch (cause) {

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+﻿import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
 import type {
@@ -64,8 +64,12 @@ export function resumeTask(taskId: string): Promise<TaskDefinition> {
   return invoke("task_resume", { taskId });
 }
 
-export function duplicateTask(taskId: string): Promise<TaskDefinition> {
-  return invoke("task_duplicate", { taskId });
+export function duplicateTask(
+  taskId: string,
+  target?: "cloud" | "desktop" | "auto" | "recording",
+  includeSchedule = true,
+): Promise<TaskDefinition> {
+  return invoke("task_duplicate", { taskId, target: target ?? null, includeSchedule });
 }
 
 export function taskAttempts(taskId: string): Promise<AttemptRecord[]> {
@@ -119,6 +123,14 @@ export function previewSchedule(schedule: ScheduleRequest, count = 5): Promise<n
 }
 
 /** Subscribes to `task://event`; returns an unsubscribe function. */
+export function reportRemoteAlert(
+  taskId: string,
+  status: string,
+  errorCode?: string,
+): Promise<void> {
+  return invoke("task_report_remote_alert", { taskId, status, errorCode });
+}
+
 export async function subscribeTaskEvents(
   handler: (event: TaskEventPayload) => void,
 ): Promise<() => void> {

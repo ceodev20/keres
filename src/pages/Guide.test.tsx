@@ -18,19 +18,29 @@ function renderGuide() {
 }
 
 describe("Guide", () => {
-  it("renders every article with unique ids", () => {
+  it("renders the default articles with unique ids", () => {
     renderGuide();
     expect(screen.getByTestId("guide-page")).toBeInTheDocument();
     const ids = GUIDE_ARTICLES.map((article) => article.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const article of GUIDE_ARTICLES) {
+      if (article.audience === "developer") continue;
       expect(screen.getByTestId(`guide-article-${article.id}`)).toBeInTheDocument();
     }
   });
 
+  it("keeps developer help out of the default path but findable by search", () => {
+    renderGuide();
+    expect(screen.queryByTestId("guide-article-developers")).not.toBeInTheDocument();
+    expect(screen.getByTestId("guide-dev-hint")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "playwright" } });
+    expect(screen.getByTestId("guide-article-developers")).toBeInTheDocument();
+  });
+
   it("search narrows the article list", () => {
     renderGuide();
-    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "koofr" } });
+    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "quota" } });
     expect(screen.getByTestId("guide-article-sync")).toBeInTheDocument();
     expect(screen.queryByTestId("guide-article-profiles")).not.toBeInTheDocument();
   });

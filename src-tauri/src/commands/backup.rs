@@ -92,14 +92,28 @@ pub fn backup_create(
         encrypt: request.encrypt,
     };
     let dest = ensure_extension(request.output_path.trim());
-    let entry = manager(&state)
-        .create_workspace(
-            std::path::Path::new(&dest),
-            &options,
-            &live_profile_ids(&state),
-            request.password.as_deref(),
-        )
+    let backup_manager = manager(&state);
+    let is_pro = state.auth.status().plan == "pro";
+    backup_manager
+        .check_free_backup_allowed(is_pro)
         .map_err(KeresErrorDto::from)?;
+    // Reserve before writing: a crash can cost one free slot, but a successful
+    // archive can never be created without being counted.
+    backup_manager
+        .record_creation()
+        .map_err(KeresErrorDto::from)?;
+    let entry = match backup_manager.create_workspace(
+        std::path::Path::new(&dest),
+        &options,
+        &live_profile_ids(&state),
+        request.password.as_deref(),
+    ) {
+        Ok(entry) => entry,
+        Err(error) => {
+            let _ = backup_manager.release_creation();
+            return Err(KeresErrorDto::from(error));
+        }
+    };
     state.enterprise.record_event(
         "backup.created",
         None,
@@ -108,6 +122,34 @@ pub fn backup_create(
         Some(format!("backup={} files={}", entry.backup_id, entry.files)),
     );
     Ok(entry)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupUsageDto {
+    pub created: u32,
+    pub limit: Option<u32>,
+    pub remaining: Option<u32>,
+    pub is_pro: bool,
+}
+
+#[tauri::command]
+pub fn backup_usage(state: State<'_, AppState>) -> Result<BackupUsageDto, KeresErrorDto> {
+    let is_pro = state.auth.status().plan == "pro";
+    let created = manager(&state)
+        .created_count()
+        .map_err(KeresErrorDto::from)?;
+    let limit = if is_pro {
+        None
+    } else {
+        Some(crate::backup::FREE_BACKUP_LIMIT)
+    };
+    Ok(BackupUsageDto {
+        created,
+        limit,
+        remaining: limit.map(|limit| limit.saturating_sub(created)),
+        is_pro,
+    })
 }
 
 #[tauri::command]

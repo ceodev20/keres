@@ -249,3 +249,63 @@ The complexity should exist in the architecture, not in the interface.
 ```
 
 ```
+
+---
+
+## Stage 31 Addendum - Cloud UX (ADR-060)
+Default flow:
+
+1. Sign in.
+2. Cloud -> Enable Cloud (choose the profile group).
+3. Mark a task "Run in cloud".
+4. Schedule the task.
+5. Keres wakes a machine when it is due.
+
+The default UI never mentions the infrastructure provider. Advanced users can
+open region, machine size, key mode, usage, and recent runs. Remote login is a
+single "Open cloud browser" action on a `needs_login` banner.
+
+---
+
+## Stage 32 Addendum — Agency-first default and Developer Mode (ADR-070)
+
+Keres has two audiences and one build. The default UI is designed for the
+agency owner; developers reach everything through one persisted toggle.
+
+### Visible by default
+
+```text
+Home
+Profiles
+Workflows       (record / run / schedule)
+Cloud
+Browsers        (install Chromium / Firefox / Camoufox)
+Backups
+Files
+Guide
+Settings
+```
+
+Settings (basics): Appearance, Account, Integrations, Updates, Security notes.
+
+### Behind Settings → Advanced (for developers)
+
+```text
+Developer Mode toggle
+AI access          (MCP token, port, access preset)
+Developer tools    (SDK / Playwright gateway, token, examples, endpoints)
+Diagnostics        (runtimes, protocols, logs)
+Profile → Sessions & automation
+```
+
+Rules:
+
+1. Nothing is deleted when Developer Mode is off — it is not rendered.
+2. The toggle is one setting, persisted locally, and changes disclosure only.
+3. No token, port, endpoint, protocol name, tool slug, or example code appears
+   on a default surface.
+4. The word "Developer" never labels a normal-user area such as Settings.
+5. Browser installation is a plain-language flow in default navigation;
+   Diagnostics is never the required path.
+6. Guide articles for developers are visibly tagged "For developers".
+

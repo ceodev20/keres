@@ -123,14 +123,14 @@ describe("TasksPanel", () => {
     renderPanel();
     expect(screen.queryByTestId("task-create-goal")).toBeNull();
     expect(screen.queryByTestId("task-run-now")).toBeNull();
-    expect(screen.getByText(/every task lands here/i)).toBeInTheDocument();
+    expect(screen.getByText(/your tasks and their latest run/i)).toBeInTheDocument();
   });
 
   it("hides the runner owner on replay rows", () => {
     mock.state.tasks = [mock.task({ id: "task_replay", executionTarget: "recording" })];
     renderPanel();
     const row = screen.getByTestId("task-row-task_replay");
-    expect(within(row).getByText("Recorded replay")).toBeInTheDocument();
+    expect(within(row).getAllByText("Recorded task").length).toBeGreaterThan(0);
     expect(within(row).queryByText(/Research Assistant/i)).toBeNull();
   });
 
@@ -144,7 +144,7 @@ describe("TasksPanel", () => {
     expect(screen.queryByTestId("task-row-t2")).toBeNull();
   });
 
-  it("groups running and finished tasks and offers status-appropriate actions", () => {
+  it("shows history-only controls: stop while active, delete when finished", () => {
     mock.state.tasks = [
       mock.task({ id: "task_run", status: "running" satisfies TaskStatus }),
       mock.task({ id: "task_done", status: "completed" satisfies TaskStatus }),
@@ -155,27 +155,26 @@ describe("TasksPanel", () => {
     expect(screen.getByTestId("task-row-task_done")).toBeInTheDocument();
     expect(screen.getByTestId("task-row-task_draft")).toBeInTheDocument();
 
-    expect(screen.getByRole("button", { name: /Pause/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Cancel$/i })).toBeInTheDocument();
-    const doneRow = screen.getByTestId("task-row-task_done");
-    expect(within(doneRow).getByRole("button", { name: /Delete task/i })).toBeInTheDocument();
-    const draftRow = screen.getByTestId("task-row-task_draft");
-    expect(within(draftRow).getByRole("button", { name: /Delete task/i })).toBeInTheDocument();
     const runRow = screen.getByTestId("task-row-task_run");
+    expect(within(runRow).getByRole("button", { name: /^Stop$/i })).toBeInTheDocument();
+    expect(within(runRow).queryByRole("button", { name: /Pause/i })).toBeNull();
     expect(within(runRow).queryByRole("button", { name: /Delete task/i })).toBeNull();
+    for (const id of ["task_done", "task_draft"]) {
+      const row = screen.getByTestId(`task-row-${id}`);
+      expect(within(row).getByRole("button", { name: /Delete task/i })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole("button", { name: /Run again/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Duplicate/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copy to cloud/i })).toBeNull();
   });
 
-  it("wires the row actions to store commands", async () => {
-    mock.state.tasks = [
-      mock.task({ id: "task_run", status: "paused" }),
-      mock.task({ id: "task_done", status: "failed" }),
-    ];
+  it("stops a running history row", async () => {
+    mock.state.tasks = [mock.task({ id: "task_run", status: "running" })];
     renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: /Resume/i }));
-    await waitFor(() => expect(mock.state.resume).toHaveBeenCalledWith("task_run"));
-    const runAgainButtons = screen.getAllByRole("button", { name: /Run again/i });
-    fireEvent.click(runAgainButtons[runAgainButtons.length - 1]);
-    await waitFor(() => expect(mock.state.run).toHaveBeenCalledWith("task_done"));
+    fireEvent.click(
+      within(screen.getByTestId("task-row-task_run")).getByRole("button", { name: /^Stop$/i }),
+    );
+    await waitFor(() => expect(mock.state.cancel).toHaveBeenCalledWith("task_run"));
   });
 
   it("deletes through the confirm dialog", async () => {
@@ -192,13 +191,14 @@ describe("TasksPanel", () => {
     await waitFor(() => expect(mock.state.remove).toHaveBeenCalledWith("task_gone"));
   });
 
-  it("copies through the duplicate action", async () => {
-    mock.state.tasks = [mock.task({ id: "task_src", status: "scheduled" })];
+  it("keeps scheduled and cloud tasks out of the local history", () => {
+    mock.state.tasks = [
+      mock.task({ id: "task_scheduled", status: "scheduled", schedule: {} as never }),
+      mock.task({ id: "task_cloud", status: "completed", executionTarget: "cloud" }),
+    ];
     renderPanel();
-    fireEvent.click(
-      within(screen.getByTestId("task-row-task_src")).getByRole("button", { name: /Duplicate/i }),
-    );
-    await waitFor(() => expect(mock.state.duplicate).toHaveBeenCalledWith("task_src"));
+    expect(screen.queryByTestId("task-row-task_scheduled")).toBeNull();
+    expect(screen.queryByTestId("task-row-task_cloud")).toBeNull();
   });
 
   it("expands attempt history with summaries and errors", async () => {

@@ -72,7 +72,13 @@ AI agents should be able to interact with Keres through a first-class MCP interf
 
 ## 4. Target Users
 
-### Professionals
+The **primary** audience is the non-developer professional (agency owner,
+freelancer, operator). The default product experience — navigation, wording,
+and first-run flow — is designed for this audience. Developers are a
+first-class **secondary** audience served by the same build through an
+explicit Developer Mode (ADR-070), never by polluting the default surface.
+
+### Professionals (primary)
 
 - SEO professionals
 - Affiliate marketers
@@ -81,7 +87,7 @@ AI agents should be able to interact with Keres through a first-class MCP interf
 - Research teams
 - Operations teams
 
-### Developers
+### Developers (secondary, via Developer Mode)
 
 - Browser automation developers
 - AI-agent developers
@@ -334,6 +340,13 @@ Expert controls
 
 Low-level configuration should never be exposed by default when a safe, understandable choice can represent the same intent.
 
+The default surface (Home, Profiles, Workflows, Cloud, Browsers, Backups,
+Files, Guide, Settings) contains no tokens, ports, endpoints, protocol names,
+tool slugs, or example code. MCP/AI access, the SDK/Playwright gateway, raw
+endpoints, and Diagnostics live behind one persisted **Developer Mode** toggle
+(ADR-070). Nothing is deleted; with the toggle on, every surface is available
+where it has always been.
+
 ---
 
 ## 13. Platform Support
@@ -412,10 +425,11 @@ Keres should achieve:
 ## 18. Pricing (ADR-038, trial in ADR-039)
 
 Free: 3 browser profiles; Desktop app, CLI, Automation API, MCP server,
-Playwright adapter, agents, tasks, scheduler, agent memory, permission
-engine + review, local backup, Chromium and Gecko engines; app integrations
-(Composio): connect free, 10 runs/month. Pro ($29/mo): everything unlimited
-plus Camoufox hardening, unlimited integrations, cross-device sync (Koofr),
+Playwright adapter, agents, tasks, scheduler, Script steps, agent memory,
+permission engine + review, 3 local backups per install, Chromium and Gecko
+engines; app integrations (Composio): connect free, 10 runs/month. Pro
+($29/mo): everything unlimited plus Camoufox hardening, unlimited
+integrations, unlimited local backups, Cloud Files backup and restore,
 priority support, and future paid features.
 
 Standing rule: paywalled surfaces stay visible — only the action is gated.

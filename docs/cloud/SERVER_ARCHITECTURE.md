@@ -1876,3 +1876,22 @@ The architecture should therefore keep infrastructure complexity below the Keres
 The fundamental promise is:
 
 «The same Keres runtime that powers the desktop can run continuously on a server, while users interact with it through simple, secure, high-level Keres controls.»
+---
+
+## Stage 31 Addendum - Cloud Control Plane (ADR-060)
+
+The backend Worker owns the managed execution control plane:
+
+- `POST /v1/cloud/*` desktop routes (Keres session bearer).
+- `POST /v1/cloud/runner/*`, `/v1/cloud/jobs/*` runner routes (machine token +
+  single-use job token).
+- One-minute cron trigger (`scheduled` export) for wakes, overlap queueing,
+  missed occurrences, and the watchdog.
+- R2 bucket `CLOUD_BUNDLES` for encrypted bundles.
+- Supabase migration `0010_cloud_control_plane.sql`.
+
+Service data only. The backend never receives plaintext cookies, passwords,
+task outputs, or key material.
+
+Provider secrets (`FLY_API_TOKEN`, `FLY_APP_NAME`, `KERES_CLOUD_IMAGE`) live
+as Worker secrets. The desktop and runner never see them.

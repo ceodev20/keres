@@ -1,11 +1,25 @@
-//! Human capture — injected JS that observes real user interactions in the page.
+//! Human capture â€” injected JS that observes real user interactions in the page.
 
 /// The script injected via `AutomationOperation::Evaluate`.
 pub fn capture_script() -> String {
     r##"
 (() => {
-  if (window.__keresHumanCaptureInstalled) return "already installed";
+  const VERSION = "4";
+  if (window.__keresHumanCaptureInstalled && window.__keresCaptureScriptVersion === VERSION) {
+    // A stale tab may still have the pre-pill capture script installed. The
+    // overlay installer is a hoisted function declaration, so call it even on
+    // the already-installed path; otherwise clear/stop leaves the pill gone
+    // forever until a full page reload.
+    try { installKeresOverlay(); } catch (_) {}
+    return "already installed";
+  }
+  // Replace an older overlay; its Step button must never open the old modal.
+  try {
+    const stale = document.getElementById("__keres_recorder_host");
+    if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+  } catch (_) {}
   window.__keresHumanCaptureInstalled = true;
+  window.__keresCaptureScriptVersion = VERSION;
   window.__keresHumanEvents = window.__keresHumanEvents || [];
 
   // Events live in memory AND in sessionStorage. Clicks that navigate destroy
@@ -30,6 +44,11 @@ pub fn capture_script() -> String {
     } catch (_) {}
   }
   restoreQueue();
+  // Navigation can tear down this document before the next 700 ms drain.
+  // `pagehide` is the last reliable point to mirror the queue for same-origin
+  // navigations (cross-origin navigations fall back to a URL-change Navigate
+  // step in Keres, never to leaking capture data through window.name).
+  window.addEventListener("pagehide", persistQueue, true);
 
   // Engine-neutral CSS escaping: BiDi/Gecko and CDP/Chromium both support CSS.escape,
   // but provide a tiny fallback so Camoufox-hardened or older contexts never throw.
@@ -39,14 +58,21 @@ pub fn capture_script() -> String {
     } catch (_) {}
     return String(s).replace(/[^a-zA-Z0-9_\-]/g, function(ch) { return "\\" + ch; });
   }
-  function cssPath(el) {
-    if (!el || el === document.documentElement) return "html";
+  // Path within ONE selector scope (document or a shadow root). Hooks are
+  // only trusted when unique inside that root.
+  function cssPathInRoot(el) {
+    let root;
+    try { root = el.getRootNode ? el.getRootNode() : document; } catch (_) { root = document; }
+    const stop = root.nodeType === 9 ? root.documentElement : root;
     const parts = [];
     let cur = el;
     let depth = 0;
-    while (cur && cur !== document.documentElement && depth < 6) {
+    while (cur && cur.nodeType === 1 && cur !== stop && depth < 8) {
       let sel = cur.tagName.toLowerCase();
-      if (cur.id) { sel += "#" + kerasCssEscape(cur.id); parts.unshift(sel); break; }
+      if (cur.id && root.querySelectorAll) {
+        const idSel = "#" + kerasCssEscape(cur.id);
+        try { if (root.querySelectorAll(idSel).length === 1) { parts.unshift(idSel); break; } } catch (_) {}
+      }
       if (cur.classList && cur.classList.length > 0) {
         const cls = Array.from(cur.classList).slice(0,2).map(c => "."+kerasCssEscape(c)).join("");
         sel += cls;
@@ -63,14 +89,63 @@ pub fn capture_script() -> String {
       cur = cur.parentElement;
       depth++;
     }
+    if (!parts.length) return root.nodeType === 9 ? "html" : "";
     return parts.join(" > ");
+  }
+  // Shadow roots are separate selector scopes. Chain the host path with the
+  // inner path through `>>>`: replay's finder resolves the same element again
+  // instead of stopping at the custom-element host the event was retargeted to.
+  function cssPath(el) {
+    if (!el || el.nodeType !== 1) return null;
+    let root;
+    try { root = el.getRootNode ? el.getRootNode() : null; } catch (_) { root = null; }
+    const inner = cssPathInRoot(el);
+    if (root && root.host) {
+      const outer = cssPath(root.host);
+      return (outer ? outer + " >>> " : "") + inner;
+    }
+    return inner || "html";
+  }
+  // Events crossing a shadow boundary are retargeted: a listener on document
+  // sees the custom-element HOST, not the textarea/button the user touched.
+  // composedPath()[0] is the real inner element.
+  function realTarget(e) {
+    try {
+      const path = (e.composedPath && e.composedPath()) || [];
+      for (const node of path) {
+        if (node && node.nodeType === 1) return node;
+      }
+    } catch (_) {}
+    return e.target;
+  }
+  // The pill/composer lives in a shadow root. `closest()` cannot cross that
+  // boundary, so checking only the retargeted host leaks every inner click and
+  // keystroke into the recording. Check the composed path and the node's own
+  // root host instead.
+  function isKeresUiNode(el) {
+    if (!el) return false;
+    try {
+      if (el.id === "__keres_recorder_host") return true;
+      const root = el.getRootNode ? el.getRootNode() : null;
+      if (root && root.host && root.host.id === "__keres_recorder_host") return true;
+      if (el.closest && el.closest("#__keres_recorder_host")) return true;
+    } catch (_) {}
+    return false;
+  }
+  function inKeresUi(e) {
+    try {
+      const path = (e && e.composedPath && e.composedPath()) || [];
+      if (path.some((node) => node && node.id === "__keres_recorder_host")) return true;
+      return isKeresUiNode(realTarget(e));
+    } catch (_) {}
+    return false;
   }
 
   // Implicit ARIA role from the tag itself. Most real-world elements
   // (plain <button>, <a href>, <input placeholder=...>) carry no explicit
   // role attribute, so without this the recorder could only ever emit
   // brittle CSS paths for them. Mirrors defaultRole() in the replay
-  // finder (engines/protocol/js.rs) — keep the two in sync.
+  // finder (engines/protocol/js.rs) â€” keep the two in sync.
   function implicitRole(el) {
     if (!el || !el.tagName) return null;
     const tag = el.tagName.toLowerCase();
@@ -94,14 +169,16 @@ pub fn capture_script() -> String {
   // Best-effort accessible name: aria-label wins, then the associated
   // <label>, then author-provided names (name/placeholder/alt), then the
   // visible value of button-type inputs, then title. The replay finder
-  // matches names against this same set — keep the two in sync.
+  // matches names against this same set â€” keep the two in sync.
   function accessibleName(el) {
     if (!el || !el.getAttribute) return null;
     const aria = el.getAttribute("aria-label");
     if (aria && aria.trim()) return aria.trim().slice(0, 80);
     try {
-      if (el.id && document.querySelector) {
-        const lab = document.querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
+      if (el.id && el.getRootNode) {
+        const scope = el.getRootNode();
+        const query = scope && scope.querySelector ? scope : document;
+        const lab = query.querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
         if (lab) {
           const lt = ((lab.innerText || lab.textContent) || "").trim();
           if (lt) return lt.slice(0, 80);
@@ -132,8 +209,11 @@ pub fn capture_script() -> String {
       // Paused too: the recorder stops draining while paused, so without this
       // the pause-era clicks would queue up and land as steps on resume.
       if (window.__keresHumanPaused) return;
+      if (window.__keresPickActive) return;
       if (window.__keresSuppressCapture || window.__keresIfBuilding) return;
+      if (isKeresUiNode(el)) return;
       const entry = {
+        id: "ev_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10),
         kind,
         selector: el ? cssPath(el) : null,
         tag: el ? el.tagName.toLowerCase() : null,
@@ -153,35 +233,47 @@ pub fn capture_script() -> String {
   }
 
   document.addEventListener("click", (e) => {
-    const raw = e.target;
+    if (inKeresUi(e)) return;
+    const raw = realTarget(e);
     const el = (raw && raw.closest) ? raw.closest('a, button, [role="button"], input, [onclick]') : null;
     const target = el || raw;
     const href = target && target.tagName === "A" ? (target.href || target.getAttribute("href") || null) : null;
     // Also capture href from closest anchor even if click was on child
     const anchor = raw && raw.closest ? raw.closest('a[href]') : null;
     const finalHref = href || (anchor ? (anchor.href || anchor.getAttribute("href") || null) : null);
-    push("click", target, { href: finalHref });
+    const linkTarget = anchor ? (anchor.getAttribute("target") || null) : null;
+    const modifiers = [
+      e.ctrlKey ? "ctrl" : null,
+      e.metaKey ? "meta" : null,
+      e.shiftKey ? "shift" : null,
+      e.altKey ? "alt" : null,
+    ].filter(Boolean).join("+");
+    push("click", target, { href: finalHref, target: linkTarget || null, modifiers: modifiers || null });
   }, true);
 
   document.addEventListener("dblclick", (e) => {
-    push("doubleClick", e.target, {});
+    if (inKeresUi(e)) return;
+    push("doubleClick", realTarget(e), {});
   }, true);
 
   document.addEventListener("input", (e) => {
-    const el = e.target;
+    if (inKeresUi(e)) return;
+    const el = realTarget(e);
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) {
       push("fill", el, { value: el.value !== undefined ? el.value : (el.innerText || "") });
     }
   }, true);
 
   document.addEventListener("change", (e) => {
-    const el = e.target;
+    if (inKeresUi(e)) return;
+    const el = realTarget(e);
     if (el && el.tagName === "SELECT") {
       push("select", el, { value: el.value });
     }
   }, true);
 
   document.addEventListener("keydown", (e) => {
+    if (inKeresUi(e)) return;
     const keys = ["Enter","Tab","Escape","Backspace","Delete","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"];
     if (keys.includes(e.key) || (e.ctrlKey || e.metaKey)) {
       let combo = "";
@@ -190,12 +282,13 @@ pub fn capture_script() -> String {
       if (e.shiftKey) combo += "Shift+";
       if (e.altKey) combo += "Alt+";
       combo += e.key;
-      push("press", e.target, { key: combo });
+      push("press", realTarget(e), { key: combo });
     }
   }, true);
 
   let scrollTimer = null;
-  document.addEventListener("scroll", () => {
+  document.addEventListener("scroll", (e) => {
+    if (inKeresUi(e)) return;
     if (scrollTimer) return;
     scrollTimer = setTimeout(() => {
       scrollTimer = null;
@@ -204,14 +297,485 @@ pub fn capture_script() -> String {
   }, true);
 
   // Click-only navigation (no "navigate" events): the click that causes a
-  // navigation — full page load or SPA pushState — already replays into the
+  // navigation â€” full page load or SPA pushState â€” already replays into the
   // same navigation, so a separate navigate step only adds friction. Worse,
   // for dynamic links (signed URLs, session tokens, expiring hrefs) a frozen
-  // navigate URL replays STALE while the click's locator still resolves —
+  // navigate URL replays STALE while the click's locator still resolves â€”
   // recording both made link flows fail for no reason. History wrappers and
   // popstate listeners used to emit "navigate" here; they are gone on
   // purpose. Users who want an explicit goto still add Navigate manually
-  // (Add-step picker, "navigate" tool) — capture just never invents one.
+  // (Add-step picker, "navigate" tool) â€” capture just never invents one.
+
+  // In-page floating recorder pill (ADR-074 UX). Commands are drained to
+  // Keres; the host is excluded from capture so clicking it never becomes a
+  // step. It is re-created on every navigation with the capture script.
+  function installKeresOverlay() {
+    try {
+      if (window.__keresOverlayInstalled) {
+        if (window.__keresOverlayUpdate) window.__keresOverlayUpdate();
+        return;
+      }
+      if (!document.documentElement) return;
+      window.__keresOverlayInstalled = true;
+      const host = document.createElement("div");
+      host.id = "__keres_recorder_host";
+      host.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;";
+      const POS_KEY = "__keres_pill_pos_v1";
+      try {
+        const saved = JSON.parse(localStorage.getItem(POS_KEY) || "null");
+        if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+          host.style.left = Math.max(8, saved.x) + "px";
+          host.style.top = Math.max(8, saved.y) + "px";
+          host.style.right = "auto";
+          host.style.bottom = "auto";
+        }
+      } catch (_) {}
+      const root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
+      const wrap = document.createElement("div");
+      wrap.style.cssText = "display:flex;align-items:center;gap:8px;background:#17162b;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:7px 9px;box-shadow:0 8px 28px rgba(0,0,0,.35);font:12px/1.2 system-ui,-apple-system,Segoe UI,sans-serif;";
+      const dot = document.createElement("span");
+      dot.style.cssText = "width:8px;height:8px;border-radius:999px;background:#bd7f8b;box-shadow:0 0 0 3px rgba(189,127,139,.18);";
+      const label = document.createElement("span");
+      label.id = "keres-pill-drag";
+      label.style.cssText = "font-weight:600;white-space:nowrap;cursor:grab;user-select:none;touch-action:none;";
+      label.title = "Drag to move Keres";
+      let dragState = null;
+      const clampHost = () => {
+        const rect = host.getBoundingClientRect();
+        const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+        const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+        const x = Math.min(maxX, Math.max(8, rect.left));
+        const y = Math.min(maxY, Math.max(8, rect.top));
+        host.style.left = x + "px";
+        host.style.top = y + "px";
+        host.style.right = "auto";
+        host.style.bottom = "auto";
+        return { x, y };
+      };
+      const savePosition = () => {
+        const rect = host.getBoundingClientRect();
+        try { localStorage.setItem(POS_KEY, JSON.stringify({ x: rect.left, y: rect.top })); } catch (_) {}
+      };
+      const endDrag = (e) => {
+        if (!dragState) return;
+        dragState = null;
+        label.style.cursor = "grab";
+        try { label.releasePointerCapture(e.pointerId); } catch (_) {}
+        document.removeEventListener("pointermove", moveDrag, true);
+        document.removeEventListener("pointerup", endDrag, true);
+        document.removeEventListener("pointercancel", endDrag, true);
+        clampHost();
+        savePosition();
+      };
+      const moveDrag = (e) => {
+        if (!dragState) return;
+        e.preventDefault(); e.stopPropagation();
+        host.style.left = Math.max(4, e.clientX - dragState.dx) + "px";
+        host.style.top = Math.max(4, e.clientY - dragState.dy) + "px";
+        host.style.right = "auto";
+        host.style.bottom = "auto";
+        clampHost();
+      };
+      label.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0) return;
+        const rect = host.getBoundingClientRect();
+        dragState = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+        label.style.cursor = "grabbing";
+        e.preventDefault(); e.stopPropagation();
+        try { label.setPointerCapture(e.pointerId); } catch (_) {}
+        document.addEventListener("pointermove", moveDrag, true);
+        document.addEventListener("pointerup", endDrag, true);
+        document.addEventListener("pointercancel", endDrag, true);
+      });
+      window.addEventListener("resize", clampHost);
+      const button = (text, action) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.style.cssText = "cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:999px;padding:4px 8px;font:inherit;";
+        b.textContent = text;
+        b.id = "keres-pill-" + action;
+        b.setAttribute("data-keres-action", action);
+        b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
+        b.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
+        return b;
+      };
+      const add = button("+ Step", "add");
+      const pause = button("Pause", "pause");
+      const done = button("Done", "done");
+      const queue = (type) => {
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: type + "_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+          type: type,
+          ts: Date.now()
+        });
+      };
+      const update = () => {
+        const paused = !!window.__keresHumanPaused;
+        const state = window.__keresRecorderState || {};
+        const steps = Number(state.steps);
+        const suffix = Number.isFinite(steps) && steps > 0 ? " / " + steps + " step" + (steps === 1 ? "" : "s") : "";
+        label.textContent = (paused ? "Keres - Paused" : "Keres - Capturing") + suffix;
+        dot.style.background = paused ? "#8a88a6" : "#bd7f8b";
+        pause.textContent = paused ? "Resume" : "Pause";
+      };
+      add.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        toggleComposer();
+      });
+      pause.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const paused = !window.__keresHumanPaused;
+        window.__keresHumanPaused = paused;
+        if (paused) {
+          window.__keresHumanEvents = [];
+          try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+        }
+        update();
+        queue(paused ? "pause" : "resume");
+      });
+      done.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (done.disabled) return;
+        done.disabled = true;
+        queue("finish");
+        label.textContent = "Keres - Saved, return to Keres";
+        // The command is already queued; remove the overlay so users never
+        // stare at a perpetual "Finishing" pill if the host page is wedged.
+        try {
+          setTimeout(function () {
+            try { if (host.parentNode) host.parentNode.removeChild(host); } catch (_) {}
+          }, 700);
+        } catch (_) {}
+      });
+      const composer = document.createElement("div");
+      composer.id = "keres-composer";
+      composer.style.cssText = "display:none;width:320px;margin-bottom:8px;background:#17162b;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:16px;box-shadow:0 12px 36px rgba(0,0,0,.4);font:12px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden;";
+      const composerHead = document.createElement("div");
+      composerHead.style.cssText = "display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.1);";
+      const composerTitle = document.createElement("span");
+      composerTitle.textContent = "Add a step";
+      composerTitle.style.cssText = "font-weight:600;flex:1;";
+      const collapse = document.createElement("button");
+      collapse.type = "button";
+      collapse.textContent = "-";
+      collapse.title = "Collapse";
+      collapse.style.cssText = "cursor:pointer;border:0;background:transparent;color:#cfcbe8;font:inherit;padding:2px 4px;";
+      const closeComposer = document.createElement("button");
+      closeComposer.type = "button";
+      closeComposer.textContent = "x";
+      closeComposer.title = "Close";
+      closeComposer.style.cssText = "cursor:pointer;border:0;background:transparent;color:#cfcbe8;font:inherit;padding:2px 4px;";
+      composerHead.appendChild(composerTitle);
+      composerHead.appendChild(collapse);
+      composerHead.appendChild(closeComposer);
+      const composerBody = document.createElement("div");
+      composerBody.style.cssText = "padding:10px 12px;display:flex;flex-direction:column;gap:8px;";
+      const composerPrompt = document.createElement("textarea");
+      composerPrompt.rows = 3;
+      composerPrompt.placeholder = "Wait for the email containing nairaland, then click its verification link.";
+      composerPrompt.style.cssText = "width:100%;box-sizing:border-box;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:8px;font:inherit;";
+      const composerScope = document.createElement("select");
+      composerScope.style.cssText = "border:1px solid rgba(255,255,255,.16);border-radius:10px;background:#22213a;color:#fff;padding:6px;font:inherit;";
+      for (const [value, text] of [["page", "Whole page"], ["element", "Element"], ["none", "No page"]]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        composerScope.appendChild(option);
+      }
+      const composerAiLabel = document.createElement("label");
+      composerAiLabel.style.cssText = "display:flex;align-items:center;gap:6px;color:#cfcbe8;font-size:11px;cursor:pointer;";
+      const composerAiEveryRun = document.createElement("input");
+      composerAiEveryRun.type = "checkbox";
+      composerAiLabel.appendChild(composerAiEveryRun);
+      const composerAiText = document.createElement("span");
+      composerAiText.textContent = "Use AI on every run";
+      composerAiText.title = "Off keeps the free proved step; on calls the model each replay.";
+      composerAiLabel.appendChild(composerAiText);
+      const composerSelector = document.createElement("input");
+      composerSelector.type = "text";
+      composerSelector.placeholder = "Element selector (optional)";
+      composerSelector.style.cssText = "border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:6px 8px;font:inherit;display:none;";
+      const composerPick = document.createElement("button");
+      composerPick.type = "button";
+      composerPick.textContent = "Pick element";
+      composerPick.title = "Pick the element Keres should use";
+      composerPick.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:6px 8px;font:inherit;";
+      const composerTarget = document.createElement("div");
+      composerTarget.style.cssText = "display:none;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.05);padding:6px 8px;color:#e9e6ff;font-size:10px;line-height:1.35;word-break:break-word;";
+      let composerTargetSnapshot = null;
+      const composerGenerate = document.createElement("button");
+      composerGenerate.type = "button";
+      composerGenerate.textContent = "Generate";
+      composerGenerate.style.cssText = "cursor:pointer;border:1px solid rgba(255,255,255,.18);background:#8f5f6a;color:#fff;border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;";
+      const composerStatus = document.createElement("div");
+      composerStatus.style.cssText = "min-height:15px;color:#cfcbe8;font-size:11px;";
+      let composerProgressTimer = null;
+      const stopComposerProgress = () => {
+        if (composerProgressTimer) {
+          clearInterval(composerProgressTimer);
+          composerProgressTimer = null;
+        }
+      };
+      const startComposerProgress = (label) => {
+        stopComposerProgress();
+        const startedAt = Date.now();
+        composerProgressTimer = setInterval(function () {
+          const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+          composerStatus.textContent = label + " (" + seconds + "s)";
+        }, 1000);
+      };
+      const composerChat = document.createElement("div");
+      composerChat.style.cssText = "display:none;max-height:150px;overflow:auto;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.04);padding:7px;font-size:10px;line-height:1.35;";
+      const composerPreview = document.createElement("div");
+      composerPreview.style.cssText = "display:none;max-height:110px;overflow:auto;white-space:pre-wrap;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:rgba(255,255,255,.05);padding:7px;color:#e9e6ff;font-size:11px;";
+      const composerRefine = document.createElement("input");
+      composerRefine.type = "text";
+      composerRefine.placeholder = "Tell Keres what to change...";
+      composerRefine.style.cssText = "display:none;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:6px 8px;font:inherit;";
+      composerRefine.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault(); e.stopPropagation();
+          composerRefineBtn.click();
+        }
+      });
+      const composerRefineBtn = document.createElement("button");
+      composerRefineBtn.type = "button";
+      composerRefineBtn.textContent = "Refine";
+      composerRefineBtn.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:6px 8px;font:inherit;";
+      const composerAdd = document.createElement("button");
+      composerAdd.type = "button";
+      composerAdd.textContent = "Add step";
+      composerAdd.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:#8f5f6a;color:#fff;border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;";
+      const composerUndo = document.createElement("button");
+      composerUndo.type = "button";
+      composerUndo.textContent = "Undo";
+      composerUndo.title = "Go back to the previous preview";
+      composerUndo.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:7px 10px;font:inherit;";
+      let composerRequestId = null;
+      composerScope.addEventListener("change", function () {
+        const isElement = composerScope.value === "element";
+        composerSelector.style.display = isElement ? "block" : "none";
+        composerPick.style.display = isElement ? "inline-block" : "none";
+        if (!isElement) {
+          composerTarget.style.display = "none";
+          composerTargetSnapshot = null;
+        }
+      });
+      collapse.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        const hidden = composerBody.style.display === "none";
+        composerBody.style.display = hidden ? "flex" : "none";
+        collapse.textContent = hidden ? "+" : "-";
+        collapse.title = hidden ? "Collapse" : "Expand";
+      });
+      closeComposer.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        composer.style.display = "none";
+      });
+      composerPick.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        composerStatus.textContent = "Click the element in the page...";
+        composerPick.disabled = true;
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "pick_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+          type: "pick_element",
+          ts: Date.now()
+        });
+      });
+      composerGenerate.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        const prompt = (composerPrompt.value || "").trim();
+        if (!prompt) { composerPrompt.focus(); return; }
+        composerGenerate.disabled = true;
+        composerGenerate.textContent = "Working...";
+        composerStatus.textContent = "Keres is trying this live...";
+        startComposerProgress("Keres is trying this live...");
+        composerPreview.style.display = "none";
+        composerPreview.textContent = "";
+        composerChat.style.display = "none";
+        composerRefine.style.display = "none";
+        composerRefineBtn.style.display = "none";
+        composerAdd.style.display = "none";
+        composerAdd.disabled = true;
+        composerRequestId = "compose_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: composerRequestId,
+          type: "compose_step",
+          prompt: prompt,
+          scope: composerScope.value,
+          selector: (composerSelector.value || "").trim() || null,
+          targetSnapshot: composerTargetSnapshot,
+          aiEveryRun: !!composerAiEveryRun.checked,
+          ts: Date.now()
+        });
+      });
+      window.__keresComposerUpdate = function (state) {
+        try {
+          if (!state) return;
+          const working = state.status === "working";
+          if (!working) stopComposerProgress();
+          composerGenerate.disabled = working;
+          composerGenerate.textContent = working ? "Working..." : "Generate";
+          composerStatus.textContent = state.message || "";
+          if (state.requestId) composerRequestId = state.requestId;
+          if (state.target) {
+            composerTargetSnapshot = state.target;
+            composerPick.disabled = false;
+            const selector = String(state.target.selector || "");
+            if (selector) composerSelector.value = selector;
+            const picked = String(state.target.text || "").trim();
+            composerTarget.textContent = "Using: " + (picked || selector);
+            composerTarget.style.display = "block";
+            composerScope.value = "element";
+            composerSelector.style.display = "block";
+            composerPick.style.display = "inline-block";
+          }
+          if (state.status === "pick_error") {
+            composerPick.disabled = false;
+          }
+          if (Array.isArray(state.chat) && state.chat.length) {
+            composerChat.innerHTML = "";
+            for (const item of state.chat) {
+              const line = document.createElement("div");
+              line.style.cssText = "margin:0 0 5px;color:" + (item && item.role === "user" ? "#ffffff" : "#cfcbe8") + ";";
+              const who = document.createElement("span");
+              who.style.cssText = "color:#8f8aa8;";
+              who.textContent = (item && item.role === "user" ? "You: " : "Keres: ");
+              const body = document.createElement("span");
+              body.textContent = String((item && item.text) || "");
+              line.appendChild(who);
+              line.appendChild(body);
+              composerChat.appendChild(line);
+            }
+            composerChat.style.display = "block";
+            composerChat.scrollTop = composerChat.scrollHeight;
+          }
+          if (state.previewText) {
+            composerPreview.textContent = String(state.previewText);
+            composerPreview.style.display = "block";
+          }
+          const canAdd = state.status === "ready" && state.canAdd;
+          composerRefine.style.display = canAdd ? "block" : "none";
+          composerRefineBtn.style.display = canAdd ? "inline-block" : "none";
+          composerAdd.style.display = canAdd ? "inline-block" : "none";
+          composerAdd.disabled = !canAdd;
+          composerUndo.style.display = state.canUndo ? "inline-block" : "none";
+          composerUndo.disabled = working;
+          if (state.status === "idle") {
+            composerChat.innerHTML = "";
+            composerChat.style.display = "none";
+            composerPreview.textContent = "";
+            composerPreview.style.display = "none";
+            composerRefine.style.display = "none";
+            composerRefineBtn.style.display = "none";
+            composerAdd.style.display = "none";
+            composerAdd.disabled = true;
+            composerUndo.style.display = "none";
+            composerStatus.textContent = state.message || "Undid the last change.";
+          }
+          if (state.status === "added") {
+            composerPrompt.value = "";
+            composerAiEveryRun.checked = false;
+            composerTargetSnapshot = null;
+            composerTarget.textContent = "";
+            composerTarget.style.display = "none";
+            composerChat.innerHTML = "";
+            composerChat.style.display = "none";
+            composerPreview.style.display = "none";
+            composerRefine.style.display = "none";
+            composerRefineBtn.style.display = "none";
+            composerAdd.style.display = "none";
+            composerUndo.style.display = "none";
+            composerStatus.textContent = state.message || "Added.";
+          }
+        } catch (_) {}
+      };
+      composerRefineBtn.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        const message = (composerRefine.value || "").trim();
+        if (!message || !composerRequestId) return;
+        composerStatus.textContent = "Refining...";
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "refine_" + Date.now(),
+          type: "refine_compose_step",
+          requestId: composerRequestId,
+          message: message,
+          ts: Date.now()
+        });
+      });
+      composerAdd.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (!composerRequestId || composerAdd.disabled) return;
+        composerAdd.disabled = true;
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "add_" + Date.now(),
+          type: "add_composed_step",
+          requestId: composerRequestId,
+          ts: Date.now()
+        });
+      });
+      composerBody.appendChild(composerPrompt);
+      composerBody.appendChild(composerScope);
+      composerBody.appendChild(composerAiLabel);
+      composerBody.appendChild(composerSelector);
+      composerBody.appendChild(composerPick);
+      composerBody.appendChild(composerTarget);
+      composerBody.appendChild(composerChat);
+      composerBody.appendChild(composerPreview);
+      composerUndo.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (!composerRequestId || composerUndo.disabled) return;
+        composerUndo.disabled = true;
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "undo_" + Date.now(),
+          type: "undo_compose_step",
+          requestId: composerRequestId,
+          ts: Date.now()
+        });
+      });
+      composerBody.appendChild(composerRefine);
+      composerBody.appendChild(composerRefineBtn);
+      composerBody.appendChild(composerGenerate);
+      composerBody.appendChild(composerAdd);
+      composerBody.appendChild(composerUndo);
+      composerBody.appendChild(composerStatus);
+      composer.appendChild(composerHead);
+      composer.appendChild(composerBody);
+      function placeComposer() {
+        try {
+          const rect = host.getBoundingClientRect();
+          if (rect.top < window.innerHeight / 2) root.appendChild(composer);
+          else root.insertBefore(composer, wrap);
+        } catch (_) {}
+      }
+      function toggleComposer() {
+        composer.style.display = composer.style.display === "block" ? "none" : "block";
+        if (composer.style.display === "block") {
+          placeComposer();
+          composerBody.style.display = "flex";
+          collapse.textContent = "-";
+          try { composerPrompt.focus(); } catch (_) {}
+        }
+      }
+      wrap.appendChild(dot);
+      wrap.appendChild(label);
+      wrap.appendChild(add);
+      wrap.appendChild(pause);
+      wrap.appendChild(done);
+      root.appendChild(wrap);
+      root.insertBefore(composer, wrap);
+      document.documentElement.appendChild(host);
+      window.__keresOverlayUpdate = update;
+      update();
+    } catch (_) {}
+  }
+  installKeresOverlay();
 
   return "installed";
 })();
@@ -221,7 +785,7 @@ pub fn capture_script() -> String {
 
 /// Sets the in-page pause flag (`window.__keresHumanPaused`) so `push()`
 /// drops interactions while the recorder is paused, and clears whatever the
-/// page queued before the flag landed. Pausing only stops the drain poll —
+/// page queued before the flag landed. Pausing only stops the drain poll â€”
 /// without this, pause-era clicks queue up and land as steps on resume.
 pub fn pause_script() -> String {
     r##"
@@ -229,6 +793,7 @@ pub fn pause_script() -> String {
   window.__keresHumanPaused = true;
   window.__keresHumanEvents = [];
   try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  try { if (window.__keresOverlayUpdate) window.__keresOverlayUpdate(); } catch (_) {}
   return "paused";
 })();
 "##
@@ -243,6 +808,7 @@ pub fn resume_script() -> String {
   window.__keresHumanPaused = false;
   window.__keresHumanEvents = [];
   try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  try { if (window.__keresOverlayUpdate) window.__keresOverlayUpdate(); } catch (_) {}
   return "resumed";
 })();
 "##
@@ -261,6 +827,15 @@ pub fn clear_capture_script() -> String {
   window.__keresSuppressCapture = false;
   window.__keresIfBuilding = false;
   try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
+  try {
+    const host = document.getElementById("__keres_recorder_host");
+    if (host && host.parentNode) host.parentNode.removeChild(host);
+  } catch (_) {}
+  window.__keresHumanCaptureInstalled = false;
+  window.__keresCaptureScriptVersion = null;
+  window.__keresOverlayInstalled = false;
+  window.__keresOverlayUpdate = null;
+  window.__keresRecorderCommands = [];
   return "cleared";
 })();
 "##
@@ -273,6 +848,8 @@ pub fn drain_script() -> String {
   const events = window.__keresHumanEvents || [];
   const out = events.slice();
   window.__keresHumanEvents = [];
+  const commands = window.__keresRecorderCommands || [];
+  window.__keresRecorderCommands = [];
   try { sessionStorage.removeItem("__keres_hrec_queue__"); } catch (_) {}
   // BiDi evaluate serializes plain values; keep the envelope as a JSON string
   // so both CDP (Runtime.evaluate) and BiDi (script.evaluate) deliver the same
@@ -284,7 +861,7 @@ pub fn drain_script() -> String {
   let title = "";
   try { url = location.href; } catch (_) {}
   try { title = document.title; } catch (_) {}
-  return JSON.stringify({ events: out, visible: visible, url: url, title: title });
+  return JSON.stringify({ events: out, commands: commands, visible: visible, url: url, title: title });
 })();
 "##
     .to_string()
@@ -294,7 +871,8 @@ pub fn extract_preview_script(selector: &str, attribute: &str) -> String {
     format!(
         r##"
 (() => {{
-  const el = document.querySelector({:?});
+  {helpers}
+  const el = __keresResolveEl({:?});
   if (!el) return JSON.stringify({{ ok: false, error: "not found" }});
   let value = "";
   const attr = {:?};
@@ -307,7 +885,9 @@ pub fn extract_preview_script(selector: &str, attribute: &str) -> String {
   return JSON.stringify({{ ok: true, value: String(value).slice(0, 4000), tag: el.tagName.toLowerCase(), text: (el.innerText || "").trim().slice(0,200) }});
 }})();
 "##,
-        selector, attribute
+        selector,
+        attribute,
+        helpers = crate::engines::protocol::js::shadow_query_helpers()
     )
 }
 
@@ -315,9 +895,10 @@ pub fn highlight_script(selector: &str) -> String {
     format!(
         r##"
 (() => {{
-  const prev = document.querySelector("[data-keres-highlight]");
+  {helpers}
+  const prev = __keresDeepAll(document, "[data-keres-highlight]")[0];
   if (prev) {{ prev.removeAttribute("data-keres-highlight"); prev.style.outline=""; }}
-  const el = document.querySelector({:?});
+  const el = __keresResolveEl({:?});
   if (!el) return "not found";
   el.setAttribute("data-keres-highlight","1");
   el.style.outline="2px solid #7c3aed";
@@ -326,7 +907,8 @@ pub fn highlight_script(selector: &str) -> String {
   return "highlighted";
 }})();
 "##,
-        selector
+        selector,
+        helpers = crate::engines::protocol::js::shadow_query_helpers()
     )
 }
 
@@ -370,17 +952,97 @@ mod tests {
     }
 
     #[test]
+    fn capture_resolves_shadow_targets_through_composed_path() {
+        // Shadow-boundary events are retargeted to the custom-element host;
+        // composedPath()[0] is the real textarea/button the user touched.
+        let script = capture_script();
+        assert!(script.contains("composedPath"), "{script}");
+        assert!(script.contains("realTarget"), "{script}");
+        // Shadow boundaries become `host >>> inner` path segments.
+        assert!(script.contains(">>>"), "{script}");
+        assert!(script.contains("getRootNode"), "{script}");
+    }
+
+    #[test]
+    fn extract_and_highlight_pierce_shadow_selectors() {
+        let extract = extract_preview_script("host >>> input", "value");
+        assert!(extract.contains("__keresResolveEl"), "{extract}");
+        let highlight = highlight_script("host >>> input");
+        assert!(highlight.contains("__keresResolveEl"), "{highlight}");
+        assert!(highlight.contains("__keresDeepAll"), "{highlight}");
+    }
+
+    #[test]
     fn pause_resume_clear_scripts_manage_the_flag_and_queue() {
         let pause = pause_script();
         assert!(pause.contains("__keresHumanPaused = true"));
         assert!(pause.contains("__keresHumanEvents = []"));
+        assert!(pause.contains("__keresOverlayUpdate"));
         let resume = resume_script();
         assert!(resume.contains("__keresHumanPaused = false"));
         assert!(resume.contains("__keresHumanEvents = []"));
+        assert!(resume.contains("__keresOverlayUpdate"));
         let clear = clear_capture_script();
         assert!(clear.contains("__keresHumanEvents = []"));
         assert!(clear.contains("__keresHumanPaused = false"));
         assert!(clear.contains("__keresSuppressCapture = false"));
         assert!(clear.contains("__keres_hrec_queue__"));
+        assert!(clear.contains("__keres_recorder_host"));
+    }
+
+    #[test]
+    fn capture_installs_the_in_page_pill_and_excludes_its_clicks() {
+        let script = capture_script();
+        assert!(script.contains("__keres_recorder_host"));
+        assert!(script.contains("Keres - Capturing"));
+        assert!(script.contains("label.textContent = (paused ?"));
+        assert!(script.contains("+ Step"));
+        assert!(script.contains("__keresRecorderCommands"));
+        assert!(script.contains("el.closest(\"#__keres_recorder_host\")"));
+        assert!(script.contains("Pick element"));
+        assert!(script.contains("inKeresUi"));
+        assert!(script.contains("composerChat"));
+        assert!(script.contains("composerProgressTimer"));
+        assert!(script.contains("composerAdd.disabled"));
+        assert!(script.contains("composerUndo"));
+        assert!(script.contains("undo_compose_step"));
+        assert!(script.contains("composerGenerate.disabled = working"));
+        assert!(script.contains("Use AI on every run"));
+        assert!(script.contains("aiEveryRun"));
+        assert!(script.contains("ev_"));
+        assert!(script.contains("pointerdown"));
+        assert!(script.contains("__keres_pill_pos_v1"));
+        assert!(script.contains("pick_element"));
+        assert!(script.contains("targetSnapshot"));
+        assert!(script.contains("Keres - Saved"));
+        assert!(script.contains("done.disabled = true"));
+    }
+
+    #[test]
+    fn capture_mirrors_clicks_on_pagehide_and_keeps_link_metadata() {
+        let script = capture_script();
+        assert!(script.contains("addEventListener(\"pagehide\", persistQueue"));
+        assert!(script.contains("linkTarget"));
+        assert!(script.contains("modifiers"));
+    }
+
+    #[test]
+    fn capture_reinstalls_the_pill_on_stale_tabs_and_after_clear() {
+        let script = capture_script();
+        // The already-installed path must call the overlay installer before
+        // returning; otherwise clear/stop leaves the pill gone forever.
+        assert!(script.contains("try { installKeresOverlay(); } catch (_) {}"));
+        assert!(script.contains("window.__keresOverlayInstalled"));
+        assert!(script.contains("const VERSION = \"4\""));
+        assert!(script.contains("__keresCaptureScriptVersion === VERSION"));
+        assert!(clear_capture_script().contains("__keresOverlayInstalled = false"));
+    }
+
+    #[test]
+    fn drain_returns_and_clears_overlay_commands() {
+        let drain = drain_script();
+        assert!(drain.contains("__keresRecorderCommands"));
+        assert!(drain.contains("commands: commands"));
+        assert!(drain.contains("window.__keresRecorderCommands = []"));
     }
 }

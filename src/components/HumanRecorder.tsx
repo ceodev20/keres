@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  AppWindow,
+  Bot,
   Clock,
   Copy,
   Download,
@@ -27,8 +37,15 @@ import {
 import { Button, Card, ConfirmDialog, Input, Modal, toast } from "./ui";
 import { ModelPicker } from "./ModelPicker";
 import { logInfo, logError } from "../services/logger";
+import { writeBytesFile } from "../services/files";
 import { runAutomation, runAutomationSoon } from "../services/automation";
-import { activatePage, closePage, createPage, listPages } from "../services/session";
+import {
+  activatePage,
+  closePage,
+  createPage,
+  listPages,
+  subscribeSessionEvents,
+} from "../services/session";
 import {
   adoptReplayFinalPage,
   aiClean,
@@ -39,6 +56,7 @@ import {
   getPauseScript,
   getResumeScript,
   liveTabs as fetchLiveTabs,
+  overlayStateScript,
   mappedFilePreview,
   readClipboardText,
   REPLAY_STOPPED_MESSAGE,
@@ -56,10 +74,21 @@ import {
   type ScriptStepEditorHandle,
 } from "./ScriptStepEditor";
 import { ReplayProgressLog } from "./ReplayProgressLog";
+import { StepRouterDialog } from "./StepRouterDialog";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
+import {
+  authorPlan,
+  previewDetails,
+  previewSummary,
+  previewToSteps,
+  previewVariables,
+  refinePlan,
+} from "../services/stepAuthoring";
+import type { AuthoringPreview, AuthoringRequest, AuthoringTurn } from "../services/stepAuthoring";
+import { pickElement, type PickedElement } from "../services/pagePicker";
 import {
   ADD_PICKER_KINDS,
   ADVANCED_TOOL_KINDS,
@@ -72,6 +101,7 @@ import {
   formatLocator,
   isPrivilegedPage,
   newStep,
+  normalizeStepsForIpc,
   parseEvaluateData,
   pickerBus,
   processDrainedEvents,
@@ -94,10 +124,10 @@ import type {
   ElementTarget,
   HumanCondition,
   HumanRecording,
-  HumanStep,
   HumanStepKind,
   Locator,
   OnStuck,
+  PageModel,
 } from "../types";
 
 const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
@@ -121,6 +151,7 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   upload: Eye,
   screenshot: Eye,
   ai: Sparkles,
+  app: AppWindow,
   read: Eye,
   write: Save,
   delete: Trash2,
@@ -133,29 +164,31 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   runRecording: Layers,
 };
 
-/** One-line preview for the step list — newlines become ⏎, long text cuts. */
+/** One-line preview for the step list Ã¢â‚¬â€ newlines become Ã¢ÂÅ½, long text cuts. */
 function oneLine(raw: string, max = 60): string {
-  const flat = raw.replace(/\s*\n\s*/g, " ⏎ ").trim();
-  return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+  const flat = raw.replace(/\s*\n\s*/g, " Ã¢ÂÅ½ ").trim();
+  return flat.length > max ? `${flat.slice(0, max)}Ã¢â‚¬Â¦` : flat;
 }
 
 function toDisplayValue(step: DraftStep): string {
   if ((step.kind === "extract" || step.kind === "read") && step.variable) {
     const scope = step.meta["scope"] || step.meta["source"] || "";
     if (step.kind === "read" && step.meta["source"] === "file") {
-      return `File ${step.meta["fileName"] ?? step.meta["filePath"] ?? "file"} → saves "${step.variable}" [${step.meta["mode"] ?? "whole"}]`;
+      return `File ${step.meta["fileName"] ?? step.meta["filePath"] ?? "file"} -> saves "${step.variable}" [${step.meta["mode"] ?? "whole"}]`;
     }
     // Whole-page HTML is the page-source bridge scripts parse.
     if (step.kind === "extract" && scope === "page" && step.attribute === "html") {
-      return `Saves page HTML → "${step.variable}"`;
+      return `Saves page HTML -> "${step.variable}"`;
     }
     const from = step.locator ? formatLocator(step) : scope === "whole" ? "whole page" : "page";
     return `Saves "${step.variable}" from ${from}`;
   }
   if (step.kind === "ai" && step.variable)
-    return `AI decides ${step.variable}: ${(step.value ?? "").slice(0, 60)}`;
+    return `AI step ${step.variable}: ${(step.value ?? "").slice(0, 60)}`;
   if (step.kind === "write")
     return `${step.meta["path"] ?? step.value ?? "file"} (${step.meta["format"] ?? "txt"}) [${step.meta["writeMode"] ?? "write"}]`;
+  if (step.kind === "screenshot")
+    return `Screenshot ${step.meta["mode"] ?? "viewport"} - ${step.meta["fileName"] ?? "auto-named"} (${step.meta["format"] ?? "png"})`;
   if (step.kind === "delete") {
     const base = step.meta["fileName"] ?? step.meta["filePath"] ?? "file";
     const mode = step.meta["mode"] ?? "whole";
@@ -175,27 +208,27 @@ function toDisplayValue(step: DraftStep): string {
         : step.meta["copySource"] === "page"
           ? "page"
           : "picked text";
-    const extra = step.variable ? ` → "${step.variable}"` : "";
+    const extra = step.variable ? ` -> "${step.variable}"` : "";
     return `Copy ${what}${extra}`;
   }
   if (step.kind === "clipboardPaste") {
     const dest = step.meta["pasteDest"] ?? "focused";
-    if (dest === "variable") return `Paste clipboard → "${step.variable ?? "var"}"`;
+    if (dest === "variable") return `Paste clipboard -> "${step.variable ?? "var"}"`;
     if (dest === "element") return "Paste clipboard into picked field";
     return "Paste clipboard into focused field";
   }
   if (step.kind === "read" && !step.selector)
-    return `Read whole page → saves "${step.variable ?? ""}"`;
+    return `Read whole page -> saves "${step.variable ?? ""}"`;
   if (step.kind === "fill" || step.kind === "type")
     return `${formatLocator(step)} = ${oneLine(step.value ?? "")}`;
   if (step.kind === "click") return formatLocator(step);
   if (step.kind === "navigate") return step.url ?? "";
   if (step.kind === "script")
     return step.variable
-      ? `Script → "${step.variable}"${step.script?.verifiedOutputHash ? " (verified)" : " (unverified)"}`
+      ? `Script -> "${step.variable}"${step.script?.verifiedOutputHash ? " (verified)" : " (unverified)"}`
       : "Script (no result variable)";
   if (step.kind === "runRecording")
-    return `Run “${step.runRecording?.recordingName ?? step.meta["recordingName"] ?? "saved flow"}”`;
+    return `Run Ã¢â‚¬Å“${step.runRecording?.recordingName ?? step.meta["recordingName"] ?? "saved flow"}Ã¢â‚¬Â`;
   if (step.kind === "wait") {
     const ms = Number(step.value ?? step.meta["ms"] ?? "1500");
     const sec = (ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 2);
@@ -234,7 +267,7 @@ function toDisplayValue(step: DraftStep): string {
     }
     if (step.condition)
       return `Repeat while ${step.condition.expected || "condition"} (${step.condition.operator})`;
-    return `Repeat ${step.meta?.["times"] ?? "?"}×`;
+    return `Repeat ${step.meta?.["times"] ?? "?"}Ãƒâ€”`;
   }
   if (step.kind === "loopEnd") return "End repeat";
   return (
@@ -266,7 +299,7 @@ function TargetLine({
   );
 }
 
-/** One named column/key → variable row in the write sheet (stable id keeps focus while renaming). */
+/** One named column/key -> variable row in the write sheet (stable id keeps focus while renaming). */
 type MapRow = { id: string; name: string; variable: string };
 
 /**
@@ -297,7 +330,7 @@ function PickTarget({ pick }: { pick: PickResult }) {
       <p className="text-xs font-medium text-text">
         {semantic
           ? formatLocator({ locator: semantic })
-          : `${pick.tag} — "${pick.text.slice(0, 60)}"`}
+          : `${pick.tag} Ã¢â‚¬â€ "${pick.text.slice(0, 60)}"`}
       </p>
       <p className="truncate font-mono text-[11px] text-muted" title={pick.selector}>
         {pick.selector}
@@ -319,12 +352,16 @@ const PICKER_ENTER = `(() => {
   window.__keresPickActive = true;
   window.__keresPickResult = null;
   window.__keresPickDocs = [];
-  function cssPathIn(el, root) {
-    if (!el || el === root) return "html";
+  function cssPathInRoot(el, root) {
     var parts = []; var cur = el; var depth = 0;
-    while (cur && cur !== root && depth < 6) {
+    while (cur && cur.nodeType === 1 && cur !== root && depth < 8) {
       var sel = cur.tagName.toLowerCase();
-      if (cur.id) { sel += "#" + CSS.escape(cur.id); parts.unshift(sel); break; }
+      var scope = null;
+      try { scope = cur.getRootNode ? cur.getRootNode() : null; } catch (_) {}
+      if (cur.id && scope && scope.querySelectorAll) {
+        var idSel = "#" + CSS.escape(cur.id);
+        try { if (scope.querySelectorAll(idSel).length === 1) { parts.unshift(idSel); break; } } catch (_) {}
+      }
       if (cur.classList && cur.classList.length > 0) {
         var cls = Array.from(cur.classList).slice(0, 2).map(function(c) { return "." + CSS.escape(c); }).join("");
         sel += cls;
@@ -337,6 +374,32 @@ const PICKER_ENTER = `(() => {
       parts.unshift(sel); cur = cur.parentElement; depth++;
     }
     return parts.join(" > ");
+  }
+  // Shadow roots are separate selector scopes: host >>> inner lets replay
+  // resolve the control the user actually picked instead of the custom-element
+  // host that the retargeted event points at.
+  function cssPathIn(el, root) {
+    if (!el || el.nodeType !== 1) return null;
+    var inner = cssPathInRoot(el, root);
+    var scope = null;
+    try { scope = el.getRootNode ? el.getRootNode() : null; } catch (_) {}
+    if (scope && scope.host) {
+      var outer = cssPathIn(scope.host, root);
+      return (outer ? outer + " >>> " : "") + inner;
+    }
+    return inner || "html";
+  }
+  // Events crossing a shadow boundary are retargeted: the document listener
+  // sees the custom-element host, not the inner textarea/button. composedPath()
+  // gives the element the user actually touched.
+  function realTarget(e) {
+    try {
+      var path = (e.composedPath && e.composedPath()) || [];
+      for (var i = 0; i < path.length; i++) {
+        if (path[i] && path[i].nodeType === 1) return path[i];
+      }
+    } catch (_) {}
+    return e.target;
   }
   function iRole(el) {
     var t = el.tagName.toLowerCase();
@@ -356,7 +419,8 @@ const PICKER_ENTER = `(() => {
     var v = el.getAttribute("aria-label"); if (v && v.trim()) return v.trim().slice(0, 80);
     try {
       if (el.id) {
-        var lab = doc.querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
+        var scope = el.getRootNode ? el.getRootNode() : doc;
+        var lab = (scope && scope.querySelector ? scope : doc).querySelector('label[for="' + String(el.id).replace(/"/g, "") + '"]');
         if (lab) { var lt = ((lab.innerText || lab.textContent) || "").trim(); if (lt) return lt.slice(0, 80); }
       }
     } catch (_) {}
@@ -381,22 +445,60 @@ const PICKER_ENTER = `(() => {
     window.__keresPickActive = false;
   }
   window.__keresPickCleanupAll = sweep;
+  // Deep query: the picker must see iframes/elements rendered inside custom
+  // elements, not only the light DOM.
+  function deepAll(root, selector) {
+    var out = [];
+    try { out = Array.from(root.querySelectorAll(selector)); } catch (_) {}
+    try {
+      var all = Array.from(root.querySelectorAll("*"));
+      for (var i = 0; i < all.length; i++) {
+        if (all[i].shadowRoot) out = out.concat(deepAll(all[i].shadowRoot, selector));
+      }
+    } catch (_) {}
+    return out;
+  }
   function install(doc, frameSel, frameUrl) {
     var win;
     try { win = doc.defaultView; } catch (_) { return false; }
     if (!win || win.__keresPickInstalled) return false;
     win.__keresPickInstalled = true;
-    try {
-      var style = doc.createElement("style");
-      style.id = "__keres_pick_style";
-      style.textContent = "*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}";
-      (doc.head || doc.documentElement).appendChild(style);
-    } catch (_) {}
+    var STYLE = "*{cursor:crosshair !important} [data-keres-pick-hover]{outline:2px solid #7c3aed !important; outline-offset:2px; background:rgba(124,58,237,0.12) !important}";
+    // Shadow trees do not inherit document styles, so the hover outline has
+    // to be installed into each root we touch.
+    function injectStyle(scope) {
+      try {
+        if (!scope || !scope.querySelector) return;
+        var owner = scope.ownerDocument || doc;
+        var existing = scope.nodeType === 9
+          ? (scope.getElementById ? scope.getElementById("__keres_pick_style") : null)
+          : scope.querySelector("#__keres_pick_style");
+        if (existing) return;
+        var style = owner.createElement("style");
+        style.id = "__keres_pick_style";
+        style.textContent = STYLE;
+        (scope.nodeType === 9 ? (scope.head || scope.documentElement) : scope).appendChild(style);
+      } catch (_) {}
+    }
+    function removeStyles(scope) {
+      try {
+        var st = scope.nodeType === 9
+          ? (scope.getElementById ? scope.getElementById("__keres_pick_style") : null)
+          : scope.querySelector("#__keres_pick_style");
+        if (st) st.remove();
+        var all = scope.querySelectorAll ? Array.from(scope.querySelectorAll("*")) : [];
+        for (var i = 0; i < all.length; i++) { if (all[i].shadowRoot) removeStyles(all[i].shadowRoot); }
+      } catch (_) {}
+    }
+    injectStyle(doc);
     var last = null;
     function onMove(e) {
-      var el = e.target;
+      var el = realTarget(e);
       if (!el || el.nodeType !== 1) el = el && el.parentElement;
       if (!el || el === doc.documentElement || el === doc.body) return;
+      var scope = null;
+      try { scope = el.getRootNode ? el.getRootNode() : null; } catch (_) {}
+      if (scope && scope.host) injectStyle(scope);
       if (last && last !== el) { try { last.removeAttribute("data-keres-pick-hover"); } catch (_) {} }
       last = el;
       try { el.setAttribute("data-keres-pick-hover", "1"); } catch (_) {}
@@ -406,14 +508,14 @@ const PICKER_ENTER = `(() => {
       try { doc.removeEventListener("click", onClick, true); } catch (_) {}
       try { doc.removeEventListener("keydown", onKey, true); } catch (_) {}
       if (last) { try { last.removeAttribute("data-keres-pick-hover"); } catch (_) {} }
-      try { var s = doc.getElementById("__keres_pick_style"); if (s) s.remove(); } catch (_) {}
+      removeStyles(doc);
       try { win.__keresPickInstalled = false; } catch (_) {}
     }
     function onClick(e) {
       try { e.preventDefault(); } catch (_) {}
       try { e.stopPropagation(); } catch (_) {}
       try { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (_) {}
-      var el = e.target;
+      var el = realTarget(e);
       if (!el || el.nodeType !== 1) el = el && el.parentElement;
       if (!el || el === doc.documentElement) return;
       var selector = cssPathIn(el, doc.documentElement);
@@ -427,6 +529,7 @@ const PICKER_ENTER = `(() => {
         window.top.__keresPickResult = {
           selector: selector, tag: tag, text: text,
           role: el.getAttribute("role") || iRole(el), name: aName(el, doc),
+          placeholder: el.getAttribute("placeholder") || null,
           testId: el.getAttribute("data-testid") || el.getAttribute("data-test-id") || null,
           href: finalHref, pageUrl: frameUrl || location.href, frameSelector: frameSel || null, pickedAt: Date.now()
         };
@@ -450,7 +553,7 @@ const PICKER_ENTER = `(() => {
   install(document, null, null);
   function tryFrames() {
     try {
-      var frames = Array.from(document.querySelectorAll("iframe,frame"));
+      var frames = deepAll(document, "iframe,frame");
       for (var i = 0; i < frames.length; i++) {
         try {
           var fdoc = frames[i].contentDocument;
@@ -476,12 +579,19 @@ const PICKER_ENTER = `(() => {
 const PICKER_POLL = `JSON.stringify(window.__keresPickResult || null)`;
 const PICKER_CANCEL = `(() => { try { if (window.__keresPickCleanupAll) window.__keresPickCleanupAll(); } catch (_) {} window.__keresPickResult = { cancelled: true }; window.__keresPickActive = false; return "cancelled"; })()`;
 
+/**
+ * Inline shadow-piercing resolver for one-off live evaluate calls (driven by
+ * the same `host >>> inner` selectors the picker/recorder now produce).
+ */
+const SHADOW_RESOLVE_JS = `function __keresResolve(scope, selector) { var nodes = [scope || document]; var parts = String(selector == null ? "" : selector).split(">>>"); for (var i = 0; i < parts.length; i++) { var part = parts[i].trim(); if (!part) continue; var next = []; for (var j = 0; j < nodes.length; j++) { var node = nodes[j]; if (!node) continue; var host = (i === 0) ? node : node.shadowRoot; if (!host) continue; try { next = next.concat(Array.from(host.querySelectorAll(part))); } catch (_) {} } nodes = next; if (!nodes.length) return []; } return nodes; } function __keresResolveEl(selector) { return __keresResolve(document, selector)[0] || null; }`;
+
 type PickResult = {
   selector: string;
   tag: string;
   text: string;
   role?: string | null;
   name?: string | null;
+  placeholder?: string | null;
   testId?: string | null;
   href?: string | null;
   pageUrl?: string;
@@ -579,7 +689,7 @@ export function VariableSelect({
     );
   }
   // A freshly created name is not in `variables` yet (it only lists
-  // saved steps) — still show it as the selected option so the field
+  // saved steps) Ã¢â‚¬â€ still show it as the selected option so the field
   // visibly updates instead of falling back to the placeholder.
   const showCurrent = value.trim() !== "" && !variables.includes(value.trim());
   return (
@@ -592,14 +702,14 @@ export function VariableSelect({
         }}
         className="flex-1 rounded-xl border border-line bg-surface px-3 py-2 text-sm"
       >
-        <option value="">{placeholder ?? "Choose a saved value…"}</option>
+        <option value="">{placeholder ?? "Choose a saved valueÃ¢â‚¬Â¦"}</option>
         {showCurrent ? <option value={value}>{value.trim()}</option> : null}
         {variables.map((v) => (
           <option key={v} value={v}>
             {v}
           </option>
         ))}
-        {allowCreate ? <option value="__new__">+ Create new…</option> : null}
+        {allowCreate ? <option value="__new__">+ Create newÃ¢â‚¬Â¦</option> : null}
       </select>
     </div>
   );
@@ -607,7 +717,7 @@ export function VariableSelect({
 
 /**
  * Shared "fill this value" helper for every recorder field that takes a
- * value: insert a saved value as a {{token}} — including the live
+ * value: insert a saved value as a {{token}} Ã¢â‚¬â€ including the live
  * {{clipboard}} token, so pasting from the keyboard stays one step away.
  * Always rendered (clipboard works with zero saved values), so nobody has
  * to create a variable just to discover it.
@@ -632,7 +742,7 @@ export function ValueAssist({
       className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
       aria-label="Insert a saved value"
     >
-      <option value="">Insert a saved value…</option>
+      <option value="">Insert a saved valueÃ¢â‚¬Â¦</option>
       {variables.map((v) => (
         <option key={v} value={v}>{`{{${v}}}`}</option>
       ))}
@@ -641,1319 +751,2050 @@ export function ValueAssist({
   );
 }
 
-export function HumanRecorder({
-  profileId,
-  sessionId,
-  pageId,
-  onSaved,
-  onClose,
-}: {
+export interface HumanRecorderHandle {
+  start: () => void;
+  stop: () => void;
+  pause: () => void;
+}
+
+type HumanRecorderProps = {
   profileId: string;
   sessionId: string | null;
   pageId: string | null;
   onSaved: () => void;
   onClose: () => void;
-}) {
-  const draft = useHumanRecorderDraft();
-  const steps = draft.steps;
-  const name = draft.name;
-  const setName = draft.setName;
-  const addStepRaw = draft.addStep;
-  const removeStep = draft.removeStep;
-  const [isRecording, setIsRecording] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  void 0;
-  const [showLogic, setShowLogic] = useState(false);
-  const [showExport, setShowExport] = useState(false);
-  const [showAdd, setShowAdd] = useState(false);
-  const [showAi, setShowAi] = useState(false);
-  const [showExtract, setShowExtract] = useState(false);
-  const pollRef = useRef<number | null>(null);
-  const [activePageIdState, setActivePageIdState] = useState<string | null>(
-    draft.activePageId ?? pageId,
-  );
-  const setActivePageId = useCallback(
-    (id: string | null) => {
-      setActivePageIdState(id);
-      draft.setActivePageId(id);
+  /** Called once when capture stops from the pill or an imperative stop. */
+  onStopped?: () => void;
+  /** Capture engine without the recorder chrome; Task Studio provides the shell. */
+  captureOnly?: boolean;
+  /** Start capture when the session/page is ready (captureOnly). */
+  autoStart?: boolean;
+};
+
+export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>(
+  function HumanRecorder(
+    {
+      profileId,
+      sessionId,
+      pageId,
+      onSaved,
+      onClose,
+      onStopped,
+      captureOnly = false,
+      autoStart = false,
     },
-    [draft],
-  );
-  // keep in sync when draft value hydrated from storage or when prop seeds first time
-  useEffect(() => {
-    if (draft.activePageId) setActivePageIdState(draft.activePageId);
-    else if (pageId && !draft.activePageId && !activePageIdState) {
-      setActivePageIdState(pageId);
-      draft.setActivePageId(pageId);
-    }
-  }, [pageId, draft.activePageId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const activePageId = activePageIdState;
-  // Working-tab picker: every drivable open tab, most-recently-active
-  // first. Switching here moves the recorder's working page (and shows it
-  // in the browser) WITHOUT adding a step — recorded tab-switch steps stay
-  // reserved for flows that must change tabs at replay.
-  const [workingTabs, setWorkingTabs] = useState<LiveTab[]>([]);
-  useEffect(() => {
-    if (!sessionId) {
-      setWorkingTabs([]);
-      return;
-    }
-    let cancelled = false;
-    let polling = false;
-    const poll = async () => {
-      // No stacking: a wedged tab list must delay the next poll, not pile
-      // dead invokes behind it.
-      if (polling) return;
-      polling = true;
-      try {
-        const tabs = await soon(fetchLiveTabs(sessionId), 15000, "tab list");
-        liveTabsFailRef.current = 0;
-        if (!cancelled) setWorkingTabs(tabs);
-      } catch {
-        // Transient browser hiccup: keep the last-known tabs so the dropdown
-        // doesn't flicker empty. Only clear after sustained failure — a truly
-        // dead session stays empty, a blip never shows.
-        liveTabsFailRef.current += 1;
-        if (!cancelled && liveTabsFailRef.current >= 3) setWorkingTabs([]);
-      } finally {
-        polling = false;
-      }
-    };
-    void poll();
-    const id = window.setInterval(() => void poll(), 2500);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [sessionId]);
-  const switchWorkingTab = useCallback(
-    async (nextPageId: string) => {
-      if (!sessionId || !nextPageId || nextPageId === activePageId) return;
-      // Dropdown-initiated: stamp it so the visible-follow can't yank the tab
-      // back while the browser's visible flag catches up, and pre-seed the
-      // streak on the chosen tab.
-      manualSwitchAtRef.current = Date.now();
-      visibleStreakRef.current = { pageId: nextPageId, count: 2 };
-      setActivePageId(nextPageId);
-      const known = draft.tabNames[nextPageId];
-      const live = workingTabs.find((tab) => tab.pageId === nextPageId) ?? null;
-      const title = live?.title?.trim() ? live.title.trim().slice(0, 24) : null;
-      if (!known) draft.registerTab(nextPageId, title);
-      try {
-        await soon(activatePage(sessionId, nextPageId), 15000, "show tab");
-      } catch {
-        /* working page still moves; the browser just didn't come forward */
-      }
-      toast("success", `Working on “${known ?? title ?? "tab"}” — no step added.`);
-    },
-    [sessionId, activePageId, setActivePageId, draft, workingTabs],
-  );
-  const [showConfirmClear, setShowConfirmClear] = useState(false);
-  const [showConfirmClose, setShowConfirmClose] = useState(false);
-  // AI availability for repairs + AI steps. Surfaced as a chip so users know
-  // before replaying whether AI can step in (Phase 1 trust surface).
-  const [aiReady, setAiReady] = useState<boolean | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    fetchProviderStatus()
-      .then((list) => {
-        if (!cancelled) setAiReady(list.some((p) => p.configured));
-      })
-      .catch(() => {
-        if (!cancelled) setAiReady(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-  const [showLoad, setShowLoad] = useState(false);
-  const [editingStep, setEditingStep] = useState<DraftStep | null>(null);
-  // Drag-reorder state for the step list (HTML5 DnD; the store owns order).
-  const [dragSeq, setDragSeq] = useState<number | null>(null);
-  const [dropIdx, setDropIdx] = useState<number | null>(null);
-  // Multi-select for wrapping steps in a Repeat block from the main list —
-  // no markers to place, no dragging between them.
-  const [selectedSeqs, setSelectedSeqs] = useState<number[]>([]);
-  const toggleSelectStep = useCallback((seq: number) => {
-    setSelectedSeqs((prev) =>
-      prev.includes(seq) ? prev.filter((s) => s !== seq) : [...prev, seq],
+    ref,
+  ) {
+    const draft = useHumanRecorderDraft();
+    const steps = draft.steps;
+    const name = draft.name;
+    const setName = draft.setName;
+    const addStepRaw = draft.addStep;
+    const removeStep = draft.removeStep;
+    const [isRecording, setIsRecording] = useState(false);
+    const [isPaused, setIsPaused] = useState(false);
+    void 0;
+    const [showLogic, setShowLogic] = useState(false);
+    const [showExport, setShowExport] = useState(false);
+    const [showAdd, setShowAdd] = useState(false);
+    const [showAgent, setShowAgent] = useState(false);
+    const [showRouter, setShowRouter] = useState(false);
+    const [showAi, setShowAi] = useState(false);
+    const [showExtract, setShowExtract] = useState(false);
+    /** Any editor sheet pauses capture draining so inserted AI/Smart steps keep
+     * their exact place in the timeline; page events queue and land after. */
+    const sheetOpen =
+      showLogic || showExport || showAdd || showAgent || showAi || showExtract || showRouter;
+    const pollRef = useRef<number | null>(null);
+    const overlaySeenRef = useRef<Set<string>>(new Set());
+    const eventsSeenRef = useRef<Set<string>>(new Set());
+    const [activePageIdState, setActivePageIdState] = useState<string | null>(
+      draft.activePageId ?? pageId,
     );
-  }, []);
-  // Nesting depth per row for visual grouping: body rows sit one level
-  // inside their Repeat marker; stray ends never drive depth negative.
-  const blockDepths = useMemo(() => {
-    const out: number[] = [];
-    let depth = 0;
-    for (const s of steps) {
-      if (s.kind === "loopEnd") depth = Math.max(0, depth - 1);
-      out.push(depth);
-      if (s.kind === "loop") depth += 1;
-    }
-    return out;
-  }, [steps]);
-  const handleRepeatSelected = useCallback(() => {
-    const idxs = steps
-      .map((s, i) => (selectedSeqs.includes(s.seq) ? i : -1))
-      .filter((i) => i >= 0)
-      .sort((a, b) => a - b);
-    if (!idxs.length) return;
-    const first = idxs[0];
-    const last = idxs[idxs.length - 1];
-    if (last - first + 1 !== idxs.length) {
-      toast("error", "Select steps next to each other to repeat them together.");
-      return;
-    }
-    const check = repeatWrapCheck(steps.slice(first, last + 1).map((s) => s.kind));
-    if (!check.ok) {
-      toast("error", check.reason);
-      return;
-    }
-    const maxSeq = steps.reduce((m, s) => Math.max(m, s.seq), 0);
-    const repeat = newStep("loop", {
-      seq: maxSeq + 1,
-      label: "Repeat 3×",
-      meta: { times: "3" },
+    const setActivePageId = useCallback(
+      (id: string | null) => {
+        setActivePageIdState(id);
+        draft.setActivePageId(id);
+      },
+      [draft],
+    );
+    // keep in sync when draft value hydrated from storage or when prop seeds first time
+    useEffect(() => {
+      if (draft.activePageId) setActivePageIdState(draft.activePageId);
+      else if (pageId && !draft.activePageId && !activePageIdState) {
+        setActivePageIdState(pageId);
+        draft.setActivePageId(pageId);
+      }
+    }, [pageId, draft.activePageId]); // eslint-disable-line react-hooks/exhaustive-deps
+    const activePageId = activePageIdState;
+    // Working-tab picker: every drivable open tab, most-recently-active
+    // first. Switching here moves the recorder's working page (and shows it
+    // in the browser) WITHOUT adding a step Ã¢â‚¬â€ recorded tab-switch steps stay
+    // reserved for flows that must change tabs at replay.
+    const [workingTabs, setWorkingTabs] = useState<LiveTab[]>([]);
+    useEffect(() => {
+      if (!sessionId) {
+        setWorkingTabs([]);
+        return;
+      }
+      let cancelled = false;
+      let polling = false;
+      const poll = async () => {
+        // No stacking: a wedged tab list must delay the next poll, not pile
+        // dead invokes behind it.
+        if (polling) return;
+        polling = true;
+        try {
+          const tabs = await soon(fetchLiveTabs(sessionId), 15000, "tab list");
+          liveTabsFailRef.current = 0;
+          if (!cancelled) setWorkingTabs(tabs);
+        } catch {
+          // Transient browser hiccup: keep the last-known tabs so the dropdown
+          // doesn't flicker empty. Only clear after sustained failure Ã¢â‚¬â€ a truly
+          // dead session stays empty, a blip never shows.
+          liveTabsFailRef.current += 1;
+          if (!cancelled && liveTabsFailRef.current >= 3) setWorkingTabs([]);
+        } finally {
+          polling = false;
+        }
+      };
+      void poll();
+      const id = window.setInterval(() => void poll(), 2500);
+      return () => {
+        cancelled = true;
+        window.clearInterval(id);
+      };
+    }, [sessionId]);
+    const switchWorkingTab = useCallback(
+      async (nextPageId: string) => {
+        if (!sessionId || !nextPageId || nextPageId === activePageId) return;
+        // Dropdown-initiated: stamp it so the visible-follow can't yank the tab
+        // back while the browser's visible flag catches up, and pre-seed the
+        // streak on the chosen tab.
+        manualSwitchAtRef.current = Date.now();
+        visibleStreakRef.current = { pageId: nextPageId, count: 2 };
+        setActivePageId(nextPageId);
+        const known = draft.tabNames[nextPageId];
+        const live = workingTabs.find((tab) => tab.pageId === nextPageId) ?? null;
+        const title = live?.title?.trim() ? live.title.trim().slice(0, 24) : null;
+        if (!known) draft.registerTab(nextPageId, title);
+        try {
+          await soon(activatePage(sessionId, nextPageId), 15000, "show tab");
+        } catch {
+          /* working page still moves; the browser just didn't come forward */
+        }
+        toast(
+          "success",
+          `Working on Ã¢â‚¬Å“${known ?? title ?? "tab"}Ã¢â‚¬Â Ã¢â‚¬â€ no step added.`,
+        );
+      },
+      [sessionId, activePageId, setActivePageId, draft, workingTabs],
+    );
+    const composerReply = useCallback(
+      async (payload: Record<string, unknown>) => {
+        if (!sessionId) return;
+        try {
+          const pages = await listPages(sessionId);
+          // Concatenate the JSON instead of interpolating it into a template
+          // literal: picked text/HTML can contain backticks or ${...} and must
+          // never break the injected script.
+          const script =
+            "(() => { try { if (window.__keresComposerUpdate) window.__keresComposerUpdate(" +
+            JSON.stringify(payload) +
+            '); } catch (_) {} return "ok"; })()';
+          await Promise.all(
+            pages.map((page) =>
+              runAutomationSoon(
+                sessionId,
+                { type: "evaluate", pageId: page.pageId, script },
+                5000,
+              ).catch(() => undefined),
+            ),
+          );
+        } catch {
+          /* panel status is best-effort */
+        }
+      },
+      [sessionId],
+    );
+
+    const composerRequestFor = useCallback(
+      (
+        prompt: string,
+        scope: "page" | "element" | "none",
+        selector: string | null,
+        target: PickedElement | null,
+      ): AuthoringRequest => ({
+        prompt,
+        profileId: draftRef.current.profileId,
+        sessionId,
+        pageId: activePageId,
+        variables: draftRef.current.varValues,
+        scope,
+        target:
+          target ??
+          (selector ? { selector, tag: "", text: "", role: null, name: null, href: null } : null),
+        nextSeq: draftRef.current.steps.length + 1,
+      }),
+      [sessionId, activePageId],
+    );
+
+    const composeBrowserStep = useCallback(
+      async (command: Record<string, unknown>) => {
+        const prompt = String(command.prompt ?? "").trim();
+        if (!prompt || !sessionId) return;
+        const scope = String(command.scope ?? "page") as "page" | "element" | "none";
+        const selector = String(command.selector ?? "").trim() || null;
+        const rawTarget = command.targetSnapshot as Record<string, unknown> | null;
+        const targetSelector = String(rawTarget?.selector ?? selector ?? "").trim();
+        const target: PickedElement | null = targetSelector
+          ? {
+              selector: targetSelector,
+              tag: String(rawTarget?.tag ?? ""),
+              text: String(rawTarget?.text ?? ""),
+              role: (rawTarget?.role as string | null | undefined) ?? null,
+              name: (rawTarget?.name as string | null | undefined) ?? null,
+              href: (rawTarget?.href as string | null | undefined) ?? null,
+              html: (rawTarget?.html as string | undefined) ?? undefined,
+              attrs: (rawTarget?.attrs as Record<string, string> | undefined) ?? undefined,
+              pageUrl: (rawTarget?.pageUrl as string | undefined) ?? undefined,
+            }
+          : null;
+        const requestId = String(command.id ?? `compose_${Date.now()}`);
+        await composerReply({ status: "working", message: "Keres is trying this live..." });
+        try {
+          const request: AuthoringRequest = {
+            ...composerRequestFor(prompt, selector ? "element" : scope, selector, target),
+            forceJudgment: Boolean(command.aiEveryRun),
+          };
+          const result = await authorPlan(request);
+          const chat: AuthoringTurn[] = [
+            { role: "user", text: prompt },
+            { role: "assistant", text: previewSummary(result) },
+          ];
+          composerRequestsRef.current.set(requestId, {
+            request,
+            preview: result,
+            chat,
+            history: [{ preview: result, chat }],
+          });
+          await composerReply({
+            requestId,
+            status: "ready",
+            canAdd: true,
+            canUndo: true,
+            kind: result.kind,
+            message: previewSummary(result),
+            previewText: previewDetails(result),
+            chat,
+          });
+        } catch (cause) {
+          await composerReply({
+            requestId,
+            status: "error",
+            message: cause instanceof Error ? cause.message : "Could not add the step.",
+          });
+        }
+      },
+      [sessionId, composerRequestFor, composerReply],
+    );
+
+    const refineBrowserStep = useCallback(
+      async (command: Record<string, unknown>) => {
+        const requestId = String(command.requestId ?? "");
+        const message = String(command.message ?? "").trim();
+        const stored = composerRequestsRef.current.get(requestId);
+        if (!stored || !message) return;
+        await composerReply({ requestId, status: "working", message: "Refining..." });
+        try {
+          const result = await refinePlan(stored.request, stored.preview, message);
+          const chat: AuthoringTurn[] = [
+            ...stored.chat,
+            { role: "user", text: message },
+            { role: "assistant", text: previewSummary(result) },
+          ];
+          const history = [
+            ...(stored.history ?? [{ preview: stored.preview, chat: stored.chat }]),
+            { preview: result, chat },
+          ];
+          composerRequestsRef.current.set(requestId, {
+            request: stored.request,
+            preview: result,
+            chat,
+            history,
+          });
+          await composerReply({
+            requestId,
+            status: "ready",
+            canAdd: true,
+            canUndo: true,
+            kind: result.kind,
+            message: "Refined. Review it, refine again, add, or undo.",
+            previewText: previewDetails(result),
+            chat,
+          });
+        } catch (cause) {
+          await composerReply({
+            requestId,
+            status: "error",
+            message: cause instanceof Error ? cause.message : "Could not refine the step.",
+          });
+        }
+      },
+      [composerReply],
+    );
+
+    const undoBrowserStep = useCallback(
+      async (command: Record<string, unknown>) => {
+        const requestId = String(command.requestId ?? "");
+        if (!requestId) return;
+        const stored = composerRequestsRef.current.get(requestId);
+        if (!stored) return;
+        const history = [
+          ...(stored.history ?? [{ preview: stored.preview, chat: stored.chat }]),
+        ];
+        history.pop();
+        const previous = history[history.length - 1];
+        if (!previous) {
+          composerRequestsRef.current.delete(requestId);
+          await composerReply({
+            requestId,
+            status: "idle",
+            canAdd: false,
+            canUndo: false,
+            message: "Undid the last change.",
+            chat: [],
+          });
+          return;
+        }
+        composerRequestsRef.current.set(requestId, {
+          request: stored.request,
+          preview: previous.preview,
+          chat: previous.chat,
+          history,
+        });
+        await composerReply({
+          requestId,
+          status: "ready",
+          canAdd: true,
+          canUndo: history.length > 0,
+          kind: previous.preview.kind,
+          message: "Went back to the previous preview.",
+          previewText: previewDetails(previous.preview),
+          chat: previous.chat,
+        });
+      },
+      [composerReply],
+    );
+
+    const pickBrowserStep = useCallback(
+      async (command: Record<string, unknown>) => {
+        const requestId = String(command.id ?? `pick_${Date.now()}`);
+        if (!sessionId || !activePageId) {
+          await composerReply({
+            requestId,
+            status: "pick_error",
+            message: "Open a page in this profile before picking.",
+          });
+          return;
+        }
+        await composerReply({
+          requestId,
+          status: "picking",
+          message: "Click the element in the page...",
+        });
+        try {
+          const target = await pickElement(sessionId, activePageId);
+          if (!target) {
+            await composerReply({
+              requestId,
+              status: "pick_error",
+              message: "No element was selected. Click Pick element and try again.",
+            });
+            return;
+          }
+          await composerReply({
+            requestId,
+            status: "picked",
+            target,
+            selector: target.selector,
+            targetLabel: target.text.trim() || target.selector,
+            message: "Element picked. Describe what to do with it.",
+          });
+        } catch (cause) {
+          await composerReply({
+            requestId,
+            status: "pick_error",
+            message: cause instanceof Error ? cause.message : "Could not pick the element.",
+          });
+        }
+      },
+      [sessionId, activePageId, composerReply],
+    );
+
+    const addBrowserStep = useCallback(
+      async (command: Record<string, unknown>) => {
+        const requestId = String(command.requestId ?? "");
+        const stored = composerRequestsRef.current.get(requestId);
+        if (!stored) return;
+        const steps = previewToSteps(
+          stored.preview,
+          stored.request.prompt,
+          draftRef.current.steps.length + 1,
+        );
+        const produced = previewVariables(stored.preview);
+        if (Object.keys(produced).length) {
+          draftRef.current.setVarValues({ ...draftRef.current.varValues, ...produced });
+        }
+        for (const step of steps) addStepRaw(step);
+        composerRequestsRef.current.delete(requestId);
+        await composerReply({
+          requestId,
+          status: "added",
+          message: `Added ${steps.length} step${steps.length === 1 ? "" : "s"}.`,
+        });
+      },
+      [addStepRaw, composerReply],
+    );
+
+    const [showConfirmClear, setShowConfirmClear] = useState(false);
+    const [showConfirmClose, setShowConfirmClose] = useState(false);
+    // AI availability for repairs + AI steps. Surfaced as a chip so users know
+    // before replaying whether AI can step in (Phase 1 trust surface).
+    const [aiReady, setAiReady] = useState<boolean | null>(null);
+    useEffect(() => {
+      let cancelled = false;
+      fetchProviderStatus()
+        .then((list) => {
+          if (!cancelled) setAiReady(list.some((p) => p.configured));
+        })
+        .catch(() => {
+          if (!cancelled) setAiReady(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
+    const [showLoad, setShowLoad] = useState(false);
+    const [editingStep, setEditingStep] = useState<DraftStep | null>(null);
+    // Drag-reorder state for the step list (HTML5 DnD; the store owns order).
+    const [dragSeq, setDragSeq] = useState<number | null>(null);
+    const [dropIdx, setDropIdx] = useState<number | null>(null);
+    // Multi-select for wrapping steps in a Repeat block from the main list Ã¢â‚¬â€
+    // no markers to place, no dragging between them.
+    const [selectedSeqs, setSelectedSeqs] = useState<number[]>([]);
+    const toggleSelectStep = useCallback((seq: number) => {
+      setSelectedSeqs((prev) =>
+        prev.includes(seq) ? prev.filter((s) => s !== seq) : [...prev, seq],
+      );
+    }, []);
+    // Nesting depth per row for visual grouping: body rows sit one level
+    // inside their Repeat marker; stray ends never drive depth negative.
+    const blockDepths = useMemo(() => {
+      const out: number[] = [];
+      let depth = 0;
+      for (const s of steps) {
+        if (s.kind === "loopEnd") depth = Math.max(0, depth - 1);
+        out.push(depth);
+        if (s.kind === "loop") depth += 1;
+      }
+      return out;
+    }, [steps]);
+    const handleRepeatSelected = useCallback(() => {
+      const idxs = steps
+        .map((s, i) => (selectedSeqs.includes(s.seq) ? i : -1))
+        .filter((i) => i >= 0)
+        .sort((a, b) => a - b);
+      if (!idxs.length) return;
+      const first = idxs[0];
+      const last = idxs[idxs.length - 1];
+      if (last - first + 1 !== idxs.length) {
+        toast("error", "Select steps next to each other to repeat them together.");
+        return;
+      }
+      const check = repeatWrapCheck(steps.slice(first, last + 1).map((s) => s.kind));
+      if (!check.ok) {
+        toast("error", check.reason);
+        return;
+      }
+      const maxSeq = steps.reduce((m, s) => Math.max(m, s.seq), 0);
+      const repeat = newStep("loop", {
+        seq: maxSeq + 1,
+        label: "Repeat 3Ãƒâ€”",
+        meta: { times: "3" },
+      });
+      const end = newStep("loopEnd", { seq: maxSeq + 2, label: "End repeat" });
+      draft.addStep(repeat);
+      draft.addStep(end);
+      draft.moveStep(repeat.seq, first);
+      draft.moveStep(end.seq, last + 2);
+      setSelectedSeqs([]);
+      // Open the Repeat editor straight away so the mode (rows / N times /
+      // while) is chosen where the steps are, not in a separate trip.
+      setEditingStep({ ...repeat });
+    }, [steps, selectedSeqs, draft]);
+    // Tabs the recorder couldn't attach to (with reasons). Updated on every
+    // drain poll but only re-rendered when the set actually changes. Privileged
+    // pages (about:*) can never run page scripts Ã¢â‚¬â€ those are filtered so the
+    // status only names real pages whose steps would otherwise vanish silently.
+    const [attachIssues, setAttachIssues] = useState<AttachIssue[]>([]);
+    const attachIssuesRef = useRef<AttachIssue[]>([]);
+    const reportAttachIssues = useCallback((issues: AttachIssue[]) => {
+      const prev = attachIssuesRef.current;
+      const same =
+        prev.length === issues.length &&
+        prev.every((p, i) => p.pageId === issues[i]?.pageId && p.reason === issues[i]?.reason);
+      if (!same) {
+        attachIssuesRef.current = issues;
+        setAttachIssues(issues);
+      }
+    }, []);
+
+    // --- Recorder/loop coordination refs -----------------------------------
+    // Pause/Resume/Stop must reach the PAGES, not just the drain poll: pausing
+    // only stops draining, so pages keep queueing interactions that would land
+    // as steps on resume (and stopping leaks the queue into the next recording
+    // via the sessionStorage mirror). The broadcasts below close that gap.
+    const drainingRef = useRef(false);
+    const installedRef = useRef(new Map<string, string>());
+    const failStreakRef = useRef(new Map<string, number>());
+    const scriptCacheRef = useRef<{ cap: string; drain: string } | null>(null);
+    const acceptFromTsRef = useRef(0);
+    const visibleStreakRef = useRef<{ pageId: string | null; count: number }>({
+      pageId: null,
+      count: 0,
     });
-    const end = newStep("loopEnd", { seq: maxSeq + 2, label: "End repeat" });
-    draft.addStep(repeat);
-    draft.addStep(end);
-    draft.moveStep(repeat.seq, first);
-    draft.moveStep(end.seq, last + 2);
-    setSelectedSeqs([]);
-    // Open the Repeat editor straight away so the mode (rows / N times /
-    // while) is chosen where the steps are, not in a separate trip.
-    setEditingStep({ ...repeat });
-  }, [steps, selectedSeqs, draft]);
-  // Tabs the recorder couldn't attach to (with reasons). Updated on every
-  // drain poll but only re-rendered when the set actually changes. Privileged
-  // pages (about:*) can never run page scripts — those are filtered so the
-  // status only names real pages whose steps would otherwise vanish silently.
-  const [attachIssues, setAttachIssues] = useState<AttachIssue[]>([]);
-  const attachIssuesRef = useRef<AttachIssue[]>([]);
-  const reportAttachIssues = useCallback((issues: AttachIssue[]) => {
-    const prev = attachIssuesRef.current;
-    const same =
-      prev.length === issues.length &&
-      prev.every((p, i) => p.pageId === issues[i]?.pageId && p.reason === issues[i]?.reason);
-    if (!same) {
-      attachIssuesRef.current = issues;
-      setAttachIssues(issues);
-    }
-  }, []);
+    const manualSwitchAtRef = useRef(0);
+    const wasRecordingRef = useRef(false);
+    const liveTabsFailRef = useRef(0);
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
+    // --- Tab lifecycle -----------------------------------------------------
+    // Session events are the primary source for new/closed/active tabs; the
+    // 700 ms page poll reconciles anything an engine missed. Tab steps are
+    // recorded from this shared snapshot, never from click events alone.
+    type CaptureTabInfo = { url: string; title: string; name: string };
+    const knownTabsRef = useRef(new Map<string, CaptureTabInfo>());
+    const tabOrderRef = useRef<string[]>([]);
+    const tabsInitializedRef = useRef(false);
+    const tabOpenTimersRef = useRef(new Map<string, number>());
+    const tabRefreshTimerRef = useRef<number | null>(null);
+    const clickOpenedPagesRef = useRef(new Set<string>());
+    const tabOpenWithUrlRef = useRef(new Map<string, string>());
+    const openedPagesRef = useRef(new Set<string>());
+    const recentClicksRef = useRef<
+      Array<{ href: string | null; target: string | null; pageId: string; at: number }>
+    >([]);
+    const isRecordingRef = useRef(isRecording);
+    const isPausedRef = useRef(isPaused);
+    const activePageIdRef = useRef<string | null>(activePageId);
+    const injectCaptureRef = useRef<(() => Promise<void>) | null>(null);
+    const composerRequestsRef = useRef<
+      Map<
+        string,
+        {
+          request: AuthoringRequest;
+          preview: AuthoringPreview;
+          chat: AuthoringTurn[];
+          history: Array<{ preview: AuthoringPreview; chat: AuthoringTurn[] }>;
+        }
+      >
+    >(new Map());
 
-  // --- Recorder/loop coordination refs -----------------------------------
-  // Pause/Resume/Stop must reach the PAGES, not just the drain poll: pausing
-  // only stops draining, so pages keep queueing interactions that would land
-  // as steps on resume (and stopping leaks the queue into the next recording
-  // via the sessionStorage mirror). The broadcasts below close that gap.
-  const drainingRef = useRef(false);
-  const installedRef = useRef(new Map<string, string>());
-  const failStreakRef = useRef(new Map<string, number>());
-  const scriptCacheRef = useRef<{ cap: string; drain: string } | null>(null);
-  const acceptFromTsRef = useRef(0);
-  const visibleStreakRef = useRef<{ pageId: string | null; count: number }>({
-    pageId: null,
-    count: 0,
-  });
-  const manualSwitchAtRef = useRef(0);
-  const wasRecordingRef = useRef(false);
-  const liveTabsFailRef = useRef(0);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+    useEffect(() => {
+      isPausedRef.current = isPaused;
+    }, [isPaused]);
 
-  // Best-effort one-shot script to every live page (pause/resume/clear).
-  // Fire-and-forget per page so one wedged tab can't stall the others.
-  // Bounded throughout: pause/stop buttons must never hook behind a stuck page.
-  const broadcastPageScript = useCallback(
-    async (script: string) => {
+    useEffect(() => {
+      isRecordingRef.current = isRecording;
+      if (!isRecording) return;
+      knownTabsRef.current.clear();
+      tabOrderRef.current = [];
+      tabsInitializedRef.current = false;
+      recentClicksRef.current = [];
+      clickOpenedPagesRef.current.clear();
+      tabOpenWithUrlRef.current.clear();
+      openedPagesRef.current.clear();
+      for (const timer of tabOpenTimersRef.current.values()) window.clearTimeout(timer);
+      tabOpenTimersRef.current.clear();
+    }, [isRecording]);
+
+    useEffect(() => {
+      activePageIdRef.current = activePageId;
+      if (activePageId && !tabOrderRef.current.includes(activePageId)) {
+        tabOrderRef.current.push(activePageId);
+      }
+    }, [activePageId]);
+
+    const rememberActiveTab = useCallback((id: string | null) => {
+      if (!id) return;
+      tabOrderRef.current = [...tabOrderRef.current.filter((pageId) => pageId !== id), id];
+    }, []);
+
+    const reconcileTabs = useCallback(
+      (pages: PageModel[]) => {
+        if (!isRecordingRef.current) return;
+        const liveIds = new Set(pages.map((page) => page.pageId));
+        for (const [pageId, info] of [...knownTabsRef.current.entries()]) {
+          if (liveIds.has(pageId)) continue;
+          knownTabsRef.current.delete(pageId);
+          clickOpenedPagesRef.current.delete(pageId);
+          tabOpenWithUrlRef.current.delete(pageId);
+          openedPagesRef.current.delete(pageId);
+          tabOrderRef.current = tabOrderRef.current.filter((id) => id !== pageId);
+          const timer = tabOpenTimersRef.current.get(pageId);
+          if (timer) {
+            window.clearTimeout(timer);
+            tabOpenTimersRef.current.delete(pageId);
+          }
+          if (tabsInitializedRef.current) {
+            addStepRaw(
+              newStep("tabClose", {
+                value: info.name,
+                label: `Close tab → ${info.name}`,
+                meta: { target: info.name, ...(info.url ? { targetUrl: info.url } : {}) },
+              }),
+            );
+          }
+          if (activePageIdRef.current === pageId) {
+            const previous =
+              [...tabOrderRef.current].reverse().find((id) => liveIds.has(id)) ??
+              pages.find((page) => page.state === "ACTIVE")?.pageId ??
+              pages[0]?.pageId ??
+              null;
+            if (previous) {
+              activePageIdRef.current = previous;
+              rememberActiveTab(previous);
+              setActivePageId(previous);
+              if (sessionId) void activatePage(sessionId, previous).catch(() => {});
+            }
+          }
+        }
+
+        for (const page of pages) {
+          const known = knownTabsRef.current.get(page.pageId);
+          if (!known) {
+            const name = draftRef.current.registerTab(
+              page.pageId,
+              page.title?.trim() ? page.title.trim().slice(0, 24) : null,
+            );
+            const info: CaptureTabInfo = {
+              url: page.url ?? "",
+              title: page.title ?? "",
+              name,
+            };
+            knownTabsRef.current.set(page.pageId, info);
+            if (page.state === "ACTIVE") {
+              activePageIdRef.current = page.pageId;
+              rememberActiveTab(page.pageId);
+              setActivePageId(page.pageId);
+            }
+            if (tabsInitializedRef.current) {
+              openedPagesRef.current.add(page.pageId);
+              const timer = window.setTimeout(() => {
+                tabOpenTimersRef.current.delete(page.pageId);
+                if (!isRecordingRef.current || !knownTabsRef.current.has(page.pageId)) return;
+                const clicked = recentClicksRef.current.some(
+                  (click) =>
+                    Date.now() - click.at < 1800 &&
+                    (click.target === "_blank" ||
+                      (!!click.href && !!info.url && click.href === info.url)),
+                );
+                if (clicked) {
+                  clickOpenedPagesRef.current.add(page.pageId);
+                  return;
+                }
+                const openedUrl = info.url || null;
+                addStepRaw(
+                  newStep("tabOpen", {
+                    url: openedUrl,
+                    value: info.name,
+                    label: `Open tab → ${info.name}`,
+                    meta: {
+                      target: info.name,
+                      ...(openedUrl ? { targetUrl: openedUrl } : {}),
+                    },
+                  }),
+                );
+                if (openedUrl) tabOpenWithUrlRef.current.set(page.pageId, openedUrl);
+              }, 900);
+              tabOpenTimersRef.current.set(page.pageId, timer);
+              window.setTimeout(() => void injectCaptureRef.current?.(), 80);
+            }
+            continue;
+          }
+
+          if (known.url !== page.url && page.url && !isPrivilegedPage(page.url)) {
+            const previousUrl = known.url;
+            known.url = page.url;
+            known.title = page.title ?? known.title;
+            if (previousUrl && tabsInitializedRef.current) {
+              window.setTimeout(() => {
+                if (!isRecordingRef.current || !knownTabsRef.current.has(page.pageId)) return;
+                if (clickOpenedPagesRef.current.delete(page.pageId)) return;
+                if (tabOpenWithUrlRef.current.get(page.pageId) === page.url) {
+                  tabOpenWithUrlRef.current.delete(page.pageId);
+                  return;
+                }
+                const recentClick = recentClicksRef.current.some(
+                  (click) => click.pageId === page.pageId && Date.now() - click.at < 1800,
+                );
+                if (recentClick) return;
+                addStepRaw(
+                  newStep("navigate", {
+                    url: page.url,
+                    pageUrl: page.url,
+                    label: `Open ${page.url.replace(/^https?:\/\//, "").slice(0, 48)}`,
+                    meta: { capture: "navigation-fallback" },
+                  }),
+                );
+              }, 950);
+            }
+          } else {
+            known.url = page.url || known.url;
+            known.title = page.title ?? known.title;
+          }
+        }
+        tabsInitializedRef.current = true;
+      },
+      [addStepRaw, rememberActiveTab, sessionId, setActivePageId],
+    );
+
+    useEffect(() => {
+      if (!sessionId || !isRecording) return;
+      let disposed = false;
+      let unlisten: (() => void) | null = null;
+      const refresh = () => {
+        if (tabRefreshTimerRef.current) window.clearTimeout(tabRefreshTimerRef.current);
+        tabRefreshTimerRef.current = window.setTimeout(() => {
+          void (async () => {
+            try {
+              const pages = await soon(listPages(sessionId), 15000, "tab list");
+              if (!disposed) reconcileTabs(pages);
+            } catch {
+              /* the recorder poll retries */
+            }
+          })();
+        }, 60);
+      };
+      void subscribeSessionEvents((payload) => {
+        if (disposed || payload.sessionId !== sessionId) return;
+        if (
+          payload.type === "PAGE_CREATED" ||
+          payload.type === "PAGE_CLOSED" ||
+          payload.type === "PAGE_UPDATED"
+        ) {
+          refresh();
+        }
+      })
+        .then((stop) => {
+          if (disposed) stop();
+          else unlisten = stop;
+        })
+        .catch(() => {
+          /* old engine/event bridge: polling still reconciles */
+        });
+      return () => {
+        disposed = true;
+        if (tabRefreshTimerRef.current) window.clearTimeout(tabRefreshTimerRef.current);
+        unlisten?.();
+      };
+    }, [sessionId, isRecording, reconcileTabs]);
+
+    // Best-effort one-shot script to every live page (pause/resume/clear).
+    // Fire-and-forget per page so one wedged tab can't stall the others.
+    // Bounded throughout: pause/stop buttons must never hook behind a stuck page.
+    const broadcastPageScript = useCallback(
+      async (script: string) => {
+        if (!sessionId) return;
+        try {
+          const pages = await soon(listPages(sessionId), 15000, "tab list");
+          await Promise.all(
+            pages.map(async (p) => {
+              if (isPrivilegedPage(p.url)) return;
+              try {
+                await runAutomationSoon(
+                  sessionId,
+                  { type: "evaluate", pageId: p.pageId, script },
+                  10000,
+                );
+              } catch {
+                /* ignore per page */
+              }
+            }),
+          );
+        } catch {
+          /* ignore */
+        }
+      },
+      [sessionId],
+    );
+
+    // Pause really pauses: the poll stops AND pages drop interactions, so
+    // clicks made while paused never become steps Ã¢â‚¬â€ neither live nor on resume.
+    const togglePause = useCallback(async () => {
+      const next = !isPausedRef.current;
+      isPausedRef.current = next;
+      if (!sessionId) {
+        setIsPaused(next);
+        return;
+      }
+      if (!next) {
+        acceptFromTsRef.current = Date.now();
+        setIsPaused(false);
+        try {
+          await broadcastPageScript(await getResumeScript());
+        } catch {
+          /* timestamp filter covers pages the broadcast missed */
+        }
+      } else {
+        setIsPaused(true);
+        try {
+          await broadcastPageScript(await getPauseScript());
+        } catch {
+          /* drain already stopped; resume clears whatever queued */
+        }
+      }
+    }, [sessionId, broadcastPageScript]);
+
+    const processOverlayCommands = useCallback(
+      (commands: Array<Record<string, unknown>>) => {
+        for (const command of commands) {
+          const type = String(command.type ?? "");
+          const id = String(command.id ?? "") || `${type}:${String(command.ts ?? "")}`;
+          if (!type || overlaySeenRef.current.has(id)) continue;
+          overlaySeenRef.current.add(id);
+          if (overlaySeenRef.current.size > 200) overlaySeenRef.current.clear();
+          if (type === "pause" && !isPausedRef.current) void togglePause();
+          else if (type === "resume" && isPausedRef.current) void togglePause();
+          else if (type === "finish") setIsRecording(false);
+          else if (type === "compose_step") void composeBrowserStep(command);
+          else if (type === "refine_compose_step") void refineBrowserStep(command);
+          else if (type === "undo_compose_step") void undoBrowserStep(command);
+          else if (type === "add_composed_step") void addBrowserStep(command);
+          else if (type === "pick_element") void pickBrowserStep(command);
+        }
+      },
+      [
+        togglePause,
+        composeBrowserStep,
+        refineBrowserStep,
+        undoBrowserStep,
+        addBrowserStep,
+        pickBrowserStep,
+      ],
+    );
+    // Record starts from a clean slate: no pause left over, no queues from a
+    // previous run, events accepted only from now on.
+    const startRecording = useCallback(async () => {
+      reportAttachIssues([]);
+      installedRef.current.clear();
+      failStreakRef.current.clear();
+      eventsSeenRef.current.clear();
+      scriptCacheRef.current = null;
+      acceptFromTsRef.current = Date.now();
+      visibleStreakRef.current = { pageId: null, count: 0 };
+      setIsPaused(false);
+      setIsRecording(true);
+      try {
+        await broadcastPageScript(await getClearCaptureScript());
+      } catch {
+        /* accept-timestamp already guards the queue */
+      }
+    }, [broadcastPageScript, reportAttachIssues]);
+
+    const autoStartedRef = useRef(false);
+    useImperativeHandle(
+      ref,
+      () => ({
+        start: () => void startRecording(),
+        stop: () => setIsRecording(false),
+        pause: () => void togglePause(),
+      }),
+      [startRecording, togglePause],
+    );
+    useEffect(() => {
+      if (!captureOnly || !autoStart || autoStartedRef.current) return;
+      if (!sessionId || !pageId) return;
+      autoStartedRef.current = true;
+      void startRecording();
+    }, [captureOnly, autoStart, sessionId, pageId, startRecording]);
+
+    // Stop scrubs every page so the next recording never inherits ghost steps.
+    useEffect(() => {
+      if (wasRecordingRef.current && !isRecording) {
+        reportAttachIssues([]);
+        installedRef.current.clear();
+        failStreakRef.current.clear();
+        eventsSeenRef.current.clear();
+        scriptCacheRef.current = null;
+        void (async () => {
+          try {
+            await broadcastPageScript(await getClearCaptureScript());
+          } catch {
+            /* ignore */
+          }
+        })();
+        onStopped?.();
+      }
+      wasRecordingRef.current = isRecording;
+    }, [isRecording, broadcastPageScript, reportAttachIssues, onStopped]);
+
+    // tabNames derived from draft + steps history (kept for future UI Ã¢â‚¬â€ currently rendered inline)
+
+    const saveStore = useHumanRecordingStore((s) => s.save);
+    const canSave = name.trim().length > 0 && steps.length > 0;
+    const canPlay = steps.length > 0;
+    const wrapAddStep = useCallback(
+      (input: DraftStep | DraftStep[], produced?: Record<string, string>) => {
+        const steps = Array.isArray(input) ? input : [input];
+        // Any value the preview actually produced travels with the step, so a
+        // smart step on one tab can feed a smart step on another tab.
+        if (produced && Object.keys(produced).length) {
+          draft.setVarValues({ ...draft.varValues, ...produced });
+        }
+        for (const step of steps) {
+          // capture live variable values so AI preview has real inputs
+          if (step.kind === "extract" && step.variable && step.text)
+            draft.setVarValue(step.variable!, step.text);
+          if (step.kind === "setVariable" && step.variable && step.value)
+            draft.setVarValue(step.variable!, step.value);
+          addStepRaw(step);
+        }
+      },
+      [addStepRaw, draft],
+    );
+    // When the If builder is open we suppress auto-capture so only manually
+    // picked then-do actions are added. We broadcast window.__keresIfBuilding
+    // to every page and also skip draining locally.
+    const suppressCaptureForIf = useCallback(
+      async (suppress: boolean) => {
+        if (!sessionId) return;
+        const flag = suppress ? "true" : "false";
+        const script = `(() => { window.__keresIfBuilding = ${flag}; window.__keresSuppressCapture = ${flag} === "true" ? true : false; return window.__keresIfBuilding; })()`;
+        try {
+          const pages = await soon(listPages(sessionId), 15000, "tab list");
+          await Promise.all(
+            pages.map(async (p) => {
+              try {
+                await runAutomationSoon(
+                  sessionId,
+                  { type: "evaluate", pageId: p.pageId, script },
+                  10000,
+                );
+              } catch {
+                /* ignore per page */
+              }
+            }),
+          );
+        } catch {
+          /* ignore */
+        }
+      },
+      [sessionId],
+    );
+
+    useEffect(() => {
+      void suppressCaptureForIf(showLogic);
+    }, [showLogic, suppressCaptureForIf]);
+
+    const injectCapture = useCallback(async () => {
+      // Inject the capture script into every page so the recorder follows whichever
+      // tab the user is actually on Ã¢â‚¬â€ including tabs switched to manually.
+      // Engine-neutral: works via CDP (Chromium) and BiDi (Gecko/Camoufox) evaluate.
       if (!sessionId) return;
       try {
-        const pages = await soon(listPages(sessionId), 15000, "tab list");
+        if (!scriptCacheRef.current) {
+          const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
+          scriptCacheRef.current = { cap, drain };
+        }
+        const script = scriptCacheRef.current.cap;
+        const pages = await listPages(sessionId);
+        const liveIds = new Set(pages.map((p) => p.pageId));
+        const issues: AttachIssue[] = [];
+        const installed = installedRef.current;
+        for (const id of [...installed.keys()]) {
+          if (!liveIds.has(id)) installed.delete(id);
+        }
         await Promise.all(
           pages.map(async (p) => {
             if (isPrivilegedPage(p.url)) return;
             try {
-              await runAutomationSoon(
+              const res = await runAutomationSoon(
                 sessionId,
-                { type: "evaluate", pageId: p.pageId, script },
-                10000,
+                {
+                  type: "evaluate",
+                  pageId: p.pageId,
+                  script,
+                },
+                15000,
               );
-            } catch {
-              /* ignore per page */
+              const failure = evaluateFailure(res, null);
+              if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
+              else installed.set(p.pageId, p.url);
+            } catch (e) {
+              const failure = evaluateFailure(null, e);
+              if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
             }
           }),
         );
+        // A tab that vanished mid-cycle is gone, not broken Ã¢â‚¬â€ it cleans itself
+        // on the next listing instead of sticking a permanent banner.
+        reportAttachIssues(issues.filter((i) => liveIds.has(i.pageId)));
       } catch {
         /* ignore */
       }
-    },
-    [sessionId],
-  );
+    }, [sessionId, reportAttachIssues]);
+    injectCaptureRef.current = injectCapture;
 
-  // Pause really pauses: the poll stops AND pages drop interactions, so
-  // clicks made while paused never become steps — neither live nor on resume.
-  const togglePause = useCallback(async () => {
-    if (!sessionId) {
-      setIsPaused((v) => !v);
-      return;
-    }
-    if (isPaused) {
-      acceptFromTsRef.current = Date.now();
-      setIsPaused(false);
+    const drainEvents = useCallback(async () => {
+      if (!sessionId || isPaused || sheetOpen) return;
+      // A picker is driving the page Ã¢â‚¬â€ stay out of its way this cycle.
+      if (pickerBus.active) return;
+      // Never stack cycles: a slow page (challenge, heavy JS) must delay the
+      // next poll, not pile invokes behind it Ã¢â‚¬â€ piled-up round-trips are what
+      // made the browser feel "not responding".
+      if (drainingRef.current) return;
+      drainingRef.current = true;
       try {
-        await broadcastPageScript(await getResumeScript());
-      } catch {
-        /* timestamp filter covers pages the broadcast missed */
-      }
-    } else {
-      setIsPaused(true);
-      try {
-        await broadcastPageScript(await getPauseScript());
-      } catch {
-        /* drain already stopped; resume clears whatever queued */
-      }
-    }
-  }, [sessionId, isPaused, broadcastPageScript]);
-
-  // Record starts from a clean slate: no pause left over, no queues from a
-  // previous run, events accepted only from now on.
-  const startRecording = useCallback(async () => {
-    reportAttachIssues([]);
-    installedRef.current.clear();
-    failStreakRef.current.clear();
-    scriptCacheRef.current = null;
-    acceptFromTsRef.current = Date.now();
-    visibleStreakRef.current = { pageId: null, count: 0 };
-    setIsPaused(false);
-    setIsRecording(true);
-    try {
-      await broadcastPageScript(await getClearCaptureScript());
-    } catch {
-      /* accept-timestamp already guards the queue */
-    }
-  }, [broadcastPageScript, reportAttachIssues]);
-
-  // Stop scrubs every page so the next recording never inherits ghost steps.
-  useEffect(() => {
-    if (wasRecordingRef.current && !isRecording) {
-      reportAttachIssues([]);
-      installedRef.current.clear();
-      failStreakRef.current.clear();
-      scriptCacheRef.current = null;
-      void (async () => {
-        try {
-          await broadcastPageScript(await getClearCaptureScript());
-        } catch {
-          /* ignore */
+        if (!scriptCacheRef.current) {
+          const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
+          scriptCacheRef.current = { cap, drain };
         }
-      })();
-    }
-    wasRecordingRef.current = isRecording;
-  }, [isRecording, broadcastPageScript, reportAttachIssues]);
-
-  // tabNames derived from draft + steps history (kept for future UI — currently rendered inline)
-
-  const saveStore = useHumanRecordingStore((s) => s.save);
-  const canSave = name.trim().length > 0 && steps.length > 0;
-  const canPlay = steps.length > 0;
-  const wrapAddStep = useCallback(
-    (step: DraftStep) => {
-      // capture live variable values so AI preview has real inputs
-      if (step.kind === "extract" && step.variable && step.text)
-        draft.setVarValue(step.variable!, step.text);
-      if (step.kind === "setVariable" && step.variable && step.value)
-        draft.setVarValue(step.variable!, step.value);
-      addStepRaw(step);
-    },
-    [addStepRaw, draft],
-  );
-  // When the If builder is open we suppress auto-capture so only manually
-  // picked then-do actions are added. We broadcast window.__keresIfBuilding
-  // to every page and also skip draining locally.
-  const suppressCaptureForIf = useCallback(
-    async (suppress: boolean) => {
-      if (!sessionId) return;
-      const flag = suppress ? "true" : "false";
-      const script = `(() => { window.__keresIfBuilding = ${flag}; window.__keresSuppressCapture = ${flag} === "true" ? true : false; return window.__keresIfBuilding; })()`;
-      try {
-        const pages = await soon(listPages(sessionId), 15000, "tab list");
+        const capScript = scriptCacheRef.current.cap;
+        const drainScript = scriptCacheRef.current.drain;
+        let pages: PageModel[] = [];
+        try {
+          pages = await soon(listPages(sessionId), 15000, "tab list");
+        } catch {
+          return;
+        }
+        reconcileTabs(pages);
+        const liveIds = new Set(pages.map((p) => p.pageId));
+        const titleById = new Map(pages.map((p) => [p.pageId, p.title] as const));
+        const installed = installedRef.current;
+        const failStreak = failStreakRef.current;
+        for (const id of [...installed.keys()]) {
+          if (!liveIds.has(id)) {
+            installed.delete(id);
+            failStreak.delete(id);
+          }
+        }
+        const attachIssues: AttachIssue[] = [];
+        const noteFailure = (pageId: string, reason: string) => {
+          // One bad cycle is a blip (nav races, busy page) Ã¢â‚¬â€ the banner only
+          // names a tab after consecutive failures, and a tab that vanished
+          // mid-cycle never surfaces at all (it's gone, not broken).
+          const n = (failStreak.get(pageId) ?? 0) + 1;
+          failStreak.set(pageId, n);
+          installed.delete(pageId);
+          if (n >= 2) attachIssues.push({ pageId, reason });
+        };
+        // Re-install capture only where it's missing (new tabs, navigations):
+        // the old code re-injected every tab every 700 ms, doubling traffic.
         await Promise.all(
           pages.map(async (p) => {
+            if (isPrivilegedPage(p.url)) return;
+            if (installed.get(p.pageId) === p.url) {
+              failStreak.delete(p.pageId);
+              return;
+            }
             try {
-              await runAutomationSoon(
+              // Bounded: a wedged page costs a strike, never the loop.
+              const res = await runAutomationSoon(
                 sessionId,
-                { type: "evaluate", pageId: p.pageId, script },
-                10000,
+                {
+                  type: "evaluate",
+                  pageId: p.pageId,
+                  script: capScript,
+                },
+                15000,
               );
-            } catch {
-              /* ignore per page */
+              const failure = evaluateFailure(res, null);
+              if (failure) noteFailure(p.pageId, `couldn't attach: ${failure}`);
+              else {
+                installed.set(p.pageId, p.url);
+                failStreak.delete(p.pageId);
+              }
+            } catch (e) {
+              noteFailure(p.pageId, `couldn't attach: ${evaluateFailure(null, e)}`);
             }
           }),
         );
+        // Drain every page; the envelope reports events + which tab is visible.
+        const items: DrainedPageItem[] = [];
+        const visibleByPage = new Map<string, boolean>();
+        const overlayCommands: Array<Record<string, unknown>> = [];
+        await Promise.all(
+          pages.map(async (p) => {
+            if (isPrivilegedPage(p.url)) return;
+            let res: ActionResult | null = null;
+            try {
+              res = await runAutomationSoon(
+                sessionId,
+                {
+                  type: "evaluate",
+                  pageId: p.pageId,
+                  script: drainScript,
+                },
+                15000,
+              );
+            } catch (e) {
+              noteFailure(p.pageId, `couldn't read: ${evaluateFailure(null, e)}`);
+              return;
+            }
+            const failure = evaluateFailure(res, null);
+            if (failure) {
+              noteFailure(p.pageId, `couldn't read: ${failure}`);
+              return;
+            }
+            failStreak.delete(p.pageId);
+            const raw = (res?.data as string) ?? "";
+            const text = typeof raw === "string" ? raw : JSON.stringify(raw);
+            let parsed:
+              | {
+                  events?: unknown;
+                  commands?: unknown;
+                  visible?: unknown;
+                  url?: unknown;
+                  title?: unknown;
+                }
+              | Array<unknown>
+              | null = null;
+            try {
+              parsed = JSON.parse(text);
+            } catch {
+              return;
+            }
+            let events: Array<Record<string, unknown>> = [];
+            let visible = false;
+            let url = p.url;
+            let title = p.title;
+            if (Array.isArray(parsed)) {
+              events = parsed as Array<Record<string, unknown>>;
+            } else if (parsed && typeof parsed === "object") {
+              const env = parsed as {
+                events?: unknown;
+                commands?: unknown;
+                visible?: unknown;
+                url?: unknown;
+                title?: unknown;
+              };
+              events = Array.isArray(env.events)
+                ? (env.events as Array<Record<string, unknown>>)
+                : [];
+              if (Array.isArray(env.commands)) {
+                overlayCommands.push(...(env.commands as Array<Record<string, unknown>>));
+              }
+              visible = Boolean(env.visible);
+              if (typeof env.url === "string" && env.url) url = env.url;
+              if (typeof env.title === "string" && env.title) title = env.title;
+            }
+            visibleByPage.set(p.pageId, visible);
+            for (const ev of events) items.push({ pageId: p.pageId, url, title, visible, ev });
+          }),
+        );
+        // In-page pill commands are processed once across all pages. Pause/
+        // resume and Done stay in sync with Keres controls.
+        processOverlayCommands(overlayCommands);
+        reportAttachIssues(attachIssues.filter((i) => liveIds.has(i.pageId)));
+        let effectiveActive = activePageIdRef.current ?? activePageId;
+        const registerIfNew = (pageId: string) => {
+          if (!draftRef.current.tabNames[pageId]) {
+            const t = (titleById.get(pageId) ?? "").trim().slice(0, 24) || null;
+            draftRef.current.registerTab(pageId, t);
+          }
+        };
+        // Stale working tab (closed in the browser): the backend prunes it from
+        // the listing, so adopt whatever is visible Ã¢â‚¬â€ silently, no step added.
+        if (effectiveActive && !liveIds.has(effectiveActive)) {
+          const next =
+            pages.find((p) => visibleByPage.get(p.pageId))?.pageId ??
+            pages.find((p) => !isPrivilegedPage(p.url))?.pageId ??
+            null;
+          if (next) {
+            console.log("[HumanRecorder] stale tab auto-cleaned", {
+              from: effectiveActive,
+              to: next,
+            });
+            effectiveActive = next;
+            registerIfNew(next);
+            setActivePageId(next);
+            visibleStreakRef.current = { pageId: next, count: 2 };
+          }
+        }
+        // Drop pause-gap-era events: interactions queued while the recorder was
+        // paused (pages the pause broadcast missed) must never become steps.
+        const acceptFrom = acceptFromTsRef.current;
+        const fresh =
+          acceptFrom > 0
+            ? items.filter((i) => {
+                const ts = i.ev["ts"];
+                return typeof ts !== "number" || ts >= acceptFrom;
+              })
+            : items;
+        // A click that navigates can be read by the old document and restored
+        // by the new one in the same cycle. Event ids (persisted with the
+        // queue) make that race harmless instead of adding the same step twice.
+        const seenEvents = eventsSeenRef.current;
+        const unique = fresh.filter((i) => {
+          const id = String(i.ev["id"] ?? "");
+          if (!id) return true;
+          if (seenEvents.has(id)) return false;
+          seenEvents.add(id);
+          return true;
+        });
+        if (seenEvents.size > 2000) seenEvents.clear();
+        fresh.length = 0;
+        fresh.push(...unique);
+        // Silent visible-follow: the working tab tracks the browser even when
+        // the user just looks at another tab (no events needed). Tabs with
+        // events keep the existing follow-with-step path below; a recent
+        // dropdown switch suppresses this so a slow visible-flag flip can't
+        // yank the tab back.
+        const visibleNow = pages.find((p) => visibleByPage.get(p.pageId))?.pageId ?? null;
+        const streak = visibleStreakRef.current;
+        visibleStreakRef.current =
+          visibleNow === streak.pageId
+            ? { pageId: visibleNow, count: streak.count + 1 }
+            : { pageId: visibleNow, count: 1 };
+        if (
+          visibleNow &&
+          visibleNow !== effectiveActive &&
+          liveIds.has(visibleNow) &&
+          !fresh.some((i) => i.pageId === visibleNow) &&
+          Date.now() - manualSwitchAtRef.current >= 2000
+        ) {
+          registerIfNew(visibleNow);
+          setActivePageId(visibleNow);
+          effectiveActive = visibleNow;
+        }
+        if (!fresh.length) return;
+        // Debug: trace tab-following decisions (helps diagnose second new-tab / switch-tab issues)
+        console.log("[HumanRecorder drain]", {
+          activePageId: effectiveActive,
+          items: fresh.map((i) => ({
+            pageId: i.pageId,
+            visible: i.visible,
+            kind: String(i.ev["kind"] ?? "?"),
+          })),
+          tabNames: draftRef.current.tabNames,
+        });
+        const { built, followedPageId } = processDrainedEvents(
+          fresh,
+          effectiveActive,
+          draftRef.current.tabNames,
+        );
+        if (built.length || followedPageId)
+          console.log("[HumanRecorder drain result]", {
+            built: built.map((s) => `${s.kind}:${s.value ?? s.selector ?? ""}`),
+            followedPageId,
+          });
+        for (const item of fresh) {
+          if (String(item.ev["kind"] ?? "") !== "click") continue;
+          recentClicksRef.current.push({
+            href: (item.ev["href"] as string | null) ?? null,
+            target: (item.ev["target"] as string | null) ?? null,
+            pageId: item.pageId,
+            at: Date.now(),
+          });
+        }
+        recentClicksRef.current = recentClicksRef.current.slice(-40);
+        for (const s of built) addStepRaw(s);
+        if (followedPageId && followedPageId !== effectiveActive) {
+          console.log("[HumanRecorder] following visible tab", {
+            from: effectiveActive,
+            to: followedPageId,
+          });
+          activePageIdRef.current = followedPageId;
+          setActivePageId(followedPageId);
+        }
       } catch {
         /* ignore */
+      } finally {
+        drainingRef.current = false;
       }
-    },
-    [sessionId],
-  );
-
-  useEffect(() => {
-    void suppressCaptureForIf(showLogic);
-  }, [showLogic, suppressCaptureForIf]);
-
-  const injectCapture = useCallback(async () => {
-    // Inject the capture script into every page so the recorder follows whichever
-    // tab the user is actually on — including tabs switched to manually.
-    // Engine-neutral: works via CDP (Chromium) and BiDi (Gecko/Camoufox) evaluate.
-    if (!sessionId) return;
-    try {
-      if (!scriptCacheRef.current) {
-        const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
-        scriptCacheRef.current = { cap, drain };
-      }
-      const script = scriptCacheRef.current.cap;
-      const pages = await listPages(sessionId);
-      const liveIds = new Set(pages.map((p) => p.pageId));
-      const issues: AttachIssue[] = [];
-      const installed = installedRef.current;
-      for (const id of [...installed.keys()]) {
-        if (!liveIds.has(id)) installed.delete(id);
-      }
-      await Promise.all(
-        pages.map(async (p) => {
-          if (isPrivilegedPage(p.url)) return;
-          try {
-            const res = await runAutomationSoon(
-              sessionId,
-              {
-                type: "evaluate",
-                pageId: p.pageId,
-                script,
-              },
-              15000,
-            );
-            const failure = evaluateFailure(res, null);
-            if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
-            else installed.set(p.pageId, p.url);
-          } catch (e) {
-            const failure = evaluateFailure(null, e);
-            if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
-          }
-        }),
-      );
-      // A tab that vanished mid-cycle is gone, not broken — it cleans itself
-      // on the next listing instead of sticking a permanent banner.
-      reportAttachIssues(issues.filter((i) => liveIds.has(i.pageId)));
-    } catch {
-      /* ignore */
-    }
-  }, [sessionId, reportAttachIssues]);
-
-  const drainEvents = useCallback(async () => {
-    if (!sessionId || isPaused || showLogic) return;
-    // A picker is driving the page — stay out of its way this cycle.
-    if (pickerBus.active) return;
-    // Never stack cycles: a slow page (challenge, heavy JS) must delay the
-    // next poll, not pile invokes behind it — piled-up round-trips are what
-    // made the browser feel "not responding".
-    if (drainingRef.current) return;
-    drainingRef.current = true;
-    try {
-      if (!scriptCacheRef.current) {
-        const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
-        scriptCacheRef.current = { cap, drain };
-      }
-      const capScript = scriptCacheRef.current.cap;
-      const drainScript = scriptCacheRef.current.drain;
-      let pages: Array<{ pageId: string; url: string; title: string }> = [];
+    }, [
+      sessionId,
+      isPaused,
+      sheetOpen,
+      activePageId,
+      addStepRaw,
+      reconcileTabs,
+      setActivePageId,
+      reportAttachIssues,
+      processOverlayCommands,
+    ]);
+    const drainCommandsOnly = useCallback(async () => {
+      if (!sessionId) return;
       try {
-        pages = (await soon(listPages(sessionId), 15000, "tab list")) as unknown as typeof pages;
-      } catch {
-        return;
-      }
-      const liveIds = new Set(pages.map((p) => p.pageId));
-      const titleById = new Map(pages.map((p) => [p.pageId, p.title] as const));
-      const installed = installedRef.current;
-      const failStreak = failStreakRef.current;
-      for (const id of [...installed.keys()]) {
-        if (!liveIds.has(id)) {
-          installed.delete(id);
-          failStreak.delete(id);
+        if (!scriptCacheRef.current) {
+          const [cap, drain] = await Promise.all([getCaptureScript(), getDrainScript()]);
+          scriptCacheRef.current = { cap, drain };
         }
-      }
-      const attachIssues: AttachIssue[] = [];
-      const noteFailure = (pageId: string, reason: string) => {
-        // One bad cycle is a blip (nav races, busy page) — the banner only
-        // names a tab after consecutive failures, and a tab that vanished
-        // mid-cycle never surfaces at all (it's gone, not broken).
-        const n = (failStreak.get(pageId) ?? 0) + 1;
-        failStreak.set(pageId, n);
-        installed.delete(pageId);
-        if (n >= 2) attachIssues.push({ pageId, reason });
-      };
-      // Re-install capture only where it's missing (new tabs, navigations):
-      // the old code re-injected every tab every 700 ms, doubling traffic.
-      await Promise.all(
-        pages.map(async (p) => {
-          if (isPrivilegedPage(p.url)) return;
-          if (installed.get(p.pageId) === p.url) {
-            failStreak.delete(p.pageId);
-            return;
-          }
-          try {
-            // Bounded: a wedged page costs a strike, never the loop.
-            const res = await runAutomationSoon(
-              sessionId,
-              {
-                type: "evaluate",
-                pageId: p.pageId,
-                script: capScript,
-              },
-              15000,
-            );
-            const failure = evaluateFailure(res, null);
-            if (failure) noteFailure(p.pageId, `couldn't attach: ${failure}`);
-            else {
-              installed.set(p.pageId, p.url);
-              failStreak.delete(p.pageId);
-            }
-          } catch (e) {
-            noteFailure(p.pageId, `couldn't attach: ${evaluateFailure(null, e)}`);
-          }
-        }),
-      );
-      // Drain every page; the envelope reports events + which tab is visible.
-      const items: DrainedPageItem[] = [];
-      const visibleByPage = new Map<string, boolean>();
-      await Promise.all(
-        pages.map(async (p) => {
-          if (isPrivilegedPage(p.url)) return;
-          let res: ActionResult | null = null;
-          try {
-            res = await runAutomationSoon(
-              sessionId,
-              {
-                type: "evaluate",
-                pageId: p.pageId,
-                script: drainScript,
-              },
-              15000,
-            );
-          } catch (e) {
-            noteFailure(p.pageId, `couldn't read: ${evaluateFailure(null, e)}`);
-            return;
-          }
-          const failure = evaluateFailure(res, null);
-          if (failure) {
-            noteFailure(p.pageId, `couldn't read: ${failure}`);
-            return;
-          }
-          failStreak.delete(p.pageId);
-          const raw = (res?.data as string) ?? "";
-          const text = typeof raw === "string" ? raw : JSON.stringify(raw);
-          let parsed:
-            | { events?: unknown; visible?: unknown; url?: unknown; title?: unknown }
-            | Array<unknown>
-            | null = null;
-          try {
-            parsed = JSON.parse(text);
-          } catch {
-            return;
-          }
-          let events: Array<Record<string, unknown>> = [];
-          let visible = false;
-          let url = p.url;
-          let title = p.title;
-          if (Array.isArray(parsed)) {
-            events = parsed as Array<Record<string, unknown>>;
-          } else if (parsed && typeof parsed === "object") {
-            const env = parsed as {
-              events?: unknown;
-              visible?: unknown;
-              url?: unknown;
-              title?: unknown;
-            };
-            events = Array.isArray(env.events)
-              ? (env.events as Array<Record<string, unknown>>)
-              : [];
-            visible = Boolean(env.visible);
-            if (typeof env.url === "string" && env.url) url = env.url;
-            if (typeof env.title === "string" && env.title) title = env.title;
-          }
-          visibleByPage.set(p.pageId, visible);
-          for (const ev of events) items.push({ pageId: p.pageId, url, title, visible, ev });
-        }),
-      );
-      reportAttachIssues(attachIssues.filter((i) => liveIds.has(i.pageId)));
-      let effectiveActive = activePageId;
-      const registerIfNew = (pageId: string) => {
-        if (!draftRef.current.tabNames[pageId]) {
-          const t = (titleById.get(pageId) ?? "").trim().slice(0, 24) || null;
-          draftRef.current.registerTab(pageId, t);
-        }
-      };
-      // Stale working tab (closed in the browser): the backend prunes it from
-      // the listing, so adopt whatever is visible — silently, no step added.
-      if (effectiveActive && !liveIds.has(effectiveActive)) {
-        const next =
-          pages.find((p) => visibleByPage.get(p.pageId))?.pageId ??
-          pages.find((p) => !isPrivilegedPage(p.url))?.pageId ??
-          null;
-        if (next) {
-          console.log("[HumanRecorder] stale tab auto-cleaned", {
-            from: effectiveActive,
-            to: next,
-          });
-          effectiveActive = next;
-          registerIfNew(next);
-          setActivePageId(next);
-          visibleStreakRef.current = { pageId: next, count: 2 };
-        }
-      }
-      // Drop pause-gap-era events: interactions queued while the recorder was
-      // paused (pages the pause broadcast missed) must never become steps.
-      const acceptFrom = acceptFromTsRef.current;
-      const fresh =
-        acceptFrom > 0
-          ? items.filter((i) => {
-              const ts = i.ev["ts"];
-              return typeof ts !== "number" || ts >= acceptFrom;
-            })
-          : items;
-      // Silent visible-follow: the working tab tracks the browser even when
-      // the user just looks at another tab (no events needed). Tabs with
-      // events keep the existing follow-with-step path below; a recent
-      // dropdown switch suppresses this so a slow visible-flag flip can't
-      // yank the tab back.
-      const visibleNow = pages.find((p) => visibleByPage.get(p.pageId))?.pageId ?? null;
-      const streak = visibleStreakRef.current;
-      visibleStreakRef.current =
-        visibleNow === streak.pageId
-          ? { pageId: visibleNow, count: streak.count + 1 }
-          : { pageId: visibleNow, count: 1 };
-      if (
-        visibleNow &&
-        visibleNow !== effectiveActive &&
-        liveIds.has(visibleNow) &&
-        !fresh.some((i) => i.pageId === visibleNow) &&
-        Date.now() - manualSwitchAtRef.current >= 2000
-      ) {
-        registerIfNew(visibleNow);
-        setActivePageId(visibleNow);
-        effectiveActive = visibleNow;
-      }
-      if (!fresh.length) return;
-      // Debug: trace tab-following decisions (helps diagnose second new-tab / switch-tab issues)
-      console.log("[HumanRecorder drain]", {
-        activePageId: effectiveActive,
-        items: fresh.map((i) => ({
-          pageId: i.pageId,
-          visible: i.visible,
-          kind: String(i.ev["kind"] ?? "?"),
-        })),
-        tabNames: draftRef.current.tabNames,
-      });
-      const { built, followedPageId } = processDrainedEvents(
-        fresh,
-        effectiveActive,
-        draftRef.current.tabNames,
-      );
-      if (built.length || followedPageId)
-        console.log("[HumanRecorder drain result]", {
-          built: built.map((s) => `${s.kind}:${s.value ?? s.selector ?? ""}`),
-          followedPageId,
-        });
-      for (const s of built) addStepRaw(s);
-      if (followedPageId && followedPageId !== effectiveActive) {
-        console.log("[HumanRecorder] following visible tab", {
-          from: effectiveActive,
-          to: followedPageId,
-        });
-        setActivePageId(followedPageId);
-      }
-    } catch {
-      /* ignore */
-    } finally {
-      drainingRef.current = false;
-    }
-  }, [
-    sessionId,
-    isPaused,
-    showLogic,
-    activePageId,
-    addStepRaw,
-    setActivePageId,
-    reportAttachIssues,
-  ]);
-
-  useEffect(() => {
-    if (!isRecording || isPaused || showLogic) {
-      if (pollRef.current) window.clearInterval(pollRef.current);
-      pollRef.current = null;
-      return;
-    }
-    void injectCapture();
-    pollRef.current = window.setInterval(() => void drainEvents(), 700);
-    return () => {
-      if (pollRef.current) window.clearInterval(pollRef.current);
-    };
-  }, [isRecording, isPaused, showLogic, injectCapture, drainEvents]);
-
-  const handleSave = async () => {
-    if (!canSave) return;
-    const now = Date.now();
-    const recording: HumanRecording = {
-      schemaVersion: 2,
-      recordingId: `hrec_${now}_${Math.floor(Math.random() * 1000)}`,
-      name: name.trim(),
-      profileId,
-      engine: null,
-      status: "completed",
-      createdAtMs: now,
-      updatedAtMs: now,
-      durationMs: 0,
-      aiFixBudget: draft.aiFixBudget ?? null,
-      steps: steps.map((s, i) => ({ ...s, seq: i + 1, meta: s.meta ?? {} })) as HumanStep[],
-    };
-    const saved = await saveStore(recording);
-    if (saved) {
-      toast("success", `Saved "${saved.name}" — ${saved.steps.length} steps.`);
-      draft.clear();
-      onSaved();
-    } else toast("error", useHumanRecordingStore.getState().error ?? "Could not save recording");
-  };
-
-  // Play directly from the editor's current draft (no required save). This
-  // replays exactly what is in the step list — edits are included — via an
-  // ephemeral draft replay that does not pollute the saved recordings list.
-  const [replaying, setReplaying] = useState(false);
-  // Run id stashed when the draft replay starts so the live log below
-  // follows this run (the store sets it synchronously inside replayDraft()).
-  const [playRunId, setPlayRunId] = useState<string | null>(null);
-  const handlePlay = async () => {
-    if (!canPlay) {
-      toast("error", "Add steps first");
-      return;
-    }
-    // Stop any active recording so its capture poll doesn't run on the same
-    // session while playback navigates the browser.
-    if (isRecording) setIsRecording(false);
-    if (showLogic) {
-      toast("error", "Close the If builder first");
-      return;
-    }
-    // Repeat blocks must balance — the backend stops honestly too, but
-    // catching it here names the fix before a browser even launches.
-    {
-      let depth = 0;
-      for (const s of steps) {
-        if (s.kind === "loop") depth += 1;
-        if (s.kind === "loopEnd") {
-          depth -= 1;
-          if (depth < 0) break;
-        }
-      }
-      if (depth !== 0) {
-        toast(
-          "error",
-          depth > 0
-            ? "A Repeat step has no End repeat — add one after the steps to repeat."
-            : "An End repeat step has no Repeat — remove it or add the Repeat first.",
-        );
-        return;
-      }
-    }
-    setReplaying(true);
-    try {
-      const draftSteps = steps.map((s, i) => ({
-        ...s,
-        seq: i + 1,
-        meta: s.meta ?? {},
-      })) as HumanStep[];
-      const displayName = name.trim() || "draft-play";
-      logInfo(
-        `[human-play] draft replay for profile ${profileId} (${draftSteps.length} steps) name=${displayName}`,
-      );
-      toast("info", `Replaying ${draftSteps.length} step(s) from editor…`);
-      setPlayRunId(null);
-      const pending = useHumanRecordingStore
-        .getState()
-        .replayDraft(profileId, draftSteps, displayName, draft.aiFixBudget ?? null);
-      setPlayRunId(useHumanRecordingStore.getState().activeRun?.runId ?? null);
-      const result = await pending;
-      // Continue where the run left off: adopt its final tab and refresh
-      // live values — no tab-switch step needed just to keep recording.
-      // Runs even on failure (continue from where it stopped).
-      if (result) {
-        const adopted = await adoptReplayFinalPage({
-          sessionId,
-          finalPageId: result.finalPageId ?? null,
-          variables: result.variables ?? null,
-          varValues: draft.varValues,
-          tabNames: draft.tabNames,
-          registerTab: (pageId, tag) => draft.registerTab(pageId, tag),
-          setActivePageId,
-          setVarValues: (map) => draft.setVarValues(map),
-        });
-        if (adopted) {
-          toast("info", `Continuing on “${adopted}” — no extra steps added.`);
-        }
-      }
-      logInfo(
-        `[human-play] draft replay returned ${result ? `failedStep=${result.failedStep} completed=${result.completed}/${result.total} error=${result.error}` : "null"}`,
-      );
-      if (!result) {
-        toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
-      } else if (result.error === REPLAY_STOPPED_MESSAGE && !result.failedStep) {
-        toast("info", "Replay stopped.");
-      } else if (result.failedStep) {
-        toast(
-          "error",
-          `Stopped at step ${result.failedStep}: ${result.error ?? "unknown"}${assistSummary(result)}`,
-        );
-      } else {
-        toast(
-          "success",
-          `Replay finished — ${result.completed}/${result.total} steps${assistSummary(result)}.`,
-        );
-      }
-    } catch (cause) {
-      logError("[human-play] draft replay threw", cause);
-      toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
-    } finally {
-      setReplaying(false);
-    }
-  };
-
-  // AI steps can produce several vars as one comma-separated token ({{username, password}}).
-  // Split so every dropdown offers each variable individually — each holds its own value at replay.
-  // Every variable the recording makes available — step variables plus
-  // everything mapped inside read/write/loop file maps — so dropdowns list
-  // all of them, never just the first mapped one.
-  const variables = useMemo(() => collectStepVariables(steps), [steps]);
-
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5">
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${isRecording && !isPaused ? "animate-pulse bg-danger" : "bg-faint"}`}
-          />
-          <span className="text-xs font-medium text-text">
-            {isRecording ? (isPaused ? "Paused" : "Recording") : "Ready"}
-          </span>
-          <span className="text-xs text-faint">{steps.length} steps</span>
-        </div>
-        <span
-          className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5"
-          title={
-            aiReady
-              ? "An AI provider is connected — AI can repair broken steps during replay."
-              : "No AI provider connected — connect one under Workflows → AI providers so AI can repair broken steps. Replays pause on AI steps until then."
-          }
-        >
-          <Sparkles
-            size={12}
-            className={aiReady ? "text-brand-500" : "text-faint"}
-            aria-hidden="true"
-          />
-          <span className="text-xs font-medium text-text">
-            {aiReady == null ? "Checking AI…" : aiReady ? "AI ready" : "No AI provider"}
-          </span>
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          {!isRecording ? (
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => void startRecording()}
-              disabled={!sessionId || !pageId}
-              data-testid="human-record-start"
-            >
-              <Play size={12} /> Record
-            </Button>
-          ) : (
-            <>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void togglePause()}
-                data-testid="human-record-pause"
-              >
-                {isPaused ? <Play size={12} /> : <Pause size={12} />}{" "}
-                {isPaused ? "Resume" : "Pause"}
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => setIsRecording(false)}
-                data-testid="human-record-stop"
-              >
-                <Square size={12} /> Stop
-              </Button>
-            </>
-          )}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              if (steps.length > 0) setShowConfirmClose(true);
-              else onClose();
-            }}
-          >
-            Close
-          </Button>
-        </div>
-      </div>
-
-      {sessionId && workingTabs.length > 0 ? (
-        <label
-          className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5"
-          title="Move the recorder to another open tab. This never adds a step — recorded tab switches stay reserved for the flow itself."
-        >
-          <span className="shrink-0 text-xs text-faint">Working tab</span>
-          <select
-            value={activePageId ?? ""}
-            onChange={(e) => void switchWorkingTab(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-xs font-medium text-text focus:outline-none"
-            data-testid="human-working-tab"
-          >
-            {activePageId && !workingTabs.some((tab) => tab.pageId === activePageId) ? (
-              <option value={activePageId}>{draft.tabNames[activePageId] ?? "Current tab"}</option>
-            ) : null}
-            {workingTabs.map((tab) => {
-              const tabName =
-                draft.tabNames[tab.pageId] ?? tab.title?.trim()?.slice(0, 24) ?? tab.pageId;
-              let host = "";
-              try {
-                host = new URL(tab.url).hostname;
-              } catch {
-                host = tab.url.slice(0, 24);
-              }
-              return (
-                <option key={tab.pageId} value={tab.pageId}>
-                  {tabName}
-                  {host ? ` — ${host}` : ""}
-                  {tab.active ? " ●" : ""}
-                </option>
+        const pages = await soon(listPages(sessionId), 15000, "tab list");
+        const commands: Array<Record<string, unknown>> = [];
+        await Promise.all(
+          pages.map(async (page) => {
+            if (isPrivilegedPage(page.url)) return;
+            try {
+              const res = await runAutomationSoon(
+                sessionId,
+                { type: "evaluate", pageId: page.pageId, script: scriptCacheRef.current!.drain },
+                5000,
               );
-            })}
-          </select>
-        </label>
-      ) : null}
+              const raw = (res?.data as string) ?? "";
+              const parsed = JSON.parse(typeof raw === "string" ? raw : JSON.stringify(raw)) as {
+                commands?: unknown;
+              };
+              if (Array.isArray(parsed.commands)) {
+                commands.push(...(parsed.commands as Array<Record<string, unknown>>));
+              }
+            } catch {
+              /* retry next paused poll */
+            }
+          }),
+        );
+        if (commands.length) processOverlayCommands(commands);
+      } catch {
+        /* normal draining resumes after unpause */
+      }
+    }, [sessionId, processOverlayCommands]);
 
-      <div className="flex items-center gap-2">
-        <Input
-          placeholder="Recording name — e.g. Check inbox and save email"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          className="flex-1"
-          data-testid="human-record-name"
-        />
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => setShowLoad(true)}
-          data-testid="human-record-load"
-        >
-          <FolderOpen size={12} /> Load
-        </Button>
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => void handleSave()}
-          disabled={!canSave}
-          data-testid="human-record-save"
-        >
-          <Save size={12} /> Save
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => void handlePlay()}
-          disabled={!canPlay || replaying}
-          title="Replay the steps currently in the editor (no save needed)"
-          data-testid="human-record-play"
-        >
-          {replaying ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{" "}
-          {replaying ? "Replaying…" : "Play"}
-        </Button>
-        {steps.length > 0 ? (
-          <Button size="sm" variant="ghost" onClick={() => setShowConfirmClear(true)}>
-            Clear
-          </Button>
-        ) : null}
-      </div>
+    useEffect(() => {
+      if (!isRecording || !isPaused) return;
+      const id = window.setInterval(() => void drainCommandsOnly(), 500);
+      return () => window.clearInterval(id);
+    }, [isRecording, isPaused, drainCommandsOnly]);
 
-      <ReplayProgressLog runId={playRunId} />
+    useEffect(() => {
+      if (!isRecording || isPaused || sheetOpen) {
+        if (pollRef.current) window.clearInterval(pollRef.current);
+        pollRef.current = null;
+        return;
+      }
+      void injectCapture();
+      pollRef.current = window.setInterval(() => void drainEvents(), 700);
+      return () => {
+        if (pollRef.current) window.clearInterval(pollRef.current);
+      };
+    }, [isRecording, isPaused, sheetOpen, injectCapture, drainEvents]);
 
-      {!sessionId || !pageId ? (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-          Start the browser for this profile first — recording captures real clicks and typing in
-          the live page.
-        </p>
-      ) : null}
+    // Keep the in-page pill in sync (step count, paused state). Broadcast is
+    // best-effort; a wedged tab must never block the recorder UI.
+    useEffect(() => {
+      if (!sessionId) return;
+      const script = overlayStateScript({
+        recording: isRecording,
+        paused: isPaused,
+        steps: steps.length,
+      });
+      void broadcastPageScript(script);
+    }, [sessionId, isRecording, isPaused, steps.length, broadcastPageScript]);
 
-      {isRecording && attachIssues.length > 0 ? (
-        <p
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
-          data-testid="human-attach-issues"
-          title={attachIssues.map((i) => `${i.pageId.slice(0, 8)}: ${i.reason}`).join("\n")}
-        >
-          Can't listen on {attachIssues.length} tab{attachIssues.length === 1 ? "" : "s"}:{" "}
-          {attachIssues[0]?.reason} — steps there won't record.
-        </p>
-      ) : null}
+    const handleSave = async () => {
+      if (!canSave) return;
+      const now = Date.now();
+      const recording: HumanRecording = {
+        schemaVersion: 2,
+        recordingId: `hrec_${now}_${Math.floor(Math.random() * 1000)}`,
+        name: name.trim(),
+        profileId,
+        engine: null,
+        status: "completed",
+        createdAtMs: now,
+        updatedAtMs: now,
+        durationMs: 0,
+        aiFixBudget: draft.aiFixBudget ?? null,
+        steps: normalizeStepsForIpc(steps),
+      };
+      const saved = await saveStore(recording);
+      if (saved) {
+        toast("success", `Saved "${saved.name}" Ã¢â‚¬â€ ${saved.steps.length} steps.`);
+        draft.clear();
+        onSaved();
+      } else toast("error", useHumanRecordingStore.getState().error ?? "Could not save recording");
+    };
 
-      <Card className="flex max-h-[42vh] flex-col">
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <h3 className="text-sm font-medium text-text">Steps</h3>
-          <div className="flex flex-wrap items-center gap-1">
-            <label
-              className="mr-1 flex items-center gap-1 text-[11px] text-faint"
-              title="How many times AI may step in to fix a broken step per replay. Off means replays stop at the first broken step instead."
-            >
-              AI repairs
-              <select
-                value={draft.aiFixBudget == null ? "" : String(draft.aiFixBudget)}
-                onChange={(e) =>
-                  draft.setAiFixBudget(e.target.value === "" ? null : Number(e.target.value))
-                }
-                className="rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px] text-text"
-                data-testid="human-ai-budget"
+    // Play directly from the editor's current draft (no required save). This
+    // replays exactly what is in the step list Ã¢â‚¬â€ edits are included Ã¢â‚¬â€ via an
+    // ephemeral draft replay that does not pollute the saved recordings list.
+    const [replaying, setReplaying] = useState(false);
+    // Run id stashed when the draft replay starts so the live log below
+    // follows this run (the store sets it synchronously inside replayDraft()).
+    const [playRunId, setPlayRunId] = useState<string | null>(null);
+    const handlePlay = async () => {
+      if (!canPlay) {
+        toast("error", "Add steps first");
+        return;
+      }
+      // Stop any active recording so its capture poll doesn't run on the same
+      // session while playback navigates the browser.
+      if (isRecording) setIsRecording(false);
+      if (showLogic) {
+        toast("error", "Close the If builder first");
+        return;
+      }
+      // Repeat blocks must balance Ã¢â‚¬â€ the backend stops honestly too, but
+      // catching it here names the fix before a browser even launches.
+      {
+        let depth = 0;
+        for (const s of steps) {
+          if (s.kind === "loop") depth += 1;
+          if (s.kind === "loopEnd") {
+            depth -= 1;
+            if (depth < 0) break;
+          }
+        }
+        if (depth !== 0) {
+          toast(
+            "error",
+            depth > 0
+              ? "A Repeat step has no End repeat Ã¢â‚¬â€ add one after the steps to repeat."
+              : "An End repeat step has no Repeat Ã¢â‚¬â€ remove it or add the Repeat first.",
+          );
+          return;
+        }
+      }
+      setReplaying(true);
+      try {
+        const draftSteps = normalizeStepsForIpc(steps);
+        const displayName = name.trim() || "draft-play";
+        logInfo(
+          `[human-play] draft replay for profile ${profileId} (${draftSteps.length} steps) name=${displayName}`,
+        );
+        toast("info", `Replaying ${draftSteps.length} step(s) from editorÃ¢â‚¬Â¦`);
+        setPlayRunId(null);
+        const pending = useHumanRecordingStore
+          .getState()
+          .replayDraft(profileId, draftSteps, displayName, draft.aiFixBudget ?? null);
+        setPlayRunId(useHumanRecordingStore.getState().activeRun?.runId ?? null);
+        const result = await pending;
+        // Continue where the run left off: adopt its final tab and refresh
+        // live values Ã¢â‚¬â€ no tab-switch step needed just to keep recording.
+        // Runs even on failure (continue from where it stopped).
+        if (result) {
+          const adopted = await adoptReplayFinalPage({
+            sessionId,
+            finalPageId: result.finalPageId ?? null,
+            variables: result.variables ?? null,
+            varValues: draft.varValues,
+            tabNames: draft.tabNames,
+            registerTab: (pageId, tag) => draft.registerTab(pageId, tag),
+            setActivePageId,
+            setVarValues: (map) => draft.setVarValues(map),
+          });
+          if (adopted) {
+            toast("info", `Continuing on Ã¢â‚¬Å“${adopted}Ã¢â‚¬Â Ã¢â‚¬â€ no extra steps added.`);
+          }
+        }
+        logInfo(
+          `[human-play] draft replay returned ${result ? `failedStep=${result.failedStep} completed=${result.completed}/${result.total} error=${result.error}` : "null"}`,
+        );
+        if (!result) {
+          toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
+        } else if (result.error === REPLAY_STOPPED_MESSAGE && !result.failedStep) {
+          toast("info", "Replay stopped.");
+        } else if (result.failedStep) {
+          toast(
+            "error",
+            `Stopped at step ${result.failedStep}: ${result.error ?? "unknown"}${assistSummary(result)}`,
+          );
+        } else {
+          toast(
+            "success",
+            `Replay finished Ã¢â‚¬â€ ${result.completed}/${result.total} steps${assistSummary(result)}.`,
+          );
+        }
+      } catch (cause) {
+        logError("[human-play] draft replay threw", cause);
+        toast("error", useHumanRecordingStore.getState().error ?? "Replay failed");
+      } finally {
+        setReplaying(false);
+      }
+    };
+
+    // AI steps can produce several vars as one comma-separated token ({{username, password}}).
+    // Split so every dropdown offers each variable individually Ã¢â‚¬â€ each holds its own value at replay.
+    // Every variable the recording makes available Ã¢â‚¬â€ step variables plus
+    // everything mapped inside read/write/loop file maps Ã¢â‚¬â€ so dropdowns list
+    // all of them, never just the first mapped one.
+    const variables = useMemo(() => collectStepVariables(steps), [steps]);
+
+    if (captureOnly) {
+      return null;
+    }
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5">
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${isRecording && !isPaused ? "animate-pulse bg-danger" : "bg-faint"}`}
+            />
+            <span className="text-xs font-medium text-text">
+              {isRecording ? (isPaused ? "Paused" : "Recording") : "Ready"}
+            </span>
+            <span className="text-xs text-faint">{steps.length} steps</span>
+          </div>
+          <span
+            className="flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5"
+            title={
+              aiReady
+                ? "An AI provider is connected Ã¢â‚¬â€ AI can repair broken steps during replay."
+                : "No AI provider connected Ã¢â‚¬â€ connect one under Workflows Ã¢â€ â€™ AI providers so AI can repair broken steps. Replays pause on AI steps until then."
+            }
+          >
+            <Sparkles
+              size={12}
+              className={aiReady ? "text-brand-500" : "text-faint"}
+              aria-hidden="true"
+            />
+            <span className="text-xs font-medium text-text">
+              {aiReady == null ? "Checking AIÃ¢â‚¬Â¦" : aiReady ? "AI ready" : "No AI provider"}
+            </span>
+          </span>
+          <div className="ml-auto flex items-center gap-1.5">
+            {!isRecording ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => void startRecording()}
+                disabled={!sessionId || !pageId}
+                data-testid="human-record-start"
               >
-                <option value="">Up to 5</option>
-                <option value="0">Off</option>
-                <option value="3">Up to 3</option>
-                <option value="10">Up to 10</option>
-              </select>
-            </label>
+                <Play size={12} /> Record
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void togglePause()}
+                  data-testid="human-record-pause"
+                >
+                  {isPaused ? <Play size={12} /> : <Pause size={12} />}{" "}
+                  {isPaused ? "Resume" : "Pause"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setIsRecording(false)}
+                  data-testid="human-record-stop"
+                >
+                  <Square size={12} /> Stop
+                </Button>
+              </>
+            )}
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => setShowAdd(true)}
-              data-testid="human-add-step"
-              title="Add a step — everyday and advanced tools, AI decides, conditions and extracts"
+              onClick={() => {
+                if (steps.length > 0) setShowConfirmClose(true);
+                else onClose();
+              }}
             >
-              <Plus size={12} /> Add
+              Close
             </Button>
           </div>
         </div>
 
-        {selectedSeqs.length > 0 ? (
-          <div
-            className="flex flex-wrap items-center gap-2 border-b border-line bg-brand-500/5 px-4 py-2"
-            data-testid="human-bulk-bar"
+        {sessionId && workingTabs.length > 0 ? (
+          <label
+            className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-1.5"
+            title="Move the recorder to another open tab. This never adds a step Ã¢â‚¬â€ recorded tab switches stay reserved for the flow itself."
           >
-            <span className="text-xs font-medium text-text">{selectedSeqs.length} selected</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void handleRepeatSelected()}
-              data-testid="human-bulk-repeat"
-              title="Wrap the selected steps in a Repeat block (choose rows, N times, or while)"
+            <span className="shrink-0 text-xs text-faint">Working tab</span>
+            <select
+              value={activePageId ?? ""}
+              onChange={(e) => void switchWorkingTab(e.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-xs font-medium text-text focus:outline-none"
+              data-testid="human-working-tab"
             >
-              <Repeat size={12} /> Repeat
-            </Button>
-            <button
-              type="button"
-              onClick={() => setSelectedSeqs([])}
-              className="text-[11px] text-faint hover:text-text"
-            >
-              Clear
-            </button>
-          </div>
+              {activePageId && !workingTabs.some((tab) => tab.pageId === activePageId) ? (
+                <option value={activePageId}>
+                  {draft.tabNames[activePageId] ?? "Current tab"}
+                </option>
+              ) : null}
+              {workingTabs.map((tab) => {
+                const tabName =
+                  draft.tabNames[tab.pageId] ?? tab.title?.trim()?.slice(0, 24) ?? tab.pageId;
+                let host = "";
+                try {
+                  host = new URL(tab.url).hostname;
+                } catch {
+                  host = tab.url.slice(0, 24);
+                }
+                return (
+                  <option key={tab.pageId} value={tab.pageId}>
+                    {tabName}
+                    {host ? ` Ã¢â‚¬â€ ${host}` : ""}
+                    {tab.active ? " Ã¢â€”Â" : ""}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
         ) : null}
-        {steps.length === 0 ? (
-          <div className="px-4 py-10 text-center">
-            <MousePointer2 size={20} className="mx-auto text-faint" />
-            <p className="mt-2 text-sm text-muted">No steps yet</p>
-            <p className="mx-auto mt-1 max-w-sm text-xs text-faint">
-              Hit Record and use the browser normally — clicks and typing are captured. Or use Add
-              (New tab is first), and Copy to save page text as variables. Tick steps to repeat them
-              together.
-            </p>
-          </div>
-        ) : (
-          <ul className="flex-1 overflow-y-auto divide-y divide-line pb-8">
-            {steps.map((step, idx) => {
-              const Icon = KIND_ICON[step.kind] ?? Eye;
-              const depth = blockDepths[idx] ?? 0;
-              const selected = selectedSeqs.includes(step.seq);
-              return (
-                <li
-                  key={step.seq}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("text/plain", String(step.seq));
-                    e.dataTransfer.effectAllowed = "move";
-                    setDragSeq(step.seq);
-                  }}
-                  onDragEnd={() => {
-                    setDragSeq(null);
-                    setDropIdx(null);
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    setDropIdx(idx);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const from = Number(e.dataTransfer.getData("text/plain"));
-                    if (Number.isFinite(from) && from !== step.seq) draft.moveStep(from, idx);
-                    setDragSeq(null);
-                    setDropIdx(null);
-                  }}
-                  className={`flex items-start gap-2 px-4 py-2.5 transition-colors ${
-                    dropIdx === idx && dragSeq !== null && dragSeq !== step.seq
-                      ? "bg-brand-500/10"
-                      : ""
-                  } ${dragSeq === step.seq ? "opacity-40" : ""} ${
-                    selected ? "bg-brand-500/5" : ""
-                  } ${depth > 0 ? "border-l-2 border-brand-500/40" : ""}`}
-                  style={depth > 0 ? { marginLeft: `${Math.min(depth, 3) * 12}px` } : undefined}
+
+        <div className="flex items-center gap-2">
+          <Input
+            placeholder="Task name Ã¢â‚¬â€ e.g. Check inbox and save email"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="flex-1"
+            data-testid="human-record-name"
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowLoad(true)}
+            data-testid="human-record-load"
+          >
+            <FolderOpen size={12} /> Load
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void handleSave()}
+            disabled={!canSave}
+            data-testid="human-record-save"
+          >
+            <Save size={12} /> Save
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void handlePlay()}
+            disabled={!canPlay || replaying}
+            title="Replay the steps currently in the editor (no save needed)"
+            data-testid="human-record-play"
+          >
+            {replaying ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}{" "}
+            {replaying ? "ReplayingÃ¢â‚¬Â¦" : "Play"}
+          </Button>
+          {steps.length > 0 ? (
+            <Button size="sm" variant="ghost" onClick={() => setShowConfirmClear(true)}>
+              Clear
+            </Button>
+          ) : null}
+        </div>
+
+        <ReplayProgressLog runId={playRunId} />
+
+        {!sessionId || !pageId ? (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
+            Start the browser for this profile first Ã¢â‚¬â€ the task captures real clicks and
+            typing in the live page.
+          </p>
+        ) : null}
+
+        {isRecording && attachIssues.length > 0 ? (
+          <p
+            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200"
+            data-testid="human-attach-issues"
+            title={attachIssues.map((i) => `${i.pageId.slice(0, 8)}: ${i.reason}`).join("\n")}
+          >
+            Can't listen on {attachIssues.length} tab{attachIssues.length === 1 ? "" : "s"}:{" "}
+            {attachIssues[0]?.reason} Ã¢â‚¬â€ steps there won't record.
+          </p>
+        ) : null}
+
+        <Card className="flex max-h-[42vh] flex-col">
+          <div className="flex items-center justify-between border-b border-line px-4 py-3">
+            <h3 className="text-sm font-medium text-text">Steps</h3>
+            <div className="flex flex-wrap items-center gap-1">
+              <label
+                className="mr-1 flex items-center gap-1 text-[11px] text-faint"
+                title="How many times AI may step in to fix a broken step per replay. Off means replays stop at the first broken step instead."
+              >
+                AI repairs
+                <select
+                  value={draft.aiFixBudget == null ? "" : String(draft.aiFixBudget)}
+                  onChange={(e) =>
+                    draft.setAiFixBudget(e.target.value === "" ? null : Number(e.target.value))
+                  }
+                  className="rounded-lg border border-line bg-surface px-1.5 py-1 text-[11px] text-text"
+                  data-testid="human-ai-budget"
                 >
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    onChange={() => toggleSelectStep(step.seq)}
-                    aria-label={`Select step ${idx + 1}`}
-                    data-testid={`human-select-${step.seq}`}
-                    className="mt-1 shrink-0 accent-brand-500"
-                  />
-                  <span
-                    className="mt-0.5 flex shrink-0 cursor-grab items-center gap-0.5 text-faint active:cursor-grabbing"
-                    title="Drag to reorder"
-                    aria-hidden="true"
-                  >
-                    <GripVertical size={13} />
-                  </span>
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface2 text-faint">
-                    <Icon size={13} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-text">
-                      <span>
-                        {idx + 1}. {step.label ?? KIND_LABEL[step.kind]}
-                      </span>
-                      {step.variable ? (
-                        <span className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300">
-                          {step.variable}
-                        </span>
-                      ) : null}
-                      {resilienceBadge(step) ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
-                          <Wrench size={10} aria-hidden="true" />
-                          {resilienceBadge(step)}
-                        </span>
-                      ) : null}
-                      {step.frameSelector ? (
-                        <span
-                          className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300"
-                          title={`Inside iframe: ${step.frameSelector}`}
-                        >
-                          in iframe
-                        </span>
-                      ) : null}
-                    </p>
-                    <p
-                      className="mt-0.5 truncate font-mono text-[11px] text-muted"
-                      title={toDisplayValue(step)}
-                    >
-                      {toDisplayValue(step)}
-                    </p>
-                    {step.kind === "extract" ? (
-                      <p className="mt-0.5 text-[11px] text-faint">
-                        Saved as “{step.variable}” — use it in later steps
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setEditingStep(step)}
-                      className="rounded-lg p-1 text-faint hover:bg-surface2 hover:text-text"
-                      aria-label="Edit step"
-                    >
-                      <Pencil size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeStep(step.seq)}
-                      className="rounded-lg p-1 text-faint hover:bg-surface2 hover:text-danger"
-                      aria-label="Remove step"
-                    >
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Card>
-
-      <p className="text-xs text-faint">
-        Tip: <strong>Add → New tab</strong> first, then interact. Steps try hard to find their
-        target on replay, and AI steps in automatically where allowed — tune per step with the edit
-        button.
-      </p>
-
-      {showAdd ? (
-        <AddStepSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowAdd(false)}
-          sessionId={sessionId}
-          pageId={activePageId}
-          onPageIdChange={setActivePageId}
-          variables={variables}
-          draft={draft}
-          onRouteEditor={(routed) => {
-            // Single entry point: the Add picker routes AI decides,
-            // Conditions and Extract to their dedicated editors.
-            setShowAdd(false);
-            if (routed === "ai") setShowAi(true);
-            else if (routed === "if") setShowLogic(true);
-            else setShowExtract(true);
-          }}
-        />
-      ) : null}
-      {showExtract ? (
-        <ExtractSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowExtract(false)}
-          sessionId={sessionId}
-          pageId={activePageId}
-          variables={variables}
-          draft={draft}
-        />
-      ) : null}
-      {showAi ? (
-        <AiSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowAi(false)}
-          variables={variables}
-          varValues={draft.varValues}
-        />
-      ) : null}
-      {showLogic ? (
-        <LogicSheet
-          onAdd={wrapAddStep}
-          onClose={() => setShowLogic(false)}
-          sessionId={sessionId}
-          pageId={activePageId}
-          variables={variables}
-          draft={draft}
-        />
-      ) : null}
-      {showExport ? (
-        <ExportSheet
-          onClose={() => setShowExport(false)}
-          sessionId={sessionId}
-          pageId={activePageId}
-          steps={steps}
-        />
-      ) : null}
-      {showConfirmClear ? (
-        <Modal open onClose={() => setShowConfirmClear(false)} title="Clear recording?">
-          <div className="space-y-3">
-            <p className="text-sm text-muted">
-              You have {steps.length} unsaved steps. Clearing will discard them permanently unless
-              you save first.
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setShowConfirmClear(false)}>
-                Cancel
+                  <option value="">Up to 5</option>
+                  <option value="0">Off</option>
+                  <option value="3">Up to 3</option>
+                  <option value="10">Up to 10</option>
+                </select>
+              </label>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setShowAdd(true)}
+                data-testid="human-add-step"
+                title="Add a manual step Ã¢â‚¬â€ navigation, clicks, typing, extracts and conditions"
+              >
+                <Plus size={12} /> Add
               </Button>
               <Button
+                size="sm"
                 variant="primary"
-                onClick={() => {
-                  draft.clear();
-                  toast("success", "Draft cleared");
-                  setShowConfirmClear(false);
-                }}
+                onClick={() => setShowRouter(true)}
+                data-testid="human-agent-step"
+                title="Add logic or AI Ã¢â‚¬â€ a Smart step (AI writes Rhai once, replays free) or an AI step (thinks every run)"
               >
-                Clear anyway
+                <Sparkles size={12} /> Add logic / AI
               </Button>
             </div>
           </div>
-        </Modal>
-      ) : null}
-      {showConfirmClose ? (
-        <Modal open onClose={() => setShowConfirmClose(false)} title="Close without saving?">
-          <div className="space-y-3">
-            <p className="text-sm text-muted">
-              You have {steps.length} unsaved steps. They stay persisted until you clear or save,
-              but closing will hide the recorder. Save first?
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" onClick={() => setShowConfirmClose(false)}>
-                Keep editing
-              </Button>
+
+          {selectedSeqs.length > 0 ? (
+            <div
+              className="flex flex-wrap items-center gap-2 border-b border-line bg-brand-500/5 px-4 py-2"
+              data-testid="human-bulk-bar"
+            >
+              <span className="text-xs font-medium text-text">{selectedSeqs.length} selected</span>
               <Button
+                size="sm"
                 variant="secondary"
-                onClick={() => {
-                  setShowConfirmClose(false);
-                  onClose();
-                }}
+                onClick={() => void handleRepeatSelected()}
+                data-testid="human-bulk-repeat"
+                title="Wrap the selected steps in a Repeat block (choose rows, N times, or while)"
               >
-                Close anyway
+                <Repeat size={12} /> Repeat
               </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setShowConfirmClose(false);
-                  void handleSave();
-                }}
+              <button
+                type="button"
+                onClick={() => setSelectedSeqs([])}
+                className="text-[11px] text-faint hover:text-text"
               >
-                Save first
-              </Button>
+                Clear
+              </button>
             </div>
-          </div>
-        </Modal>
-      ) : null}
-      {showLoad ? (
-        <LoadSheet
-          onClose={() => setShowLoad(false)}
-          onLoad={(rec) => {
-            draft.setSteps(rec.steps as DraftStep[]);
-            draft.setName(rec.name);
-            draft.setAiFixBudget(rec.aiFixBudget ?? null);
-            setShowLoad(false);
-            toast("success", `Loaded "${rec.name}" — continue editing.`);
-          }}
-        />
-      ) : null}
-      {editingStep ? (
-        <EditStepSheet
-          step={editingStep}
-          sessionId={sessionId}
-          pageId={activePageId}
-          onPageIdChange={setActivePageId}
-          variables={variables}
-          varValues={draft.varValues}
-          draft={draft}
-          onSubmit={(s) => {
-            draft.updateStep(editingStep.seq, { ...s, seq: editingStep.seq });
-            toast("success", "Step updated");
-            setEditingStep(null);
-          }}
-          onClose={() => setEditingStep(null)}
-        />
-      ) : null}
-    </div>
-  );
-}
+          ) : null}
+          {steps.length === 0 ? (
+            <div className="px-4 py-10 text-center">
+              <MousePointer2 size={20} className="mx-auto text-faint" />
+              <p className="mt-2 text-sm text-muted">No steps yet</p>
+              <p className="mx-auto mt-1 max-w-sm text-xs text-faint">
+                Hit Record and use the browser normally Ã¢â‚¬â€ clicks and typing are captured. Or
+                use Add (New tab is first), and Copy to save page text as variables. Tick steps to
+                repeat them together.
+              </p>
+            </div>
+          ) : (
+            <ul className="flex-1 overflow-y-auto divide-y divide-line pb-8">
+              {steps.map((step, idx) => {
+                const Icon = KIND_ICON[step.kind] ?? Eye;
+                const depth = blockDepths[idx] ?? 0;
+                const selected = selectedSeqs.includes(step.seq);
+                return (
+                  <li
+                    key={step.seq}
+                    draggable
+                    onDragStart={(e) => {
+                      e.dataTransfer.setData("text/plain", String(step.seq));
+                      e.dataTransfer.effectAllowed = "move";
+                      setDragSeq(step.seq);
+                    }}
+                    onDragEnd={() => {
+                      setDragSeq(null);
+                      setDropIdx(null);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = "move";
+                      setDropIdx(idx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const from = Number(e.dataTransfer.getData("text/plain"));
+                      if (Number.isFinite(from) && from !== step.seq) draft.moveStep(from, idx);
+                      setDragSeq(null);
+                      setDropIdx(null);
+                    }}
+                    className={`flex items-start gap-2 px-4 py-2.5 transition-colors ${
+                      dropIdx === idx && dragSeq !== null && dragSeq !== step.seq
+                        ? "bg-brand-500/10"
+                        : ""
+                    } ${dragSeq === step.seq ? "opacity-40" : ""} ${
+                      selected ? "bg-brand-500/5" : ""
+                    } ${depth > 0 ? "border-l-2 border-brand-500/40" : ""}`}
+                    style={depth > 0 ? { marginLeft: `${Math.min(depth, 3) * 12}px` } : undefined}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggleSelectStep(step.seq)}
+                      aria-label={`Select step ${idx + 1}`}
+                      data-testid={`human-select-${step.seq}`}
+                      className="mt-1 shrink-0 accent-brand-500"
+                    />
+                    <span
+                      className="mt-0.5 flex shrink-0 cursor-grab items-center gap-0.5 text-faint active:cursor-grabbing"
+                      title="Drag to reorder"
+                      aria-hidden="true"
+                    >
+                      <GripVertical size={13} />
+                    </span>
+                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface2 text-faint">
+                      <Icon size={13} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="flex flex-wrap items-center gap-2 text-xs font-medium text-text">
+                        <span>
+                          {idx + 1}. {step.label ?? KIND_LABEL[step.kind]}
+                        </span>
+                        {step.variable ? (
+                          <span className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300">
+                            {step.variable}
+                          </span>
+                        ) : null}
+                        {resilienceBadge(step) ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-medium text-muted">
+                            <Wrench size={10} aria-hidden="true" />
+                            {resilienceBadge(step)}
+                          </span>
+                        ) : null}
+                        {step.frameSelector ? (
+                          <span
+                            className="rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300"
+                            title={`Inside iframe: ${step.frameSelector}`}
+                          >
+                            in iframe
+                          </span>
+                        ) : null}
+                      </p>
+                      <p
+                        className="mt-0.5 truncate font-mono text-[11px] text-muted"
+                        title={toDisplayValue(step)}
+                      >
+                        {toDisplayValue(step)}
+                      </p>
+                      {step.kind === "extract" ? (
+                        <p className="mt-0.5 text-[11px] text-faint">
+                          Saved as Ã¢â‚¬Å“{step.variable}Ã¢â‚¬Â Ã¢â‚¬â€ use it in later steps
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingStep(step)}
+                        className="rounded-lg p-1 text-faint hover:bg-surface2 hover:text-text"
+                        aria-label="Edit step"
+                      >
+                        <Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeStep(step.seq)}
+                        className="rounded-lg p-1 text-faint hover:bg-surface2 hover:text-danger"
+                        aria-label="Remove step"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </Card>
+
+        <p className="text-xs text-faint">
+          Tip: <strong>Add a New tab</strong> first, then interact. Steps try hard to find their
+          target on replay, and AI steps in automatically where allowed; tune per step with the edit
+          button.
+        </p>
+
+        {showRouter ? (
+          <StepRouterDialog
+            open
+            onClose={() => setShowRouter(false)}
+            profileId={profileId}
+            variables={variables}
+            varValues={draft.varValues}
+            nextSeq={steps.length + 1}
+            onAdd={wrapAddStep}
+            onOpenRecorder={() => setShowRouter(false)}
+          />
+        ) : null}
+
+        {showAdd ? (
+          <AddStepSheet
+            onAdd={wrapAddStep}
+            onClose={() => setShowAdd(false)}
+            sessionId={sessionId}
+            pageId={activePageId}
+            profileId={profileId}
+            onPageIdChange={setActivePageId}
+            variables={variables}
+            draft={draft}
+            onRouteEditor={(routed) => {
+              // Single entry point: the Add picker routes AI decides,
+              // Conditions and Extract to their dedicated editors.
+              setShowAdd(false);
+              if (routed === "ai") setShowAi(true);
+              else if (routed === "if") setShowLogic(true);
+              else setShowExtract(true);
+            }}
+          />
+        ) : null}
+        {showAgent ? (
+          <AgentStepSheet
+            onAdd={wrapAddStep}
+            onClose={() => setShowAgent(false)}
+            variables={variables}
+            varValues={draft.varValues}
+            sessionId={sessionId}
+            pageId={activePageId}
+            profileId={profileId}
+            onCondition={() => {
+              setShowAgent(false);
+              setShowLogic(true);
+            }}
+            onAi={() => {
+              setShowAgent(false);
+              setShowAi(true);
+            }}
+          />
+        ) : null}
+        {showExtract ? (
+          <ExtractSheet
+            onAdd={wrapAddStep}
+            onClose={() => setShowExtract(false)}
+            sessionId={sessionId}
+            pageId={activePageId}
+            variables={variables}
+            draft={draft}
+          />
+        ) : null}
+        {showAi ? (
+          <AiSheet
+            onAdd={wrapAddStep}
+            onClose={() => setShowAi(false)}
+            variables={variables}
+            varValues={draft.varValues}
+          />
+        ) : null}
+        {showLogic ? (
+          <LogicSheet
+            onAdd={wrapAddStep}
+            onClose={() => setShowLogic(false)}
+            sessionId={sessionId}
+            pageId={activePageId}
+            profileId={profileId}
+            variables={variables}
+            draft={draft}
+          />
+        ) : null}
+        {showExport ? (
+          <ExportSheet
+            onClose={() => setShowExport(false)}
+            sessionId={sessionId}
+            pageId={activePageId}
+            steps={steps}
+          />
+        ) : null}
+        {showConfirmClear ? (
+          <Modal open onClose={() => setShowConfirmClear(false)} title="Clear task?">
+            <div className="space-y-3">
+              <p className="text-sm text-muted">
+                You have {steps.length} unsaved steps. Clearing will discard them permanently unless
+                you save first.
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setShowConfirmClear(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    draft.clear();
+                    toast("success", "Draft cleared");
+                    setShowConfirmClear(false);
+                  }}
+                >
+                  Clear anyway
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        ) : null}
+        {showConfirmClose ? (
+          <Modal open onClose={() => setShowConfirmClose(false)} title="Close without saving?">
+            <div className="space-y-3">
+              <p className="text-sm text-muted">
+                You have {steps.length} unsaved steps. They stay persisted until you clear or save,
+                but closing will hide the recorder. Save first?
+              </p>
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" onClick={() => setShowConfirmClose(false)}>
+                  Keep editing
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setShowConfirmClose(false);
+                    onClose();
+                  }}
+                >
+                  Close anyway
+                </Button>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setShowConfirmClose(false);
+                    void handleSave();
+                  }}
+                >
+                  Save first
+                </Button>
+              </div>
+            </div>
+          </Modal>
+        ) : null}
+        {showLoad ? (
+          <LoadSheet
+            onClose={() => setShowLoad(false)}
+            onLoad={(rec) => {
+              draft.setSteps(rec.steps as DraftStep[]);
+              draft.setName(rec.name);
+              draft.setAiFixBudget(rec.aiFixBudget ?? null);
+              setShowLoad(false);
+              toast("success", `Loaded "${rec.name}" Ã¢â‚¬â€ continue editing.`);
+            }}
+          />
+        ) : null}
+        {editingStep ? (
+          <EditStepSheet
+            step={editingStep}
+            sessionId={sessionId}
+            pageId={activePageId}
+            profileId={profileId}
+            onPageIdChange={setActivePageId}
+            variables={variables}
+            varValues={draft.varValues}
+            draft={draft}
+            onSubmit={(s) => {
+              draft.updateStep(editingStep.seq, { ...s, seq: editingStep.seq });
+              toast("success", "Step updated");
+              setEditingStep(null);
+            }}
+            onClose={() => setEditingStep(null)}
+          />
+        ) : null}
+      </div>
+    );
+  },
+);
 
 /**
  * Edit router: editing reuses the exact same sheets as adding, prefilled from
- * the step. One UI to learn — submitting updates instead of adding.
+ * the step. One UI to learn Ã¢â‚¬â€ submitting updates instead of adding.
  */
 function EditStepSheet({
   step,
   sessionId,
   pageId,
+  profileId,
   onPageIdChange,
   variables,
   varValues,
@@ -1964,6 +2805,7 @@ function EditStepSheet({
   step: DraftStep;
   sessionId: string | null;
   pageId: string | null;
+  profileId: string;
   onPageIdChange: (id: string | null) => void;
   variables: string[];
   varValues: Record<string, string>;
@@ -1990,23 +2832,38 @@ function EditStepSheet({
       );
     case "runRecording":
       return <RunRecordingSheet onAdd={shared.onAdd} onClose={shared.onClose} initial={step} />;
+    case "script":
+      return (
+        <AgentStepSheet
+          onAdd={onSubmit}
+          onClose={onClose}
+          variables={variables}
+          varValues={varValues}
+          initial={step}
+          initialMode="script"
+          sessionId={sessionId}
+          pageId={pageId}
+          profileId={profileId}
+        />
+      );
     case "ai":
       return <AiSheet {...shared} varValues={varValues} />;
     case "if":
-      return <LogicSheet {...shared} sessionId={sessionId} pageId={pageId} />;
+      return <LogicSheet {...shared} sessionId={sessionId} pageId={pageId} profileId={profileId} />;
     default:
       return (
         <AddStepSheet
           {...shared}
           sessionId={sessionId}
           pageId={pageId}
+          profileId={profileId}
           onPageIdChange={onPageIdChange}
         />
       );
   }
 }
 
-/** Step kinds that act on a page element — the only ones "getting stuck"
+/** Step kinds that act on a page element Ã¢â‚¬â€ the only ones "getting stuck"
  * applies to. Navigation, waits, and AI judgments don't have targets. */
 const TARGET_KINDS = new Set([
   "click",
@@ -2032,13 +2889,13 @@ function LoadSheet({
     void load();
   }, [load]);
   return (
-    <Modal open onClose={onClose} title="Load previous recording">
+    <Modal open onClose={onClose} title="Load previous task">
       <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
         {loading && recordings.length === 0 ? (
-          <p className="text-sm text-muted">Loading recordings…</p>
+          <p className="text-sm text-muted">Loading tasksÃ¢â‚¬Â¦</p>
         ) : null}
         {recordings.length === 0 ? (
-          <p className="text-sm text-muted">No saved recordings yet.</p>
+          <p className="text-sm text-muted">No saved tasks yet.</p>
         ) : (
           recordings.map((r) => (
             <button
@@ -2056,7 +2913,7 @@ function LoadSheet({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-text">{r.name}</p>
                 <p className="truncate text-[11px] text-faint">
-                  {r.steps.length} steps · {new Date(r.createdAtMs).toLocaleString()}
+                  {r.steps.length} steps Ã‚Â· {new Date(r.createdAtMs).toLocaleString()}
                 </p>
               </div>
             </button>
@@ -2097,15 +2954,15 @@ function RunRecordingFields({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">
-        Runs a saved flow right here, on the current page — its steps run in order and anything it
-        saves stays saved for the steps after. Loops, conditions and AI steps inside it are refused
-        at replay: keep those in the main flow.
+        Runs a saved flow right here, on the current page Ã¢â‚¬â€ its steps run in order and
+        anything it saves stays saved for the steps after. Loops, conditions and AI steps inside it
+        are refused at replay: keep those in the main flow.
       </p>
       {loading && recordings.length === 0 ? (
-        <p className="text-sm text-muted">Loading recordings…</p>
+        <p className="text-sm text-muted">Loading tasksÃ¢â‚¬Â¦</p>
       ) : null}
       {!loading && recordings.length === 0 ? (
-        <p className="text-sm text-muted">No saved recordings yet.</p>
+        <p className="text-sm text-muted">No saved tasks yet.</p>
       ) : (
         <label className="block text-xs font-medium text-text">
           Saved flow
@@ -2121,7 +2978,7 @@ function RunRecordingFields({
             }}
             className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           >
-            <option value="">Choose a saved flow…</option>
+            <option value="">Choose a saved flowÃ¢â‚¬Â¦</option>
             {recordings.map((r) => (
               <option key={r.recordingId} value={r.recordingId}>
                 {r.name} ({r.steps.length} steps)
@@ -2147,7 +3004,7 @@ function RunRecordingSheet({
   const isEdit = !!initial;
   const [sel, setSel] = useState<SubFlowSelection | null>(null);
   return (
-    <Modal open onClose={onClose} title={isEdit ? "Edit run step" : "Run another recording"}>
+    <Modal open onClose={onClose} title={isEdit ? "Edit run step" : "Run another task"}>
       <div className="space-y-3">
         <RunRecordingFields initial={initial} onSelect={setSel} />
         <div className="flex justify-end gap-2">
@@ -2161,7 +3018,7 @@ function RunRecordingSheet({
               if (!sel) return;
               onAdd(
                 newStep("runRecording", {
-                  label: `Run “${sel.recordingName}”`,
+                  label: `Run Ã¢â‚¬Å“${sel.recordingName}Ã¢â‚¬Â`,
                   runRecording: {
                     recordingId: sel.recordingId,
                     recordingName: sel.recordingName,
@@ -2188,6 +3045,7 @@ function AddStepSheet({
   onClose,
   sessionId,
   pageId,
+  profileId,
   onPageIdChange,
   variables,
   draft,
@@ -2198,13 +3056,14 @@ function AddStepSheet({
   onClose: () => void;
   sessionId: string | null;
   pageId: string | null;
+  profileId: string;
   onPageIdChange: (id: string | null) => void;
   variables: string[];
   draft: ReturnType<typeof useHumanRecorderDraft.getState>;
   /** Edit mode: prefill from this step; submitting updates instead of adding. */
   initial?: DraftStep | null;
   /** AI decides, Conditions and Extract open their dedicated editors instead
-   * of the generic form — the picker routes, never duplicates, them. */
+   * of the generic form Ã¢â‚¬â€ the picker routes, never duplicates, them. */
   onRouteEditor?: (kind: "ai" | "if" | "extract") => void;
 }) {
   const isEdit = !!initial;
@@ -2248,6 +3107,7 @@ function AddStepSheet({
           variable: initial?.variable ?? "",
           hash: initial.script.verifiedOutputHash ?? null,
           verifiedFor: initial.script.verifiedOutputHash ? initial.script.source : null,
+          batch: initial.script.batch ?? null,
         }
       : null,
   );
@@ -2277,6 +3137,14 @@ function AddStepSheet({
     (initial?.meta?.["copySource"] as "element" | "selection" | "page" | undefined) ?? "selection",
   );
   const [copyVar, setCopyVar] = useState(initial?.variable ?? "");
+  const [shotMode, setShotMode] = useState<"viewport" | "fullPage" | "element">(
+    (initial?.meta?.["mode"] as "viewport" | "fullPage" | "element" | undefined) ?? "viewport",
+  );
+  const [shotFormat, setShotFormat] = useState<"png" | "jpeg">(
+    initial?.meta?.["format"] === "jpeg" ? "jpeg" : "png",
+  );
+  const [shotName, setShotName] = useState(initial?.meta?.["fileName"] ?? "");
+  const [shotVar, setShotVar] = useState(initial?.variable ?? "");
   // Persistent highlight: the exact text + element captured live at build
   // time, so replay re-highlights and copies the same range instead of
   // depending on whatever happens to be selected then. Frame-aware: a
@@ -2292,7 +3160,7 @@ function AddStepSheet({
     }
     setCapturing(true);
     try {
-      const script = `(() => { function cssPathIn(e, root) { if (!e || e === root) return "html"; const parts = []; let cur = e; let depth = 0; while (cur && cur !== root && depth < 6) { let s = cur.tagName.toLowerCase(); const parent = cur.parentElement; if (parent) { const sibs = Array.from(parent.children).filter((c) => c.tagName === cur.tagName); if (sibs.length > 1) s += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")"; } parts.unshift(s); cur = parent; depth++; } return parts.join(" > "); } function read(doc, frameSel) { let sel = null; try { sel = doc.getSelection ? doc.getSelection() : (doc.defaultView && doc.defaultView.getSelection ? doc.defaultView.getSelection() : null); } catch (_) { return null; } const text = sel ? sel.toString() : ""; if (!text.trim()) return null; let node = sel.anchorNode; const el = node ? (node.nodeType === 1 ? node : node.parentElement) : null; return { text: text.slice(0, 15000), selector: el ? cssPathIn(el, doc.documentElement) : "", frameSelector: frameSel || "" }; } const top = read(document, ""); if (top) return JSON.stringify(top); try { const frames = Array.from(document.querySelectorAll("iframe,frame")); for (const f of frames) { try { const d = f.contentDocument; if (!d) continue; const hit = read(d, cssPathIn(f, document.documentElement)); if (hit) return JSON.stringify(hit); } catch (_) {} } } catch (_) {} return JSON.stringify({ text: "" }); })()`;
+      const script = `(() => { function cssPathInRoot(e, root) { const parts = []; let cur = e; let depth = 0; while (cur && cur.nodeType === 1 && cur !== root && depth < 8) { let s = cur.tagName.toLowerCase(); const scope = (cur.getRootNode ? cur.getRootNode() : document); if (cur.id && scope.querySelectorAll) { const idSelectors = "#" + CSS.escape(cur.id); try { if (scope.querySelectorAll(idSelectors).length === 1) { parts.unshift(idSelectors); break; } } catch (_) {} } const parent = cur.parentElement; if (parent) { const sibs = Array.from(parent.children).filter((c) => c.tagName === cur.tagName); if (sibs.length > 1) s += ":nth-of-type(" + (sibs.indexOf(cur) + 1) + ")"; } parts.unshift(s); cur = parent; depth++; } return parts.join(" > "); } function cssPathIn(e, root) { if (!e || e.nodeType !== 1) return ""; const inner = cssPathInRoot(e, root); const scope = (e.getRootNode ? e.getRootNode() : null); if (scope && scope.host) { const outer = cssPathIn(scope.host, root); return (outer ? outer + " >>> " : "") + inner; } return inner; } function read(doc, frameSel) { let sel = null; try { sel = doc.getSelection ? doc.getSelection() : (doc.defaultView && doc.defaultView.getSelection ? doc.defaultView.getSelection() : null); } catch (_) { return null; } const text = sel ? sel.toString() : ""; if (!text.trim()) return null; let node = sel.anchorNode; const el = node ? (node.nodeType === 1 ? node : node.parentElement) : null; return { text: text.slice(0, 15000), selector: el ? cssPathIn(el, doc.documentElement) : "", frameSelector: frameSel || "" }; } const top = read(document, ""); if (top) return JSON.stringify(top); try { const frames = Array.from(document.querySelectorAll("iframe,frame")); for (const f of frames) { try { const d = f.contentDocument; if (!d) continue; const hit = read(d, cssPathIn(f, document.documentElement)); if (hit) return JSON.stringify(hit); } catch (_) {} } } catch (_) {} return JSON.stringify({ text: "" }); })()`;
       const res = await runAutomation(sessionId, { type: "evaluate", pageId, script });
       const parsed = parseEvaluateData(res.data) as {
         text?: unknown;
@@ -2303,7 +3171,7 @@ function AddStepSheet({
       const selector = typeof parsed?.selector === "string" ? parsed.selector : "";
       const frameSelector = typeof parsed?.frameSelector === "string" ? parsed.frameSelector : "";
       if (!text.trim()) {
-        toast("error", "Nothing highlighted — select the text on the page first.");
+        toast("error", "Nothing highlighted Ã¢â‚¬â€ select the text on the page first.");
         return;
       }
       setCopyText(text);
@@ -2312,8 +3180,8 @@ function AddStepSheet({
       toast(
         "success",
         frameSelector
-          ? "Highlight saved inside its frame — replay re-selects this exact text."
-          : "Highlight saved — replay re-selects this exact text.",
+          ? "Highlight saved inside its frame Ã¢â‚¬â€ replay re-selects this exact text."
+          : "Highlight saved Ã¢â‚¬â€ replay re-selects this exact text.",
       );
     } catch (e) {
       toast(
@@ -2333,7 +3201,7 @@ function AddStepSheet({
   const copyNeedsPick = kind === "clipboardCopy" && copySource === "element";
   const pasteNeedsPick = kind === "clipboardPaste" && pasteDest === "element";
   // Repeat-block editing: count mode (times), rows mode (for each row in
-  // a file — columns/keys map to variables), or while mode (compact
+  // a file Ã¢â‚¬â€ columns/keys map to variables), or while mode (compact
   // condition over a variable / page URL / title / constant).
   const [loopMode, setLoopMode] = useState<"count" | "rows" | "while">(
     initial?.kind === "loop" && initial?.meta?.["loopMode"] === "rows"
@@ -2506,7 +3374,7 @@ function AddStepSheet({
       setStaging(false);
     }
   };
-  // Per-step resilience ("if this step gets stuck") — same controls in add
+  // Per-step resilience ("if this step gets stuck") Ã¢â‚¬â€ same controls in add
   // and edit; defaults stay silent in saved data.
   const [onStuck, setOnStuck] = useState<OnStuck>(initial?.resilience?.onStuck ?? "auto");
   const [skipIfMissing, setSkipIfMissing] = useState(initial?.resilience?.skipIfMissing ?? false);
@@ -2523,7 +3391,7 @@ function AddStepSheet({
     let cancelled = false;
     (async () => {
       try {
-        const script = `(() => { const el = document.querySelector(${JSON.stringify(pick.selector)}); if (!el || el.tagName !== "SELECT") return "[]"; return JSON.stringify(Array.from(el.options).map((o) => ({ value: o.value, label: (o.text || o.value || "").trim() })) ); })()`;
+        const script = `(() => { ${SHADOW_RESOLVE_JS} const el = __keresResolveEl(${JSON.stringify(pick.selector)}); if (!el) return "[]"; let sel = el; if (sel.tagName !== "SELECT" && sel.shadowRoot) { sel = sel.shadowRoot.querySelector("select"); } if (!sel || sel.tagName !== "SELECT") return "[]"; return JSON.stringify(Array.from(sel.options).map((o) => ({ value: o.value, label: (o.text || o.value || "").trim() })) ); })()`;
         const res = await runAutomation(sessionId, { type: "evaluate", pageId, script });
         const parsed = parseEvaluateData(res.data);
         const list = Array.isArray(parsed) ? parsed : [];
@@ -2558,6 +3426,7 @@ function AddStepSheet({
     "type",
     "select",
     "upload",
+    ...(kind === "screenshot" && shotMode === "element" ? ["screenshot"] : []),
     ...(copyNeedsPick ? ["clipboardCopy"] : []),
     ...(pasteNeedsPick ? ["clipboardPaste"] : []),
   ].includes(kind);
@@ -2593,7 +3462,12 @@ function AddStepSheet({
             suffix = live.url.slice(0, 24);
           }
         }
-        map.set(key, { value: nm, label: `${nm} — ${suffix}`, pageId: pid, url: live?.url ?? "" });
+        map.set(key, {
+          value: nm,
+          label: `${nm} Ã¢â‚¬â€ ${suffix}`,
+          pageId: pid,
+          url: live?.url ?? "",
+        });
       }
     }
     liveTabs.forEach((t, idx) => {
@@ -2608,7 +3482,7 @@ function AddStepSheet({
         } catch {
           suffix = t.url.slice(0, 24);
         }
-        map.set(key, { value: nm, label: `${nm} — ${suffix}`, pageId: t.pageId, url: t.url });
+        map.set(key, { value: nm, label: `${nm} Ã¢â‚¬â€ ${suffix}`, pageId: t.pageId, url: t.url });
       }
     });
     const syn = Array.from(
@@ -2625,7 +3499,7 @@ function AddStepSheet({
     });
     return Array.from(map.values());
   }, [draft.tabNames, draft.steps, liveTabs]);
-  // Resolve a picked tab name to its live page id — exact draft name first, then live tab match. No arbitrary fallback.
+  // Resolve a picked tab name to its live page id Ã¢â‚¬â€ exact draft name first, then live tab match. No arbitrary fallback.
   const resolveTabPageId = useCallback(
     (hint: string): string | null => {
       const lower = hint.toLowerCase();
@@ -2651,7 +3525,7 @@ function AddStepSheet({
     setPicking(false);
     if (r) {
       setPick(r);
-      toast("success", `Picked ${r.tag} — "${r.text.slice(0, 40)}"`);
+      toast("success", `Picked ${r.tag} Ã¢â‚¬â€ "${r.text.slice(0, 40)}"`);
     } else toast("error", "Pick cancelled");
   };
   // combined value: if variable selected use {{var}}, else raw value
@@ -2680,7 +3554,7 @@ function AddStepSheet({
     let op: AutomationOperation | null = null;
     // Mirror with the same semantic preference replay uses: a structured
     // locator when the pick qualifies, plain CSS otherwise. Frame picks
-    // mirror inside their iframe — the same wrapper replay applies.
+    // mirror inside their iframe Ã¢â‚¬â€ the same wrapper replay applies.
     const semLoc = pick ? (semanticLocator(pick) ?? null) : null;
     if (sel && ["click", "doubleClick", "hover", "fill", "type", "select"].includes(kind)) {
       const inner: Locator = semLoc ?? { type: "css", selector: sel };
@@ -2740,7 +3614,7 @@ function AddStepSheet({
       }
     }
   }, [canLive, sessionId, pageId, kind, pick, resolvedValue, key, value, draft.varValues]);
-  // Frame picks mirror inside their iframe — the same wrapper replay
+  // Frame picks mirror inside their iframe Ã¢â‚¬â€ the same wrapper replay
   // applies, so record-time and replay-time resolve identically.
   const frameTarget = useCallback(
     (locator: Locator): ElementTarget =>
@@ -2751,7 +3625,7 @@ function AddStepSheet({
   );
   // Live copy: read the text exactly like replay does (picked element,
   // saved highlight, live selection, whole page) and put it on the OS
-  // clipboard NOW — plus into the step's variable when one is named — so
+  // clipboard NOW Ã¢â‚¬â€ plus into the step's variable when one is named Ã¢â‚¬â€ so
   // what the user just copied is really copied, not only at replay.
   const mirrorClipboardCopy = useCallback(async (): Promise<void> => {
     if (!sessionId || !pageId) return;
@@ -2766,7 +3640,7 @@ function AddStepSheet({
         const parsed = parseEvaluateData(res.data);
         text = typeof parsed === "string" ? parsed : JSON.stringify(parsed ?? "");
       } else if (copySource === "selection" && copyText.trim()) {
-        // Already captured live by "Capture highlight" — that IS the text.
+        // Already captured live by "Capture highlight" Ã¢â‚¬â€ that IS the text.
         text = copyText;
       } else {
         const script =
@@ -2778,7 +3652,7 @@ function AddStepSheet({
         text = typeof parsed === "string" ? parsed : "";
       }
       if (!text.trim()) {
-        toast("error", "Nothing to copy — highlight text on the page first.");
+        toast("error", "Nothing to copy Ã¢â‚¬â€ highlight text on the page first.");
         return;
       }
       await writeClipboardText(text);
@@ -2786,7 +3660,7 @@ function AddStepSheet({
       const chars = text.trim().length;
       toast(
         "success",
-        `Copied ${chars} character${chars === 1 ? "" : "s"} — on the clipboard now.`,
+        `Copied ${chars} character${chars === 1 ? "" : "s"} Ã¢â‚¬â€ on the clipboard now.`,
       );
     } catch (e) {
       toast("error", `Copy live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
@@ -2801,7 +3675,7 @@ function AddStepSheet({
       const fallback = resolveVars(resolvedValue || value || "", draft.varValues);
       const text = clip?.trim() ? clip : fallback;
       if (!text) {
-        toast("error", "Clipboard is empty — copy something first or set a value.");
+        toast("error", "Clipboard is empty Ã¢â‚¬â€ copy something first or set a value.");
         return;
       }
       if (pasteDest === "variable") {
@@ -2809,7 +3683,7 @@ function AddStepSheet({
           draft.setVarValues({ ...draft.varValues, [pasteVar.trim()]: text });
           toast(
             "success",
-            `Saved ${text.length} character${text.length === 1 ? "" : "s"} into “${pasteVar.trim()}”.`,
+            `Saved ${text.length} character${text.length === 1 ? "" : "s"} into Ã¢â‚¬Å“${pasteVar.trim()}Ã¢â‚¬Â.`,
           );
         }
         return;
@@ -2848,7 +3722,7 @@ function AddStepSheet({
       const semLoc = semanticLocator(pick) ?? null;
       const target: ElementTarget = frameTarget(semLoc ?? { type: "css", selector: pick.selector });
       await runAutomation(sessionId, { type: "setInputFiles", pageId, target, files: [abs] });
-      toast("success", `Attached “${value.trim()}” to the picked file input.`);
+      toast("success", `Attached Ã¢â‚¬Å“${value.trim()}Ã¢â‚¬Â to the picked file input.`);
     } catch (e) {
       toast("error", `Upload live failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`);
     }
@@ -2857,7 +3731,7 @@ function AddStepSheet({
     <Modal
       open
       onClose={onClose}
-      title={isEdit ? `Edit step — ${KIND_LABEL[initial?.kind ?? kind]}` : "Add step"}
+      title={isEdit ? `Edit step Ã¢â‚¬â€ ${KIND_LABEL[initial?.kind ?? kind]}` : "Add step"}
     >
       <div className="space-y-3">
         <label className="block text-xs font-medium text-text">
@@ -2910,10 +3784,10 @@ function AddStepSheet({
                 >
                   <MousePointer2 size={12} />{" "}
                   {picking
-                    ? "Move mouse & click on page…"
+                    ? "Move mouse & click on pageÃ¢â‚¬Â¦"
                     : isEdit && initial?.selector
                       ? "Pick again to replace the target"
-                      : "Pick on page — hover then click"}
+                      : "Pick on page Ã¢â‚¬â€ hover then click"}
                 </Button>
               </>
             ) : (
@@ -2922,8 +3796,8 @@ function AddStepSheet({
                 {(pick.selector === "body" || pick.selector === "html") &&
                 (kind === "clipboardCopy" || kind === "extract") ? (
                   <p className="mt-1 text-[11px] text-brand-500">
-                    Picked the whole page body — replay copies everything inside it. For the full
-                    page text, “Whole page” is the sturdier choice.
+                    Picked the whole page body Ã¢â‚¬â€ replay copies everything inside it. For the
+                    full page text, Ã¢â‚¬Å“Whole pageÃ¢â‚¬Â is the sturdier choice.
                   </p>
                 ) : null}
                 <div className="mt-2 flex gap-2">
@@ -2952,9 +3826,9 @@ function AddStepSheet({
               onChange={(e) => setUrl(e.target.value)}
             />
             <p className="text-[11px] text-faint">
-              Parts that change go in {"{{braces}}"} — e.g.{" "}
-              <code className="rounded bg-surface2 px-1">?id={"{{id}}"}</code> — and the run fills
-              them in. Pick a saved value below.
+              Parts that change go in {"{{braces}}"} Ã¢â‚¬â€ e.g.{" "}
+              <code className="rounded bg-surface2 px-1">?id={"{{id}}"}</code> Ã¢â‚¬â€ and the run
+              fills them in. Pick a saved value below.
             </p>
             <ValueAssist
               variables={variables}
@@ -2981,7 +3855,7 @@ function AddStepSheet({
               }
             />
             <Input
-              placeholder="Tab name — e.g. inbox (auto: tab1, tab2 if empty)"
+              placeholder="Tab name Ã¢â‚¬â€ e.g. inbox (auto: tab1, tab2 if empty)"
               value={tag}
               onChange={(e) => setTag(e.target.value)}
             />
@@ -3000,7 +3874,7 @@ function AddStepSheet({
               onChange={(e) => setValue(e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
             >
-              <option value="">Choose a tab…</option>
+              <option value="">Choose a tabÃ¢â‚¬Â¦</option>
               {tabOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -3023,7 +3897,7 @@ function AddStepSheet({
               onChange={(e) => setValue(e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
             >
-              <option value="">Choose a tab…</option>
+              <option value="">Choose a tabÃ¢â‚¬Â¦</option>
               {tabOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -3044,14 +3918,14 @@ function AddStepSheet({
               placeholder="Variable to set (choose or create)"
             />
             <div className="flex items-center gap-2 text-[11px] text-faint">
-              <span className="flex-1 border-t border-line" /> value (any text — even whole pages){" "}
-              <span className="flex-1 border-t border-line" />
+              <span className="flex-1 border-t border-line" /> value (any text Ã¢â‚¬â€ even whole
+              pages) <span className="flex-1 border-t border-line" />
             </div>
             <textarea
               placeholder={
                 selectedVar
-                  ? `Value for “${selectedVar}” — can use another saved value`
-                  : "Value — e.g. hello"
+                  ? `Value for Ã¢â‚¬Å“${selectedVar}Ã¢â‚¬Â Ã¢â‚¬â€ can use another saved value`
+                  : "Value Ã¢â‚¬â€ e.g. hello"
               }
               value={value}
               onChange={(e) => setValue(e.target.value)}
@@ -3066,7 +3940,7 @@ function AddStepSheet({
             />
             {selectedVar ? (
               <p className="text-[11px] text-faint">
-                Will save the value as “{selectedVar}” for later steps.
+                Will save the value as Ã¢â‚¬Å“{selectedVar}Ã¢â‚¬Â for later steps.
               </p>
             ) : null}
           </div>
@@ -3085,7 +3959,7 @@ function AddStepSheet({
                   }}
                   className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
                 >
-                  <option value="">Choose an option…</option>
+                  <option value="">Choose an optionÃ¢â‚¬Â¦</option>
                   {selectOptions.map((o, i) => (
                     <option key={`${o.value}-${i}`} value={o.value || o.label}>
                       {o.label || o.value}
@@ -3096,14 +3970,14 @@ function AddStepSheet({
             ) : null}
             {selectedVar ? (
               <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
-                Using the saved value <strong>“{selectedVar}”</strong> at replay
+                Using the saved value <strong>Ã¢â‚¬Å“{selectedVar}Ã¢â‚¬Â</strong> at replay
                 <button
                   type="button"
                   onClick={() => setSelectedVar("")}
                   className="ml-auto text-faint hover:text-text"
                   aria-label="Type a value instead"
                 >
-                  ×
+                  Ãƒâ€”
                 </button>
               </p>
             ) : (
@@ -3148,6 +4022,62 @@ function AddStepSheet({
             )}
           </div>
         ) : null}
+        {kind === "screenshot" ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-text">Screenshot</p>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] text-muted">
+                Capture
+                <select
+                  value={shotMode}
+                  onChange={(e) =>
+                    setShotMode(e.target.value as "viewport" | "fullPage" | "element")
+                  }
+                  className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+                >
+                  <option value="viewport">Visible viewport</option>
+                  <option value="fullPage">Full page</option>
+                  <option value="element">Picked element</option>
+                </select>
+              </label>
+              <label className="block text-[11px] text-muted">
+                Format
+                <select
+                  value={shotFormat}
+                  onChange={(e) => setShotFormat(e.target.value as "png" | "jpeg")}
+                  className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+                >
+                  <option value="png">PNG</option>
+                  <option value="jpeg">JPEG</option>
+                </select>
+              </label>
+            </div>
+            <label className="block text-[11px] text-muted">
+              File name (optional)
+              <Input
+                value={shotName}
+                onChange={(e) => setShotName(e.target.value)}
+                placeholder={`step-${initial?.seq ?? "new"}`}
+              />
+            </label>
+            <label className="block text-[11px] text-muted">
+              Save the path into a variable (optional)
+              <Input
+                value={shotVar}
+                onChange={(e) => setShotVar(e.target.value)}
+                placeholder="e.g. shot"
+              />
+            </label>
+            <p className="text-[11px] text-faint">
+              Saved under Saved files &rarr; screenshots. Use Save a copy on the file to export it.
+            </p>
+            {shotMode === "element" ? (
+              <p className="text-[11px] text-brand-500">
+                Pick the element below; replay captures just that element.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {kind === "upload" ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-text">File to upload</p>
@@ -3158,10 +4088,10 @@ function AddStepSheet({
                 onClick={() => void stagePickedFile()}
                 disabled={staging}
               >
-                {staging ? "Staging…" : "Choose file…"}
+                {staging ? "StagingÃ¢â‚¬Â¦" : "Choose fileÃ¢â‚¬Â¦"}
               </Button>
               <Input
-                placeholder="Workspace file name — e.g. resume.pdf"
+                placeholder="Workspace file name Ã¢â‚¬â€ e.g. resume.pdf"
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
                 className="flex-1"
@@ -3175,13 +4105,13 @@ function AddStepSheet({
             />
             {value ? (
               <p className="text-[11px] text-faint">
-                Will upload “{value}” from the AI workspace at replay. Pick a new file to re-stage
-                it.
+                Will upload Ã¢â‚¬Å“{value}Ã¢â‚¬Â from the AI workspace at replay. Pick a new file to
+                re-stage it.
               </p>
             ) : (
               <p className="text-[11px] text-faint">
-                Pick a file from your computer — it is copied into the AI workspace so the browser
-                can attach it.
+                Pick a file from your computer Ã¢â‚¬â€ it is copied into the AI workspace so the
+                browser can attach it.
               </p>
             )}
           </div>
@@ -3229,8 +4159,8 @@ function AddStepSheet({
               copyText ? (
                 <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
                   <span className="min-w-0 flex-1 truncate" title={copyText}>
-                    Saved highlight: “{copyText.slice(0, 80)}
-                    {copyText.length > 80 ? "…" : ""}”
+                    Saved highlight: Ã¢â‚¬Å“{copyText.slice(0, 80)}
+                    {copyText.length > 80 ? "Ã¢â‚¬Â¦" : ""}Ã¢â‚¬Â
                   </span>
                   <button
                     type="button"
@@ -3241,7 +4171,7 @@ function AddStepSheet({
                     className="ml-auto shrink-0 text-faint hover:text-text"
                     aria-label="Clear the saved highlight"
                   >
-                    ×
+                    Ãƒâ€”
                   </button>
                 </p>
               ) : (
@@ -3253,7 +4183,7 @@ function AddStepSheet({
                   className="w-full"
                 >
                   <MousePointer2 size={12} />{" "}
-                  {capturing ? "Reading…" : "Save the text highlighted on the page now"}
+                  {capturing ? "ReadingÃ¢â‚¬Â¦" : "Save the text highlighted on the page now"}
                 </Button>
               )
             ) : null}
@@ -3265,7 +4195,7 @@ function AddStepSheet({
             />
             {copyVar ? (
               <p className="text-[11px] text-faint">
-                Copied text is also saved as “{copyVar}” for later steps.
+                Copied text is also saved as Ã¢â‚¬Å“{copyVar}Ã¢â‚¬Â for later steps.
               </p>
             ) : null}
           </div>
@@ -3311,14 +4241,15 @@ function AddStepSheet({
                   placeholder="Variable to save the clipboard into"
                 />
                 <p className="text-[11px] text-faint">
-                  No page interaction — the clipboard text is saved as “{pasteVar || "…"}”.
-                  Variables hold whole pages, so large pastes are fine.
+                  No page interaction Ã¢â‚¬â€ the clipboard text is saved as Ã¢â‚¬Å“
+                  {pasteVar || "Ã¢â‚¬Â¦"}Ã¢â‚¬Â. Variables hold whole pages, so large pastes are
+                  fine.
                 </p>
               </>
             ) : (
               <>
                 <Input
-                  placeholder="Fallback value if clipboard is empty — e.g. {{Name}}"
+                  placeholder="Fallback value if clipboard is empty Ã¢â‚¬â€ e.g. {{Name}}"
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                 />
@@ -3335,7 +4266,7 @@ function AddStepSheet({
         {kind === "press" ? (
           <>
             <Input
-              placeholder="Key — e.g. Enter, Tab, Ctrl+V"
+              placeholder="Key Ã¢â‚¬â€ e.g. Enter, Tab, Ctrl+V"
               value={key}
               onChange={(e) => setKey(e.target.value)}
             />
@@ -3350,7 +4281,7 @@ function AddStepSheet({
         {kind === "wait" ? (
           <div className="flex items-center gap-2">
             <Input
-              placeholder="Seconds — e.g. 2"
+              placeholder="Seconds Ã¢â‚¬â€ e.g. 2"
               value={value}
               onChange={(e) => setValue(e.target.value.replace(/[^\d.]/g, ""))}
               className="w-28"
@@ -3364,8 +4295,12 @@ function AddStepSheet({
             initialSource={scriptFrag?.source}
             initialVariable={scriptFrag?.variable}
             initialHash={scriptFrag?.hash}
+            initialBatch={scriptFrag?.batch ?? null}
             variables={variables}
             varValues={draft.varValues}
+            sessionId={sessionId}
+            pageId={pageId}
+            profileId={profileId}
             onChange={(frag) => setScriptFrag(frag)}
           />
         ) : null}
@@ -3415,13 +4350,13 @@ function AddStepSheet({
                     onClick={() => void pickLoopFile()}
                     disabled={loopPicking}
                   >
-                    {loopPicking ? "Picking…" : "Choose file…"}
+                    {loopPicking ? "PickingÃ¢â‚¬Â¦" : "Choose fileÃ¢â‚¬Â¦"}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setShowLoopWorkspace(true)}>
                     Browse saved
                   </Button>
                   <span className="min-w-0 flex-1 truncate text-xs text-muted" title={loopFilePath}>
-                    {loopFileName || "No file chosen — txt, csv, json, or Excel"}
+                    {loopFileName || "No file chosen Ã¢â‚¬â€ txt, csv, json, or Excel"}
                   </span>
                 </div>
                 {showLoopWorkspace ? (
@@ -3439,7 +4374,7 @@ function AddStepSheet({
                     {loopMapped.totalRows} row{loopMapped.totalRows === 1 ? "" : "s"} will run the
                     steps below
                     {loopMapped.boundVars.length
-                      ? ` — each pass fills ${loopMapped.boundVars.join(", ")}`
+                      ? ` Ã¢â‚¬â€ each pass fills ${loopMapped.boundVars.join(", ")}`
                       : ""}
                     .
                   </p>
@@ -3459,15 +4394,15 @@ function AddStepSheet({
                 ) : loopFields.length ? (
                   <div className="space-y-1">
                     <p className="text-[11px] text-faint">
-                      Each row fills these saved values — rename freely, blank means “use the column
-                      name”.
+                      Each row fills these saved values Ã¢â‚¬â€ rename freely, blank means
+                      Ã¢â‚¬Å“use the column nameÃ¢â‚¬Â.
                     </p>
                     {loopFields.map((field) => (
                       <div key={field} className="flex items-center gap-2">
                         <code className="w-28 shrink-0 truncate rounded bg-surface px-2 py-1 text-[11px] text-text">
                           {field}
                         </code>
-                        <span className="text-[11px] text-faint">→</span>
+                        <span className="text-[11px] text-faint">to</span>
                         <Input
                           value={loopColMap[field] ?? ""}
                           onChange={(e) =>
@@ -3484,7 +4419,7 @@ function AddStepSheet({
                   </div>
                 ) : (
                   <p className="text-[11px] text-faint">
-                    Pick a file to see its columns and name each row’s saved values.
+                    Pick a file to see its columns and name each rowÃ¢â‚¬â„¢s saved values.
                   </p>
                 )}
               </div>
@@ -3492,12 +4427,12 @@ function AddStepSheet({
             {loopMode === "count" ? (
               <div className="flex items-center gap-2">
                 <Input
-                  placeholder="Times — e.g. 3"
+                  placeholder="Times Ã¢â‚¬â€ e.g. 3"
                   value={loopTimes}
                   onChange={(e) => setLoopTimes(e.target.value.replace(/[^\d]/g, ""))}
                   className="w-28"
                 />
-                <span className="text-xs text-muted">times (1–1000)</span>
+                <span className="text-xs text-muted">times (1Ã¢â‚¬â€œ1000)</span>
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-2">
@@ -3519,7 +4454,7 @@ function AddStepSheet({
                     onChange={(e) => setLoopCheckVar(e.target.value)}
                     className="max-w-32 rounded-xl border border-line bg-surface px-2 py-2 text-xs"
                   >
-                    <option value="">value…</option>
+                    <option value="">valueÃ¢â‚¬Â¦</option>
                     {variables.map((v) => (
                       <option key={v} value={v}>
                         {v}
@@ -3554,7 +4489,7 @@ function AddStepSheet({
             )}
             <p className="text-[11px] text-faint">
               Steps between this Repeat and its End repeat run in order, then repeat. Easiest: tick
-              steps in the list and press Repeat — this block is built around them.
+              steps in the list and press Repeat Ã¢â‚¬â€ this block is built around them.
             </p>
           </div>
         ) : null}
@@ -3577,7 +4512,7 @@ function AddStepSheet({
                   {
                     value: "noAi",
                     label: "Try hard without AI",
-                    hint: "Never spend AI on this step — stop if the target can't be found.",
+                    hint: "Never spend AI on this step Ã¢â‚¬â€ stop if the target can't be found.",
                   },
                   {
                     value: "stop",
@@ -3619,7 +4554,7 @@ function AddStepSheet({
                   Skip if its target is missing
                 </span>
                 <span className="block text-[11px] text-faint">
-                  For popups or optional bits — the run carries on without this step.
+                  For popups or optional bits Ã¢â‚¬â€ the run carries on without this step.
                 </span>
               </span>
             </label>
@@ -3674,15 +4609,15 @@ function AddStepSheet({
                       toast(
                         "error",
                         proof?.error
-                          ? `The script did not verify — ${proof.error}`
-                          : "The script did not verify — fix the reported problem and add it again.",
+                          ? `The script did not verify Ã¢â‚¬â€ ${proof.error}`
+                          : "The script did not verify Ã¢â‚¬â€ fix the reported problem and add it again.",
                       );
                       return;
                     }
                     scriptHash = proof.hash ?? scriptHash;
                   }
                 }
-                // Edit mode never touches the live browser — it only rewrites
+                // Edit mode never touches the live browser Ã¢â‚¬â€ it only rewrites
                 // the step. Add mode mirrors into the page so the step is
                 // immediately visible.
                 if (!isEdit && canLive && sessionId) {
@@ -3796,7 +4731,7 @@ function AddStepSheet({
                     }
                   } else if (kind === "tabClose") {
                     try {
-                      // find page by exact name/URL — never fall back to closing the current page
+                      // find page by exact name/URL Ã¢â‚¬â€ never fall back to closing the current page
                       const pages = await listPages(sessionId);
                       const pid = resolveTabPageId(value.trim());
                       const target = pid ? (pages.find((p) => p.pageId === pid) ?? null) : null;
@@ -3848,8 +4783,36 @@ function AddStepSheet({
                     await mirrorClipboardPaste();
                   } else if (kind === "upload" && pageId) {
                     await mirrorUpload();
+                  } else if (kind === "screenshot" && pageId) {
+                    try {
+                      const res = await runAutomation(sessionId, {
+                        type: "screenshot",
+                        pageId,
+                        options: {
+                          mode: "VIEWPORT",
+                          format: "PNG",
+                          quality: null,
+                          fullPage: false,
+                        },
+                      });
+                      const data = res.data as { base64?: string; format?: string } | null;
+                      if (data?.base64) {
+                        const ext = data.format === "JPEG" ? "jpg" : "png";
+                        const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+                        const rel = `screenshots/authoring/${stamp}.${ext}`;
+                        await writeBytesFile(rel, data.base64);
+                        toast("success", `Screenshot saved to ${rel}`);
+                      }
+                    } catch (e) {
+                      toast(
+                        "error",
+                        `Screenshot failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`,
+                      );
+                    }
+                  } else if (kind !== "screenshot") {
+                    // Screenshot-kind steps are captured above; nothing to mirror.
                   } else {
-                    // Element-based / input actions — mirror them in the browser so the
+                    // Element-based / input actions Ã¢â‚¬â€ mirror them in the browser so the
                     // recorded step is immediately visible, resolving {{variables}} live.
                     await mirrorElementAction();
                   }
@@ -3893,11 +4856,11 @@ function AddStepSheet({
                 const step = newStep(kind, {
                   label:
                     kind === "runRecording" && subFlow
-                      ? `Run “${subFlow.recordingName}”`
+                      ? `Run Ã¢â‚¬Å“${subFlow.recordingName}Ã¢â‚¬Â`
                       : kind === "loop" && loopMode === "rows"
                         ? `Repeat each row in ${loopFileName || loopFilePath.split(/[/\\]/).pop() || "file"}`
                         : kind === "loop" && loopMode === "count"
-                          ? `Repeat ${loopTimesClean}×`
+                          ? `Repeat ${loopTimesClean}Ãƒâ€”`
                           : kind === "loop"
                             ? `Repeat while ${loopExpected || "condition"}`
                             : undefined,
@@ -3928,6 +4891,7 @@ function AddStepSheet({
                           source: scriptFrag.source,
                           version: 1,
                           verifiedOutputHash: scriptHash,
+                          batch: scriptFrag.batch ?? null,
                         }
                       : null,
                   runRecording:
@@ -3938,21 +4902,24 @@ function AddStepSheet({
                         }
                       : null,
                   variable:
-                    kind === "setVariable"
-                      ? selectedVar || null
-                      : kind === "clipboardCopy"
-                        ? copyVar || null
-                        : kind === "clipboardPaste" && pasteDest === "variable"
-                          ? pasteVar || null
-                          : kind === "script"
-                            ? scriptFrag?.variable.trim() || null
-                            : kind === "loop" && loopMode === "rows"
-                              ? (() => {
-                                  const bound = Object.values(loopColMap).filter(Boolean);
-                                  if (loopFormat === "txt") bound.push(loopRowVar.trim() || "row");
-                                  return bound.length ? bound.join(",") : null;
-                                })()
-                              : null,
+                    kind === "screenshot"
+                      ? shotVar.trim() || null
+                      : kind === "setVariable"
+                        ? selectedVar || null
+                        : kind === "clipboardCopy"
+                          ? copyVar || null
+                          : kind === "clipboardPaste" && pasteDest === "variable"
+                            ? pasteVar || null
+                            : kind === "script"
+                              ? scriptFrag?.variable.trim() || null
+                              : kind === "loop" && loopMode === "rows"
+                                ? (() => {
+                                    const bound = Object.values(loopColMap).filter(Boolean);
+                                    if (loopFormat === "txt")
+                                      bound.push(loopRowVar.trim() || "row");
+                                    return bound.length ? bound.join(",") : null;
+                                  })()
+                                : null,
                   tag: pick?.tag || initial?.tag || null,
                   text: pick?.text || initial?.text || null,
                   name: pick?.name || initial?.name || null,
@@ -3969,59 +4936,66 @@ function AddStepSheet({
                     ? { onStuck, skipIfMissing, settleBeforeMs: settle ? 2000 : 0 }
                     : (initial?.resilience ?? null),
                   meta:
-                    kind === "tabOpen"
-                      ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` }
-                      : kind === "clipboardCopy"
-                        ? {
-                            copySource,
-                            ...(copySource === "selection" && copyText.trim()
-                              ? {
-                                  copyText,
-                                  copySelector,
-                                  ...(copyFrame.trim() ? { copyFrame: copyFrame.trim() } : {}),
-                                }
-                              : {}),
-                            ...(pick?.href ? { href: pick.href } : {}),
-                          }
-                        : kind === "clipboardPaste"
+                    kind === "screenshot"
+                      ? {
+                          mode: shotMode,
+                          format: shotFormat,
+                          ...(shotName.trim() ? { fileName: shotName.trim() } : {}),
+                          ...(pick?.href ? { href: pick.href } : {}),
+                        }
+                      : kind === "tabOpen"
+                        ? { tag: tag.trim() || `tab${draft.nextTabIndex - 1}` }
+                        : kind === "clipboardCopy"
                           ? {
-                              pasteDest,
-                              ...(pasteDest === "variable" && pasteVar
-                                ? { variable: pasteVar }
+                              copySource,
+                              ...(copySource === "selection" && copyText.trim()
+                                ? {
+                                    copyText,
+                                    copySelector,
+                                    ...(copyFrame.trim() ? { copyFrame: copyFrame.trim() } : {}),
+                                  }
                                 : {}),
                               ...(pick?.href ? { href: pick.href } : {}),
                             }
-                          : kind === "setVariable"
-                            ? { variable: selectedVar || "" }
-                            : kind === "runRecording" && subFlow
-                              ? {
-                                  recordingId: subFlow.recordingId,
-                                  recordingName: subFlow.recordingName,
-                                }
-                              : kind === "wait"
-                                ? { ms: waitMs ?? "1000", seconds: value || "1" }
-                                : kind === "loop" && loopRowsMeta
-                                  ? loopRowsMeta
-                                  : kind === "loop" && loopTimesClean
-                                    ? { times: loopTimesClean }
-                                    : pick?.href
-                                      ? { href: pick.href }
-                                      : kind === "tabSwitch" || kind === "tabClose"
-                                        ? {
-                                            target: value,
-                                            ...(tabOptions.find((o) => o.value === value)?.url
-                                              ? {
-                                                  targetUrl: tabOptions.find(
-                                                    (o) => o.value === value,
-                                                  )!.url,
-                                                }
-                                              : {}),
-                                          }
-                                        : {},
+                          : kind === "clipboardPaste"
+                            ? {
+                                pasteDest,
+                                ...(pasteDest === "variable" && pasteVar
+                                  ? { variable: pasteVar }
+                                  : {}),
+                                ...(pick?.href ? { href: pick.href } : {}),
+                              }
+                            : kind === "setVariable"
+                              ? { variable: selectedVar || "" }
+                              : kind === "runRecording" && subFlow
+                                ? {
+                                    recordingId: subFlow.recordingId,
+                                    recordingName: subFlow.recordingName,
+                                  }
+                                : kind === "wait"
+                                  ? { ms: waitMs ?? "1000", seconds: value || "1" }
+                                  : kind === "loop" && loopRowsMeta
+                                    ? loopRowsMeta
+                                    : kind === "loop" && loopTimesClean
+                                      ? { times: loopTimesClean }
+                                      : pick?.href
+                                        ? { href: pick.href }
+                                        : kind === "tabSwitch" || kind === "tabClose"
+                                          ? {
+                                              target: value,
+                                              ...(tabOptions.find((o) => o.value === value)?.url
+                                                ? {
+                                                    targetUrl: tabOptions.find(
+                                                      (o) => o.value === value,
+                                                    )!.url,
+                                                  }
+                                                : {}),
+                                            }
+                                          : {},
                 });
                 onAdd(step);
                 // Set-variable steps seed the draft's live values so later
-                // steps resolve {{it}} while building — same as replay order.
+                // steps resolve {{it}} while building Ã¢â‚¬â€ same as replay order.
                 if (!isEdit && kind === "setVariable" && selectedVar.trim()) {
                   draft.setVarValues({
                     ...draft.varValues,
@@ -4060,7 +5034,13 @@ function AddStepSheet({
               }
             }}
           >
-            {busy ? (isEdit ? "Saving…" : "Adding…") : isEdit ? "Save changes" : "Add step"}
+            {busy
+              ? isEdit
+                ? "SavingÃ¢â‚¬Â¦"
+                : "AddingÃ¢â‚¬Â¦"
+              : isEdit
+                ? "Save changes"
+                : "Add step"}
           </Button>
         </div>
       </div>
@@ -4087,8 +5067,19 @@ function ExtractSheet({
   initial?: DraftStep | null;
 }) {
   const isEdit = !!initial;
-  const [mode, setMode] = useState<"element" | "page">(
-    initial?.meta?.["scope"] === "page" ? "page" : "element",
+  const [mode, setMode] = useState<"element" | "page" | "network">(
+    initial?.meta?.["scope"] === "network"
+      ? "network"
+      : initial?.meta?.["scope"] === "page"
+        ? "page"
+        : "element",
+  );
+  const [netPattern, setNetPattern] = useState(initial?.meta?.["urlPattern"] ?? "");
+  const [netMethod, setNetMethod] = useState(initial?.meta?.["method"] ?? "ANY");
+  const [netTimeout, setNetTimeout] = useState(initial?.meta?.["timeoutMs"] ?? "30000");
+  const [netMaxBytes, setNetMaxBytes] = useState(initial?.meta?.["maxBytes"] ?? "2097152");
+  const [netIncludeExisting, setNetIncludeExisting] = useState(
+    initial?.meta?.["includeExisting"] === "true",
   );
   const [variable, setVariable] = useState(initial?.variable ?? "");
   const [useExisting, setUseExisting] = useState("");
@@ -4115,7 +5106,9 @@ function ExtractSheet({
       open
       onClose={onClose}
       title={
-        isEdit ? `Edit extract — ${initial?.variable ?? ""}` : "Extract — save text as variable"
+        isEdit
+          ? `Edit extract Ã¢â‚¬â€ ${initial?.variable ?? ""}`
+          : "Extract Ã¢â‚¬â€ save text as variable"
       }
     >
       <div className="space-y-3">
@@ -4134,13 +5127,74 @@ function ExtractSheet({
           >
             Page content
           </Button>
+          <Button
+            variant={mode === "network" ? "primary" : "secondary"}
+            size="sm"
+            onClick={() => setMode("network")}
+          >
+            API response
+          </Button>
         </div>
         <p className="text-xs text-muted">
           {mode === "element"
-            ? "Click Pick, hover the element and click — no code. Page content saves the whole page; choose text or its HTML source below."
-            : "Saves the whole page as a variable for AI, scripts, or later steps — text for reading, HTML source for Script parsing (up to 500k chars)."}
+            ? "Click Pick, hover the element and click - no code. Page content saves the whole page; choose text or its HTML source below."
+            : mode === "network"
+              ? "Wait for the page's own request to finish and save the JSON/text response. No cookies or auth headers are stored."
+              : "Saves the whole page as a variable for AI, scripts, or later steps - text for reading, HTML source for Script parsing (up to 500k chars)."}
         </p>
-        {mode === "element" ? (
+        {mode === "network" ? (
+          <div className="space-y-2">
+            <label className="block text-[11px] text-muted">
+              URL contains
+              <Input
+                value={netPattern}
+                onChange={(e) => setNetPattern(e.target.value)}
+                placeholder="/api/ or graphql"
+              />
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block text-[11px] text-muted">
+                Method
+                <select
+                  value={netMethod}
+                  onChange={(e) => setNetMethod(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-line bg-surface px-2 py-2 text-sm"
+                >
+                  <option value="ANY">Any</option>
+                  <option value="GET">GET</option>
+                  <option value="POST">POST</option>
+                </select>
+              </label>
+              <label className="block text-[11px] text-muted">
+                Timeout (ms)
+                <Input
+                  value={netTimeout}
+                  onChange={(e) => setNetTimeout(e.target.value.replace(/[^0-9]/g, ""))}
+                />
+              </label>
+              <label className="block text-[11px] text-muted">
+                Max bytes
+                <Input
+                  value={netMaxBytes}
+                  onChange={(e) => setNetMaxBytes(e.target.value.replace(/[^0-9]/g, ""))}
+                />
+              </label>
+            </div>
+            <label className="flex items-center gap-2 text-[11px] text-muted">
+              <input
+                type="checkbox"
+                checked={netIncludeExisting}
+                onChange={(e) => setNetIncludeExisting(e.target.checked)}
+                className="accent-brand-500"
+              />
+              Include a request that already finished (use right after navigation)
+            </label>
+            <p className="text-[11px] text-faint">
+              Add the click/scroll that triggers the request before this step. If the token expires,
+              reload or replay that UI flow and capture the fresh response.
+            </p>
+          </div>
+        ) : mode === "element" ? (
           !pick ? (
             <>
               {isEdit && initial?.selector ? (
@@ -4158,7 +5212,7 @@ function ExtractSheet({
               >
                 <MousePointer2 size={12} />{" "}
                 {picking
-                  ? "On page — hover then click…"
+                  ? "On page Ã¢â‚¬â€ hover then clickÃ¢â‚¬Â¦"
                   : isEdit && initial?.selector
                     ? "Pick again to replace the target"
                     : "Pick on page"}
@@ -4184,21 +5238,23 @@ function ExtractSheet({
           )
         ) : (
           <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
-            Will capture the entire page when this step runs — text, or its HTML source if HTML is
-            chosen below.
+            Will capture the entire page when this step runs Ã¢â‚¬â€ text, or its HTML source if
+            HTML is chosen below.
           </p>
         )}
         <div className="flex gap-2">
-          <select
-            value={attribute}
-            onChange={(e) => setAttribute(e.target.value)}
-            className="rounded-xl border border-line bg-surface px-3 py-2 text-sm"
-          >
-            <option value="text">Text</option>
-            <option value="value">Value</option>
-            <option value="href">Link</option>
-            <option value="html">HTML</option>
-          </select>
+          {mode !== "network" ? (
+            <select
+              value={attribute}
+              onChange={(e) => setAttribute(e.target.value)}
+              className="rounded-xl border border-line bg-surface px-3 py-2 text-sm"
+            >
+              <option value="text">Text</option>
+              <option value="value">Value</option>
+              <option value="href">Link</option>
+              <option value="html">HTML</option>
+            </select>
+          ) : null}
           <div className="flex-1">
             {variables.length ? (
               <select
@@ -4206,7 +5262,7 @@ function ExtractSheet({
                 onChange={(e) => setUseExisting(e.target.value)}
                 className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
               >
-                <option value="">Pick existing or create new…</option>
+                <option value="">Pick existing or create newÃ¢â‚¬Â¦</option>
                 {variables.map((v) => (
                   <option key={v} value={v}>
                     {v}
@@ -4218,19 +5274,19 @@ function ExtractSheet({
         </div>
         {useExisting ? (
           <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
-            Saving into <strong>“{useExisting}”</strong>
+            Saving into <strong>Ã¢â‚¬Å“{useExisting}Ã¢â‚¬Â</strong>
             <button
               type="button"
               onClick={() => setUseExisting("")}
               className="ml-auto text-faint hover:text-text"
               aria-label="Choose a different variable"
             >
-              ×
+              Ãƒâ€”
             </button>
           </p>
         ) : (
           <Input
-            placeholder="Variable name — e.g. Email"
+            placeholder="Variable name Ã¢â‚¬â€ e.g. Email"
             value={variable}
             onChange={(e) => setVariable(e.target.value.replace(/[^A-Za-z0-9_]/g, ""))}
           />
@@ -4248,7 +5304,11 @@ function ExtractSheet({
                 toast("error", "Variable name required");
                 return;
               }
-              const sel = mode === "page" ? null : (pick?.selector ?? initial?.selector ?? null);
+              if (mode === "network" && !netPattern.trim()) return;
+              const sel =
+                mode === "page" || mode === "network"
+                  ? null
+                  : (pick?.selector ?? initial?.selector ?? null);
               onAdd(
                 newStep("extract", {
                   selector: sel,
@@ -4257,13 +5317,23 @@ function ExtractSheet({
                     ? (semanticLocator(pick) ?? initial?.locator ?? null)
                     : (initial?.locator ?? null),
                   variable: v,
-                  attribute,
+                  attribute: mode === "network" ? "network" : attribute,
                   tag: pick?.tag ?? initial?.tag ?? null,
                   text: pick?.text ?? initial?.text ?? null,
                   name: pick?.name ?? initial?.name ?? null,
                   resilience: initial?.resilience ?? null,
                   label: `Extract ${v}`,
-                  meta: { scope: mode },
+                  meta:
+                    mode === "network"
+                      ? {
+                          scope: "network",
+                          urlPattern: netPattern.trim(),
+                          method: netMethod,
+                          timeoutMs: netTimeout || "30000",
+                          maxBytes: netMaxBytes || "2097152",
+                          ...(netIncludeExisting ? { includeExisting: "true" } : {}),
+                        }
+                      : { scope: mode },
                 }),
               );
               if (mode === "element" && pick?.text) draft.setVarValue(v, pick.text);
@@ -4291,11 +5361,17 @@ function ExtractSheet({
               }
               toast(
                 "success",
-                isEdit ? `Extract updated — saves “${v}”.` : `Extract saves “${v}”.`,
+                isEdit
+                  ? `Extract updated Ã¢â‚¬â€ saves Ã¢â‚¬Å“${v}Ã¢â‚¬Â.`
+                  : `Extract saves Ã¢â‚¬Å“${v}Ã¢â‚¬Â.`,
               );
               onClose();
             }}
-            disabled={(mode === "element" && !pick && !initial?.selector) || !finalVar.trim()}
+            disabled={
+              (mode === "element" && !pick && !initial?.selector) ||
+              (mode === "network" && !netPattern.trim()) ||
+              !finalVar.trim()
+            }
           >
             {isEdit ? "Save changes" : "Save extract"}
           </Button>
@@ -4310,6 +5386,7 @@ function LogicSheet({
   onClose,
   sessionId,
   pageId,
+  profileId,
   variables,
   draft,
   initial,
@@ -4318,6 +5395,7 @@ function LogicSheet({
   onClose: () => void;
   sessionId: string | null;
   pageId: string | null;
+  profileId: string;
   variables: string[];
   draft: ReturnType<typeof useHumanRecorderDraft.getState>;
   /** Edit mode: prefill from this step; submitting updates instead of adding. */
@@ -4383,7 +5461,7 @@ function LogicSheet({
   );
   const [picking, setPicking] = useState(false);
   // Which list the shared action builder below appends to. Defaults to
-  // the first check — actions a user builds first almost always belong to
+  // the first check Ã¢â‚¬â€ actions a user builds first almost always belong to
   // the If, not the Otherwise (defaulting to Otherwise silently ran empty
   // branches and made replays "pass without performing").
   const [addTarget, setAddTarget] = useState<string>(() =>
@@ -4395,9 +5473,11 @@ function LogicSheet({
     const kept = branches.filter((x) => x.id !== removedId);
     setAddTarget(kept.length ? `branch:${kept[0].id}` : "else");
   };
-  // mini action builder — every branch-safe tool, standard first; the same
+  // mini action builder Ã¢â‚¬â€ every branch-safe tool, standard first; the same
   // Advanced toggle as the Add sheet so conditions stay as calm to build.
   const [actKind, setActKind] = useState<HumanStepKind>("tabOpen");
+  const [showAgent, setShowAgent] = useState(false);
+  const [showAgentAi, setShowAgentAi] = useState(false);
   const [actUrl, setActUrl] = useState("");
   const [actTag, setActTag] = useState("");
   const [actTabTarget, setActTabTarget] = useState("");
@@ -4414,8 +5494,8 @@ function LogicSheet({
     actKind,
   );
   const actNeedsValueVar = ["fill", "type", "select"].includes(actKind);
-  // Live browser tabs — the same synced source the recorder's working-tab
-  // picker uses — so a switch/close action targets the tab actually open,
+  // Live browser tabs Ã¢â‚¬â€ the same synced source the recorder's working-tab
+  // picker uses Ã¢â‚¬â€ so a switch/close action targets the tab actually open,
   // not a stale recorded name. Refreshed while the sheet is open.
   const [liveTabs, setLiveTabs] = useState<LiveTab[]>([]);
   useEffect(() => {
@@ -4465,7 +5545,7 @@ function LogicSheet({
       const key = nm.toLowerCase();
       if (!seen.has(key)) {
         seen.add(key);
-        opts.push({ value: nm, label: `${nm} — ${hostSuffix(t.url)}`, url: t.url });
+        opts.push({ value: nm, label: `${nm} Ã¢â‚¬â€ ${hostSuffix(t.url)}`, url: t.url });
       }
     });
     for (const nm of Object.values(draft.tabNames)) {
@@ -4514,6 +5594,21 @@ function LogicSheet({
     setActPicking(false);
     if (r) setActPick(r);
   };
+  const appendToTarget = (s: DraftStep) => {
+    if (addTarget === "else") {
+      setElseActions((prev) => [...prev, s]);
+      return;
+    }
+    const id = addTarget.startsWith("branch:") ? addTarget.slice(7) : "";
+    const targetId = branches.some((b) => b.id === id) ? id : (branches[0]?.id ?? "");
+    if (!targetId) {
+      setElseActions((prev) => [...prev, s]);
+    } else {
+      setBranches((prev) =>
+        prev.map((b) => (b.id === targetId ? { ...b, actions: [...b.actions, s] } : b)),
+      );
+    }
+  };
   const addThenAction = async () => {
     // Same rule as the top-level step: a script action is stored only when
     // it proves against the live values.
@@ -4528,8 +5623,8 @@ function LogicSheet({
         toast(
           "error",
           proof?.error
-            ? `The script did not verify — ${proof.error}`
-            : "The script did not verify — fix the reported problem and add it again.",
+            ? `The script did not verify Ã¢â‚¬â€ ${proof.error}`
+            : "The script did not verify Ã¢â‚¬â€ fix the reported problem and add it again.",
         );
         return;
       }
@@ -4557,7 +5652,9 @@ function LogicSheet({
     }
     const s: DraftStep = newStep(actKind, {
       label:
-        actKind === "runRecording" && actSubFlow ? `Run “${actSubFlow.recordingName}”` : undefined,
+        actKind === "runRecording" && actSubFlow
+          ? `Run Ã¢â‚¬Å“${actSubFlow.recordingName}Ã¢â‚¬Â`
+          : undefined,
       selector: actNeedsPick ? (actPick?.selector ?? null) : null,
       locator: actPick ? (semanticLocator(actPick) ?? null) : null,
       frameSelector: actPick?.frameSelector ?? null,
@@ -4603,21 +5700,7 @@ function LogicSheet({
       name: actPick?.name ?? null,
       meta,
     });
-    if (addTarget === "else") {
-      setElseActions((prev) => [...prev, s]);
-    } else {
-      const id = addTarget.startsWith("branch:") ? addTarget.slice(7) : "";
-      // A dangling target (deleted branch) falls back to the first check —
-      // actions must never vanish into a list that no longer exists.
-      const targetId = branches.some((b) => b.id === id) ? id : (branches[0]?.id ?? "");
-      if (!targetId) {
-        setElseActions((prev) => [...prev, s]);
-      } else {
-        setBranches((prev) =>
-          prev.map((b) => (b.id === targetId ? { ...b, actions: [...b.actions, s] } : b)),
-        );
-      }
-    }
+    appendToTarget(s);
     setActPick(null);
     setActUrl("");
     setActTag("");
@@ -4728,7 +5811,7 @@ function LogicSheet({
           elseAction: stopIfNone ? "fail" : "continue",
         },
         resilience: initial?.resilience ?? null,
-        label: `${summary}${totalActions ? ` → ${totalActions} action(s)` : ""}`,
+        label: `${summary}${totalActions ? ` -> ${totalActions} action(s)` : ""}`,
         meta,
       }),
     );
@@ -4778,24 +5861,24 @@ function LogicSheet({
               className="text-faint hover:text-danger"
               aria-label="Remove action"
             >
-              ×
+              Ãƒâ€”
             </button>
           </li>
         ))}
       </ul>
     ) : (
-      <p className="text-[11px] text-faint">No actions yet — build one below.</p>
+      <p className="text-[11px] text-faint">No actions yet Ã¢â‚¬â€ build one below.</p>
     );
   return (
     <Modal
       open
       onClose={onClose}
-      title={isEdit ? "Edit conditions" : "Conditions — if / otherwise"}
+      title={isEdit ? "Edit conditions" : "Conditions Ã¢â‚¬â€ if / otherwise"}
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
-          Checks run top to bottom — the first match wins and runs its actions. Nothing matches? The
-          Otherwise actions run (or the run simply carries on).
+          Checks run top to bottom Ã¢â‚¬â€ the first match wins and runs its actions. Nothing
+          matches? The Otherwise actions run (or the run simply carries on).
         </p>
         {branches.map((b, bi) => (
           <div key={b.id} className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
@@ -4811,7 +5894,7 @@ function LogicSheet({
                   className="ml-auto text-faint hover:text-danger"
                   aria-label="Remove this check"
                 >
-                  ×
+                  Ãƒâ€”
                 </button>
               ) : null}
             </div>
@@ -4846,7 +5929,7 @@ function LogicSheet({
                 />
                 {b.checkVar ? (
                   <p className="text-[11px] text-faint">
-                    Reads the saved value “{b.checkVar}” at replay.
+                    Reads the saved value Ã¢â‚¬Å“{b.checkVar}Ã¢â‚¬Â at replay.
                   </p>
                 ) : null}
               </div>
@@ -4861,7 +5944,7 @@ function LogicSheet({
                   className="w-full"
                 >
                   <MousePointer2 size={12} />{" "}
-                  {picking ? "On page — hover then click…" : "Pick element to watch"}
+                  {picking ? "On page Ã¢â‚¬â€ hover then clickÃ¢â‚¬Â¦" : "Pick element to watch"}
                 </Button>
               ) : (
                 <div className="rounded-xl border border-line bg-surface px-3 py-2">
@@ -4872,7 +5955,7 @@ function LogicSheet({
                   )}
                   {(b.pick?.frameSelector || b.frame) && b.source === "element" ? (
                     <p className="mt-1 text-[11px] text-brand-500">
-                      in iframe — replay checks inside it
+                      in iframe Ã¢â‚¬â€ replay checks inside it
                     </p>
                   ) : null}
                   <div className="mt-2 flex gap-2">
@@ -4915,14 +5998,15 @@ function LogicSheet({
                 {branchNeedsExpected(b) ? (
                   b.expectedVar ? (
                     <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
-                      Compares against the live saved value <strong>“{b.expectedVar}”</strong>
+                      Compares against the live saved value{" "}
+                      <strong>Ã¢â‚¬Å“{b.expectedVar}Ã¢â‚¬Â</strong>
                       <button
                         type="button"
                         onClick={() => patchBranch(b.id, { expectedVar: "" })}
                         className="ml-auto text-faint hover:text-text"
                         aria-label="Type a value instead"
                       >
-                        ×
+                        Ãƒâ€”
                       </button>
                     </p>
                   ) : (
@@ -4956,7 +6040,7 @@ function LogicSheet({
                 <p className="text-xs font-medium text-text">Then run these actions</p>
                 {addTarget === `branch:${b.id}` ? (
                   <span className="text-[11px] font-medium text-brand-600">
-                    ← new actions land here
+                    New actions land here
                   </span>
                 ) : (
                   <button
@@ -4985,11 +6069,9 @@ function LogicSheet({
         </Button>
         <div className="space-y-1 rounded-xl border border-line bg-surface2/50 p-3">
           <div className="flex items-center gap-2">
-            <p className="text-xs font-medium text-text">Otherwise — nothing above matched</p>
+            <p className="text-xs font-medium text-text">Otherwise Ã¢â‚¬â€ nothing above matched</p>
             {addTarget === "else" ? (
-              <span className="text-[11px] font-medium text-brand-600">
-                ← new actions land here
-              </span>
+              <span className="text-[11px] font-medium text-brand-600">New actions land here</span>
             ) : (
               <button
                 type="button"
@@ -5065,14 +6147,14 @@ function LogicSheet({
                 disabled={actPicking || !sessionId}
               >
                 <MousePointer2 size={12} />{" "}
-                {actPicking ? "Picking…" : actPick ? actPick.tag : "Pick"}
+                {actPicking ? "PickingÃ¢â‚¬Â¦" : actPick ? actPick.tag : "Pick"}
               </Button>
             ) : null}
           </div>
           {actNeedsPick && actPick ? (
             <>
               <p className="truncate font-mono text-[11px] text-faint">
-                {actPick.tag} — "{actPick.text.slice(0, 40)}"
+                {actPick.tag} Ã¢â‚¬â€ "{actPick.text.slice(0, 40)}"
               </p>
               {actPick.frameSelector ? (
                 <p
@@ -5105,7 +6187,7 @@ function LogicSheet({
           ) : null}
           {actKind === "tabOpen" ? (
             <Input
-              placeholder="Tab name — e.g. inbox (auto tab1/tab2)"
+              placeholder="Tab name Ã¢â‚¬â€ e.g. inbox (auto tab1/tab2)"
               value={actTag}
               onChange={(e) => setActTag(e.target.value)}
             />
@@ -5116,7 +6198,9 @@ function LogicSheet({
               onChange={(e) => setActTabTarget(e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
             >
-              <option value="">{actKind === "tabSwitch" ? "Switch to tab…" : "Close tab…"}</option>
+              <option value="">
+                {actKind === "tabSwitch" ? "Switch to tabÃ¢â‚¬Â¦" : "Close tabÃ¢â‚¬Â¦"}
+              </option>
               {tabOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -5138,7 +6222,7 @@ function LogicSheet({
           {actKind === "press" ? (
             <>
               <Input
-                placeholder="Key — e.g. Enter"
+                placeholder="Key Ã¢â‚¬â€ e.g. Enter"
                 value={actKey}
                 onChange={(e) => setActKey(e.target.value)}
               />
@@ -5172,8 +6256,12 @@ function LogicSheet({
               initialSource={actScriptFrag?.source}
               initialVariable={actScriptFrag?.variable}
               initialHash={actScriptFrag?.hash}
+              initialBatch={actScriptFrag?.batch ?? null}
               variables={variables}
               varValues={draft.varValues}
+              sessionId={sessionId}
+              pageId={pageId}
+              profileId={profileId}
               onChange={(frag) => setActScriptFrag(frag)}
             />
           ) : null}
@@ -5206,7 +6294,7 @@ function LogicSheet({
             </>
           ) : null}
           {actNeedsValueVar && actVar ? (
-            <p className="text-[11px] text-faint">Using the saved value “{actVar}”.</p>
+            <p className="text-[11px] text-faint">Using the saved value Ã¢â‚¬Å“{actVar}Ã¢â‚¬Â.</p>
           ) : null}
           <Button
             size="sm"
@@ -5217,6 +6305,18 @@ function LogicSheet({
           >
             + Add action
           </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => setShowAgent(true)}
+            className="w-full"
+            data-testid="conditions-agent-step"
+          >
+            <Sparkles size={12} /> Add logic / AI
+          </Button>
+          <p className="text-[11px] text-faint">
+            Add a Smart step (Rhai, free replay) or an AI step (thinks every run) to this check.
+          </p>
         </div>
 
         <div className="flex justify-end gap-2">
@@ -5232,6 +6332,29 @@ function LogicSheet({
           </Button>
         </div>
       </div>
+      {showAgent ? (
+        <AgentStepSheet
+          onAdd={appendToTarget}
+          onClose={() => setShowAgent(false)}
+          variables={variables}
+          varValues={draft.varValues}
+          sessionId={sessionId}
+          pageId={pageId}
+          profileId={profileId}
+          onAi={() => {
+            setShowAgent(false);
+            setShowAgentAi(true);
+          }}
+        />
+      ) : null}
+      {showAgentAi ? (
+        <AiSheet
+          onAdd={appendToTarget}
+          onClose={() => setShowAgentAi(false)}
+          variables={variables}
+          varValues={draft.varValues}
+        />
+      ) : null}
     </Modal>
   );
 }
@@ -5355,7 +6478,7 @@ function ReadFileSheet({
       picked = null;
     }
     if (!picked) {
-      // Native dialog unavailable or cancelled — the HTML file input still opens the OS picker.
+      // Native dialog unavailable or cancelled Ã¢â‚¬â€ the HTML file input still opens the OS picker.
       setPicking(false);
       fileInputRef.current?.click();
       return;
@@ -5419,7 +6542,7 @@ function ReadFileSheet({
     else if (ext === "json") setFormat("json");
     else if (ext === "xlsx" || ext === "xls") setFormat("xlsx");
     else setFormat("txt");
-    // for dialog-less env we synthesize a path as file.name (not full OS path) — playback will try to resolve relative to data dir
+    // for dialog-less env we synthesize a path as file.name (not full OS path) Ã¢â‚¬â€ playback will try to resolve relative to data dir
     if (!filePath) setFilePath(file.name);
     const text = await file.text().catch(() => "");
     setPreview(text.slice(0, 2000));
@@ -5461,12 +6584,17 @@ function ReadFileSheet({
     <Modal
       open
       onClose={onClose}
-      title={isEdit ? `Edit read — ${initial?.variable ?? "file"}` : "Read — file to variables"}
+      title={
+        isEdit
+          ? `Edit read Ã¢â‚¬â€ ${initial?.variable ?? "file"}`
+          : "Read Ã¢â‚¬â€ file to variables"
+      }
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
           Pick a file via the explorer. We detect columns (csv/xlsx) or keys (json) and let you map
-          each to a variable. Works even after app restart — cursor for incremental is persisted.
+          each to a variable. Works even after app restart Ã¢â‚¬â€ cursor for incremental is
+          persisted.
         </p>
         <div className="flex gap-2">
           <Button
@@ -5475,7 +6603,7 @@ function ReadFileSheet({
             onClick={() => void handlePickFile()}
             disabled={picking}
           >
-            {picking ? "Picking…" : "Choose file…"}
+            {picking ? "PickingÃ¢â‚¬Â¦" : "Choose fileÃ¢â‚¬Â¦"}
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setShowWorkspace(true)}>
             Browse saved
@@ -5499,7 +6627,7 @@ function ReadFileSheet({
           />
         ) : null}
         <Input
-          placeholder="File path (from picker) — you can also paste a path"
+          placeholder="File path (from picker) Ã¢â‚¬â€ you can also paste a path"
           value={filePath}
           onChange={(e) => setFilePath(e.target.value)}
         />
@@ -5545,8 +6673,8 @@ function ReadFileSheet({
             <code className="rounded bg-surface px-1">
               {fileName || "file"}::{mode}
             </code>{" "}
-            — current index {draft.getCursor(`${fileName}::${mode}`)} (persists after restart via
-            draft store; Rust side persists under human_recordings/.cursors).
+            Ã¢â‚¬â€ current index {draft.getCursor(`${fileName}::${mode}`)} (persists after restart
+            via draft store; Rust side persists under human_recordings/.cursors).
           </p>
         ) : null}
         {format === "txt" ? (
@@ -5568,7 +6696,7 @@ function ReadFileSheet({
         ) : null}
         {format === "csv" || format === "xlsx" ? (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-text">Columns → variables</p>
+            <p className="text-xs font-medium text-text">Columns to variables</p>
             {!csvHeaders.length ? (
               <p className="text-[11px] text-faint">
                 Pick a CSV/Excel file via the HTML input to auto-detect headers, then map each
@@ -5580,7 +6708,7 @@ function ReadFileSheet({
                 <span className="w-28 truncate rounded bg-surface2 px-2 py-1 text-xs font-mono text-text">
                   {h}
                 </span>
-                <span className="text-faint">→</span>
+                <span className="text-faint">to</span>
                 <div className="flex-1">
                   <VariableSelect
                     value={csvMap[h] ?? ""}
@@ -5609,7 +6737,7 @@ function ReadFileSheet({
             ) : null}
             {csvHeaders.length ? (
               <p className="text-[11px] text-faint">
-                Mode <strong>{mode}</strong> —{" "}
+                Mode <strong>{mode}</strong> Ã¢â‚¬â€{" "}
                 {mode === "whole"
                   ? "every mapped column saves its whole column (all rows, one per line)"
                   : "one row is picked and each mapped column saves that row's cell"}
@@ -5620,7 +6748,7 @@ function ReadFileSheet({
         ) : null}
         {format === "json" ? (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-text">JSON keys → variables</p>
+            <p className="text-xs font-medium text-text">JSON keys to variables</p>
             {!jsonKeys.length ? (
               <p className="text-[11px] text-faint">
                 Load a JSON file via the HTML picker to detect keys (supports nested e.g. user.name
@@ -5632,7 +6760,7 @@ function ReadFileSheet({
                 <span className="w-36 truncate rounded bg-surface2 px-2 py-1 text-xs font-mono text-text">
                   {k}
                 </span>
-                <span className="text-faint">→</span>
+                <span className="text-faint">to</span>
                 <div className="flex-1">
                   <VariableSelect
                     value={jsonMap[k] ?? ""}
@@ -5667,17 +6795,17 @@ function ReadFileSheet({
         <div className="rounded-xl border border-line bg-surface2 p-3">
           <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs font-medium text-text">
-              Preview — only what you mapped will be saved
+              Preview Ã¢â‚¬â€ only what you mapped will be saved
             </p>
             {mapped ? (
               <span className="text-[11px] text-faint">
                 {mapped.totalRows} row{mapped.totalRows === 1 ? "" : "s"} in file
-                {mapped.truncated ? " · showing first 2k" : ""}
+                {mapped.truncated ? " Ã‚Â· showing first 2k" : ""}
               </span>
             ) : null}
           </div>
           {mappedBusy && !mapped ? (
-            <p className="text-[11px] text-faint">Reading mapped data…</p>
+            <p className="text-[11px] text-faint">Reading mapped dataÃ¢â‚¬Â¦</p>
           ) : mappedError ? (
             <p className="text-[11px] text-danger">{mappedError}</p>
           ) : mapped ? (
@@ -5718,7 +6846,7 @@ function ReadFileSheet({
               if (format === "json") meta["jsonMap"] = JSON.stringify(jsonMap);
               if (format === "txt" && variable) meta["variable"] = variable;
               // Every mapped variable is stored on the step (comma-joined) so
-              // later steps list ALL of them — never just the first.
+              // later steps list ALL of them Ã¢â‚¬â€ never just the first.
               const mappedVars =
                 format === "csv" || format === "xlsx"
                   ? Object.values(csvMap).filter(Boolean)
@@ -5732,11 +6860,11 @@ function ReadFileSheet({
                 newStep("read", {
                   variable: allVars,
                   resilience: initial?.resilience ?? null,
-                  label: `Read ${fileName || "file"} → ${mappedVars.join(", ") || "var"}`,
+                  label: `Read ${fileName || "file"} -> ${mappedVars.join(", ") || "var"}`,
                   meta,
                 }),
               );
-              // Seed preview values from the mapped preview's first values —
+              // Seed preview values from the mapped preview's first values Ã¢â‚¬â€
               // real column data, never raw file snippets.
               if (mapped && Object.keys(mapped.sample).length) {
                 draft.setVarValues({ ...mapped.sample });
@@ -5789,7 +6917,7 @@ function WriteFileSheet({
     }
     return fallback;
   };
-  // Single full destination path — like a normal "Save As" dialog, no separate dir/file fields.
+  // Single full destination path Ã¢â‚¬â€ like a normal "Save As" dialog, no separate dir/file fields.
   const [savePath, setSavePath] = useState(initialMeta["path"] ?? initial?.value ?? "");
   const [format, setFormat] = useState<"txt" | "csv" | "xlsx" | "json">(
     (initialMeta["format"] as "txt" | "csv" | "xlsx" | "json" | undefined) ?? "txt",
@@ -5800,7 +6928,7 @@ function WriteFileSheet({
   const [sourceVar, setSourceVar] = useState(initialMeta["variable"] ?? initial?.variable ?? "");
   // Column/key rows carry a stable id so renaming never remounts the input
   // (keying rows by name stole focus on every keystroke). Saved format is
-  // unchanged — plain {name: variable} maps in meta.
+  // unchanged Ã¢â‚¬â€ plain {name: variable} maps in meta.
   const rowSeq = useRef(0);
   const mapToRows = (map: Record<string, string>): MapRow[] =>
     Object.entries(map).map(([name, variable]) => ({
@@ -5856,18 +6984,18 @@ function WriteFileSheet({
     }
     if (format === "txt") {
       return sourceVar
-        ? `{{${sourceVar}}} → will be written as text to ${fileName || "file"}.${format}`
+        ? `{{${sourceVar}}} -> will be written as text to ${fileName || "file"}.${format}`
         : "Pick a variable to write";
     }
     if (format === "csv" || format === "xlsx") {
-      const cols = csvRows.map((r) => r.name || "…");
+      const cols = csvRows.map((r) => r.name || "Ã¢â‚¬Â¦");
       const vars = csvRows.map((r) => r.variable);
-      return `CSV columns: ${cols.join(", ")} → variables: ${vars.map((v) => (v ? `{{${v}}}` : "_")).join(", ")}`;
+      return `CSV columns: ${cols.join(", ")} -> variables: ${vars.map((v) => (v ? `{{${v}}}` : "_")).join(", ")}`;
     }
     return "";
   }, [format, jsonTemplate, variables, jsonRows, csvRows, fileName, sourceVar]);
   const handleDirPick = async () => {
-    // Normal Save As dialog — the user picks the full folder + file name in one step.
+    // Normal Save As dialog Ã¢â‚¬â€ the user picks the full folder + file name in one step.
     let picked: string | null = null;
     try {
       picked = await trySavePicker(savePath || `output.${format}`);
@@ -5875,7 +7003,10 @@ function WriteFileSheet({
       picked = null;
     }
     if (!picked) {
-      toast("error", "File dialog unavailable — type the full destination path below instead.");
+      toast(
+        "error",
+        "File dialog unavailable Ã¢â‚¬â€ type the full destination path below instead.",
+      );
       return;
     }
     setSavePath(picked);
@@ -5893,7 +7024,7 @@ function WriteFileSheet({
     <Modal
       open
       onClose={onClose}
-      title={isEdit ? "Edit write step" : "Write — save variables to file"}
+      title={isEdit ? "Edit write step" : "Write Ã¢â‚¬â€ save variables to file"}
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
@@ -5902,7 +7033,7 @@ function WriteFileSheet({
         </p>
         <div className="flex gap-2">
           <Input
-            placeholder="File name — e.g. report.xlsx"
+            placeholder="File name Ã¢â‚¬â€ e.g. report.xlsx"
             value={savePath.split(/[/\\]/).pop() ?? savePath}
             onChange={(e) => {
               const name = e.target.value;
@@ -5912,10 +7043,10 @@ function WriteFileSheet({
             className="flex-1"
           />
           <Button variant="secondary" size="sm" onClick={() => setShowWorkspace(true)}>
-            Browse folders…
+            Browse foldersÃ¢â‚¬Â¦
           </Button>
           <Button variant="secondary" size="sm" onClick={() => void handleDirPick()}>
-            Choose location…
+            Choose locationÃ¢â‚¬Â¦
           </Button>
         </div>
         {savePath.includes("/") || savePath.includes("\\") ? (
@@ -5975,17 +7106,19 @@ function WriteFileSheet({
         </div>
         {format === "txt" && sourceVar ? (
           <p className="text-[11px] text-faint">
-            Will {writeMode} the saved value “{sourceVar}” to {savePath || "chosen location"}
+            Will {writeMode} the saved value Ã¢â‚¬Å“{sourceVar}Ã¢â‚¬Â to{" "}
+            {savePath || "chosen location"}
           </p>
         ) : null}
         {!savePath.trim() ? (
           <p className="text-xs text-amber-600">
-            Pick a location first — click "Choose location…" to open the normal save dialog.
+            Pick a location first Ã¢â‚¬â€ click "Choose locationÃ¢â‚¬Â¦" to open the normal save
+            dialog.
           </p>
         ) : null}
         {format === "csv" || format === "xlsx" ? (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-text">Columns → variables</p>
+            <p className="text-xs font-medium text-text">Columns to variables</p>
             {csvRows.map((row) => (
               <div key={row.id} className="flex gap-2">
                 <Input
@@ -6014,7 +7147,7 @@ function WriteFileSheet({
                   size="sm"
                   onClick={() => setCsvRows((rows) => rows.filter((r) => r.id !== row.id))}
                 >
-                  ×
+                  Ãƒâ€”
                 </Button>
               </div>
             ))}
@@ -6043,7 +7176,7 @@ function WriteFileSheet({
         {format === "json" ? (
           <div className="space-y-2">
             <div className="flex gap-2">
-              <p className="flex-1 text-xs font-medium text-text">Keys → variables (quick mask)</p>
+              <p className="flex-1 text-xs font-medium text-text">Keys to variables (quick mask)</p>
               <p className="text-[11px] text-faint">or use custom template below</p>
             </div>
             {jsonRows.map((row) => (
@@ -6074,7 +7207,7 @@ function WriteFileSheet({
                   size="sm"
                   onClick={() => setJsonRows((rows) => rows.filter((r) => r.id !== row.id))}
                 >
-                  ×
+                  Ãƒâ€”
                 </Button>
               </div>
             ))}
@@ -6091,7 +7224,7 @@ function WriteFileSheet({
               + Key
             </Button>
             <p className="text-xs font-medium text-text">
-              Custom JSON template (with {"{{var}}"} — preview on the right)
+              Custom JSON template (with {"{{var}}"} Ã¢â‚¬â€ preview on the right)
             </p>
             <ValueAssist
               variables={variables}
@@ -6137,7 +7270,7 @@ function WriteFileSheet({
                 writeMode,
               };
               // Every mapped variable is stored on the step (comma-joined) so
-              // later steps list ALL of them — never just the first.
+              // later steps list ALL of them Ã¢â‚¬â€ never just the first.
               const mappedVars =
                 format === "csv" || format === "xlsx"
                   ? csvRows.map((r) => r.variable).filter(Boolean)
@@ -6165,8 +7298,8 @@ function WriteFileSheet({
               toast(
                 "success",
                 isEdit
-                  ? `Write step updated → ${fullPath}`
-                  : `Write step → ${fullPath} (${writeMode})`,
+                  ? `Write step updated -> ${fullPath}`
+                  : `Write step -> ${fullPath} (${writeMode})`,
               );
               onClose();
             }}
@@ -6202,10 +7335,10 @@ function DeleteFileSheet({
   const [confirming, setConfirming] = useState(false);
   const fileName = (filePath.split(/[/\\]/).pop() ?? filePath).trim();
   return (
-    <Modal open onClose={onClose} title={isEdit ? "Edit delete" : "Delete — file to remove"}>
+    <Modal open onClose={onClose} title={isEdit ? "Edit delete" : "Delete Ã¢â‚¬â€ file to remove"}>
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
-          Deletes only inside the AI workspace — pick a saved file below. Anything outside is
+          Deletes only inside the AI workspace Ã¢â‚¬â€ pick a saved file below. Anything outside is
           refused at replay, so there is no OS file picker here on purpose.
         </p>
         <div className="flex gap-2">
@@ -6224,7 +7357,7 @@ function DeleteFileSheet({
           />
         ) : null}
         <Input
-          placeholder="File path — usually a workspace file name"
+          placeholder="File path Ã¢â‚¬â€ usually a workspace file name"
           value={filePath}
           onChange={(e) => setFilePath(e.target.value)}
         />
@@ -6241,7 +7374,7 @@ function DeleteFileSheet({
             onChange={(e) => setMode(e.target.value as typeof mode)}
             className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           >
-            <option value="whole">Whole file — remove it completely</option>
+            <option value="whole">Whole file Ã¢â‚¬â€ remove it completely</option>
             <option value="first">First line / first row</option>
             <option value="last">Last line / last row</option>
             <option value="nth">Nth line / row</option>
@@ -6347,7 +7480,7 @@ function DeleteFileSheet({
 
 /**
  * Warns about `{{tokens}}` with no saved value (they stop the run at
- * replay) and offers the near-miss saved value in one click. Warning only —
+ * replay) and offers the near-miss saved value in one click. Warning only Ã¢â‚¬â€
  * never blocking: the value may legitimately arrive from a later-added step.
  */
 function UnknownVarsHint({
@@ -6375,7 +7508,7 @@ function UnknownVarsHint({
         const s = suggestVarName(t, variables);
         return (
           <p key={t} className="text-text">
-            {`{{${t}}}`} has no saved value yet — the step would stop at replay.{" "}
+            {`{{${t}}}`} has no saved value yet Ã¢â‚¬â€ the step would stop at replay.{" "}
             {s ? (
               <button
                 type="button"
@@ -6391,6 +7524,278 @@ function UnknownVarsHint({
     </div>
   );
 }
+
+/** One user-facing "Add logic / AI" surface. A Smart step is authored by
+ * AI once and replays as verified Rhai with zero model calls; an AI step
+ * thinks on every replay and can use browser, file, and connected-app tools.
+ * Simple conditions stay native (no AI) and route to the Conditions sheet. */
+export function AgentStepSheet({
+  onAdd,
+  onClose,
+  variables,
+  varValues,
+  initial,
+  initialMode = "choose",
+  onAi,
+  onCondition,
+  sessionId,
+  pageId,
+  profileId,
+}: {
+  onAdd: (s: DraftStep) => void;
+  onClose: () => void;
+  variables: string[];
+  varValues: Record<string, string>;
+  initial?: DraftStep | null;
+  initialMode?: "choose" | "script";
+  onAi?: () => void;
+  onCondition?: () => void;
+  sessionId?: string | null;
+  pageId?: string | null;
+  profileId?: string | null;
+}) {
+  const [mode, setMode] = useState<"choose" | "script" | "ai">(
+    initialMode === "script" ? "script" : "choose",
+  );
+  const [providers, setProviders] = useState<AdapterStatus[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetchProviderStatus()
+      .then((list) => {
+        if (!cancelled) setProviders(list.filter((p) => p.configured));
+      })
+      .catch(() => {
+        if (!cancelled) setProviders([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const providerLine =
+    providers === null
+      ? "Checking AI providers..."
+      : providers.length
+        ? `Connected: ${providers.map((p) => p.displayName).join(", ")}`
+        : "No AI provider connected. Simple conditions still work; Smart step generation and AI steps need one.";
+  if (mode === "script") {
+    return (
+      <Modal open onClose={onClose} title={initial ? "Edit smart step" : "Smart step (Rhai)"}>
+        <ScriptStepForm
+          onAdd={onAdd}
+          onClose={onClose}
+          variables={variables}
+          varValues={varValues}
+          initial={initial}
+          sessionId={sessionId}
+          pageId={pageId}
+          profileId={profileId}
+        />
+      </Modal>
+    );
+  }
+  return (
+    <Modal open onClose={onClose} title="Add logic or AI">
+      <div className="space-y-3">
+        <p className="text-xs text-muted">
+          Mix browser actions, Smart logic, and AI freely. You can add more at any point Ã¢â‚¬â€
+          this never locks the recording into a mode.
+        </p>
+        <p className="text-[11px] text-faint" data-testid="agent-provider-line">
+          {providerLine}
+        </p>
+        {onCondition ? (
+          <button
+            type="button"
+            data-testid="agent-choose-condition"
+            onClick={() => onCondition?.()}
+            className="w-full rounded-xl border border-line bg-surface px-3 py-3 text-left transition-colors hover:border-brand-500/60 hover:bg-brand-500/5"
+          >
+            <span className="flex items-center gap-2 text-sm font-medium text-text">
+              <Layers size={14} /> Simple condition Ã¢â‚¬â€ no AI
+            </span>
+            <span className="mt-1 block text-xs text-muted">
+              If an element exists, contains text, or a number is above or below a value. Choose and
+              fill it in.
+            </span>
+          </button>
+        ) : null}
+        <button
+          type="button"
+          data-testid="agent-choose-script"
+          onClick={() => setMode("script")}
+          className="w-full rounded-xl border border-line bg-surface px-3 py-3 text-left transition-colors hover:border-brand-500/60 hover:bg-brand-500/5"
+        >
+          <span className="flex items-center gap-2 text-sm font-medium text-text">
+            <Bot size={14} /> Smart step Ã¢â‚¬â€ AI writes Rhai once
+          </span>
+          <span className="mt-1 block text-xs text-muted">
+            Describe a browser action, wait, condition, or transform. Keres has the full page tool
+            set, proves it live, then replays it free.
+          </span>
+          <span className="mt-1 block text-[11px] text-faint">
+            Generate uses AI. Verification and replay run on this machine.
+          </span>
+        </button>
+        <button
+          type="button"
+          data-testid="agent-choose-ai"
+          onClick={() => {
+            if (onAi) {
+              setMode("ai");
+              onAi();
+            }
+          }}
+          className="w-full rounded-xl border border-line bg-surface px-3 py-3 text-left transition-colors hover:border-brand-500/60 hover:bg-brand-500/5"
+        >
+          <span className="flex items-center gap-2 text-sm font-medium text-text">
+            <Sparkles size={14} /> AI step Ã¢â‚¬â€ thinks every run
+          </span>
+          <span className="mt-1 block text-xs text-muted">
+            Ask AI to summarize, extract, decide, draft, or use connected apps on every replay.
+          </span>
+          <span className="mt-1 block text-[11px] text-faint">
+            Needs a connected AI provider each run. Cost is tracked per step.
+          </span>
+        </button>
+        <div className="flex justify-end">
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Script authoring form shared by the Agent sheet and Script-step editing. */
+function ScriptStepForm({
+  onAdd,
+  onClose,
+  variables,
+  varValues,
+  initial,
+  sessionId,
+  pageId,
+  profileId,
+}: {
+  onAdd: (s: DraftStep) => void;
+  onClose: () => void;
+  variables: string[];
+  varValues: Record<string, string>;
+  initial?: DraftStep | null;
+  sessionId?: string | null;
+  pageId?: string | null;
+  profileId?: string | null;
+}) {
+  const [frag, setFrag] = useState<ScriptFragment | null>(
+    initial?.script
+      ? {
+          source: initial.script.source,
+          variable: initial.variable ?? "",
+          hash: initial.script.verifiedOutputHash ?? null,
+          verifiedFor: initial.script.verifiedOutputHash ? initial.script.source : null,
+          batch: initial.script.batch ?? null,
+        }
+      : null,
+  );
+  const [busy, setBusy] = useState(false);
+  const editorRef = useRef<ScriptStepEditorHandle>(null);
+  const add = async () => {
+    if (!frag?.source.trim()) {
+      toast("error", "Describe or write a script first.");
+      return;
+    }
+    if (!frag.variable.trim()) {
+      toast("error", "Choose the variable that should receive the result.");
+      return;
+    }
+    setBusy(true);
+    try {
+      let hash = frag.hash;
+      if (frag.verifiedFor !== frag.source) {
+        const proof = await editorRef.current?.verify();
+        if (!proof?.ok) {
+          toast(
+            "error",
+            proof?.error
+              ? `The script did not verify Ã¢â‚¬â€ ${proof.error}`
+              : "The script did not verify Ã¢â‚¬â€ fix the reported problem and add it again.",
+          );
+          return;
+        }
+        hash = proof.hash ?? hash;
+      }
+      onAdd(
+        newStep("script", {
+          script: {
+            source: frag.source,
+            version: 1,
+            verifiedOutputHash: hash,
+            batch: frag.batch ?? null,
+          },
+          variable: frag.variable.trim(),
+          resilience: initial?.resilience ?? null,
+          label: frag.summary?.trim().slice(0, 120) || initial?.label,
+        }),
+      );
+      toast("success", initial ? "Script updated." : "Script step added.");
+      onClose();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      <ScriptStepEditor
+        ref={editorRef}
+        initialSource={frag?.source}
+        initialVariable={frag?.variable}
+        initialHash={frag?.hash}
+        variables={variables}
+        varValues={varValues}
+        sessionId={sessionId}
+        pageId={pageId}
+        profileId={profileId}
+        onChange={(next) => setFrag(next)}
+      />
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          onClick={() => void add()}
+          disabled={busy || !frag?.source.trim() || !frag.variable.trim()}
+        >
+          {busy ? "ProvingÃ¢â‚¬Â¦" : initial ? "Save changes" : "Add script step"}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+const AI_PRESETS: Array<{ label: string; prompt: string }> = [
+  {
+    label: "Summarize",
+    prompt: "Summarize the most important points on this page in five bullets.",
+  },
+  {
+    label: "Extract fields",
+    prompt: "Extract the key fields from this page and name each one clearly.",
+  },
+  {
+    label: "Decide",
+    prompt: "Decide whether this page shows the condition I need, and explain briefly.",
+  },
+  {
+    label: "Draft text",
+    prompt: "Write a short, professional message based on the content on this page.",
+  },
+  {
+    label: "Use an app",
+    prompt: "Send the summary to [destination] using the connected app I choose.",
+  },
+];
 
 function AiSheet({
   onAdd,
@@ -6410,7 +7815,7 @@ function AiSheet({
   const [prompt, setPrompt] = useState(initial?.value ?? "");
   // No answer declarations: the AI names its own answers and every key
   // becomes a saved value (backend splits undeclared JSON answers). Old
-  // steps that declared names keep working — their names still route.
+  // steps that declared names keep working Ã¢â‚¬â€ their names still route.
   const [provider, setProvider] = useState<string>(initial?.meta?.["provider"] ?? "");
   const [model, setModel] = useState<string>(initial?.meta?.["model"] ?? "");
   const [allowDeletes, setAllowDeletes] = useState(
@@ -6429,7 +7834,7 @@ function AiSheet({
       return [];
     }
   });
-  // Saved files only — the Files page manages uploads, so the AI step just
+  // Saved files only Ã¢â‚¬â€ the Files page manages uploads, so the AI step just
   // picks from the workspace. The picker stays open: pick several files in
   // a row, Done when finished.
   const attachSaved = (abs: string) => {
@@ -6459,7 +7864,7 @@ function AiSheet({
     },
     [prompt],
   );
-  // token suggestions parsed from prompt (inputs only — answers are the
+  // token suggestions parsed from prompt (inputs only Ã¢â‚¬â€ answers are the
   // AI's business now and are never declared here)
   const promptTokens = useMemo(() => {
     const tokens = new Set<string>();
@@ -6502,23 +7907,26 @@ function AiSheet({
       onClose={onClose}
       title={
         isEdit
-          ? `Edit AI step — decides ${initial?.variable?.trim() ? initial.variable : "its own answers"}`
-          : "AI decides — let AI fill in values"
+          ? `Edit AI step Ã¢â‚¬â€ decides ${initial?.variable?.trim() ? initial.variable : "its own answers"}`
+          : "AI step Ã¢â‚¬â€ let AI fill in values"
       }
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="space-y-1 rounded-xl border border-line bg-surface2/50 p-3 text-xs text-muted">
-          <p className="font-medium text-text">Just describe what you want — no setup needed.</p>
+          <p className="font-medium text-text">
+            Just describe what you want Ã¢â‚¬â€ no setup needed.
+          </p>
           <ul className="list-inside list-disc space-y-0.5">
             <li>
               The AI already sees every saved value, your connected services, and saved files. With
               the recorder browser open it can also see and drive the page.
             </li>
             <li>
-              Try: “Summarize the inbox and send it to #sales” · “How many orders are saved?” ·
-              “Read the total — if it is over 100, go to step 5”.
+              Try: Ã¢â‚¬Å“Summarize the inbox and send it to #salesÃ¢â‚¬Â Ã‚Â· Ã¢â‚¬Å“How many
+              orders are saved?Ã¢â‚¬Â Ã‚Â· Ã¢â‚¬Å“Read the total Ã¢â‚¬â€ if it is over 100, go to
+              step 5Ã¢â‚¬Â.
             </li>
-            <li>To jump somewhere on a condition, ask plainly — no If step needed.</li>
+            <li>To jump somewhere on a condition, ask plainly Ã¢â‚¬â€ no If step needed.</li>
           </ul>
         </div>
 
@@ -6528,7 +7936,7 @@ function AiSheet({
             <span className="text-[11px] text-faint">
               {variables.length
                 ? `Sees ${variables.length} saved value${variables.length === 1 ? "" : "s"} automatically`
-                : "No saved values yet — answers from page and services"}
+                : "No saved values yet Ã¢â‚¬â€ answers from page and services"}
             </span>
           </div>
           <textarea
@@ -6539,6 +7947,21 @@ function AiSheet({
             placeholder="Summarize the inbox and send it to #sales"
             className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
           />
+          <div className="flex flex-wrap gap-1.5" data-testid="ai-presets">
+            {AI_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setPrompt(preset.prompt);
+                  promptRef.current?.focus();
+                }}
+                className="rounded-full border border-line bg-surface2 px-2.5 py-1 text-[11px] text-muted transition-colors hover:border-brand-500/40 hover:text-text"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="block text-xs font-medium text-text">
               Pin a saved value (optional)
@@ -6556,10 +7979,10 @@ function AiSheet({
                 }}
                 className="mt-1 w-full rounded-xl border border-line bg-surface px-2 py-1.5 text-sm"
               >
-                <option value="">Choose a saved value…</option>
+                <option value="">Choose a saved valueÃ¢â‚¬Â¦</option>
                 {variables.map((v) => (
                   <option key={v} value={v}>
-                    {v} — {varValues[v]?.slice(0, 18) || "—"}
+                    {v} Ã¢â‚¬â€ {varValues[v]?.slice(0, 18) || "Ã¢â‚¬â€"}
                   </option>
                 ))}
                 <option value="clipboard">{"{{clipboard}} (live at replay)"}</option>
@@ -6585,16 +8008,16 @@ function AiSheet({
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button size="sm" variant="secondary" onClick={() => setShowSavedPicker(true)}>
-                Attach saved files…
+                Attach saved filesÃ¢â‚¬Â¦
               </Button>
               {staged.length ? (
                 <span className="text-[11px] text-faint">
-                  {staged.length} file{staged.length === 1 ? "" : "s"} — the AI reads{" "}
+                  {staged.length} file{staged.length === 1 ? "" : "s"} Ã¢â‚¬â€ the AI reads{" "}
                   {staged.length === 1 ? "it" : "them"} with your instruction.
                 </span>
               ) : (
                 <span className="text-[11px] text-faint">
-                  Give the AI files to work with — add uploads on the Files page first.
+                  Give the AI files to work with Ã¢â‚¬â€ add uploads on the Files page first.
                 </span>
               )}
             </div>
@@ -6615,7 +8038,7 @@ function AiSheet({
                       className="text-faint hover:text-danger"
                       aria-label={`Remove ${name}`}
                     >
-                      ×
+                      Ãƒâ€”
                     </button>
                   </li>
                 ))}
@@ -6627,13 +8050,13 @@ function AiSheet({
           <WorkspaceFilePicker
             onPick={(abs) => attachSaved(abs)}
             onClose={() => setShowSavedPicker(false)}
-            title="Attach saved files — tap each file, then Done"
+            title="Attach saved files Ã¢â‚¬â€ tap each file, then Done"
             selectionTray={staged}
           />
         ) : null}
 
         <div className="rounded-xl border border-line bg-surface2/50 p-3">
-          <p className="text-xs font-medium text-text">Answers — the AI decides</p>
+          <p className="text-xs font-medium text-text">Answers Ã¢â‚¬â€ the AI decides</p>
           <p className="mt-0.5 text-[11px] text-faint">
             No need to name anything: the AI returns named answers (for example username and
             password) and each one automatically becomes a saved value for later steps. Preview
@@ -6656,11 +8079,13 @@ function AiSheet({
                 }}
                 className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
               >
-                <option value="">{loadingProviders ? "Loading…" : "Auto (first connected)"}</option>
+                <option value="">
+                  {loadingProviders ? "LoadingÃ¢â‚¬Â¦" : "Auto (first connected)"}
+                </option>
                 {providers.map((p) => (
                   <option key={String(p.providerId)} value={String(p.providerId)}>
                     {String(p.providerId)}
-                    {p.configured ? " ✓" : ""}
+                    {p.configured ? " Ã¢Å“â€œ" : ""}
                   </option>
                 ))}
               </select>
@@ -6670,7 +8095,7 @@ function AiSheet({
                 key={provider || "auto"}
                 idPrefix="human-model"
                 allowAuto
-                emptyHint="Auto — first connected model."
+                emptyHint="Auto Ã¢â‚¬â€ first connected model."
                 models={modelsForProvider}
                 value={model}
                 onChange={setModel}
@@ -6680,8 +8105,8 @@ function AiSheet({
         </details>
         {configured.length === 0 ? (
           <p className="text-xs text-amber-600">
-            No AI provider connected — connect one under Workflows → AI providers. Replays pause on
-            AI steps until then.
+            No AI provider connected. Connect one under Workflows, AI providers. Replays pause on AI
+            steps until then.
           </p>
         ) : null}
 
@@ -6702,8 +8127,8 @@ function AiSheet({
         </label>
 
         <p className="text-[11px] text-faint">
-          Replay runs this step live and the run log shows what the AI did — answers become saved
-          values for later steps automatically.
+          Replay runs this step live and the run log shows what the AI did Ã¢â‚¬â€ answers become
+          saved values for later steps automatically.
         </p>
 
         <div className="flex justify-end gap-2">
@@ -6727,13 +8152,13 @@ function AiSheet({
                   value: prompt,
                   variable: "",
                   resilience: initial?.resilience ?? null,
-                  label: "AI decides",
+                  label: prompt.trim().slice(0, 120) || "AI step",
                   meta,
                 }),
               );
               toast(
                 "success",
-                isEdit ? "AI step updated" : "AI step added — it names its own answers",
+                isEdit ? "AI step updated" : "AI step added Ã¢â‚¬â€ it names its own answers",
               );
               onClose();
             }}
@@ -6773,7 +8198,7 @@ function ExportSheet({
     }
     setBusy(true);
     try {
-      const script = `(() => { const el=document.querySelector(${JSON.stringify(selector)}); if(!el) return JSON.stringify({ok:false}); let v=""; const a=${JSON.stringify(attribute)}; if(a==="text") v=(el.innerText||el.textContent||"").trim(); else if(a==="value") v=el.value||""; else if(a==="href") v=el.href||el.getAttribute("href")||""; else v=el.getAttribute(a)||""; return JSON.stringify({ok:true,value:v}); })()`;
+      const script = `(() => { ${SHADOW_RESOLVE_JS} const el=__keresResolveEl(${JSON.stringify(selector)}); if(!el) return JSON.stringify({ok:false}); let v=""; const a=${JSON.stringify(attribute)}; if(a==="text") v=(el.innerText||el.textContent||"").trim(); else if(a==="value") v=el.value||""; else if(a==="href") v=el.href||el.getAttribute("href")||""; else v=el.getAttribute(a)||""; return JSON.stringify({ok:true,value:v}); })()`;
       const res = await runAutomation(sessionId!, { type: "evaluate", pageId: pageId!, script });
       const raw = typeof res.data === "string" ? res.data : JSON.stringify(res.data);
       let parsed: { ok: boolean; value?: string } = { ok: false };
@@ -6783,7 +8208,7 @@ function ExportSheet({
         /* fallback */
       }
       if (!parsed.ok) {
-        toast("error", "Element not found on the page — check the selector.");
+        toast("error", "Element not found on the page Ã¢â‚¬â€ check the selector.");
         return;
       }
       let content = parsed.value ?? "";
@@ -6808,7 +8233,7 @@ function ExportSheet({
       return;
     }
     if (!hasLive) {
-      toast("error", "Start the browser — AI reads the live page.");
+      toast("error", "Start the browser Ã¢â‚¬â€ AI reads the live page.");
       return;
     }
     setBusy(true);
@@ -6859,17 +8284,17 @@ function ExportSheet({
             <Sparkles size={12} /> Ask AI
           </Button>
           <span className="ml-auto text-[11px] text-faint">
-            {hasLive ? "Live page ✓" : "Start browser for live extract"}
+            {hasLive ? "Live page Ã¢Å“â€œ" : "Start browser for live extract"}
           </span>
         </div>
         {mode === "manual" ? (
           <>
             <p className="text-xs text-muted">
-              Pick an element on the last page and save its content. Choose a file format — saved
-              under <code className="rounded bg-surface2 px-1">data/extracts</code>.
+              Pick an element on the last page and save its content. Choose a file format Ã¢â‚¬â€
+              saved under <code className="rounded bg-surface2 px-1">data/extracts</code>.
             </p>
             <Input
-              placeholder="Selector — e.g. table, .results, #content"
+              placeholder="Selector Ã¢â‚¬â€ e.g. table, .results, #content"
               value={selector}
               onChange={(e) => setSelector(e.target.value)}
             />
@@ -6896,7 +8321,7 @@ function ExportSheet({
               </select>
             </div>
             <Input
-              placeholder="Filename without extension — e.g. products"
+              placeholder="Filename without extension Ã¢â‚¬â€ e.g. products"
               value={filename}
               onChange={(e) => setFilename(e.target.value)}
             />
@@ -6906,7 +8331,7 @@ function ExportSheet({
               disabled={busy || !selector.trim()}
               className="w-full"
             >
-              <Download size={12} /> {busy ? "Saving…" : "Extract & save"}
+              <Download size={12} /> {busy ? "SavingÃ¢â‚¬Â¦" : "Extract & save"}
             </Button>
           </>
         ) : (
@@ -6934,7 +8359,7 @@ function ExportSheet({
                 <option value="txt">Text (.txt)</option>
               </select>
               <Input
-                placeholder="Filename — e.g. report"
+                placeholder="Filename Ã¢â‚¬â€ e.g. report"
                 value={filename}
                 onChange={(e) => setFilename(e.target.value)}
                 className="flex-1"
@@ -6942,7 +8367,7 @@ function ExportSheet({
             </div>
             {steps.length > 0 ? (
               <p className="text-[11px] text-faint">
-                {steps.length} steps recorded — AI will read the page after the last step.
+                {steps.length} steps recorded Ã¢â‚¬â€ AI will read the page after the last step.
               </p>
             ) : null}
             <Button
@@ -6951,7 +8376,7 @@ function ExportSheet({
               disabled={busy || !prompt.trim()}
               className="w-full"
             >
-              <Sparkles size={12} /> {busy ? "Asking AI…" : "Ask AI & save"}
+              <Sparkles size={12} /> {busy ? "Asking AIÃ¢â‚¬Â¦" : "Ask AI & save"}
             </Button>
             {!hasLive ? (
               <p className="text-xs text-amber-600">

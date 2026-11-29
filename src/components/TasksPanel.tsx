@@ -4,20 +4,24 @@ import {
   ChevronRight,
   CircleCheck,
   CircleX,
+  Cloud,
+  Plus,
+  CloudUpload,
   Copy,
   ListChecks,
+  Loader2,
   Pause,
   Play,
   Square,
   Trash2,
 } from "lucide-react";
 
-import { Badge, Card, ConfirmDialog, toast } from "./ui";
-import { DeliveryEditor } from "./DeliveryEditor";
+import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
 import { RunCost } from "./RunCost";
-import { ScheduleEditor } from "./ScheduleEditor";
 import { useTaskStore } from "../stores/taskStore";
+import { cloudCopyFor, copyTaskToCloud, runTaskInCloudNow } from "../services/cloud";
+import { LOCAL_REPLAY_AGENT_ID } from "../services/recordingTask";
 import type { AgentSummary, TaskDefinition, TaskStatus } from "../types";
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
@@ -72,47 +76,47 @@ export function TasksPanel({
   agents,
   filterAgentId,
   compact = false,
+  scope = "history",
+  onCreate,
 }: {
   agents: AgentSummary[];
   /** When set, show only tasks for this agent. */
   filterAgentId?: string | null;
   compact?: boolean;
+  /** all = every local task (including scheduled); history = latest runs only. */
+  scope?: "all" | "history";
+  onCreate?: () => void;
 }) {
   const { tasks, loaded, load, initTaskEvents } = useTaskStore();
   const [deleteTarget, setDeleteTarget] = useState<TaskDefinition | null>(null);
+  const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
 
   useEffect(() => {
     void initTaskEvents();
     void load();
   }, [initTaskEvents, load]);
 
-  const visible = useMemo(
-    () => (filterAgentId ? tasks.filter((t) => t.agentId === filterAgentId) : tasks),
-    [tasks, filterAgentId],
+  const visible = useMemo(() => {
+    const scoped = filterAgentId ? tasks.filter((t) => t.agentId === filterAgentId) : tasks;
+    // Cloud copies live in Cloud. The Tasks page shows every local task;
+    // Schedules is the focused subset with schedule controls.
+    if (scope === "all") return scoped.filter((task) => task.executionTarget !== "cloud");
+    return scoped.filter((task) => !task.schedule && task.executionTarget !== "cloud");
+  }, [tasks, filterAgentId, scope]);
+
+  const finished = useMemo(
+    () =>
+      visible.filter(
+        (task) =>
+          task.status === "completed" ||
+          task.status === "failed" ||
+          task.status === "cancelled" ||
+          task.status === "expired",
+      ),
+    [visible],
   );
 
-  const { active, scheduled, drafts, finished } = useMemo(() => {
-    const activeTasks = visible.filter((task) => isActive(task.status));
-    const scheduledTasks = visible.filter(
-      (task) => task.status === "scheduled" || task.status === "disabled",
-    );
-    const draftTasks = visible.filter((task) => task.status === "draft" || task.status === "ready");
-    const finishedTasks = visible.filter(
-      (task) =>
-        task.status === "completed" ||
-        task.status === "failed" ||
-        task.status === "cancelled" ||
-        task.status === "expired",
-    );
-    return {
-      active: activeTasks,
-      scheduled: scheduledTasks,
-      finished: finishedTasks,
-      drafts: draftTasks,
-    };
-  }, [visible]);
-
-  const agentName = (id: string) => agents.find((agent) => agent.id === id)?.name ?? "agent";
+  const agentFor = (id: string) => agents.find((agent) => agent.id === id);
 
   // Spinner only before the first fetch settles — an empty list renders
   // its empty state below, never a stuck "Loading...".
@@ -133,73 +137,41 @@ export function TasksPanel({
     <div className="space-y-4" data-testid="tasks-panel">
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
-          Every task lands here with its run history — run it now, change when it fires, or switch
-          it off.
+          {scope === "all"
+            ? "Every local task. Run it now, stop it, or open Schedules for schedule controls."
+            : "Your tasks and their latest run. Scheduled work lives in Schedules."}
         </p>
       )}
 
-      {active.length > 0 ? (
+      {visible.length > 0 ? (
         <section className="space-y-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Active</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
+              {filterAgentId ? "History" : scope === "all" ? "All tasks" : "Recent tasks"}
+            </h3>
+            {finished.length > 0 ? (
+              <button
+                type="button"
+                className="text-[11px] font-medium text-muted hover:text-danger"
+                onClick={() => setClearHistoryOpen(true)}
+              >
+                Clear history
+              </button>
+            ) : null}
+          </div>
           <ul className="space-y-2">
-            {active.map((task) => (
+            {visible.map((task) => (
               <TaskRow
                 key={task.id}
                 task={task}
-                agentName={agentName(task.agentId)}
+                agentName={
+                  task.agentId === LOCAL_REPLAY_AGENT_ID
+                    ? "This computer"
+                    : (agentFor(task.agentId)?.name ?? "agent")
+                }
                 onDelete={() => setDeleteTarget(task)}
                 compact={compact}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {scheduled.length > 0 ? (
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Scheduled</h3>
-          <ul className="space-y-2">
-            {scheduled.map((task) => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                agentName={agentName(task.agentId)}
-                onDelete={() => setDeleteTarget(task)}
-                compact={compact}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {drafts.length > 0 ? (
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">Saved</h3>
-          <ul className="space-y-2">
-            {drafts.map((task) => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                agentName={agentName(task.agentId)}
-                onDelete={() => setDeleteTarget(task)}
-                compact={compact}
-              />
-            ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {finished.length > 0 ? (
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">History</h3>
-          <ul className="space-y-2">
-            {finished.map((task) => (
-              <TaskRow
-                key={task.id}
-                task={task}
-                agentName={agentName(task.agentId)}
-                onDelete={() => setDeleteTarget(task)}
-                compact={compact}
+                historyOnly={scope !== "all"}
               />
             ))}
           </ul>
@@ -213,10 +185,40 @@ export function TasksPanel({
           description={
             filterAgentId
               ? "Schedule this task — Keres keeps every run and its history here."
-              : "Create a task from a recording and its runs will appear here with full history."
+              : "Create a task with Ask Keres or Capture. Schedules live in the Schedules tab."
+          }
+          action={
+            !filterAgentId && onCreate ? (
+              <Button size="sm" variant="secondary" onClick={onCreate}>
+                <Plus size={12} aria-hidden="true" /> New task
+              </Button>
+            ) : undefined
           }
         />
       ) : null}
+
+      <ConfirmDialog
+        open={clearHistoryOpen}
+        onClose={() => setClearHistoryOpen(false)}
+        onConfirm={() => {
+          setClearHistoryOpen(false);
+          void (async () => {
+            for (const task of finished) {
+              const ok = await useTaskStore.getState().remove(task.id);
+              if (!ok) {
+                toast("error", useTaskStore.getState().error ?? "Could not clear history.");
+                return;
+              }
+            }
+            toast("success", "Task history cleared.");
+          })();
+        }}
+        title="Clear task history?"
+        confirmLabel="Clear history"
+        message={
+          <>Finished tasks and their run history will be removed. Active tasks are not touched.</>
+        }
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -254,16 +256,40 @@ function TaskRow({
   agentName,
   onDelete,
   compact = false,
+  historyOnly = false,
 }: {
   task: TaskDefinition;
   agentName: string;
   onDelete: () => void;
   compact?: boolean;
+  historyOnly?: boolean;
 }) {
   const busy = useTaskStore((state) => state.busyId) === task.id;
   const attempts = useTaskStore((state) => state.attemptsByTask[task.id]);
   const loadAttempts = useTaskStore((state) => state.loadAttempts);
   const [expanded, setExpanded] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const allTasks = useTaskStore((state) => state.tasks);
+  const isCloudTask = task.executionTarget === "cloud";
+  const existingCopy = cloudCopyFor(allTasks, task.id, "task");
+  const copyCloud = async () => {
+    setCopyBusy(true);
+    try {
+      await copyTaskToCloud(task, "task");
+      await useTaskStore.getState().load();
+      toast(
+        "success",
+        task.schedule
+          ? `"${task.name}" copied to the cloud. Start it from Cloud → Schedules.`
+          : `"${task.name}" copied to the cloud.`,
+      );
+    } catch (cause) {
+      toast("error", cause instanceof Error ? cause.message : "Could not copy to cloud.");
+    } finally {
+      setCopyBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (expanded) void loadAttempts(task.id, true);
@@ -275,14 +301,19 @@ function TaskRow({
     task.status === "cancelled" ||
     task.status === "expired";
 
-  const scheduleable =
-    task.status === "draft" ||
-    task.status === "ready" ||
-    task.status === "scheduled" ||
-    task.status === "disabled" ||
-    task.status === "expired";
-
-  const isReplay = task.executionTarget === "recording";
+  const isReplay = task.executionTarget === "recording" || task.executionTarget === "workflow";
+  const runningNow = ["queued", "running", "retrying", "cancelling"].includes(task.status);
+  const runCloud = async () => {
+    setCloudBusy(true);
+    try {
+      await runTaskInCloudNow(task.id);
+      toast("success", `"${task.name}" is running in the cloud.`);
+    } catch (cause) {
+      toast("error", cause instanceof Error ? cause.message : "Could not run in the cloud.");
+    } finally {
+      setCloudBusy(false);
+    }
+  };
 
   return (
     <li>
@@ -294,7 +325,7 @@ function TaskRow({
                 <Badge tone={STATUS_TONES[task.status]} testId={`task-status-${task.id}`}>
                   {STATUS_LABELS[task.status]}
                 </Badge>
-                {isReplay ? <Badge tone="neutral">Replay</Badge> : null}
+                {isReplay ? <Badge tone="neutral">Recorded task</Badge> : null}
                 <p className="truncate text-sm font-medium text-text">{task.name}</p>
               </div>
               <p
@@ -303,95 +334,145 @@ function TaskRow({
               >
                 {/* Replay runners are invisible by design — the row is the
                     recording, not whoever owns it under the hood. */}
-                {isReplay ? "Recorded replay" : agentName}
+                {isReplay ? "Recorded task" : agentName}
                 {task.instructions ? " · with instructions" : ""}
                 {task.retry.maxAttempts > 1 ? ` · up to ${task.retry.maxAttempts} attempts` : ""}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              {/* Replays run synchronously start-to-finish — pause/resume
+              {historyOnly ? (
+                <>
+                  {isActive(task.status) ? (
+                    <IconAction
+                      label="Stop"
+                      onClick={() => void useTaskStore.getState().cancel(task.id)}
+                      disabled={busy}
+                    >
+                      <Square size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
+                  {!isActive(task.status) ? (
+                    <IconAction label="Delete task" onClick={onDelete} disabled={busy}>
+                      <Trash2 size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
+                </>
+              ) : null}
+              {!historyOnly ? (
+                <>
+                  {/* Replays run synchronously start-to-finish — pause/resume
                   only exist for agent runs, so they stay hidden here instead
                   of erroring. Cancel still works while queued. */}
-              {task.status === "running" && !isReplay ? (
-                <>
+                  {task.status === "running" && !isReplay ? (
+                    <>
+                      <IconAction
+                        label="Pause"
+                        onClick={() => void useTaskStore.getState().pause(task.id)}
+                        disabled={busy}
+                      >
+                        <Pause size={14} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction
+                        label="Cancel"
+                        onClick={() => void useTaskStore.getState().cancel(task.id)}
+                        disabled={busy}
+                      >
+                        <Square size={14} aria-hidden="true" />
+                      </IconAction>
+                    </>
+                  ) : null}
+                  {task.status === "running" && isReplay ? (
+                    <IconAction
+                      label="Cancel"
+                      onClick={() => void useTaskStore.getState().cancel(task.id)}
+                      disabled={busy}
+                    >
+                      <Square size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
+                  {task.status === "paused" ? (
+                    <>
+                      <IconAction
+                        label="Resume"
+                        onClick={() => void useTaskStore.getState().resume(task.id)}
+                        disabled={busy}
+                      >
+                        <Play size={14} aria-hidden="true" />
+                      </IconAction>
+                      <IconAction
+                        label="Cancel"
+                        onClick={() => void useTaskStore.getState().cancel(task.id)}
+                        disabled={busy}
+                      >
+                        <Square size={14} aria-hidden="true" />
+                      </IconAction>
+                    </>
+                  ) : null}
+                  {runningNow ? (
+                    <IconAction
+                      label="Running until it finishes"
+                      onClick={() => undefined}
+                      disabled
+                    >
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    </IconAction>
+                  ) : terminal ||
+                    task.status === "ready" ||
+                    task.status === "draft" ||
+                    task.status === "scheduled" ? (
+                    <IconAction
+                      label="Run again"
+                      onClick={() => void useTaskStore.getState().run(task.id)}
+                      disabled={busy}
+                    >
+                      <Play size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
                   <IconAction
-                    label="Pause"
-                    onClick={() => void useTaskStore.getState().pause(task.id)}
-                    disabled={busy}
+                    label={
+                      isCloudTask
+                        ? "Cloud task"
+                        : existingCopy
+                          ? "Already in cloud"
+                          : "Copy to cloud"
+                    }
+                    onClick={() => void copyCloud()}
+                    disabled={busy || copyBusy || isCloudTask || Boolean(existingCopy)}
                   >
-                    <Pause size={14} aria-hidden="true" />
+                    <CloudUpload size={14} aria-hidden="true" />
                   </IconAction>
                   <IconAction
-                    label="Cancel"
-                    onClick={() => void useTaskStore.getState().cancel(task.id)}
+                    label="Run in cloud"
+                    onClick={() => void runCloud()}
+                    disabled={busy || cloudBusy}
+                  >
+                    <Cloud size={14} aria-hidden="true" />
+                  </IconAction>
+                  <IconAction
+                    label="Duplicate"
+                    onClick={() =>
+                      void useTaskStore
+                        .getState()
+                        .duplicate(task.id)
+                        .then((ok) => {
+                          if (!ok) {
+                            toast(
+                              "error",
+                              useTaskStore.getState().error ?? `Could not copy "${task.name}".`,
+                            );
+                          }
+                        })
+                    }
                     disabled={busy}
                   >
-                    <Square size={14} aria-hidden="true" />
+                    <Copy size={14} aria-hidden="true" />
                   </IconAction>
+                  {!isActive(task.status) ? (
+                    <IconAction label="Delete task" onClick={onDelete} disabled={busy}>
+                      <Trash2 size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
                 </>
-              ) : null}
-              {task.status === "running" && isReplay ? (
-                <IconAction
-                  label="Cancel"
-                  onClick={() => void useTaskStore.getState().cancel(task.id)}
-                  disabled={busy}
-                >
-                  <Square size={14} aria-hidden="true" />
-                </IconAction>
-              ) : null}
-              {task.status === "paused" ? (
-                <>
-                  <IconAction
-                    label="Resume"
-                    onClick={() => void useTaskStore.getState().resume(task.id)}
-                    disabled={busy}
-                  >
-                    <Play size={14} aria-hidden="true" />
-                  </IconAction>
-                  <IconAction
-                    label="Cancel"
-                    onClick={() => void useTaskStore.getState().cancel(task.id)}
-                    disabled={busy}
-                  >
-                    <Square size={14} aria-hidden="true" />
-                  </IconAction>
-                </>
-              ) : null}
-              {terminal ||
-              task.status === "ready" ||
-              task.status === "draft" ||
-              task.status === "scheduled" ? (
-                <IconAction
-                  label="Run again"
-                  onClick={() => void useTaskStore.getState().run(task.id)}
-                  disabled={busy}
-                >
-                  <Play size={14} aria-hidden="true" />
-                </IconAction>
-              ) : null}
-              <IconAction
-                label="Duplicate"
-                onClick={() =>
-                  void useTaskStore
-                    .getState()
-                    .duplicate(task.id)
-                    .then((ok) => {
-                      if (!ok) {
-                        toast(
-                          "error",
-                          useTaskStore.getState().error ?? `Could not copy "${task.name}".`,
-                        );
-                      }
-                    })
-                }
-                disabled={busy}
-              >
-                <Copy size={14} aria-hidden="true" />
-              </IconAction>
-              {!isActive(task.status) ? (
-                <IconAction label="Delete task" onClick={onDelete} disabled={busy}>
-                  <Trash2 size={14} aria-hidden="true" />
-                </IconAction>
               ) : null}
               <IconAction
                 label={expanded ? "Hide history" : "Show history"}
@@ -406,10 +487,6 @@ function TaskRow({
               </IconAction>
             </div>
           </div>
-
-          {scheduleable ? <ScheduleEditor task={task} allowEdit={!compact} /> : null}
-
-          {!compact ? <DeliveryEditor task={task} /> : null}
 
           {expanded ? (
             <div

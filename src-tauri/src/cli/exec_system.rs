@@ -9,8 +9,7 @@ use crate::errors::KeresError;
 use super::exec::Ctx;
 use super::output::{confirm, print_json, print_success, print_table, CliError, OutputFormat};
 use super::parser::{
-    BackupCmd, ConnectorsCmd, GatewayCmd, GlobalFlags, KoofrCmd, McpCmd, ServerCmd, TaskCmd,
-    UpdateCmd,
+    BackupCmd, ConnectorsCmd, GatewayCmd, GlobalFlags, McpCmd, ServerCmd, TaskCmd, UpdateCmd,
 };
 use super::resolve::resolve_id;
 
@@ -453,23 +452,32 @@ pub fn backup_create_for(
         println!("Backup cancelled.");
         return Ok(());
     }
-    let file = std::fs::File::create(dest).map_err(|error| {
-        CliError::from(
-            KeresError::storage("unable to create backup file").with_context(error.to_string()),
-        )
-    })?;
+    let manager = reserve_backup(ctx)?;
+    let file = match std::fs::File::create(dest) {
+        Ok(file) => file,
+        Err(error) => {
+            let _ = manager.release_creation();
+            return Err(CliError::from(
+                KeresError::storage("unable to create backup file").with_context(error.to_string()),
+            ));
+        }
+    };
     let has_vault = vault_json.is_some();
     let version = if has_vault {
         BACKUP_FORMAT_VERSION_VAULT
     } else {
         BACKUP_FORMAT_VERSION
     };
-    zip_profile_dir(
+    let result = zip_profile_dir(
         &src,
         &file,
         &backup_manifest(&descriptor.id, &descriptor.name, version, has_vault),
         vault_json.as_deref(),
-    )?;
+    );
+    if result.is_err() {
+        let _ = manager.release_creation();
+    }
+    result?;
     Ok(())
 }
 
@@ -682,232 +690,6 @@ pub fn backup(ctx: &Ctx, action: &BackupCmd) -> Result<(), CliError> {
     }
 }
 
-// --- Koofr backup sync (Stage 29 setup surface) ---------------------------------
-
-/// Manual Koofr sync over the same [`crate::koofr::KoofrManager`] the Desktop
-/// Settings card uses: same keyring account, same WebDAV backend. Sync
-/// actions are Pro-or-grandfathered per command (ADR-038); status and
-/// disconnect stay ungated.
-fn koofr_manager(ctx: &Ctx) -> crate::koofr::KoofrManager {
-    crate::koofr::KoofrManager::new(
-        ctx.core.storage.clone(),
-        std::sync::Arc::new(crate::network::credential_store::KeyringCredentialStore)
-            as std::sync::Arc<dyn crate::network::credential_store::CredentialStore>,
-    )
-}
-
-/// `KOOFR_APP_PASSWORD` when set and non-empty, otherwise an interactive
-/// stdin prompt — never a CLI flag (same precedent as
-/// `KERES_BACKUP_PASSWORD`).
-fn koofr_app_password() -> Result<String, CliError> {
-    if let Ok(from_env) = std::env::var("KOOFR_APP_PASSWORD") {
-        if !from_env.trim().is_empty() {
-            return Ok(from_env);
-        }
-    }
-    crate::backup::password::read_password_stdin("Koofr app password: ")
-        .map_err(CliError::from)
-        .map(|password| password.to_string())
-}
-
-/// ADR-038: Koofr sync is Pro; a pre-existing link keeps working. The link
-/// check is local keyring state — no network, so offline use is unaffected.
-fn require_koofr_sync(ctx: &Ctx, manager: &crate::koofr::KoofrManager) -> Result<(), CliError> {
-    let linked = manager
-        .status()
-        .map(|status| status.connected)
-        .unwrap_or(false);
-    ctx.core
-        .auth
-        .require_feature_or_grandfathered(crate::auth::Feature::Sync, linked)
-        .map_err(CliError::from)
-}
-
-pub fn koofr(ctx: &Ctx, action: &KoofrCmd) -> Result<(), CliError> {
-    let format = ctx.format();
-    let manager = koofr_manager(ctx);
-    match action {
-        KoofrCmd::Status => {
-            let status = manager.status().map_err(CliError::from)?;
-            match format {
-                OutputFormat::Json => print_json(&val(&status)),
-                OutputFormat::Table => match status.email {
-                    Some(email) if status.connected => {
-                        println!("Connected to Koofr as {email}.");
-                    }
-                    _ => println!("Not connected — run `keres koofr connect you@example.com`."),
-                },
-            }
-            Ok(())
-        }
-        KoofrCmd::Connect { email } => {
-            // ADR-038 D1/D2: a new link — Pro only.
-            ctx.core
-                .auth
-                .require_feature(crate::auth::Feature::Sync)
-                .map_err(CliError::from)?;
-            let password = koofr_app_password()?;
-            let status = manager.connect(email, &password).map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!(
-                    "Connected to Koofr as {}.",
-                    status.email.as_deref().unwrap_or(email)
-                ),
-                val(&status),
-            );
-            Ok(())
-        }
-        KoofrCmd::Disconnect => {
-            manager.disconnect().map_err(CliError::from)?;
-            print_success(
-                format,
-                "Forgot the Koofr account.",
-                serde_json::json!({ "connected": false }),
-            );
-            Ok(())
-        }
-        KoofrCmd::Test => {
-            require_koofr_sync(ctx, &manager)?;
-            let report = manager.test_connection().map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!(
-                    "Koofr reachable ({} remote backup(s)).",
-                    report.remote_files
-                ),
-                val(&report),
-            );
-            Ok(())
-        }
-        KoofrCmd::List => {
-            require_koofr_sync(ctx, &manager)?;
-            let files = manager.list_backups().map_err(CliError::from)?;
-            match format {
-                OutputFormat::Json => {
-                    print_json(&serde_json::Value::Array(files.iter().map(val).collect()))
-                }
-                OutputFormat::Table => {
-                    if files.is_empty() {
-                        println!("Nothing stored yet — `keres koofr upload FILE` first.");
-                    } else {
-                        print_table(
-                            &["NAME", "BYTES"],
-                            &files
-                                .iter()
-                                .map(|file| vec![file.name.clone(), file.size.to_string()])
-                                .collect::<Vec<_>>(),
-                        );
-                    }
-                }
-            }
-            Ok(())
-        }
-        KoofrCmd::Upload { file } => {
-            require_koofr_sync(ctx, &manager)?;
-            let result = manager
-                .upload_file(std::path::Path::new(file))
-                .map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!("Uploaded {} ({} bytes).", result.name, result.bytes),
-                val(&result),
-            );
-            Ok(())
-        }
-        KoofrCmd::Download { name, output } => {
-            require_koofr_sync(ctx, &manager)?;
-            let dest = crate::backup::ensure_extension(output.as_deref().unwrap_or(name.trim()));
-            let path = manager
-                .download_file(name, std::path::Path::new(&dest))
-                .map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!(
-                    "Downloaded {name} to {} — restore it with `keres backup restore`.",
-                    path.display()
-                ),
-                serde_json::json!({ "name": name, "file": path.display().to_string() }),
-            );
-            Ok(())
-        }
-        KoofrCmd::Delete { name } => {
-            require_koofr_sync(ctx, &manager)?;
-            if ctx.global.dry_run {
-                print_success(
-                    format,
-                    &format!("Would delete {name} from Koofr."),
-                    serde_json::json!({ "dryRun": true, "name": name }),
-                );
-                return Ok(());
-            }
-            // Deleting is the one irreversible thing on the shelf: ask.
-            if !confirm(
-                &format!("Delete {name} from your Koofr backup folder?"),
-                ctx.global.yes,
-            )? {
-                println!("Delete cancelled.");
-                return Ok(());
-            }
-            let removed = manager.delete_backup(name).map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!("Deleted {name} from Koofr."),
-                serde_json::json!({ "name": name, "deleted": removed }),
-            );
-            Ok(())
-        }
-        KoofrCmd::BackupNow { encrypt } => {
-            require_koofr_sync(ctx, &manager)?;
-            if ctx.global.dry_run {
-                print_success(
-                    format,
-                    &format!("Would back up the full workspace to Koofr (encrypted: {encrypt})."),
-                    serde_json::json!({ "dryRun": true, "encrypt": encrypt }),
-                );
-                return Ok(());
-            }
-            let password = if *encrypt {
-                Some(
-                    crate::backup::password::password_from_env_or_stdin("Backup password: ")
-                        .map_err(CliError::from)?,
-                )
-            } else {
-                None
-            };
-            let stamp = crate::runtime::model::now_millis();
-            let staged = manager.staging_file(&format!("backup-{stamp}.kbackup"));
-            let options = crate::backup::CreateOptions {
-                encrypt: *encrypt,
-                ..crate::backup::CreateOptions::all()
-            };
-            let create = || {
-                workspace_manager(ctx).create_workspace_staging(
-                    &staged,
-                    &options,
-                    &live_profile_ids(ctx),
-                    password.as_ref().map(|p| p.as_str()),
-                )
-            };
-            let result = match create() {
-                Ok(_) => manager.upload_file(&staged),
-                Err(error) => Err(error),
-            };
-            let _ = std::fs::remove_file(&staged);
-            let result = result.map_err(CliError::from)?;
-            print_success(
-                format,
-                &format!(
-                    "Backed up the workspace to Koofr as {} ({} bytes).",
-                    result.name, result.bytes
-                ),
-                val(&result),
-            );
-            Ok(())
-        }
-    }
-}
-
 /// Reads an archive's `manifest.json` as untrusted JSON (never fails: missing
 /// or invalid manifests become Null so `list` stays total).
 fn read_archive_manifest(path: &std::path::Path) -> serde_json::Value {
@@ -939,6 +721,15 @@ fn workspace_archive_format(file: &str) -> Option<String> {
 
 // --- workspace backups (Stage 30) --------------------------------------------
 
+fn reserve_backup(ctx: &Ctx) -> Result<crate::backup::BackupManager, CliError> {
+    let manager = workspace_manager(ctx);
+    let is_pro = ctx.core.auth.status().plan == "pro";
+    manager
+        .check_free_backup_allowed(is_pro)
+        .map_err(CliError::from)?;
+    manager.record_creation().map_err(CliError::from)?;
+    Ok(manager)
+}
 fn workspace_manager(ctx: &Ctx) -> crate::backup::BackupManager {
     crate::backup::BackupManager::new(ctx.core.storage.clone())
 }
@@ -1031,14 +822,19 @@ fn backup_workspace_create(
         println!("Backup cancelled.");
         return Ok(());
     }
-    let entry = workspace_manager(ctx)
-        .create_workspace(
-            std::path::Path::new(&dest),
-            &options,
-            &live_profile_ids(ctx),
-            password.as_ref().map(|p| p.as_str()),
-        )
-        .map_err(CliError::from)?;
+    let manager = reserve_backup(ctx)?;
+    let entry = match manager.create_workspace(
+        std::path::Path::new(&dest),
+        &options,
+        &live_profile_ids(ctx),
+        password.as_ref().map(|p| p.as_str()),
+    ) {
+        Ok(entry) => entry,
+        Err(error) => {
+            let _ = manager.release_creation();
+            return Err(CliError::from(error));
+        }
+    };
     print_success(
         format,
         &format!(

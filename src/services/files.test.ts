@@ -30,7 +30,7 @@ describe("viewKind — how the Files page opens a file", () => {
     expect(viewKind("photo.png")).toBe("media");
     expect(viewKind("song.mp3")).toBe("media");
     expect(viewKind("clip.mp4")).toBe("media");
-    expect(viewKind("deck.pdf")).toBe("media");
+    expect(viewKind("deck.pdf")).toBe("pdf");
     expect(viewKind("report.xlsx")).toBe("sheet");
     expect(viewKind("data.csv")).toBe("sheet");
     expect(viewKind("notes.docx")).toBe("docx");

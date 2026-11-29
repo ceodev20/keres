@@ -247,27 +247,6 @@ rollback), and report credential references to re-enter (`needsReauth`).
 `--dry-run` prints the plan. Files are user-owned; Keres never uploads
 them. Full contract: `api/BACKUP_API.md` (Stage 30, ADR-036).
 
-### koofr — your Koofr storage, for `.kbackup` files (Pro)
-
-```text
-keres koofr status
-keres koofr connect you@example.com            (app password via KOOFR_APP_PASSWORD or prompt, never a flag)
-keres koofr disconnect | test | list
-keres koofr upload FILE                        (local .kbackup → Koofr)
-keres koofr download NAME [--output FILE]      (remote backup → local path; restore with `keres backup restore`)
-keres koofr delete NAME                        (prune the shelf; confirm-guarded, or --yes)
-keres koofr backup-now [--encrypt]             (fresh full-workspace backup, straight to Koofr)
-```
-
-Same `KoofrManager` (keyring account, WebDAV backend, 1 GiB caps) as the
-Desktop Settings card and the `koofr_*` IPC — manual sync only, no
-auto-upload. `backup-now` reuses engine-internal temp staging, so the
-user-facing "inside the workspace" destination guard does not apply.
-`upload` accepts any local file name: the REMOTE name is sanitised
-(lowercase, URL-safe) rather than refused, and the local file is never
-renamed.
-Full contract: `api/KOOFR_API.md`.
-
 ### server — headless health (status ungated)
 
 ```text
@@ -303,9 +282,9 @@ keres stop "Client A"        profile → session → runtime → running executi
 
 ## 5. Non-goals (deferred, refused honestly)
 
-Background service management (`server start|stop`), cross-device sync
-(Stage 29), cloud execution (Stage 31), `agent update` (delete + create
-in v1).
+Background service management (`server start|stop`), automatic cross-device
+sync (backups are manual in the desktop app), cloud execution (Stage 31),
+`agent update` (delete + create in v1).
 
 ---
 

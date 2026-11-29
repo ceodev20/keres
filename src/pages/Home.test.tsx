@@ -142,8 +142,12 @@ describe("Home", () => {
     const stats = screen.getAllByTestId("stat-value");
     expect(stats).toHaveLength(3);
     expect(stats[0]).toHaveTextContent("0");
+    expect(stats[2]).toHaveTextContent("0/3");
     expect(screen.getByTestId("action-create-profile")).toBeInTheDocument();
+    expect(screen.getByTestId("action-create-task")).toBeInTheDocument();
     expect(screen.getByTestId("home-new-profile")).toBeInTheDocument();
+    // Developer surfaces never appear on the default home (ADR-070).
+    expect(screen.queryByText("AI access")).not.toBeInTheDocument();
   });
 
   it("shows the empty-profile teaching state", () => {
@@ -199,8 +203,12 @@ describe("Home", () => {
     expect(nudge).toHaveTextContent(/Camoufox is the hardened choice/i);
   });
 
-  it("reflects live AI access state", () => {
-    mock.mcpState.status = { enabled: true, running: true, connections: 2 };
+  it("counts installed browsers on the home surface", () => {
+    mock.engineState.descriptors = {
+      chromium: mock.descriptor("chromium", "managed"),
+      gecko: mock.descriptor("gecko", "none"),
+      camoufox: mock.descriptor("camoufox", "none"),
+    };
 
     render(
       <MemoryRouter>
@@ -209,7 +217,7 @@ describe("Home", () => {
     );
 
     const stats = screen.getAllByTestId("stat-value");
-    expect(stats[2]).toHaveTextContent("On");
+    expect(stats[2]).toHaveTextContent("1/3");
   });
 
   it("launches the most recently used profile from quick actions", async () => {

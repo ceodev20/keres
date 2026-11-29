@@ -81,7 +81,7 @@ describe("AccountCard", () => {
     expect(screen.getByText(/without one/i)).toBeInTheDocument();
     expect(screen.getByText(/no password/i)).toBeInTheDocument();
     // The pricing contract renders from the shared table.
-    expect(screen.getByTestId("pricing-table")).toHaveTextContent(/Camoufox hardening/);
+    expect(screen.getByTestId("pricing-table")).toHaveTextContent(/Camoufox \(hardened browser\)/);
     expect(screen.getByTestId("pricing-table")).toHaveTextContent(/\$29\/mo/);
   });
 
@@ -235,7 +235,7 @@ describe("AccountCard", () => {
     });
     try {
       mock.authDisconnectAll.mockResolvedValue({
-        cleared: ["Keres account session", "Koofr link"],
+        cleared: ["Keres account session", "Composio key"],
         failed: [],
       });
       render(<AccountCard />);
@@ -249,7 +249,7 @@ describe("AccountCard", () => {
       // Report staged for the post-reload render, then a full reload so no
       // card shows a stale "connected".
       const staged = sessionStorage.getItem("keres.disconnectAllReport");
-      expect(staged).toContain("Koofr link");
+      expect(staged).toContain("Composio key");
       expect(reload).toHaveBeenCalled();
     } finally {
       Object.defineProperty(window, "location", {
@@ -263,7 +263,7 @@ describe("AccountCard", () => {
   it("shows the wipe report once after reload, then forgets it", async () => {
     sessionStorage.setItem(
       "keres.disconnectAllReport",
-      JSON.stringify({ cleared: ["Composio key"], failed: ["Koofr link: locked"] }),
+      JSON.stringify({ cleared: ["Composio key"], failed: ["AI key: locked"] }),
     );
     render(<AccountCard />);
     const report = await screen.findByTestId("disconnect-all-report");

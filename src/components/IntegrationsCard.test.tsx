@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { IntegrationsCard } from "./IntegrationsCard";
@@ -54,6 +55,7 @@ beforeEach(() => {
   resetAuthStore();
   resetUpgradeStore();
   mock.listToolkits.mockResolvedValue([]);
+  mock.listAuthConfigs.mockResolvedValue([]);
   // Default: no trial doc yet (fresh machine, nothing connected).
   mock.integrationsTrial.mockResolvedValue({ state: "unenrolled", used: 0, quota: 10 });
   // Default: managed-OAuth services keep the one-click link flow.
@@ -108,6 +110,71 @@ describe("IntegrationsCard", () => {
     render(<IntegrationsCard />);
     expect(await screen.findByTestId("integrations-card")).toBeInTheDocument();
     expect(screen.getByLabelText(/project api key/i)).toBeInTheDocument();
+  });
+
+  it("keeps connection status and key controls inside an Advanced disclosure", async () => {
+    await renderConfigured();
+
+    expect(screen.getByTestId("integrations-advanced")).toBeInTheDocument();
+    expect(screen.getByTestId("integrations-status")).toBeInTheDocument();
+    expect(screen.getByText(/connection status and key/i)).toBeInTheDocument();
+  });
+
+  it("asks the user to sign in instead of pasting a key in managed mode", async () => {
+    mock.integrationsStatus.mockResolvedValue({
+      configured: false,
+      health: "disconnected",
+      accountCount: 0,
+      mode: "managed",
+    });
+    mock.listAccounts.mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <IntegrationsCard />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByTestId("integrations-sign-in")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/project api key/i)).not.toBeInTheDocument();
+  });
+
+  it("lists platform auth-config services as one-click connects in managed mode", async () => {
+    mock.integrationsStatus.mockResolvedValue({
+      configured: true,
+      health: "healthy",
+      accountCount: 0,
+      mode: "managed",
+    });
+    mock.listAccounts.mockResolvedValue([]);
+    mock.listAuthConfigs.mockResolvedValue([
+      { id: "ac_gmail", toolkit: "gmail", name: "gmail-0a7osi", authScheme: "OAUTH2" },
+    ]);
+    render(
+      <MemoryRouter>
+        <IntegrationsCard />
+      </MemoryRouter>,
+    );
+
+    const button = await screen.findByTestId("ready-service-gmail");
+    expect(button).toHaveTextContent("Gmail");
+    expect(button).toHaveTextContent("Connect");
+    fireEvent.click(button);
+    await waitFor(() => expect(mock.connectService).toHaveBeenCalledWith("gmail"));
+  });
+
+  it("hides key controls entirely in managed mode", async () => {
+    mock.integrationsStatus.mockResolvedValue({
+      configured: true,
+      health: "healthy",
+      accountCount: 0,
+      mode: "managed",
+    });
+    mock.listAccounts.mockResolvedValue([]);
+    render(<IntegrationsCard />);
+    await screen.findByTestId("service-picker");
+
+    expect(screen.queryByTestId("integrations-advanced")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/project api key/i)).not.toBeInTheDocument();
   });
 
   it("guides key setup in three steps with a key-page shortcut", async () => {

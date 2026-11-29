@@ -27,6 +27,7 @@ pub const AUT_CAP_FRAMES: &str = "automation.frames";
 pub const AUT_CAP_DIALOGS: &str = "automation.dialogs";
 pub const AUT_CAP_DOWNLOADS: &str = "automation.downloads";
 pub const AUT_CAP_NETWORK_OBSERVE: &str = "automation.network_observe";
+pub const AUT_CAP_NETWORK_BODY: &str = "automation.network_body";
 pub const AUT_CAP_NETWORK_INTERCEPT: &str = "automation.network_intercept";
 pub const AUT_CAP_FILE_UPLOAD: &str = "automation.file_upload";
 pub const AUT_CAP_BATCH: &str = "automation.batch";
@@ -91,6 +92,11 @@ impl AutomationCapabilities {
                 claim!(AUT_CAP_DOWNLOADS, AutomationSupport::Unsupported, Some("download tracking requires the browser-level Fetch/Browser domain; deferred to a later stage"));
                 claim!(AUT_CAP_NETWORK_OBSERVE, AutomationSupport::Supported, None);
                 claim!(
+                    AUT_CAP_NETWORK_BODY,
+                    AutomationSupport::Supported,
+                    Some("opt-in response-body capture via Network.getResponseBody; never logged or persisted")
+                );
+                claim!(
                     AUT_CAP_NETWORK_INTERCEPT,
                     AutomationSupport::Supported,
                     Some("declarative routes (abort/fulfill) via the CDP Fetch domain; per-request callbacks are not part of the contract")
@@ -121,6 +127,11 @@ impl AutomationCapabilities {
                     AUT_CAP_NETWORK_OBSERVE,
                     AutomationSupport::Unsupported,
                     Some("BiDi network observation is not exercised by this stage's contract")
+                );
+                claim!(
+                    AUT_CAP_NETWORK_BODY,
+                    AutomationSupport::Unsupported,
+                    Some("BiDi response-body capture is not validated yet")
                 );
                 claim!(
                     AUT_CAP_NETWORK_INTERCEPT,

@@ -19,6 +19,83 @@ pub struct GoogleAdapter {
     default_base_url: String,
 }
 
+/// Gemini's Schema enum uses uppercase type names and rejects OpenAI/JSON
+/// Schema keywords it does not model (notably `additionalProperties`). The
+/// tool registry is shared with OpenAI-compatible providers, so translate the
+/// schema instead of weakening the shared definitions.
+fn gemini_schema(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                match key.as_str() {
+                    "type" => {
+                        if let Some(kind) = value.as_str() {
+                            out.insert(
+                                "type".to_string(),
+                                serde_json::Value::String(kind.to_ascii_uppercase()),
+                            );
+                        } else if let Some(kinds) = value.as_array() {
+                            let nullable = kinds.iter().any(|kind| kind.as_str() == Some("null"));
+                            if let Some(kind) = kinds
+                                .iter()
+                                .find_map(|kind| kind.as_str())
+                                .filter(|k| *k != "null")
+                            {
+                                out.insert(
+                                    "type".to_string(),
+                                    serde_json::Value::String(kind.to_ascii_uppercase()),
+                                );
+                            }
+                            if nullable {
+                                out.insert("nullable".to_string(), serde_json::Value::Bool(true));
+                            }
+                        }
+                    }
+                    "properties" => {
+                        if let Some(properties) = value.as_object() {
+                            let mut mapped = serde_json::Map::new();
+                            for (name, schema) in properties {
+                                mapped.insert(name.clone(), gemini_schema(schema));
+                            }
+                            out.insert("properties".to_string(), serde_json::Value::Object(mapped));
+                        }
+                    }
+                    "items" => {
+                        out.insert("items".to_string(), gemini_schema(value));
+                    }
+                    "additionalProperties"
+                    | "$schema"
+                    | "$id"
+                    | "definitions"
+                    | "patternProperties"
+                    | "unevaluatedProperties"
+                    | "not"
+                    | "const"
+                    | "examples"
+                    | "default" => {}
+                    _ => {
+                        out.insert(key.clone(), value.clone());
+                    }
+                }
+            }
+            if out.get("type").and_then(|value| value.as_str()) == Some("ARRAY")
+                && out.get("items").is_none()
+            {
+                // Gemini requires every ARRAY schema to declare its item
+                // shape. The shared registry allows a bare `{"type":"array"}`
+                // for heterogeneous rows; strings are the honest default.
+                out.insert("items".to_string(), serde_json::json!({"type": "STRING"}));
+            }
+            serde_json::Value::Object(out)
+        }
+        serde_json::Value::Array(values) => {
+            serde_json::Value::Array(values.iter().map(gemini_schema).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 impl GoogleAdapter {
     pub fn new() -> Self {
         Self {
@@ -101,7 +178,7 @@ impl GoogleAdapter {
                         serde_json::json!({
                             "name": tool.name,
                             "description": tool.description,
-                            "parameters": tool.parameters,
+                            "parameters": gemini_schema(&tool.parameters),
                         })
                     })
                     .collect::<Vec<_>>(),
@@ -273,6 +350,32 @@ mod tests {
             .as_array()
             .unwrap();
         assert_eq!(declarations[0]["name"], "snapshot");
+    }
+
+    #[test]
+    fn tool_schemas_are_translated_to_gemini_types() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "url": {"type": "string", "description": "Target"},
+                "timeout": {"type": ["integer", "null"]},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "rows": {"type": "array", "items": {"type": "array"}}
+            },
+            "required": ["url"]
+        });
+        let mapped = gemini_schema(&schema);
+        assert_eq!(mapped["type"], "OBJECT");
+        assert_eq!(mapped["properties"]["url"]["type"], "STRING");
+        assert_eq!(mapped["properties"]["timeout"]["type"], "INTEGER");
+        assert_eq!(mapped["properties"]["timeout"]["nullable"], true);
+        assert_eq!(mapped["properties"]["tags"]["items"]["type"], "STRING");
+        assert_eq!(
+            mapped["properties"]["rows"]["items"]["items"]["type"],
+            "STRING"
+        );
+        assert!(mapped.get("additionalProperties").is_none());
     }
 
     #[test]

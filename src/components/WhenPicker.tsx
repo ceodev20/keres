@@ -10,10 +10,48 @@ const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 function deviceTimezone(): { timezone: string; utcOffsetMinutes: number } {
   try {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    return { timezone, utcOffsetMinutes: -new Date().getTimezoneOffset() };
+    return { timezone, utcOffsetMinutes: offsetMinutesForZone(timezone) };
   } catch {
     return { timezone: "UTC", utcOffsetMinutes: 0 };
   }
+}
+
+/** UTC offset (minutes east of UTC) for a named IANA zone at an instant. */
+function offsetMinutesForZone(timezone: string, at: Date = new Date()): number {
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: timezone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(at);
+    const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+    const asUtc = Date.UTC(
+      value("year"),
+      value("month") - 1,
+      value("day"),
+      value("hour") === 24 ? 0 : value("hour"),
+      value("minute"),
+      value("second"),
+    );
+    return Math.round((asUtc - at.getTime()) / 60_000);
+  } catch {
+    return -new Date().getTimezoneOffset();
+  }
+}
+
+/** Interprets a datetime-local wall clock in the selected IANA zone. */
+function wallClockToUtc(value: string, timezone: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (!match) return Number.NaN;
+  const [, year, month, day, hour, minute] = match.map(Number);
+  const nominal = Date.UTC(year, month - 1, day, hour, minute);
+  const offset = offsetMinutesForZone(timezone, new Date(nominal));
+  return nominal - offset * 60_000;
 }
 
 function parseTimeInput(value: string): { hour: number; minute: number } | null {
@@ -151,14 +189,15 @@ export function WhenPicker({
   const [preview, setPreview] = useState<number[] | null>(null);
 
   const request: ScheduleRequest | null = useMemo(() => {
+    const zone = timezone.trim() || device.timezone;
     const base = {
-      timezone: timezone.trim() || device.timezone,
-      utcOffsetMinutes: device.utcOffsetMinutes,
+      timezone: zone,
+      utcOffsetMinutes: offsetMinutesForZone(zone),
       missedPolicy: missed,
     };
     switch (preset) {
       case "once": {
-        const at = Date.parse(onceAt);
+        const at = wallClockToUtc(onceAt, zone);
         if (Number.isNaN(at)) return null;
         return { ...base, kind: "once", runAtMs: at };
       }

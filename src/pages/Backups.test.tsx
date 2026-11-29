@@ -10,6 +10,7 @@ const mock = vi.hoisted(() => ({
   restoreBackup: vi.fn(),
   restoreProfileBackup: vi.fn(),
   listBackupHistory: vi.fn(),
+  backupUsage: vi.fn(),
   listProfiles: vi.fn(),
   dialogSave: vi.fn(),
   dialogOpen: vi.fn(),
@@ -24,6 +25,7 @@ vi.mock("../services/backup", () => ({
   restoreBackup: mock.restoreBackup,
   restoreProfileBackup: mock.restoreProfileBackup,
   listBackupHistory: mock.listBackupHistory,
+  backupUsage: mock.backupUsage,
 }));
 
 vi.mock("../services/profile", () => ({
@@ -77,6 +79,7 @@ describe("Backups", () => {
     vi.clearAllMocks();
     mock.listProfiles.mockResolvedValue(profiles());
     mock.listBackupHistory.mockResolvedValue([]);
+    mock.backupUsage.mockResolvedValue({ created: 0, limit: 3, remaining: 3, isPro: false });
   });
 
   it("loads profiles and history into the create and history sections", async () => {

@@ -74,7 +74,13 @@ describe("ScriptStepEditor", () => {
     expect(proof.ok).toBe(true);
     expect(proof.hash).toBe("abc123");
     // The variable bridge: earlier steps' live values ride the proof call.
-    expect(service.verifyScriptSource).toHaveBeenCalledWith('"hi"', LIVE_VARS);
+    expect(service.verifyScriptSource).toHaveBeenCalledWith(
+      '"hi"',
+      LIVE_VARS,
+      undefined,
+      undefined,
+      undefined,
+    );
     expect(await screen.findByText(/Verified —/)).toBeInTheDocument();
   });
 
@@ -139,9 +145,80 @@ describe("ScriptStepEditor", () => {
     // Real variable names AND their full live values reach the model — the
     // Rust side builds the structural catalog (a 120-char slice here is what
     // made models call the page "truncated").
-    expect(service.generateScriptSource).toHaveBeenCalledWith("Say hi", LIVE_VARS);
+    expect(service.generateScriptSource).toHaveBeenCalledWith(
+      "Say hi",
+      LIVE_VARS,
+      undefined,
+      undefined,
+      undefined,
+      {
+        currentSource: undefined,
+        mode: "create",
+        history: [],
+        lastError: undefined,
+        batchMode: false,
+      },
+    );
     expect(latest!.source).toBe('"gen"');
     expect(latest!.verifiedFor).toBeNull();
+  });
+
+  it("enables per-row batch mode without touching old scripts", () => {
+    let latest: ScriptFragment | null = null;
+    render(
+      <ScriptStepEditor
+        variables={[]}
+        varValues={{}}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText(/run this recipe once for each row/i));
+    expect(screen.getByRole("button", { name: /choose rows file/i })).toBeInTheDocument();
+    expect(latest!.batch).toMatchObject({ filePath: "", rowVar: "row" });
+  });
+
+  it("refines the current draft without making the user paste it", async () => {
+    let latest: ScriptFragment | null = null;
+    service.generateScriptSource.mockResolvedValueOnce({
+      source: '"refined"',
+      syntaxOk: true,
+      verified: true,
+      output: "refined",
+      hash: "hash-refined",
+    });
+    render(
+      <ScriptStepEditor
+        initialSource={'"first"'}
+        variables={[]}
+        varValues={{}}
+        onChange={(frag) => {
+          latest = frag;
+        }}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText(/describe the script change/i), {
+      target: { value: "now do all rows" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^refine$/i }));
+    await waitFor(() => expect(service.generateScriptSource).toHaveBeenCalled());
+    expect(service.generateScriptSource).toHaveBeenLastCalledWith(
+      "now do all rows",
+      {},
+      undefined,
+      undefined,
+      undefined,
+      {
+        currentSource: '"first"',
+        mode: "refine",
+        history: [],
+        lastError: undefined,
+        batchMode: false,
+      },
+    );
+    await waitFor(() => expect(latest!.source).toBe('"refined"'));
+    expect(await screen.findByTestId("script-history")).toHaveTextContent(/now do all rows/);
   });
 
   it("a verified generation marks the draft verified immediately", async () => {
@@ -170,6 +247,19 @@ describe("ScriptStepEditor", () => {
     await waitFor(() => expect(latest!.verifiedFor).toBe('"proven"'));
     expect(latest!.hash).toBe("hash999");
     expect(await screen.findByText(/Verified —/)).toBeInTheDocument();
+  });
+
+  it("shows one field for a new variable, never the same name twice", () => {
+    render(<ScriptStepEditor variables={["existing"]} varValues={{}} onChange={() => {}} />);
+    expect(screen.getByPlaceholderText("New variable name")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("or new name")).toBeNull();
+    // Selecting an existing variable hides the new-name input; the name is
+    // shown only once, in the select.
+    fireEvent.change(screen.getByLabelText("Save result into variable"), {
+      target: { value: "existing" },
+    });
+    expect(screen.queryByPlaceholderText("New variable name")).toBeNull();
+    expect(screen.getByDisplayValue("existing")).toBeInTheDocument();
   });
 
   it("discloses AI use and the no-provider state", async () => {

@@ -20,7 +20,7 @@ const CONFIG = {
   update: { enabled: true, channel: "stable", checkOnStartup: true, feedUrl: "" },
   mcp: { enabled: true, port: 9378, defaultPreset: "browse_and_interact" },
   gateway: { enabled: true, port: 9379 },
-  developerAccess: { showEndpoints: false },
+  developerAccess: { developerMode: false, showEndpoints: false },
   account: { backendUrl: "" },
   autonomy: {
     preset: "automatic",
@@ -163,6 +163,80 @@ const RECORDING = {
   ],
 };
 
+const DESCRIBE_AGENT = {
+  id: "agent_e2e",
+  name: "Keres E2E",
+  description: "",
+  profileId: "profile_work",
+  providerId: "openrouter",
+  model: "openai/gpt-4o-mini",
+  permissionPreset: "browse_and_interact",
+  approvalPolicy: "balanced",
+  createdAtMs: 1790000000000,
+  updatedAtMs: 1790000000000,
+};
+
+const DESCRIBE_EXECUTION = {
+  executionId: "exec_e2e",
+  agentId: "agent_e2e",
+  agentName: "Keres E2E",
+  goal: "Download the latest invoice and summarise it",
+  status: "completed",
+  startedAtMs: 1790000000000,
+  finishedAtMs: 1790000020000,
+  steps: [],
+  resultSummary: "Done.",
+  runLog: [],
+  failure: null,
+  usage: { inputTokens: 10, outputTokens: 5, modelCalls: 1, unmeasuredCalls: 0 },
+  model: "openai/gpt-4o-mini",
+  provider: "openrouter",
+  costMicroUsd: 100,
+  costExact: true,
+};
+
+const DESCRIBE_RECORDING = {
+  schemaVersion: 1,
+  recordingId: "rec_e2e",
+  sourceExecutionId: "exec_e2e",
+  agentId: "agent_e2e",
+  agentName: "Keres E2E",
+  profileId: "profile_work",
+  engine: "chromium",
+  goal: "Download the latest invoice and summarise it",
+  status: "completed",
+  recordedAtMs: 1790000000000,
+  startedAtMs: 1790000000000,
+  finishedAtMs: 1790000020000,
+  durationMs: 20000,
+  steps: [
+    { seq: 1, tool: "navigate", status: "completed", errorCode: null, durationMs: 10 },
+    { seq: 2, tool: "click", status: "completed", errorCode: null, durationMs: 10 },
+    { seq: 3, tool: "get_text", status: "completed", errorCode: null, durationMs: 10 },
+  ],
+};
+
+const DESCRIBE_TASK = {
+  id: "task_e2e",
+  name: "Invoice task",
+  status: "ready",
+  executionTarget: "recording",
+  recordingId: "rec_e2e",
+  agentId: "agent_e2e",
+  goal: "Download the latest invoice and summarise it",
+  instructions: "",
+  description: "",
+  priority: "normal",
+  outputPolicy: "save_result",
+  constraints: {},
+  retry: { maxAttempts: 1, backoffMs: 5000 },
+  dependsOn: [],
+  version: 1,
+  createdAtMs: 1790000000000,
+  updatedAtMs: 1790000000000,
+  schemaVersion: 3,
+};
+
 const TASKS = [
   {
     id: "task_sheet_report",
@@ -256,10 +330,34 @@ function descriptor(engine, source, version) {
 
 /** variant: "default" | "trial-spent" | "recorder" (seeded in-progress draft). */
 export function fixtures(variant = "default") {
+  const studio = variant === "studio";
   const trial =
     variant === "trial-spent"
       ? { state: "trial", used: 10, quota: 10 }
       : { state: "trial", used: 3, quota: 10 };
+  const profiles = studio
+    ? PROFILES.map((profile) =>
+        profile.id === "profile_work"
+          ? { ...profile, status: "RUNNING", runtimeId: "runtime_e2e" }
+          : profile,
+      )
+    : PROFILES;
+  const studioWorkflow = {
+    schemaVersion: 1,
+    workflowId: "wf_e2e",
+    revision: 1,
+    name: "Invoice task",
+    goal: "Download the latest invoice and summarise it",
+    source: { kind: "human" },
+    steps: RECORDING.steps,
+    variables: [],
+    settings: {},
+    requirements: {},
+    defaultProfileId: "profile_work",
+    warnings: [],
+    createdAtMs: 1790000000000,
+    updatedAtMs: 1790000000000,
+  };
   return {
     // --- app bootstrap -------------------------------------------------
     app_info: {
@@ -269,7 +367,11 @@ export function fixtures(variant = "default") {
     },
     app_health: { status: "ok", version: "0.1.0", startedAtMs: 1790000000000 },
     paths_list: [],
-    config_get: CONFIG,
+    config_get: studio
+      ? { ...CONFIG, developerAccess: { ...CONFIG.developerAccess, developerMode: true } }
+      : CONFIG,
+    notif_refresh: [],
+    cloud_sync_profile_catalog: 0,
     // --- account --------------------------------------------------------
     auth_status: {
       signedIn: false,
@@ -288,15 +390,101 @@ export function fixtures(variant = "default") {
       envOverride: false,
     },
     // --- profiles ---------------------------------------------------------
-    profile_list: PROFILES,
+    profile_list: profiles,
+    profile_launch: studio
+      ? profiles.find((profile) => profile.id === "profile_work")
+      : PROFILES[0],
     // --- workflows --------------------------------------------------------
-    agent_list: [],
+    agent_list: variant === "describe" || studio ? [DESCRIBE_AGENT] : [],
+    agent_run: {
+      executionId: "exec_e2e",
+      agentId: "agent_e2e",
+      status: "running",
+      phase: "running",
+    },
+    agent_running: [],
+    agent_execution_get: DESCRIBE_EXECUTION,
+    agent_execution_trace: [],
+    recording_list: variant === "describe" || studio ? [DESCRIBE_RECORDING] : [],
+    task_create: DESCRIBE_TASK,
+    task_activate: DESCRIBE_TASK,
+    task_set_schedule: DESCRIBE_TASK,
+    task_schedule_preview: [1790100000000, 1790186400000, 1790272800000],
     task_list: TASKS,
     task_attempts: [],
     task_deliveries: [],
     ai_provider_status: PROVIDERS,
     human_recording_list: [RECORDING],
     human_recording_compiled: null,
+    workflow_list: studio ? [studioWorkflow] : [],
+    workflow_save: studioWorkflow,
+    workflow_ensure: studioWorkflow,
+    workflow_revisions: [1],
+    workflow_get_revision: studioWorkflow,
+    workflow_migrate: {
+      dryRun: true,
+      humanCreated: 0,
+      agentCreated: 0,
+      existing: 1,
+      failed: [],
+    },
+    human_script_generate: {
+      source: 'let rows = []; rows',
+      syntaxOk: true,
+      verified: true,
+      hash: "proof_e2e",
+      output: "ok",
+      providerUsed: "openrouter",
+      attempts: 1,
+    },
+    human_script_verify: { ok: true, output: "ok", hash: "proof_e2e" },
+    human_recording_replay_draft: {
+      completed: 2,
+      total: 2,
+      error: null,
+      variables: {},
+      usage: [],
+      costMicroUsd: 0,
+      costExact: true,
+      promotableAiSteps: [],
+    },
+    human_recording_capture_script: "(() => 'installed')()",
+    human_recording_drain_script:
+      "(() => JSON.stringify({events:[],commands:[],visible:true,url:'',title:''}))()",
+    human_recording_pause_script: "(() => 'paused')()",
+    human_recording_resume_script: "(() => 'resumed')()",
+    human_recording_clear_capture_script: "(() => 'cleared')()",
+    human_live_tabs: [],
+    automation_execute: {
+      status: "COMPLETED",
+      actionId: "act_e2e",
+      data: "installed",
+      error: null,
+    },
+    session_list: studio
+      ? [{ sessionId: "session_e2e", runtimeId: "runtime_e2e" }]
+      : [],
+    session_create: { sessionId: "session_e2e", runtimeId: "runtime_e2e" },
+    session_pages: studio
+      ? [
+          {
+            pageId: "page_e2e",
+            sessionId: "session_e2e",
+            nativeId: "target_e2e",
+            url: "https://example.com",
+            title: "Example",
+            state: "ACTIVE",
+            createdAtMs: 1790000000000,
+            active: true,
+          },
+        ]
+      : [],
+    session_create_page: {
+      pageId: "page_e2e",
+      url: "https://example.com",
+      title: "Example",
+      active: true,
+    },
     // --- integrations ------------------------------------------------------
     integrations_status: { configured: true, health: "healthy", accountCount: 1, keyLen: 32 },
     integrations_trial: trial,
@@ -306,12 +494,6 @@ export function fixtures(variant = "default") {
       { slug: "gmail", name: "Gmail" },
       { slug: "github", name: "GitHub" },
       { slug: "notion", name: "Notion" },
-    ],
-    // --- koofr ---------------------------------------------------------------
-    koofr_status: { connected: true, email: "user@example.com" },
-    koofr_list: [
-      { name: "backup-1790000000000.kbackup", size: 104857600 },
-      { name: "backup-1789913600000.kbackup", size: 103809024 },
     ],
     // --- diagnostics ------------------------------------------------------------
     engine_discover: [
@@ -416,7 +598,7 @@ export function initScriptSource(variant = "default") {
   // The recorder draft persists in localStorage — seeding it puts the
   // floating editor in a realistic mid-capture state (steps + name).
   const draftSeed =
-    variant === "recorder"
+    variant === "recorder" || variant === "studio"
       ? JSON.stringify({
           profileId: "profile_work",
           name: "Morning price check",
@@ -435,7 +617,7 @@ try { window.localStorage.setItem("keres.theme", JSON.stringify({ state: { choic
   // Seeded draft (recorder variant only): a JSON string or null.
   const DRAFT_SEED = ${draftSeed === null ? "null" : JSON.stringify(draftSeed)};
   try {
-    if (DRAFT_SEED) window.localStorage.setItem("keres-human-recorder-draft", DRAFT_SEED);
+    if (DRAFT_SEED && window.sessionStorage.getItem("__keres_e2e_skip_draft") !== "1") window.localStorage.setItem("keres-human-recorder-draft", DRAFT_SEED);
   } catch {}
 try {
   Object.defineProperty(window, "matchMedia", {
@@ -444,12 +626,122 @@ try {
 } catch {}
 (function () {
   const FIXTURES = ${data};
+  const E2E = (window.__KERES_E2E = window.__KERES_E2E || {});
+  E2E.pages = JSON.parse(JSON.stringify(FIXTURES.session_pages || []));
+  E2E.events = [];
+  E2E.commands = [];
+  E2E.automation = [];
+  E2E.replaySteps = null;
+  E2E.savedWorkflow = null;
+  E2E.taskCreate = null;
+  E2E.queueEvent = (event) => E2E.events.push(event);
+  E2E.queueCommand = (command) => E2E.commands.push(command);
+  E2E.addTab = (page) => {
+    E2E.pages = E2E.pages.filter((item) => item.pageId !== page.pageId);
+    if (page.state === "ACTIVE") {
+      E2E.pages = E2E.pages.map((item) => ({ ...item, state: "READY" }));
+    }
+    E2E.pages.push({ url: "", title: "", state: "READY", ...page });
+    return E2E.pages;
+  };
+  E2E.activateTab = (pageId) => {
+    E2E.pages = E2E.pages.map((item) => ({
+      ...item,
+      state: item.pageId === pageId ? "ACTIVE" : "READY",
+    }));
+    return E2E.pages;
+  };
+  E2E.closeTab = (pageId) => {
+    E2E.pages = E2E.pages.filter((item) => item.pageId !== pageId);
+    if (E2E.pages.length && !E2E.pages.some((item) => item.state === "ACTIVE")) {
+      E2E.pages[E2E.pages.length - 1].state = "ACTIVE";
+    }
+    return E2E.pages;
+  };
+  E2E.ping = () => ({ pages: E2E.pages, replaySteps: E2E.replaySteps, savedWorkflow: E2E.savedWorkflow, taskCreate: E2E.taskCreate, automation: E2E.automation });
+  function assertIpcSteps(steps, label) {
+    if (!Array.isArray(steps)) throw { code: "INVALID_ARGS", category: "IPC", message: label + ": steps must be an array", context: null, recoverable: false };
+    for (let i = 0; i < steps.length; i += 1) {
+      const seq = steps[i] && steps[i].seq;
+      if (!Number.isInteger(seq) || seq < 1 || seq > 4294967295 || seq !== i + 1) {
+        throw { code: "INVALID_ARGS", category: "IPC", message: label + ": invalid seq " + String(seq) + " at " + i, context: null, recoverable: false };
+      }
+    }
+  }
   const callbacks = new Map();
   let nextCallbackId = 1;
   async function invoke(cmd, args) {
     if (cmd === "plugin:event|listen") return 1;
     if (cmd === "plugin:event|unlisten") return null;
     if (typeof cmd === "string" && cmd.startsWith("plugin:log|")) return null;
+    if (cmd === "session_pages") return JSON.parse(JSON.stringify(E2E.pages));
+    if (cmd === "human_live_tabs") {
+      return E2E.pages.map((page) => ({
+        pageId: page.pageId,
+        url: page.url,
+        title: page.title,
+        active: page.state === "ACTIVE",
+      }));
+    }
+    if (cmd === "session_activate_page") {
+      E2E.activateTab(args && args.pageId);
+      return null;
+    }
+    if (cmd === "session_close_page") {
+      E2E.closeTab(args && args.pageId);
+      return null;
+    }
+    if (cmd === "session_create_page") {
+      E2E.addTab({ pageId: "page_2", url: "about:blank", title: "New tab", state: "ACTIVE" });
+      return E2E.pages.find((page) => page.pageId === "page_2");
+    }
+    if (cmd === "automation_execute") {
+      const request = (args && args.request) || {};
+      const operation = request.operation || request;
+      E2E.automation.push(operation);
+      const page = E2E.pages.find((item) => item.pageId === operation.pageId);
+      if (operation.type === "evaluate" && String(operation.script || "").includes("events")) {
+        const events = E2E.events.splice(0);
+        const commands = E2E.commands.splice(0);
+        return {
+          status: "COMPLETED",
+          actionId: "act_drain_e2e",
+          data: JSON.stringify({
+            events,
+            commands,
+            visible: true,
+            url: page ? page.url : "",
+            title: page ? page.title : "",
+          }),
+          error: null,
+        };
+      }
+      return { status: "COMPLETED", actionId: "act_e2e", data: "installed", error: null };
+    }
+    if (cmd === "human_recording_replay_draft") {
+      const steps = (args && args.steps) || [];
+      assertIpcSteps(steps, "human_recording_replay_draft");
+      E2E.replaySteps = JSON.parse(JSON.stringify(steps));
+      return {
+        ...JSON.parse(JSON.stringify(FIXTURES.human_recording_replay_draft)),
+        total: steps.length,
+        completed: steps.length,
+      };
+    }
+    if (cmd === "workflow_save") {
+      const workflow = (args && args.workflow) || {};
+      assertIpcSteps(workflow.steps, "workflow_save");
+      E2E.savedWorkflow = JSON.parse(JSON.stringify(workflow));
+      return { ...E2E.savedWorkflow, workflowId: workflow.workflowId || "wf_e2e", revision: 1 };
+    }
+    if (cmd === "task_create") {
+      E2E.taskCreate = JSON.parse(JSON.stringify(args));
+      return {
+        ...JSON.parse(JSON.stringify(FIXTURES.task_create)),
+        executionTarget: "workflow",
+        workflowId: E2E.savedWorkflow ? E2E.savedWorkflow.workflowId : "wf_e2e",
+      };
+    }
     if (Object.prototype.hasOwnProperty.call(FIXTURES, cmd)) {
       const value = FIXTURES[cmd];
       return typeof value === "function" ? value(args) : JSON.parse(JSON.stringify(value));
@@ -468,6 +760,7 @@ try {
   window.__TAURI_INTERNALS__.unregisterCallback = (id) => { callbacks.delete(id); };
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = window.__TAURI_EVENT_PLUGIN_INTERNALS__ || {};
   window.__TAURI_EVENT_PLUGIN_INTERNALS__.unregisterListener = () => {};
+})();
 })();
 `;
 }

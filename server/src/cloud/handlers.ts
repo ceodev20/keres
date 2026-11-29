@@ -1,0 +1,1214 @@
+// Cloud control-plane HTTP boundary (Stage 31A).
+// Desktop routes authenticate a Keres session; runner routes authenticate a
+// short-lived machine token. Responses never include token hashes or key
+// material.
+
+import type { BackendEntitlement, Env } from "../types.js";
+import { bearerToken, fail, json } from "../security.js";
+import { updateCloudPack } from "../supabase.js";
+import { CLOUD_PACKS, COMPUTE_ADDON_MINUTES, STORAGE_ADDON_GB, isCloudPack } from "./packs.js";
+import {
+  CloudError,
+  CloudService,
+  type JobResultInput,
+  type SyncBundleInput,
+  type SyncScheduleInput,
+} from "./service.js";
+import type { CloudJob, CloudMachine, CloudScheduleDefinition } from "./model.js";
+import { isPlausibleScheduleDefinition } from "./timezone.js";
+import {
+  deleteTaskCatalogEntry,
+  profileCatalog,
+  syncProfileCatalog,
+  syncTaskCatalog,
+  taskCatalog,
+} from "../pwa/store.js";
+import {
+  cloudFilesQuota,
+  cloudFilesUsage,
+  copyCloudPath,
+  createCloudFolder,
+  deleteCloudPath,
+  getCloudFile,
+  listCloudFiles,
+  moveCloudPath,
+  putCloudFile,
+} from "./files.js";
+
+export interface CloudRequestContext {
+  service: CloudService | null;
+  verifySession: (req: Request, env: Env) => Promise<string | null>;
+  entitlement: (env: Env, accountId: string) => Promise<BackendEntitlement | null>;
+  now: () => number;
+}
+
+const MAX_SINGLE_UPLOAD_BYTES = 90_000_000;
+const MAX_PART_BYTES = 25_000_000;
+
+export function publicOrigin(req: Request, env: Env): string {
+  const configured = env.PUBLIC_ORIGIN?.trim().replace(/\/$/, "");
+  if (configured && /^https:\/\//i.test(configured)) return configured;
+  return new URL(req.url).origin;
+}
+export async function handleCloudRequest(
+  ctx: CloudRequestContext,
+  req: Request,
+  env: Env,
+  path: string,
+  url: URL,
+): Promise<Response | null> {
+  if (!path.startsWith("/v1/cloud")) return null;
+  const service = ctx.service;
+  if (!service) {
+    return fail(
+      "CLOUD_NOT_CONFIGURED",
+      "Cloud execution is not configured on this deployment.",
+      503,
+    );
+  }
+
+  try {
+    if (req.method === "POST" && path === "/v1/cloud/enable") {
+      return await handleEnable(ctx, service, req, env);
+    }
+    if (req.method === "GET" && path === "/v1/cloud/tasks") {
+      const accountId = await cloudAccount(ctx, req, env);
+      return json({
+        tasks: await taskCatalog(env, accountId, url.searchParams.get("profileGroupId") ?? ""),
+      });
+    }
+    if (req.method === "GET" && path === "/v1/cloud/profiles/catalog") {
+      const accountId = await cloudAccount(ctx, req, env);
+      return json({ profiles: await profileCatalog(env, accountId) });
+    }
+    if (req.method === "POST" && path === "/v1/cloud/profiles/catalog/sync") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const body = await readJson(req);
+      const profiles = Array.isArray(body.profiles) ? body.profiles : [];
+      const normalized = profiles
+        .map((profile) => {
+          const row = profile as Record<string, unknown>;
+          return {
+            profileId: optionalText(row.profileId, 128),
+            profileName: optionalText(row.profileName, 120),
+            engine: optionalText(row.engine, 40),
+          };
+        })
+        .filter((profile) => profile.profileId)
+        .slice(0, 500);
+      return json({ synced: await syncProfileCatalog(env, accountId, normalized) });
+    }
+    if (req.method === "POST" && path === "/v1/cloud/tasks/sync") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const body = await readJson(req);
+      const tasks = Array.isArray(body.tasks) ? body.tasks : [];
+      const normalized = tasks
+        .map((task) => {
+          const row = task as Record<string, unknown>;
+          return {
+            taskId: optionalText(row.taskId, 128),
+            taskName: optionalText(row.taskName, 120),
+            profileGroupId: optionalText(row.profileGroupId, 128),
+          };
+        })
+        .filter((task) => task.taskId && task.profileGroupId)
+        .slice(0, 500);
+      return json({ synced: await syncTaskCatalog(env, accountId, normalized) });
+    }
+    // ADR-071: remove one cloud copy's server footprint. The caller deletes
+    // the local copy afterwards; the desktop original is never involved.
+    const taskDelete = /^\/v1\/cloud\/tasks\/([^/]+)\/delete\/?$/.exec(path);
+    if (taskDelete && req.method === "POST") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const taskId = decode(taskDelete[1]);
+      await service.deleteTask(accountId, taskId);
+      await deleteTaskCatalogEntry(env, accountId, taskId);
+      return json({ ok: true });
+    }
+    if (req.method === "GET" && path === "/v1/cloud/status") {
+      return await handleStatus(ctx, service, req, env);
+    }
+    if (path === "/v1/cloud/files" && req.method === "GET") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      return json(
+        await listCloudFiles(
+          storage,
+          accountId,
+          url.searchParams.get("path") ?? "",
+          await cloudFilesQuotaFor(ctx, env, accountId),
+        ),
+      );
+    }
+    if (path === "/v1/cloud/files/upload" && req.method === "POST") {
+      // The runner uploads task artifacts with its machine token; the desktop
+      // uploads with a normal session token. Both resolve to the same account.
+      const accountId = await runnerOrCloudAccount(ctx, service, req, env);
+      const storage = requireCloudStorage(env);
+      const bytes = await req.arrayBuffer();
+      return json(
+        await putCloudFile(
+          storage,
+          accountId,
+          url.searchParams.get("path") ?? "",
+          bytes,
+          req.headers.get("content-type"),
+          await cloudFilesQuotaFor(ctx, env, accountId),
+        ),
+      );
+    }
+    if (path === "/v1/cloud/files/download" && req.method === "GET") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      return await handleCloudFileDownload(storage, accountId, url.searchParams.get("path") ?? "");
+    }
+    if (path === "/v1/cloud/files" && req.method === "DELETE") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      const deleted = await deleteCloudPath(storage, accountId, url.searchParams.get("path") ?? "");
+      return json({ ok: true, deleted });
+    }
+    if (path === "/v1/cloud/files/folder" && req.method === "POST") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      const body = await readJson(req);
+      return json(await createCloudFolder(storage, accountId, String(body.path ?? "")));
+    }
+    if (path === "/v1/cloud/files/copy" && req.method === "POST") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      const body = await readJson(req);
+      return json({
+        ok: true,
+        path: await copyCloudPath(
+          storage,
+          accountId,
+          String(body.from ?? ""),
+          String(body.to ?? ""),
+        ),
+      });
+    }
+    if (path === "/v1/cloud/files/move" && req.method === "POST") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const storage = requireCloudStorage(env);
+      const body = await readJson(req);
+      return json({
+        ok: true,
+        path: await moveCloudPath(
+          storage,
+          accountId,
+          String(body.from ?? ""),
+          String(body.to ?? ""),
+        ),
+      });
+    }
+    if (path === "/v1/cloud/jobs/clear" && req.method === "POST") {
+      const accountId = await cloudAccount(ctx, req, env);
+      return json({ cleared: await service.clearJobs(accountId) });
+    }
+    if (req.method === "POST" && path === "/v1/cloud/disable") {
+      return await handleDisable(ctx, service, req, env);
+    }
+    if (req.method === "POST" && path === "/v1/cloud/remove") {
+      return await handleRemove(ctx, service, req, env);
+    }
+    if (req.method === "POST" && path === "/v1/cloud/schedules/sync") {
+      return await handleScheduleSync(ctx, service, req, env);
+    }
+    if (req.method === "POST" && path === "/v1/cloud/run-now") {
+      return await handleRunNow(ctx, service, req, env);
+    }
+    if (req.method === "POST" && path === "/v1/cloud/enroll") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const body = await readJson(req);
+      const enrolled = await service.enrollByo(accountId, requiredId(body.profileGroupId));
+      return json({
+        machineId: enrolled.machine.machineId,
+        token: enrolled.token,
+        controlUrl: publicOrigin(req, env),
+        runCommand:
+          `docker run -d --name keres-runner -e KERES_CONTROL_URL=${publicOrigin(req, env)} ` +
+          `-e KERES_ENROLL_TOKEN=${enrolled.token} -v keres-data:/data keres/runner:latest`,
+      });
+    }
+    if (req.method === "POST" && path === "/v1/cloud/profiles/sync") {
+      return await handleProfileSync(ctx, service, req, env, url);
+    }
+    const scheduleAction = /^\/v1\/cloud\/schedules\/([^/]+)\/(pause|resume)\/?$/.exec(path);
+    if (scheduleAction && req.method === "POST") {
+      const accountId = await cloudAccount(ctx, req, env);
+      return json(
+        publicSchedule(
+          await service.setScheduleState(
+            accountId,
+            decode(scheduleAction[1]),
+            scheduleAction[2] as "pause" | "resume",
+          ),
+        ),
+      );
+    }
+    const scheduleDelete = /^\/v1\/cloud\/schedules\/([^/]+)\/?$/.exec(path);
+    if (scheduleDelete && req.method === "DELETE") {
+      const accountId = await cloudAccount(ctx, req, env);
+      await service.deleteSchedule(accountId, decode(scheduleDelete[1]));
+      return json({ ok: true });
+    }
+
+    if (req.method === "POST" && path === "/v1/cloud/remote-login") {
+      return await handleRemoteLogin(ctx, service, req, env, url);
+    }
+    if (req.method === "GET" && path === "/v1/cloud/usage") {
+      return await handleUsage(ctx, service, req, env);
+    }
+
+    const jobDelete = /^\/v1\/cloud\/jobs\/([^/]+)\/?$/.exec(path);
+    if (jobDelete && req.method === "DELETE") {
+      const accountId = await sessionAccount(ctx, req, env);
+      await service.deleteJob(accountId, decode(jobDelete[1]));
+      return json({ ok: true });
+    }
+
+    const cancel = /^\/v1\/cloud\/jobs\/([^/]+)\/cancel\/?$/.exec(path);
+    if (cancel && req.method === "POST") {
+      const accountId = await sessionAccount(ctx, req, env);
+      return json(publicJob(await service.cancelJob(accountId, decode(cancel[1]))));
+    }
+
+    const control = /^\/v1\/cloud\/sessions\/([^/]+)\/control\/?$/.exec(path);
+    if (control) {
+      return await handleControlProxy(service, req, env, url, decode(control[1]));
+    }
+
+    const close = /^\/v1\/cloud\/remote-login\/([^/]+)\/close\/?$/.exec(path);
+    if (close && req.method === "POST") {
+      const accountId = await sessionAccount(ctx, req, env);
+      return json(publicSession(await service.closeRemoteLogin(accountId, decode(close[1]))));
+    }
+
+    const vnc = /^\/v1\/cloud\/sessions\/([^/]+)\/vnc(\/.*)?$/.exec(path);
+    if (vnc) {
+      return await handleVncProxy(ctx, service, req, env, url, decode(vnc[1]), vnc[2] ?? "");
+    }
+
+    const uploadStart = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/start\/?$/.exec(path);
+    if (uploadStart && req.method === "POST") {
+      return await handleBundleUploadStart(ctx, service, req, env, decode(uploadStart[1]));
+    }
+    const uploadPart = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/part\/?$/.exec(path);
+    if (uploadPart && req.method === "PUT") {
+      return await handleBundleUploadPart(ctx, service, req, env, decode(uploadPart[1]), url);
+    }
+    const uploadComplete = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/complete\/?$/.exec(path);
+    if (uploadComplete && req.method === "POST") {
+      return await handleBundleUploadComplete(ctx, service, req, env, decode(uploadComplete[1]));
+    }
+    const download = /^\/v1\/cloud\/profiles\/([^/]+)\/download\/?$/.exec(path);
+    if (download && req.method === "GET") {
+      return await handleBundleDownload(ctx, service, req, env, decode(download[1]));
+    }
+
+    const upload = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/?$/.exec(path);
+    if (upload && req.method === "POST") {
+      return await handleBundleUpload(ctx, service, req, env, decode(upload[1]));
+    }
+
+    const removeBundle = /^\/v1\/cloud\/profiles\/([^/]+)\/?$/.exec(path);
+    if (removeBundle && req.method === "DELETE") {
+      const accountId = await cloudAccount(ctx, req, env);
+      const bundleId = decode(removeBundle[1]);
+      const storage = env.CLOUD_BUNDLES;
+      if (storage) await storage.delete(bundleKey(accountId, bundleId));
+      await service.deleteBundle(accountId, bundleId);
+      return json({ ok: true });
+    }
+
+    // --- runner routes -----------------------------------------------------
+    if (req.method === "POST" && path === "/v1/cloud/runner/ready") {
+      const machine = await machineFromRequest(service, req);
+      return json(publicMachine(await service.runnerReady(machine)));
+    }
+    const controlAuth = /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/authorize\/?$/.exec(path);
+    if (controlAuth && req.method === "POST") {
+      const machine = await machineFromRequest(service, req);
+      const body = await readJson(req);
+      const token = String(body.token ?? "");
+      try {
+        const session = await service.authenticateSessionToken(decode(controlAuth[1]), token);
+        if (session.machineId !== machine.machineId) {
+          return fail("CLOUD_UNAUTHORIZED", "Session does not belong to this machine.", 403);
+        }
+        return json({ ok: true });
+      } catch {
+        return fail("CLOUD_UNAUTHORIZED", "Session is not active.", 401);
+      }
+    }
+
+    if (req.method === "POST" && path === "/v1/cloud/jobs/claim") {
+      const machine = await machineFromRequest(service, req);
+      const claimed = await service.claimJob(machine);
+      if (!claimed) return json({ job: null });
+      return json({
+        job: {
+          ...publicJob(claimed.job),
+          jobToken: claimed.jobToken,
+          bundleKey: claimed.bundleKey,
+          downloadPath: claimed.job.bundleId
+            ? `/v1/cloud/profiles/${encodeURIComponent(claimed.job.bundleId)}/download`
+            : null,
+        },
+      });
+    }
+    const heartbeat = /^\/v1\/cloud\/jobs\/([^/]+)\/heartbeat\/?$/.exec(path);
+    if (heartbeat && req.method === "POST") {
+      const machine = await machineFromRequest(service, req);
+      const body = await readJson(req);
+      const jobId = decode(heartbeat[1]);
+      await service.verifyJobToken(machine, jobId, jobTokenFrom(req));
+      await service.heartbeat(machine, jobId, {
+        phase: String(body.phase ?? "running").slice(0, 80),
+        atMs: Number(body.atMs) || ctx.now(),
+      });
+      return json({ ok: true });
+    }
+    const result = /^\/v1\/cloud\/jobs\/([^/]+)\/result\/?$/.exec(path);
+    if (result && req.method === "POST") {
+      const machine = await machineFromRequest(service, req);
+      const body = await readJson(req);
+      const jobId = decode(result[1]);
+      await service.verifyJobToken(machine, jobId, jobTokenFrom(req));
+      const status = String(body.status ?? "");
+      if (!isTerminalStatus(status)) {
+        throw new CloudError("CLOUD_INVALID_REQUEST", "Invalid job status.", 400);
+      }
+      const input: JobResultInput = {
+        status,
+        startedAtMs: Number(body.startedAtMs) || 0,
+        finishedAtMs: Number(body.finishedAtMs) || 0,
+        summary: String(body.summary ?? "").slice(0, 500),
+        errorCode: body.errorCode ? String(body.errorCode).slice(0, 80) : null,
+      };
+      return json(publicJob(await service.reportResult(machine, jobId, input)));
+    }
+    const sleep = /^\/v1\/cloud\/machines\/([^/]+)\/sleep\/?$/.exec(path);
+    if (sleep && req.method === "POST") {
+      const machine = await machineFromRequest(service, req);
+      await service.machineSleep(machine);
+      return json({ ok: true });
+    }
+
+    return fail("NOT_FOUND", "Unknown cloud endpoint.", 404);
+  } catch (error) {
+    if (error instanceof CloudError) {
+      return fail(error.code, error.message, error.status);
+    }
+    return fail("CLOUD_PROVIDER_ERROR", "Cloud operation failed.", 502);
+  }
+}
+
+async function handleControlProxy(
+  service: CloudService,
+  req: Request,
+  env: Env,
+  url: URL,
+  sessionId: string,
+): Promise<Response> {
+  const token = url.searchParams.get("token") ?? "";
+  let session;
+  try {
+    session = await service.authenticateSessionToken(sessionId, token);
+  } catch {
+    return fail("CLOUD_UNAUTHORIZED", "Session token is invalid.", 401);
+  }
+  const machine = await service.getMachine(session.accountId, session.machineId);
+  if (!machine || machine.provider !== "fly" || !env.FLY_APP_NAME) {
+    return fail("CLOUD_NOT_CONFIGURED", "Native input is not available.", 503);
+  }
+  const upstreamUrl =
+    `https://${env.FLY_APP_NAME}.fly.dev/control` +
+    `?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}`;
+  const headers = new Headers(req.headers);
+  headers.set("fly-force-instance-id", machine.providerMachineId);
+  headers.delete("host");
+  const upstream = await fetch(upstreamUrl, {
+    method: "GET",
+    headers,
+    redirect: "manual",
+  });
+  if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    return new Response(null, { status: 101, webSocket: upstream.webSocket });
+  }
+  return upstream;
+}
+
+async function handleVncProxy(
+  _ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  url: URL,
+  sessionId: string,
+  rest: string,
+): Promise<Response> {
+  const cookie = (req.headers.get("cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith("keres_cloud_session="));
+  const token = url.searchParams.get("token") ?? cookie?.slice("keres_cloud_session=".length) ?? "";
+  const session = await service.authenticateSessionToken(sessionId, token);
+  const machine = await service.getMachine(session.accountId, session.machineId);
+  if (!machine || machine.provider !== "fly" || !env.FLY_APP_NAME) {
+    return fail("CLOUD_NOT_CONFIGURED", "Remote browser is not available.", 503);
+  }
+  const upstreamPath = rest && rest !== "/" ? rest : "/vnc.html";
+  const upstreamUrl = `https://${env.FLY_APP_NAME}.fly.dev${upstreamPath}${url.search}`;
+  const headers = new Headers(req.headers);
+  headers.set("fly-force-instance-id", machine.providerMachineId);
+  headers.delete("host");
+  const upstream = await fetch(upstreamUrl, {
+    method: req.method,
+    headers,
+    body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
+    redirect: "manual",
+  });
+  if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    return new Response(null, { status: 101, webSocket: upstream.webSocket });
+  }
+  const responseHeaders = new Headers(upstream.headers);
+  responseHeaders.delete("content-security-policy");
+  responseHeaders.append(
+    "set-cookie",
+    `keres_cloud_session=${encodeURIComponent(token)}; Path=/v1/cloud/sessions/${sessionId}/vnc/; HttpOnly; Secure; SameSite=None`,
+  );
+  return new Response(upstream.body, {
+    status: upstream.status,
+    headers: responseHeaders,
+  });
+}
+async function handleEnable(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  let entitlement = await ctx.entitlement(env, accountId);
+  if (!entitlement?.cloudEnabled) {
+    return fail(
+      "UPGRADE_REQUIRED",
+      "Keres Cloud is available on Pro. Upgrade to enable scheduled cloud runs.",
+      403,
+    );
+  }
+  const body = await readJson(req);
+  const profileGroupId = requiredId(body.profileGroupId);
+  const region = String(body.region ?? "fra").slice(0, 32);
+  const requestedPack = isCloudPack(body.cloudPack) ? body.cloudPack : null;
+  if (requestedPack) {
+    entitlement = (await updateCloudPack(env, accountId, requestedPack)) ?? entitlement;
+  }
+  const pack = requestedPack ?? entitlement.cloudPack ?? "balanced";
+  const size = CLOUD_PACKS[pack].machineSize;
+  const keyMode = body.keyMode === "escrow" ? "escrow" : "device";
+  const machine = await service.enable(accountId, {
+    mode: "managed",
+    profileGroupId,
+    region,
+    size,
+    volumeGb: entitlement.volumeGb,
+    keyMode,
+  });
+  return json(publicMachine(machine, entitlement.volumeGb ?? volumeGbFromEnv(env)));
+}
+
+async function handleStatus(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const status = await service.status(accountId);
+  const entitlement = await ctx.entitlement(env, accountId);
+  const pack = entitlement?.cloudPack ?? "balanced";
+  const includedComputeMinutes = CLOUD_PACKS[pack].computeMinutes;
+  const monthlyComputeQuantity = entitlement?.addonComputeQuantity ?? 0;
+  const monthlyStorageQuantity = entitlement?.addonStorageQuantity ?? 0;
+  const cloudFilesQuotaBytes =
+    status.caps.cloudFilesQuotaBytes ?? entitlement?.cloudFilesQuotaBytes ?? 0;
+  let cloudFilesUsageBytes = 0;
+  if (env.CLOUD_BUNDLES) {
+    try {
+      cloudFilesUsageBytes = await cloudFilesUsage(env.CLOUD_BUNDLES, accountId);
+    } catch {
+      cloudFilesUsageBytes = 0;
+    }
+  }
+  const profiles = await profileCatalog(env, accountId).catch(() => []);
+  return json({
+    enabled: status.machines.length > 0,
+    machines: status.machines.map((machine) => publicMachine(machine, machine.volumeGb)),
+    profiles: profiles.map(({ profileId, profileName, engine }) => ({
+      profileId,
+      profileName,
+      engine,
+    })),
+    jobs: status.jobs.map(publicJob),
+    schedules: status.schedules.map(publicSchedule),
+    usageMinutes: status.usageMinutes,
+    usage: {
+      ...status.usage,
+      remainingMinutes: Math.max(0, status.caps.monthlyMinutes - status.usageMinutes),
+    },
+    periodStartMs: status.periodStartMs,
+    caps: status.caps,
+    addons: {
+      pack,
+      includedComputeMinutes,
+      monthlyComputeQuantity,
+      addonComputeMinutes: monthlyComputeQuantity * COMPUTE_ADDON_MINUTES,
+      oneTimeComputeMinutes: entitlement?.addonComputeOnceMinutes ?? 0,
+      oneTimeExpiresAtMs: entitlement?.addonOnceExpiresAtMs ?? 0,
+      monthlyStorageQuantity,
+      monthlyStorage: monthlyStorageQuantity > 0,
+      storageAddonGb: monthlyStorageQuantity * STORAGE_ADDON_GB,
+      oneTimeStorageUntilMs: entitlement?.addonStorageOnceUntilMs ?? 0,
+      periodStartMs: status.periodStartMs,
+      periodEndMs: entitlement?.cloudPeriodEndMs ?? 0,
+      cloudFilesUsageBytes,
+      cloudFilesQuotaBytes,
+    },
+  });
+}
+
+async function handleDisable(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const body = await readJson(req);
+  await service.disable(accountId, requiredId(body.machineId));
+  return json({ ok: true });
+}
+
+async function handleRemove(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const body = await readJson(req);
+  await service.remove(accountId, requiredId(body.machineId));
+  return json({ ok: true });
+}
+
+async function handleScheduleSync(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await cloudAccount(ctx, req, env);
+  const body = await readJson(req);
+  const definition = parseScheduleDefinition(body.definition ?? body.schedule);
+  const input: SyncScheduleInput = {
+    taskId: requiredId(body.taskId),
+    taskName: optionalText(body.taskName, 120),
+    scheduleLabel: optionalText(body.scheduleLabel, 160),
+    profileGroupId: requiredId(body.profileGroupId),
+    recurrence: String(body.recurrence ?? "daily").slice(0, 40),
+    periodMs: nonNegativeInt(body.periodMs),
+    runAtMs: nonNegativeInt(body.runAtMs),
+    endAtMs:
+      body.endAtMs === null || body.endAtMs === undefined ? null : nonNegativeInt(body.endAtMs),
+    timezone: String(definition?.timezone ?? body.timezone ?? "UTC").slice(0, 80),
+    missedPolicy: body.missedPolicy === "run_on_recovery" ? "run_on_recovery" : "skip",
+    definition,
+    alertPolicy:
+      body.alertPolicy && typeof body.alertPolicy === "object"
+        ? (body.alertPolicy as Record<string, unknown>)
+        : null,
+  };
+  return json(await service.syncSchedule(accountId, input));
+}
+
+async function handleRunNow(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await cloudAccount(ctx, req, env);
+  const body = await readJson(req);
+  const job = await service.runNow(
+    accountId,
+    requiredId(body.taskId),
+    requiredId(body.profileGroupId),
+    optionalText(body.taskName, 120),
+  );
+  return json(publicJob(job));
+}
+
+async function handleProfileSync(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  _url: URL,
+): Promise<Response> {
+  const accountId = await cloudAccount(ctx, req, env);
+  const body = await readJson(req);
+  const keyMode = body.keyMode === "escrow" ? "escrow" : "device";
+  const envelope = body.keyEnvelope as SyncBundleInput["keyEnvelope"] | undefined;
+  if (keyMode === "escrow" && !body.dataKeyB64) {
+    return fail("CLOUD_INVALID_REQUEST", "Escrow sync requires a data key.", 400);
+  }
+  const bundle = await service.syncBundle(accountId, {
+    profileGroupId: requiredId(body.profileGroupId),
+    revision: nonNegativeInt(body.revision),
+    sha256: String(body.sha256 ?? "").slice(0, 128),
+    bytes: nonNegativeInt(body.bytes),
+    objectKey: "",
+    keyMode,
+    dataKeyB64: body.dataKeyB64 ? String(body.dataKeyB64).slice(0, 256) : undefined,
+    keyEnvelope: envelope ? { ...envelope, createdAtMs: ctx.now(), revokedAtMs: null } : undefined,
+  });
+  return json({
+    bundleId: bundle.bundleId,
+    uploadPath: `/v1/cloud/profiles/${encodeURIComponent(bundle.bundleId)}/upload`,
+    downloadPath: `/v1/cloud/profiles/${encodeURIComponent(bundle.bundleId)}/download`,
+    uploadUrl: `${publicOrigin(req, env)}/v1/cloud/profiles/${encodeURIComponent(bundle.bundleId)}/upload`,
+  });
+}
+
+async function handleBundleUpload(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  bundleId: string,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const bundle = await service.getBundle(accountId, bundleId);
+  if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "Bundle not found.", 404);
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) {
+    return fail("CLOUD_NOT_CONFIGURED", "Bundle storage is not configured.", 503);
+  }
+  const length = Number(req.headers.get("content-length") ?? 0);
+  if (!req.body || !Number.isFinite(length) || length <= 0 || length > MAX_SINGLE_UPLOAD_BYTES) {
+    return fail(
+      "CLOUD_INVALID_REQUEST",
+      "Use multipart upload for bundles larger than 90 MB.",
+      400,
+    );
+  }
+  const key = bundleKey(accountId, bundleId);
+  await storage.put(key, req.body, {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: { sha256: bundle.sha256, revision: String(bundle.revision) },
+  });
+  await service.completeBundleUpload(accountId, bundleId, key, length);
+  return json({ ok: true, bytes: length });
+}
+
+async function handleBundleUploadStart(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  bundleId: string,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const bundle = await service.getBundle(accountId, bundleId);
+  if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "Bundle not found.", 404);
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) return fail("CLOUD_NOT_CONFIGURED", "Bundle storage is not configured.", 503);
+  const upload = await storage.createMultipartUpload(bundleKey(accountId, bundleId), {
+    httpMetadata: { contentType: "application/octet-stream" },
+    customMetadata: { sha256: bundle.sha256, revision: String(bundle.revision) },
+  });
+  return json({ uploadId: upload.uploadId });
+}
+
+async function handleBundleUploadPart(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  bundleId: string,
+  url: URL,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const bundle = await service.getBundle(accountId, bundleId);
+  if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "Bundle not found.", 404);
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) return fail("CLOUD_NOT_CONFIGURED", "Bundle storage is not configured.", 503);
+  const uploadId = url.searchParams.get("uploadId") ?? "";
+  const partNumber = Number(url.searchParams.get("partNumber") ?? 0);
+  const length = Number(req.headers.get("content-length") ?? 0);
+  if (
+    !uploadId ||
+    !Number.isInteger(partNumber) ||
+    partNumber < 1 ||
+    partNumber > 10_000 ||
+    !req.body ||
+    length <= 0 ||
+    length > MAX_PART_BYTES
+  ) {
+    return fail("CLOUD_INVALID_REQUEST", "Invalid upload part.", 400);
+  }
+  const upload = storage.resumeMultipartUpload(bundleKey(accountId, bundleId), uploadId);
+  const part = await upload.uploadPart(partNumber, req.body);
+  return json({ partNumber: part.partNumber, etag: part.etag });
+}
+
+async function handleBundleUploadComplete(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  bundleId: string,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const bundle = await service.getBundle(accountId, bundleId);
+  if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "Bundle not found.", 404);
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) return fail("CLOUD_NOT_CONFIGURED", "Bundle storage is not configured.", 503);
+  const body = await readJson(req);
+  const uploadId = String(body.uploadId ?? "");
+  const parts = Array.isArray(body.parts) ? body.parts : [];
+  if (!uploadId || parts.length === 0 || parts.length > 10_000) {
+    return fail("CLOUD_INVALID_REQUEST", "Invalid multipart completion.", 400);
+  }
+  const normalized = parts.map((item) => {
+    const row = item as Record<string, unknown>;
+    return { partNumber: Number(row.partNumber), etag: String(row.etag ?? "") };
+  });
+  if (normalized.some((part) => !part.partNumber || !part.etag)) {
+    return fail("CLOUD_INVALID_REQUEST", "Invalid multipart completion.", 400);
+  }
+  const upload = storage.resumeMultipartUpload(bundleKey(accountId, bundleId), uploadId);
+  const object = await upload.complete(normalized);
+  const key = bundleKey(accountId, bundleId);
+  await service.completeBundleUpload(accountId, bundleId, key, object.size);
+  return json({ ok: true, bytes: object.size });
+}
+
+async function handleBundleDownload(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  bundleId: string,
+): Promise<Response> {
+  const accountId = await runnerOrSessionAccount(ctx, service, req, env);
+  const bundle = await service.getBundle(accountId, bundleId);
+  if (!bundle) return fail("CLOUD_JOB_NOT_FOUND", "Bundle not found.", 404);
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) {
+    return fail("CLOUD_NOT_CONFIGURED", "Bundle storage is not configured.", 503);
+  }
+  const object = await storage.get(bundleKey(accountId, bundleId));
+  if (!object) return fail("CLOUD_JOB_NOT_FOUND", "Bundle object not found.", 404);
+  return new Response(object.body, {
+    headers: {
+      "content-type": "application/octet-stream",
+      "content-length": String(object.size),
+      "x-keres-sha256": bundle.sha256,
+    },
+  });
+}
+
+function mobileViewport(body: Record<string, unknown>): { width: number; height: number } | null {
+  const width = Number(body.viewportWidth);
+  const height = Number(body.viewportHeight);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return {
+    width: Math.round(Math.min(1024, Math.max(320, width))),
+    height: Math.round(Math.min(1200, Math.max(360, height))),
+  };
+}
+
+async function handleRemoteLogin(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+  _url: URL,
+): Promise<Response> {
+  const accountId = await cloudAccount(ctx, req, env);
+  const body = await readJson(req);
+  const machineId = requiredId(body.machineId);
+  const machine = await service.getMachine(accountId, machineId);
+  if (!machine) return fail("CLOUD_MACHINE_NOT_FOUND", "Machine not found.", 404);
+  const profileId = String(body.profileId ?? machine.profileGroupId).slice(0, 128);
+  const loginUrl = String(body.loginUrl ?? "about:blank").slice(0, 2048);
+  const mobile = body.mobile === true;
+  if (!/^https?:\/\//i.test(loginUrl) && loginUrl !== "about:blank") {
+    return fail("CLOUD_INVALID_REQUEST", "loginUrl must be an http(s) URL.", 400);
+  }
+  let viewport = mobile ? mobileViewport(body) : null;
+  if (viewport) {
+    const profiles = await profileCatalog(env, accountId);
+    const engine = profiles.find((entry) => entry.profileId === profileId)?.engine ?? "";
+    // Firefox/Camoufox refuse to shrink below their desktop minimum. Render
+    // at a safe Gecko width with the same aspect ratio; noVNC scales it into
+    // the phone frame so the browser menu is never cropped away.
+    const geckoWidth = engine.includes("camoufox") ? 512 : 480;
+    if ((engine.includes("gecko") || engine.includes("camoufox")) && viewport.width < geckoWidth) {
+      const height = Math.round((viewport.height * geckoWidth) / viewport.width);
+      viewport = { width: geckoWidth, height: Math.min(1200, height) };
+    }
+  }
+  const created = await service.createRemoteLogin(
+    accountId,
+    machineId,
+    profileId,
+    loginUrl,
+    mobile,
+    viewport,
+  );
+  const sessionId = encodeURIComponent(created.session.sessionId);
+  const cloudToken = encodeURIComponent(created.token);
+  // noVNC builds its WebSocket URL as `<scheme>://<host>[:port]/<path>`, so
+  // `path` must be the full Worker-relative proxy path, not the upstream
+  // `websockify` name. A bare `websockify` connects to the site root and fails.
+  const vncPath = `v1/cloud/sessions/${sessionId}/vnc/websockify?token=${created.token}`;
+  const origin = publicOrigin(req, env);
+  const viewUrl =
+    `${origin}/v1/cloud/sessions/${sessionId}/vnc/vnc.html?token=${cloudToken}` +
+    `&path=${encodeURIComponent(vncPath)}&resize=scale&autoconnect=true&reconnect=true`;
+  const websocketUrl =
+    `${origin.replace(/^http/i, "ws")}/v1/cloud/sessions/${sessionId}/vnc/websockify` +
+    `?token=${cloudToken}`;
+  return json({
+    sessionId: created.session.sessionId,
+    viewUrl,
+    websocketUrl,
+    wsUrl: websocketUrl,
+    controlUrl:
+      `${origin.replace(/^http/i, "ws")}/v1/cloud/sessions/${sessionId}/control` +
+      `?token=${cloudToken}`,
+    token: created.token,
+    expiresAtMs: created.session.expiresAtMs,
+  });
+}
+
+async function handleUsage(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const usage = await service.usage(accountId);
+  const periodStartMs = await service.periodStartFor(accountId);
+  return json({
+    periodStartMs,
+    minutesUsed: usage.minutesUsed,
+    jobMinutes: usage.jobMinutes,
+    interactiveMinutes: usage.interactiveMinutes,
+    minutesCap: (await service.capsForAccount(accountId)).monthlyMinutes,
+    entries: usage.entries,
+  });
+}
+
+async function cloudAccount(ctx: CloudRequestContext, req: Request, env: Env): Promise<string> {
+  const accountId = await sessionAccount(ctx, req, env);
+  const entitlement = await ctx.entitlement(env, accountId);
+  if (!entitlement?.cloudEnabled) {
+    throw new CloudError(
+      "UPGRADE_REQUIRED",
+      "Keres Cloud is available on Pro. Upgrade to enable cloud runs.",
+      403,
+    );
+  }
+  return accountId;
+}
+async function sessionAccount(ctx: CloudRequestContext, req: Request, env: Env): Promise<string> {
+  // Desktop/CLI use a bearer session; Keres Remote uses its opaque cookie.
+  const accountId = await ctx.verifySession(req, env);
+  if (!accountId) throw new CloudError("AUTH_FORBIDDEN", "Sign in required.", 401);
+  return accountId;
+}
+
+async function runnerOrCloudAccount(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<string> {
+  const token = bearerToken(req);
+  if (token) {
+    try {
+      const machine = await service.authenticateMachine(token);
+      return machine.accountId;
+    } catch (error) {
+      if (!(error instanceof CloudError)) throw error;
+    }
+  }
+  return cloudAccount(ctx, req, env);
+}
+
+async function runnerOrSessionAccount(
+  ctx: CloudRequestContext,
+  service: CloudService,
+  req: Request,
+  env: Env,
+): Promise<string> {
+  const token = bearerToken(req);
+  if (!token) throw new CloudError("CLOUD_UNAUTHORIZED", "Token required.", 401);
+  try {
+    const machine = await service.authenticateMachine(token);
+    return machine.accountId;
+  } catch (error) {
+    if (!(error instanceof CloudError)) throw error;
+    const accountId = await ctx.verifySession(req, env);
+    if (!accountId) throw error;
+    return accountId;
+  }
+}
+
+async function machineFromRequest(service: CloudService, req: Request): Promise<CloudMachine> {
+  const token = bearerToken(req);
+  if (!token) throw new CloudError("CLOUD_UNAUTHORIZED", "Machine token required.", 401);
+  return service.authenticateMachine(token);
+}
+
+function jobTokenFrom(req: Request): string {
+  return req.headers.get("x-keres-job-token") ?? "";
+}
+
+async function cloudFilesQuotaFor(
+  ctx: CloudRequestContext,
+  env: Env,
+  accountId: string,
+): Promise<number> {
+  const entitlement = await ctx.entitlement(env, accountId);
+  return entitlement?.cloudFilesQuotaBytes ?? cloudFilesQuota(env.CLOUD_FILES_QUOTA_BYTES);
+}
+
+function volumeGbFromEnv(env: Env): number {
+  const value = Number(env.KERES_CLOUD_VOLUME_GB);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 3;
+}
+
+function machineSpecs(machine: CloudMachine, volumeGb: number): Record<string, unknown> {
+  const cpu =
+    machine.size === "light"
+      ? { cpus: 1, memoryMb: 1024 }
+      : machine.size === "heavy"
+        ? { cpus: 2, memoryMb: 4096 }
+        : machine.size === "custom"
+          ? { cpus: 0, memoryMb: 0 }
+          : { cpus: 1, memoryMb: 2048 };
+  return {
+    cpu: cpu.cpus > 0 ? `${cpu.cpus} shared vCPU` : "Your hardware",
+    memoryMb: cpu.memoryMb,
+    storageGb: machine.provider === "byo" ? 0 : machine.volumeGb || volumeGb,
+    region: machine.region,
+  };
+}
+
+function publicMachine(machine: CloudMachine, volumeGb = 3): Record<string, unknown> {
+  return {
+    machineId: machine.machineId,
+    provider: machine.provider,
+    profileGroupId: machine.profileGroupId,
+    region: machine.region,
+    size: machine.size,
+    volumeGb: machine.volumeGb,
+    keyMode: machine.keyMode,
+    state: machine.state,
+    imageVersion: machine.imageVersion,
+    lastWakeAtMs: machine.lastWakeAtMs,
+    lastSleepAtMs: machine.lastSleepAtMs,
+    createdAtMs: machine.createdAtMs,
+    specs: machineSpecs(machine, volumeGb),
+  };
+}
+
+function requireCloudStorage(env: Env): R2Bucket {
+  if (!env.CLOUD_BUNDLES) {
+    throw new CloudError(
+      "CLOUD_NOT_CONFIGURED",
+      "Cloud file storage is not configured on this deployment.",
+      503,
+    );
+  }
+  return env.CLOUD_BUNDLES;
+}
+
+async function handleCloudFileDownload(
+  storage: R2Bucket,
+  accountId: string,
+  path: string,
+): Promise<Response> {
+  const { object, path: cleanPath } = await getCloudFile(storage, accountId, path);
+  const name = cleanPath.slice(cleanPath.lastIndexOf("/") + 1);
+  const encoded = encodeURIComponent(name);
+  const contentType = object.httpMetadata?.contentType ?? "application/octet-stream";
+  return new Response(object.body, {
+    headers: {
+      "content-type": contentType,
+      "content-length": String(object.size),
+      "content-disposition": `attachment; filename="download"; filename*=UTF-8''${encoded}`,
+      "x-content-type-options": "nosniff",
+      "cache-control": "private, no-store",
+    },
+  });
+}
+
+function publicSchedule(schedule: {
+  scheduleId: string;
+  taskId: string;
+  taskName: string;
+  scheduleLabel: string;
+  profileGroupId: string;
+  recurrence: string;
+  periodMs: number;
+  runAtMs: number;
+  wakeAtMs: number;
+  endAtMs: number | null;
+  timezone: string;
+  missedPolicy: string;
+  state: string;
+  lastFiredAtMs: number;
+  lastError: string;
+  missedCount: number;
+  alertPolicy?: Record<string, unknown> | null;
+}): Record<string, unknown> {
+  return {
+    scheduleId: schedule.scheduleId,
+    taskId: schedule.taskId,
+    taskName: schedule.taskName,
+    scheduleLabel: schedule.scheduleLabel,
+    profileGroupId: schedule.profileGroupId,
+    recurrence: schedule.recurrence,
+    periodMs: schedule.periodMs,
+    runAtMs: schedule.runAtMs,
+    wakeAtMs: schedule.wakeAtMs,
+    endAtMs: schedule.endAtMs,
+    timezone: schedule.timezone,
+    missedPolicy: schedule.missedPolicy,
+    state: schedule.state,
+    lastFiredAtMs: schedule.lastFiredAtMs,
+    lastError: schedule.lastError,
+    missedCount: schedule.missedCount,
+    alertPolicy: schedule.alertPolicy ?? null,
+  };
+}
+
+function publicJob(job: CloudJob): Record<string, unknown> {
+  return {
+    jobId: job.jobId,
+    machineId: job.machineId,
+    taskId: job.taskId,
+    taskName: job.taskName,
+    scheduleLabel: job.scheduleLabel,
+    occurrenceId: job.occurrenceId,
+    kind: job.kind,
+    state: job.state,
+    bundleId: job.bundleId,
+    deadlineMs: job.deadlineMs,
+    notBeforeMs: job.notBeforeMs,
+    createdAtMs: job.createdAtMs,
+    startedAtMs: job.startedAtMs,
+    finishedAtMs: job.finishedAtMs,
+    errorCode: job.errorCode,
+    summary: job.summary,
+  };
+}
+
+function publicSession(session: { sessionId: string; state: string; expiresAtMs: number }) {
+  return {
+    sessionId: session.sessionId,
+    state: session.state,
+    expiresAtMs: session.expiresAtMs,
+  };
+}
+
+function bundleKey(accountId: string, bundleId: string): string {
+  return `cloud/${accountId}/${bundleId}.bin`;
+}
+
+function requiredId(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9:._-]{1,128}$/.test(value)) {
+    throw new CloudError("CLOUD_INVALID_REQUEST", "Invalid identifier.", 400);
+  }
+  return value;
+}
+
+function optionalText(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.floor(number) : null;
+}
+
+function parseScheduleDefinition(value: unknown): SyncScheduleInput["definition"] {
+  if (!isPlausibleScheduleDefinition(value)) return null;
+  const definition = value as unknown as Record<string, unknown>;
+  const days = Array.isArray(definition.daysOfWeek)
+    ? definition.daysOfWeek
+        .map((day) => Number(day))
+        .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+    : [];
+  return {
+    kind: definition.kind as CloudScheduleDefinition["kind"],
+    timezone: optionalText(definition.timezone, 80) || "UTC",
+    utcOffsetMinutes: numberOrNull(definition.utcOffsetMinutes) ?? undefined,
+    runAtMs: numberOrNull(definition.runAtMs),
+    hour: numberOrNull(definition.hour),
+    minute: numberOrNull(definition.minute),
+    daysOfWeek: days,
+    dayOfMonth: numberOrNull(definition.dayOfMonth),
+    monthPolicy: definition.monthPolicy === "run_last_day" ? "run_last_day" : "skip",
+    intervalMs: numberOrNull(definition.intervalMs),
+    anchorMs: numberOrNull(definition.anchorMs),
+    cronExpr: optionalText(definition.cronExpr, 120) || null,
+    startAtMs: numberOrNull(definition.startAtMs),
+    endAtMs: numberOrNull(definition.endAtMs),
+  };
+}
+
+function nonNegativeInt(value: unknown): number {
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) {
+    throw new CloudError("CLOUD_INVALID_REQUEST", "Invalid number.", 400);
+  }
+  return Math.floor(number);
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown>> {
+  try {
+    const body = await req.json();
+    if (!body || typeof body !== "object") {
+      throw new CloudError("CLOUD_INVALID_REQUEST", "Request body must be JSON.", 400);
+    }
+    return body as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof CloudError) throw error;
+    throw new CloudError("CLOUD_INVALID_REQUEST", "Request body must be JSON.", 400);
+  }
+}
+
+function isTerminalStatus(value: string): value is CloudJob["state"] {
+  return ["completed", "failed", "needs_login", "needs_unlock", "cancelled", "missed"].includes(
+    value,
+  );
+}
+
+function decode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}

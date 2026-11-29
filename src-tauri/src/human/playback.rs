@@ -151,6 +151,7 @@ pub(crate) fn validate_sub_flow_steps(
             crate::human::recording::HumanStepKind::Restart => Some("restart"),
             crate::human::recording::HumanStepKind::If => Some("conditions"),
             crate::human::recording::HumanStepKind::Ai => Some("AI steps"),
+            crate::human::recording::HumanStepKind::App => Some("app actions"),
             crate::human::recording::HumanStepKind::TabOpen
             | crate::human::recording::HumanStepKind::TabSwitch
             | crate::human::recording::HumanStepKind::TabClose => Some("tab steps"),
@@ -259,9 +260,63 @@ impl PlaybackRunOptions {
 /// cross-origin frames are skipped, never fabricated.
 pub(crate) fn page_read_script(want_html: bool) -> String {
     if want_html {
-        r#"(() => { try { return (document.documentElement.outerHTML || "").slice(0,500000); } catch (_) { return ""; } })()"#.to_string()
+        r#"(() => { try { return (document.documentElement.outerHTML || "").slice(0,8388608); } catch (_) { return ""; } })()"#.to_string()
     } else {
         r#"(() => { let text = (document.body.innerText || document.documentElement.innerText || ""); try { for (const f of Array.from(document.querySelectorAll("iframe,frame"))) { try { const d = f.contentDocument; if (d && d.body) { const t = (d.body.innerText || d.body.textContent || "").trim(); if (t) text += "\n" + t; } } catch (_) {} } } catch (_) {} return text.slice(0,15000); })()"#.to_string()
+    }
+}
+
+/// True when the visible page is an anti-bot interstitial, not the content
+/// the recording asked for. Cloudflare rotates wording; these are the stable
+/// phrases its challenge documents use. Pure, unit-tested.
+fn looks_like_bot_challenge(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "performing security verification",
+        "just a moment",
+        "enable javascript and cookies to continue",
+        "checking your browser before accessing",
+        "verifying you are human",
+        "sorry, you have been blocked",
+        "attention required",
+        "access denied",
+        "checking if the site connection is secure",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+/// Waits (bounded) for an anti-bot challenge to clear before a whole-page
+/// extract reads HTML. `tab_open` returns on the challenge document's load
+/// event, so without this the Script step receives the Cloudflare page and
+/// writes a header-only CSV while reporting success.
+fn wait_for_page_content(
+    automation: &AutomationManager,
+    session_id: &str,
+    page_id: &str,
+    timeout: Duration,
+) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let probe = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: session_id.to_string(),
+            action_id: None,
+            operation: AutomationOperation::Evaluate {
+                page_id: page_id.to_string(),
+                script: r#"(() => (document.title || "") + "\n" + ((document.body && document.body.innerText) || ""))()"#.to_string(),
+            },
+        });
+        let readable = probe
+            .ok()
+            .filter(|result| result.status == crate::automation::model::ActionStatus::Completed)
+            .and_then(|result| result.data)
+            .and_then(|data| data.as_str().map(str::to_string))
+            .map(|text| !text.trim().is_empty() && !looks_like_bot_challenge(&text))
+            .unwrap_or(false);
+        if readable || Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 
@@ -381,6 +436,14 @@ pub(crate) fn describe_step_for_user(step: &HumanStep) -> String {
         HumanStepKind::Upload => "Uploading a file".to_string(),
         HumanStepKind::Screenshot => "Taking a screenshot".to_string(),
         HumanStepKind::Ai => "AI is deciding what to do".to_string(),
+        HumanStepKind::App => {
+            let slug = step
+                .meta
+                .get("toolSlug")
+                .map(String::as_str)
+                .unwrap_or("an app");
+            format!("Using {slug}")
+        }
         HumanStepKind::Read => "Reading into a variable".to_string(),
         HumanStepKind::Write => "Saving to a file".to_string(),
         HumanStepKind::Delete => {
@@ -450,6 +513,78 @@ pub(crate) fn outcome_looks_ok(outcome: &str) -> bool {
         || outcome.starts_with("uploaded")
         || outcome.starts_with("loaded.")
         || outcome.starts_with("screenshot taken")
+}
+
+/// Detects a final answer that claims a service write happened. Used only
+/// when every write in the step failed: an honest "couldn't send" answer is
+/// allowed through, while "the report was sent" is rejected instead of
+/// presenting a false success. Pure, unit-tested.
+pub(crate) fn answer_claims_service_success(answer: &str) -> bool {
+    let lower = answer.to_ascii_lowercase();
+    const NEGATIVE: &[&str] = &[
+        "not sent",
+        "wasn't sent",
+        "was not sent",
+        "could not",
+        "couldn't",
+        "unable to",
+        "did not",
+        "didn't",
+        "failed to",
+        "no email",
+        "not successfully",
+        "not created",
+        "not saved",
+        "not posted",
+        "not uploaded",
+        "not scheduled",
+    ];
+    if NEGATIVE.iter().any(|phrase| lower.contains(phrase)) {
+        return false;
+    }
+    // Structured answers are common for AI-decides steps: catch both the
+    // success flag and its explicit false counterpart.
+    let compact: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    if [
+        "\"email_sent\":false",
+        "\"sent\":false",
+        "\"success\":false",
+        "\"successful\":false",
+    ]
+    .iter()
+    .any(|needle| compact.contains(needle))
+    {
+        return false;
+    }
+    if [
+        "\"email_sent\":true",
+        "\"sent\":true",
+        "\"success\":true",
+        "\"successful\":true",
+    ]
+    .iter()
+    .any(|needle| compact.contains(needle))
+    {
+        return true;
+    }
+    const SUCCESS: &[&str] = &[
+        "was sent",
+        "has been sent",
+        "email sent",
+        "successfully",
+        "delivered",
+        "was created",
+        "has been created",
+        "was saved",
+        "has been saved",
+        "was posted",
+        "has been posted",
+        "was uploaded",
+        "has been uploaded",
+        "was scheduled",
+        "has been scheduled",
+    ];
+    SUCCESS.iter().any(|phrase| lower.contains(phrase))
 }
 
 /// Live-log line for a service write: the action slug plus the service's own
@@ -633,12 +768,12 @@ pub(crate) fn recorder_connector_tools(
         },
         crate::agent::provider::ToolSpec {
             name: RECORDER_EXECUTE_TOOL.to_string(),
-            description: "Perform ONE action in an external service through Keres integrations (e.g. send a Slack message). Read its inputs with composio_get_tool first. The replay was started by the user, so this step's actions are user-authorized.".to_string(),
+            description: "Perform ONE action in an external service through Keres integrations (e.g. send a Slack message). Read its inputs with composio_get_tool first. For file/attachment inputs, pass a saved file name (see list_saved_files); Keres uploads it and fills the provider's s3key/mimetype. The replay was started by the user, so this step's actions are user-authorized.".to_string(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "tool_slug": {"type": "string", "description": "Action slug from composio_list_tools, e.g. 'SLACK_SEND_MESSAGE'"},
-                    "arguments": {"type": "object", "description": "Action inputs as a JSON object, shaped per composio_get_tool"},
+                    "arguments": {"type": "object", "description": "Action inputs as a JSON object, shaped per composio_get_tool. For a file input, pass the saved file name or {name, ...}; Keres stages it automatically."},
                     "connected_account_id": {"type": "string", "description": "Optional specific connected account; omit to use the default"}
                 },
                 "required": ["tool_slug", "arguments"]
@@ -1214,9 +1349,20 @@ impl ConnectorCallMemo {
             .to_uppercase()
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn execute(
         &mut self,
         composio: Option<&ComposioManager>,
+        call: &crate::agent::provider::NormalizedToolCall,
+        allow_destructive: bool,
+    ) -> String {
+        self.execute_with_storage(composio, None, call, allow_destructive)
+    }
+
+    pub(crate) fn execute_with_storage(
+        &mut self,
+        composio: Option<&ComposioManager>,
+        storage: Option<&crate::storage::StoragePaths>,
         call: &crate::agent::provider::NormalizedToolCall,
         allow_destructive: bool,
     ) -> String {
@@ -1300,7 +1446,12 @@ impl ConnectorCallMemo {
                 );
             }
         }
-        let outcome = execute_recorder_connector_tool(composio, call, allow_destructive);
+        let outcome = execute_recorder_connector_tool_with_storage(
+            composio,
+            storage,
+            call,
+            allow_destructive,
+        );
         // Dead-set AFTER budgets (a refused call is already final) but
         // keyed the same: the next identical attempt serves this text with
         // zero work. Successes never land here (checked first above).
@@ -1346,11 +1497,21 @@ impl ConnectorCallMemo {
 /// is no async dance to choreograph and no backend state to track. Unit-
 /// tested for presence of every load-bearing phrase.
 pub(crate) fn recorder_connector_guidance() -> &'static str {
-    " You can use the user's connected external services (Slack, email, CRM, … — any connected app, not just email): call composio_list_tools with the service filter and limit 200 to discover the right action (big services have 100+ actions — an unfiltered or short list proves nothing), then composio_get_tool to read that action's exact inputs (required AND formats), then composio_execute to run it. Never invent inputs: read them first. Only conclude an action is missing after a filtered limit-200 list. Work like an engineer across EVERY service you touch — collect first, write once, verify counts: (1) One job, one call — prefer SYNC actions: one call runs the whole job and returns all data as JSON, so there is nothing to observe mid-run. Never one call per expected item: set the task's number once (5 records → limit 5). Scope every job before running (unscoped jobs are refused): limit/maxItems/resultsLimit, or enumerate exact targets (URLs/IDs); control spend with result-COUNT limits, never with price caps below the platform's minimums. One deliberate right-sized process beats blind defaults; only pass \"__keres_unbounded_ok\": true with no size control. Empty results are diagnosis (wrong id? too-narrow query? limit zero?) — fix the QUERY, not the runner, never blindly re-run. A returned run/job id is for async fallback only (poll status/result with it, at most 3 checks, never re-run the starter): remember, Run ids are pointers, and pointers are only needed when no SYNC action exists. (2) Reads before writes: hold the FULL set (follow pages to done or a stated limit), then ONE batch write covering the full range — never one write call per record. Reconcile counts (fetched-N vs written-N must match; fix and rewrite on truncation, never leave partial saves silent); the receipt IS the confirmation. (3) STOP rule: the moment the result set is held AND the write returns its receipt, STOP calling tools and answer (URLs + counts). No verification re-reads, no catalog browsing after the receipt. (4) Repeat discipline: identical calls are NOT re-run inside this step (cached) — a retry with the same arguments cannot give a new answer; validation/shape failures never heal (change the input or move on), transport failures may retry once. Fresh data across steps (each step starts uncached). Slug grounding: call ONLY listed slugs, character-for-character — follow Did-you-mean, never guess; Shape your arguments as a JSON OBJECT, never a bare string or array. Prefer actions over browsing service dashboards. (5) No bespoke action is not a dead end: use the GENERIC runner — find the worker in the platform's STORE, CATALOG, SEARCH, or LIST actions (social posts live on their platform's actor, never a Google search), read its input schema, run once with worker id + full input."
+    " You can use the user's connected external services (Slack, email, CRM, … — any connected app, not just email): call composio_list_tools with the service filter and limit 200 to discover the right action (big services have 100+ actions — an unfiltered or short list proves nothing), then composio_get_tool to read that action's exact inputs (required AND formats), then composio_execute to run it. Never invent inputs: read them first. For a file/attachment input (marked 'file'), pass the saved file name exactly as list_saved_files shows it - Keres uploads it and fills the provider's s3key/mimetype; never invent s3key. Only conclude an action is missing after a filtered limit-200 list. Work like an engineer across EVERY service you touch — collect first, write once, verify counts: (1) One job, one call — prefer SYNC actions: one call runs the whole job and returns all data as JSON, so there is nothing to observe mid-run. Never one call per expected item: set the task's number once (5 records → limit 5). Scope every job before running (unscoped jobs are refused): limit/maxItems/resultsLimit, or enumerate exact targets (URLs/IDs); control spend with result-COUNT limits, never with price caps below the platform's minimums. One deliberate right-sized process beats blind defaults; only pass \"__keres_unbounded_ok\": true with no size control. Empty results are diagnosis (wrong id? too-narrow query? limit zero?) — fix the QUERY, not the runner, never blindly re-run. A returned run/job id is for async fallback only (poll status/result with it, at most 3 checks, never re-run the starter): remember, Run ids are pointers, and pointers are only needed when no SYNC action exists. (2) Reads before writes: hold the FULL set (follow pages to done or a stated limit), then ONE batch write covering the full range — never one write call per record. Reconcile counts (fetched-N vs written-N must match; fix and rewrite on truncation, never leave partial saves silent); the receipt IS the confirmation. (3) STOP rule: the moment the result set is held AND the write returns its receipt, STOP calling tools and answer (URLs + counts). No verification re-reads, no catalog browsing after the receipt. A write is confirmed ONLY by a successful composio_execute receipt for it - a failed or refused call means it did NOT happen; never claim sent/saved/created/posted unless that receipt exists. (4) Repeat discipline: identical calls are NOT re-run inside this step (cached) — a retry with the same arguments cannot give a new answer; validation/shape failures never heal (change the input or move on), transport failures may retry once. Fresh data across steps (each step starts uncached). Slug grounding: call ONLY listed slugs, character-for-character — follow Did-you-mean, never guess; Shape your arguments as a JSON OBJECT, never a bare string or array. Prefer actions over browsing service dashboards. (5) No bespoke action is not a dead end: use the GENERIC runner — find the worker in the platform's STORE, CATALOG, SEARCH, or LIST actions (social posts live on their platform's actor, never a Google search), read its input schema, run once with worker id + full input."
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn execute_recorder_connector_tool(
     composio: Option<&ComposioManager>,
+    call: &crate::agent::provider::NormalizedToolCall,
+    allow_destructive: bool,
+) -> String {
+    execute_recorder_connector_tool_with_storage(composio, None, call, allow_destructive)
+}
+
+pub(crate) fn execute_recorder_connector_tool_with_storage(
+    composio: Option<&ComposioManager>,
+    storage: Option<&crate::storage::StoragePaths>,
     call: &crate::agent::provider::NormalizedToolCall,
     allow_destructive: bool,
 ) -> String {
@@ -1436,7 +1597,7 @@ pub(crate) fn execute_recorder_connector_tool(
               }
               _ => return "invalid action request: tool arguments must be a JSON object like {\"search\": \"reddit\"} — check the action's schema for the exact field names.".to_string(),
           };
-        let request = crate::integrations::composio::ExecuteRequest {
+        let mut request = crate::integrations::composio::ExecuteRequest {
             tool_slug: obj
                 .get("tool_slug")
                 .and_then(|value| value.as_str())
@@ -1472,6 +1633,15 @@ pub(crate) fn execute_recorder_connector_tool(
                 "{} is a delete-type action, and this step doesn't allow those. Tick 'Allow this step to delete things' in the AI step to permit it.",
                 request.tool_slug
             );
+        }
+        // `FileUploadable` inputs are the one shape Composio cannot take
+        // from a local path: stage workspace files first and inject the
+        // returned {name, mimetype, s3key}. Any failure is a clear local
+        // refusal, never a provider call with an invented key.
+        if let Some(storage) = storage {
+            if let Err(error) = attach_saved_files(manager, storage, &mut request) {
+                return format!("attachment upload failed: {error}");
+            }
         }
         // Duration receipt: the model sees what each call COST in time
         // ("done: [8.2s] ..."), so a background job that takes seconds per
@@ -1536,6 +1706,200 @@ pub(crate) fn execute_recorder_connector_tool(
         "unknown connector action '{}': only composio_list_tools, composio_get_tool, and composio_execute exist.",
         call.name
     )
+}
+
+/// True when a schema node declares Composio's `file_uploadable` marker,
+/// including the object/array `anyOf` shape Gmail uses. Pure, unit-tested.
+pub(crate) fn schema_is_file_uploadable(schema: &serde_json::Value) -> bool {
+    if schema
+        .get("file_uploadable")
+        .and_then(|value| value.as_bool())
+        == Some(true)
+    {
+        return true;
+    }
+    for key in ["anyOf", "oneOf", "allOf"] {
+        if schema
+            .get(key)
+            .and_then(|value| value.as_array())
+            .is_some_and(|items| items.iter().any(schema_is_file_uploadable))
+        {
+            return true;
+        }
+    }
+    schema.get("items").is_some_and(schema_is_file_uploadable)
+}
+
+/// Stage every workspace file passed into a `file_uploadable` input and
+/// replace it with the `{name, mimetype, s3key}` object the service expects.
+/// The model never has to know an S3 key; it passes the saved file name.
+fn attach_saved_files(
+    manager: &ComposioManager,
+    storage: &crate::storage::StoragePaths,
+    request: &mut crate::integrations::composio::ExecuteRequest,
+) -> Result<usize, String> {
+    if !value_mentions_saved_file(storage, &request.arguments) {
+        return Ok(0);
+    }
+    let tool = manager.get_tool(&request.tool_slug).map_err(|error| {
+        format!(
+            "could not read {} inputs to stage its file: {error}",
+            request.tool_slug
+        )
+    })?;
+    let properties = tool
+        .input_schema
+        .get("properties")
+        .and_then(|value| value.as_object())
+        .cloned()
+        .unwrap_or_default();
+    let tool_slug = request.tool_slug.clone();
+    let arguments = request
+        .arguments
+        .as_object_mut()
+        .ok_or_else(|| "tool arguments must be a JSON object".to_string())?;
+    let mut uploaded = 0usize;
+    for (name, schema) in &properties {
+        if !schema_is_file_uploadable(schema) {
+            continue;
+        }
+        let Some(value) = arguments.get_mut(name) else {
+            continue;
+        };
+        let original = value.clone();
+        let replacement = upload_attachment_value(manager, storage, &tool_slug, value)?;
+        if replacement != original {
+            *value = replacement;
+            uploaded += 1;
+        }
+    }
+    Ok(uploaded)
+}
+
+/// Walk arguments for something that looks like a saved file (a plain
+/// filename, or an incomplete `{name,...}` attachment object). This gate
+/// avoids an extra schema request on every ordinary action call.
+fn value_mentions_saved_file(
+    storage: &crate::storage::StoragePaths,
+    value: &serde_json::Value,
+) -> bool {
+    match value {
+        serde_json::Value::String(raw) => {
+            !raw.trim().is_empty() && resolve_recorder_upload_path(storage, raw).is_ok()
+        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .any(|item| value_mentions_saved_file(storage, item)),
+        serde_json::Value::Object(map) => {
+            let staged = map
+                .get("s3key")
+                .and_then(|value| value.as_str())
+                .is_some_and(|value| !value.trim().is_empty());
+            if staged {
+                return false;
+            }
+            if let Some(name) = map
+                .get("name")
+                .or_else(|| map.get("filename"))
+                .and_then(|value| value.as_str())
+            {
+                return !name.trim().is_empty();
+            }
+            map.values()
+                .any(|item| value_mentions_saved_file(storage, item))
+        }
+        _ => false,
+    }
+}
+
+fn upload_attachment_value(
+    manager: &ComposioManager,
+    storage: &crate::storage::StoragePaths,
+    tool_slug: &str,
+    value: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    match value {
+        serde_json::Value::String(raw) => upload_saved_file(manager, storage, tool_slug, raw),
+        serde_json::Value::Array(items) => {
+            let mut uploaded = Vec::with_capacity(items.len());
+            for item in items {
+                uploaded.push(upload_attachment_value(manager, storage, tool_slug, item)?);
+            }
+            Ok(serde_json::Value::Array(uploaded))
+        }
+        serde_json::Value::Object(map) => {
+            let staged = map
+                .get("s3key")
+                .and_then(|value| value.as_str())
+                .is_some_and(|value| !value.trim().is_empty());
+            if staged {
+                return Ok(value.clone());
+            }
+            let raw = map
+                .get("name")
+                .or_else(|| map.get("filename"))
+                .and_then(|value| value.as_str())
+                .ok_or_else(|| {
+                    "an attachment needs a saved file name (call list_saved_files first)"
+                        .to_string()
+                })?;
+            upload_saved_file(manager, storage, tool_slug, raw)
+        }
+        serde_json::Value::Null => Ok(serde_json::Value::Null),
+        _ => Err("an attachment must be a saved file name or a file object".to_string()),
+    }
+}
+
+fn upload_saved_file(
+    manager: &ComposioManager,
+    storage: &crate::storage::StoragePaths,
+    tool_slug: &str,
+    raw: &str,
+) -> Result<serde_json::Value, String> {
+    let absolute = resolve_recorder_upload_path(storage, raw)?;
+    let path = std::path::Path::new(&absolute);
+    let filename = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "the attachment has no usable file name".to_string())?;
+    let metadata =
+        std::fs::metadata(path).map_err(|_| format!("could not read saved file '{filename}'"))?;
+    if metadata.len() > crate::integrations::composio::client::MAX_UPLOAD_BYTES as u64 {
+        return Err(format!(
+            "'{filename}' is too large to attach (max {} MB)",
+            crate::integrations::composio::client::MAX_UPLOAD_BYTES / (1024 * 1024)
+        ));
+    }
+    let bytes =
+        std::fs::read(path).map_err(|_| format!("could not read saved file '{filename}'"))?;
+    let mimetype = upload_mimetype(filename);
+    let uploaded = manager
+        .upload_file(tool_slug, filename, mimetype, &bytes)
+        .map_err(|error| format!("could not upload '{filename}': {error}"))?;
+    Ok(uploaded.as_attachment())
+}
+
+fn upload_mimetype(filename: &str) -> &'static str {
+    let extension = filename
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "pdf" => "application/pdf",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "txt" => "text/plain",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "zip" => "application/zip",
+        _ => "application/octet-stream",
+    }
 }
 
 /// Browser tools the recorder's AI step may call wherever a live page
@@ -2470,6 +2834,88 @@ fn ai_files_dir(storage: &crate::storage::StoragePaths) -> std::path::PathBuf {
     storage.data_dir.join("ai_files")
 }
 
+fn safe_screenshot_name(raw: &str) -> String {
+    let mut out: String = raw
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    while out.contains("..") {
+        out = out.replace("..", ".");
+    }
+    let out = out.trim_matches('.').trim_matches('-').to_string();
+    if out.is_empty() {
+        "screenshot".to_string()
+    } else {
+        out.chars().take(80).collect()
+    }
+}
+
+/// Decode a screenshot payload and write it into the ONE saved-files
+/// workspace. Returns the workspace-relative path the user can browse.
+fn save_recorder_screenshot(
+    storage: &crate::storage::StoragePaths,
+    step: &HumanStep,
+    data: &crate::automation::model::ScreenshotData,
+) -> Result<String, KeresError> {
+    use base64::Engine;
+    const MAX_BYTES: usize = 25 * 1024 * 1024;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.base64.as_bytes())
+        .map_err(|_| KeresError::internal("screenshot payload was not valid base64"))?;
+    if bytes.len() > MAX_BYTES {
+        return Err(KeresError::invalid_argument(
+            "screenshot is larger than the 25 MB saved-files limit",
+        ));
+    }
+    let ext = match data.format {
+        crate::automation::model::ScreenshotFormat::Png => "png",
+        crate::automation::model::ScreenshotFormat::Jpeg => "jpg",
+    };
+    let folder = safe_screenshot_name(
+        step.meta
+            .get("recordingName")
+            .or_else(|| step.meta.get("recording"))
+            .map(String::as_str)
+            .unwrap_or("recordings"),
+    );
+    let raw_name = step
+        .meta
+        .get("fileName")
+        .or_else(|| step.meta.get("name"))
+        .or(step.variable.as_ref())
+        .map(String::as_str)
+        .unwrap_or("");
+    let stem = if raw_name.is_empty() {
+        format!("step-{}", step.seq)
+    } else {
+        safe_screenshot_name(raw_name)
+    };
+    let rel = format!("screenshots/{folder}/{stem}.{ext}");
+    let target = storage.ai_files_dir.join(&rel);
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            KeresError::storage(format!("unable to create screenshot folder: {error}"))
+        })?;
+    }
+    crate::storage::atomic_write(&target, &bytes).map_err(|error| {
+        KeresError::storage(format!("unable to save screenshot: {}", error.message))
+    })?;
+    log::info!(
+        "human playback: screenshot step {} saved {} bytes to {}",
+        step.seq,
+        bytes.len(),
+        rel
+    );
+    Ok(rel)
+}
+
 /// Filenames (bounded) inside the workspace. Missing dir = empty, never an
 /// error — a fresh workspace simply has nothing yet.
 fn list_ai_files(dir: &std::path::Path) -> Vec<String> {
@@ -2904,19 +3350,29 @@ fn recorder_tool_schema_preview(tool: &crate::integrations::composio::ToolInfo) 
         })
         .unwrap_or_default();
     fn param_line(name: &str, schema: &serde_json::Value) -> String {
-        let kind = schema
-            .get("type")
-            .and_then(|value| value.as_str())
-            .unwrap_or("?");
+        let uploadable = schema_is_file_uploadable(schema);
+        let kind = if uploadable {
+            "file"
+        } else {
+            schema
+                .get("type")
+                .and_then(|value| value.as_str())
+                .unwrap_or("?")
+        };
         let hint: String = schema
             .get("description")
             .and_then(|value| value.as_str())
             .map(|text| text.chars().take(100).collect())
             .unwrap_or_default();
-        if hint.is_empty() {
+        let line = if hint.is_empty() {
             format!("- {name} ({kind})")
         } else {
             format!("- {name} ({kind}): {hint}")
+        };
+        if uploadable {
+            format!("{line} [pass a saved file name - Keres uploads it]")
+        } else {
+            line
         }
     }
     let mut lines = vec![format!(
@@ -3561,7 +4017,7 @@ pub(crate) fn run_recorder_ai_step(
         } else {
             system.push_str(" This step does NOT permit delete-type actions: never call one — if the task truly needs a deletion, say so in your answer instead of attempting it.");
         }
-        system.push_str(" Confirm what you did in your final answer. Write to a service ONCE, after holding all the rows — never write empty or partial data 'to test', and never write before the reads are done.");
+        system.push_str(" Confirm only what a successful tool receipt proves. A failed or refused write means it did NOT happen - never claim it was sent, saved, posted, created, uploaded, or scheduled. Write to a service ONCE, after holding all the rows — never write empty or partial data 'to test', and never write before the reads are done.");
         // Live account state, so the model acts on what IS connected and
         // names the fix for what is not. A failed lookup is silent here —
         // execution still fails honestly per call.
@@ -3614,6 +4070,10 @@ pub(crate) fn run_recorder_ai_step(
     let mut current_page = ctx.page_id.unwrap_or_default().to_string();
     // One attempt log per failed provider: the final message names them all.
     let mut attempts: Vec<String> = Vec::new();
+    // Write receipts decide whether a success claim is allowed. A model
+    // observed live answered "sent" after every Gmail execute had failed.
+    let mut connector_write_successes = 0usize;
+    let mut connector_write_failures: Vec<String> = Vec::new();
 
     for (kind, model) in &candidates {
         let display = kind.display_name();
@@ -3992,6 +4452,37 @@ pub(crate) fn run_recorder_ai_step(
                     ));
                     continue;
                 }
+                if connector_write_successes == 0
+                    && !connector_write_failures.is_empty()
+                    && answer_claims_service_success(&cleaned)
+                {
+                    let last = connector_write_failures
+                        .last()
+                        .cloned()
+                        .unwrap_or_else(|| "the service rejected the write".to_string());
+                    log::warn!(
+                        "human playback: AI step {step_seq} claimed a successful service write, but every write failed: {last}"
+                    );
+                    options.emit(
+                        "ai_answer",
+                        "The AI claimed success, but no service write succeeded - rejecting that answer"
+                            .to_string(),
+                        None,
+                        None,
+                        None,
+                        Some(false),
+                    );
+                    return RecorderAiOutcome {
+                        text: None,
+                        records,
+                        goto_seq: None,
+                        error: Some(format!(
+                            "The AI said the action succeeded, but every service write failed, so nothing was sent or saved. Last failure: {last}"
+                        )),
+                        actions,
+                        usage: usage_log.slices(),
+                    };
+                }
                 let goto_seq = parse_goto_directive(&cleaned);
                 log::info!(
                     "human playback: AI step {step_seq} answered via {display} after {} tool call(s): {}",
@@ -4149,16 +4640,40 @@ pub(crate) fn run_recorder_ai_step(
                 } else {
                     (
                         "connector",
-                        connector_memo.execute(ctx.composio, call, allow_destructive),
+                        connector_memo.execute_with_storage(
+                            ctx.composio,
+                            ctx.storage,
+                            call,
+                            allow_destructive,
+                        ),
                         None,
                     )
                 };
                 let ok = succeeded.unwrap_or_else(|| outcome_looks_ok(&outcome));
                 log::info!(
-                    "human playback: AI step {step_seq} {kind} call {} → {}",
+                    "human playback: AI step {step_seq} {kind} call {} \u{2192} {}",
                     call.name,
                     if ok { "ok" } else { "refused/failed" }
                 );
+                if kind == "connector" && call.name == RECORDER_EXECUTE_TOOL {
+                    let slug = call
+                        .arguments
+                        .get("tool_slug")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    if !slug.is_empty()
+                        && crate::integrations::composio::ToolActionClass::classify_slug(slug)
+                            != crate::integrations::composio::ToolActionClass::Read
+                    {
+                        if ok {
+                            connector_write_successes += 1;
+                        } else {
+                            connector_write_failures
+                                .push(format!("{slug}: {}", progress_snippet(&outcome, 200)));
+                        }
+                    }
+                }
                 // On failure the line carries the outcome's own reason
                 // (capped, never page content — failure markers carry no
                 // secrets) so "didn't work" is never the whole story.
@@ -5365,7 +5880,7 @@ pub(crate) const FRAME_BLOCKED_SENTINEL: &str = "__KERES_FRAME_BLOCKED__";
 /// live smoke runs it against a real browser.
 pub(crate) fn selector_syntax_probe_script(selector: &str) -> String {
     format!(
-        r#"(() => {{ try {{ document.querySelector({sel:?}); return "ok"; }} catch (e) {{ return "bad"; }} }})()"#,
+        r#"(() => {{ try {{ const parts = String({sel:?}).split(">>>"); for (const part of parts) {{ document.querySelector(part.trim()); }} return "ok"; }} catch (e) {{ return "bad"; }} }})()"#,
         sel = selector
     )
 }
@@ -5380,11 +5895,11 @@ fn selection_rehighlight_script(
     let frame =
         serde_json::to_string(frame_selector.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-        "(() => {{ const frameSel = {frame}; let doc = document; let win = window; \
-        if (frameSel) {{ const fr = document.querySelector(frameSel); \
+        "(() => {{ {helpers} const frameSel = {frame}; let doc = document; let win = window; \
+        if (frameSel) {{ const fr = __keresResolveEl(frameSel); \
         try {{ const fd = fr && fr.contentDocument; if (!fd || !fd.body) return \"{FRAME_BLOCKED_SENTINEL}\"; doc = fd; win = fr.contentWindow; }} \
         catch (_) {{ return \"{FRAME_BLOCKED_SENTINEL}\"; }} }} \
-        const root = doc.querySelector({sel}) || doc.body; const want = {want}; \
+        const root = __keresResolve(doc, {sel}) || doc.body; const want = {want}; \
         const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT); \
         const nodes = []; let full = \"\"; \
         while (walker.nextNode()) {{ nodes.push(walker.currentNode); full += walker.currentNode.nodeValue; }} \
@@ -5400,7 +5915,8 @@ fn selection_rehighlight_script(
         const sel = win.getSelection(); sel.removeAllRanges(); sel.addRange(r); \
         const el = s.n.nodeType === 1 ? s.n : s.n.parentElement; \
         if (el && el.scrollIntoView) {{ try {{ el.scrollIntoView({{ block: \"center\" }}); }} catch (err) {{}} }} \
-        return sel.toString().slice(0, 15000); }})()"
+        return sel.toString().slice(0, 15000); }})()",
+        helpers = crate::engines::protocol::js::shadow_query_helpers()
     )
 }
 
@@ -5484,7 +6000,50 @@ fn substitute_vars(raw: &str, vars: &HashMap<String, String>, clipboard: Option<
     out
 }
 
+/// Recursively resolves `{{variable}}` tokens inside JSON string leaves. Used
+/// by explicit App steps so a mapped input can reference earlier outputs
+/// without ever evaluating arbitrary code.
+fn substitute_json_vars(
+    value: &serde_json::Value,
+    vars: &HashMap<String, String>,
+    clipboard: Option<&str>,
+) -> serde_json::Value {
+    match value {
+        serde_json::Value::String(text) => {
+            serde_json::Value::String(substitute_vars(text, vars, clipboard))
+        }
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(|item| substitute_json_vars(item, vars, clipboard))
+                .collect(),
+        ),
+        serde_json::Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, item) in map {
+                out.insert(key.clone(), substitute_json_vars(item, vars, clipboard));
+            }
+            serde_json::Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 fn locator_for(step: &HumanStep) -> Option<Locator> {
+    // A custom-element host's TAG is its stable identity. Recorded descendant
+    // paths through utility classes go stale as sites rotate them (Reddit's
+    // `reddit-search-large.translate-x-0.max-w-[750px]` stops matching), and
+    // a healed selector may then hit a hidden light-DOM twin. Targeting the
+    // host by tag keeps fill/click on the component itself; the engine
+    // descends into its open shadow tree and waits for the real control.
+    if let Some(tag) = step.tag.as_deref() {
+        let tag = tag.trim();
+        if !tag.is_empty() && tag.contains('-') {
+            return Some(Locator::Css {
+                selector: tag.to_string(),
+            });
+        }
+    }
     if let Some(loc) = &step.locator {
         return Some(loc.clone());
     }
@@ -5837,25 +6396,214 @@ fn emit_recovered(
 /// Returns (restart_requested, fatal_error). Pure orchestration over
 /// execute_step.
 #[allow(clippy::too_many_arguments)]
+/// Where a step is running. Placement decides which capabilities are legal:
+/// AI can jump only from the top level, and promotion capture only happens
+/// for top-level steps. Branch actions remain best-effort for interaction
+/// steps; an AI step is required because later actions may consume its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepPlace {
+    TopLevel,
+    Branch { parent_seq: u32 },
+}
+
+impl StepPlace {
+    fn is_top_level(self) -> bool {
+        matches!(self, StepPlace::TopLevel)
+    }
+}
+
+/// What a step asks the outer runner to do next. AI can request a jump only
+/// at the top level; branch AI rejects the jump inside `run_ai_step`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepEffect {
+    Continue,
+    Goto(u32),
+}
+
+/// Stable dependencies for one replay. Borrowed once so branch and top-level
+/// execution share the same AI/services/browser seams instead of growing a
+/// second parameter list.
+struct ReplayEnv<'a> {
+    automation: &'a Arc<AutomationManager>,
+    sessions: &'a SessionManager,
+    session_id: &'a str,
+    initial_page_id: &'a str,
+    live: bool,
+    storage: Option<&'a crate::storage::StoragePaths>,
+    ai: Option<&'a crate::agent::manager::AiProviderManager>,
+    composio: Option<&'a ComposioManager>,
+    profile_id: &'a str,
+    options: &'a PlaybackRunOptions,
+}
+
+/// Mutable run state exposed to the AI runner and branch runner. The main loop
+/// still owns the locals; it lends them for each call so old behavior and
+/// borrow scopes stay unchanged.
+struct ReplayState<'a> {
+    vars: &'a mut HashMap<String, String>,
+    page_id: &'a mut String,
+    tab_names: &'a mut HashMap<String, String>,
+    completed: &'a mut usize,
+    restart_count: &'a mut usize,
+    usage: &'a mut UsageLog,
+    ai_fixes: &'a mut Vec<AiFixRecord>,
+    ai_runs: &'a mut Vec<crate::human::promote::AiRunCapture>,
+    run_jobs: &'a RunJobLedger,
+}
+
+/// The one AI execution path for top-level and Conditions branch steps.
+/// Prompt handling, provider fallback, output distribution, usage, fixes,
+/// audit records and promotion all happen here exactly once.
+#[allow(clippy::too_many_arguments)]
+fn run_ai_step(
+    env: &ReplayEnv<'_>,
+    state: &mut ReplayState<'_>,
+    step: &HumanStep,
+    place: StepPlace,
+    flow: Option<&str>,
+    goto_targets: Option<&[u32]>,
+) -> Result<StepEffect, KeresError> {
+    let prompt_raw = step.value.as_deref().unwrap_or("");
+    let var_names = step
+        .variable
+        .as_deref()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_default();
+    let prompt = strip_own_output_tokens(
+        &substitute_vars(prompt_raw, state.vars, read_clipboard().as_deref()),
+        &var_names,
+    );
+    let missing = find_unresolved_placeholders(&prompt, state.vars);
+    if !missing.is_empty() {
+        let list = missing
+            .iter()
+            .map(|name| match suggest_placeholder(name, state.vars) {
+                Some(similar) => format!("{{{{{name}}}}} (did you mean {{{{{similar}}}}})"),
+                None => format!("{{{{{name}}}}}"),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        log::warn!(
+            "human playback: AI step {} has unresolvable placeholders: {}",
+            step.seq,
+            list
+        );
+        return Err(KeresError::invalid_argument(format!(
+            "Step {} mentions {list} but no such value exists in this run. If a sheet ID, key, or other input belongs there, set it in an earlier step or paste it into the instruction literally. Placeholders for this step's own answer also have no value while it runs — remove them from the instruction; the answer is stored automatically.",
+            step.seq
+        )));
+    }
+    let Some(manager) = env.ai else {
+        return Err(KeresError::invalid_argument(AI_PROVIDER_REQUIRED_MSG));
+    };
+    let provider_hint = normalize_provider_hint(step.meta.get("provider").cloned());
+    let model_hint = normalize_provider_hint(step.meta.get("model").cloned());
+    let allow_destructive = step
+        .meta
+        .get("allowDestructive")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+    let attached_files: Vec<String> = step
+        .meta
+        .get("files")
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let ctx = RecorderAiContext {
+        ai: manager,
+        composio: env.composio,
+        automation: env.live.then_some(env.automation),
+        sessions: env.live.then_some(env.sessions),
+        session_id: env.live.then_some(env.session_id),
+        page_id: env.live.then_some(state.page_id.as_str()),
+        storage: env.storage,
+        profile_id: Some(env.profile_id),
+        jobs: Some(state.run_jobs),
+    };
+    let outcome = run_recorder_ai_step(
+        &ctx,
+        &prompt,
+        &var_names,
+        state.vars,
+        provider_hint,
+        model_hint,
+        step.seq,
+        0.7,
+        allow_destructive,
+        if place.is_top_level() { flow } else { None },
+        &attached_files,
+        env.options,
+    );
+    state.usage.merge(&outcome.usage);
+    if place.is_top_level() {
+        state.ai_runs.push(crate::human::promote::AiRunCapture {
+            seq: step.seq,
+            prompt: prompt.clone(),
+            var_names: var_names.clone(),
+            actions: outcome.actions.clone(),
+            record_kinds: outcome
+                .records
+                .iter()
+                .map(|record| record.kind.clone())
+                .collect(),
+            goto_seq: outcome.goto_seq,
+            answer: outcome.text.clone().unwrap_or_default(),
+        });
+    }
+    state.ai_fixes.extend(outcome.records);
+    if let Some(target) = outcome.goto_seq {
+        if !place.is_top_level() {
+            let parent = match place {
+                StepPlace::Branch { parent_seq } => parent_seq,
+                StepPlace::TopLevel => 0,
+            };
+            return Err(KeresError::invalid_argument(format!(
+                "AI step {} tried to jump to step {target} from inside condition {parent} — jumps are only allowed for top-level AI steps",
+                step.seq
+            )));
+        }
+        // Unknown targets are not jumps: keep the old behavior and use the
+        // answer text instead of entering a mysterious step.
+        let known = goto_targets
+            .map(|targets| targets.contains(&target))
+            .unwrap_or(false);
+        if known {
+            state.ai_fixes.push(AiFixRecord {
+                step_seq: step.seq,
+                kind: "goto".to_string(),
+                detail: format!("jumped to step {target}"),
+            });
+            return Ok(StepEffect::Goto(target));
+        }
+        log::warn!(
+            "human playback: AI step {} jumped to unknown step {target} — answering as text",
+            step.seq
+        );
+    }
+    let Some(final_text) = outcome.text else {
+        log::warn!(
+            "human playback: AI step {} produced no model result — pausing",
+            step.seq
+        );
+        return Err(KeresError::internal(
+            outcome
+                .error
+                .unwrap_or_else(|| AI_PROVIDER_REQUIRED_MSG.to_string()),
+        ));
+    };
+    distribute_ai_output(&var_names, &final_text, state.vars);
+    Ok(StepEffect::Continue)
+}
+
 fn run_branch_actions(
-    automation: &AutomationManager,
-    sessions: &SessionManager,
-    session_id: &str,
-    initial_page_id: &str,
-    page_id: &mut String,
-    tab_names: &mut HashMap<String, String>,
-    completed: &mut usize,
-    restart_count: &mut usize,
-    vars: &mut HashMap<String, String>,
-    storage: Option<&crate::storage::StoragePaths>,
+    env: &ReplayEnv<'_>,
+    state: &mut ReplayState<'_>,
     step_seq: u32,
     actions: &[HumanStep],
-    options: &PlaybackRunOptions,
 ) -> (bool, Option<String>) {
     // One header so the branch-local "Step 1/2/3" lines below read as
     // sub-steps of the parent instead of a restarted run.
     if !actions.is_empty() {
-        options.emit(
+        env.options.emit(
             "healing",
             format!(
                 "Step {step_seq}: running {} follow-up action(s) — numbered lines below are its sub-steps.",
@@ -5883,31 +6631,51 @@ fn run_branch_actions(
         // branch really happens (they used to silently no-op here).
         if sub.kind == HumanStepKind::TabOpen {
             if let Err(e) = open_replay_tab(
-                automation, sessions, session_id, page_id, tab_names, vars, sub,
+                env.automation,
+                env.sessions,
+                env.session_id,
+                state.page_id,
+                state.tab_names,
+                state.vars,
+                sub,
             ) {
                 return (true, Some(e.message));
             }
             continue;
         }
         if sub.kind == HumanStepKind::TabSwitch {
-            switch_replay_tab(sessions, session_id, page_id, tab_names, vars, sub);
+            switch_replay_tab(
+                env.sessions,
+                env.session_id,
+                state.page_id,
+                state.tab_names,
+                state.vars,
+                sub,
+            );
             continue;
         }
         if sub.kind == HumanStepKind::TabClose {
-            close_replay_tab(sessions, session_id, page_id, tab_names, vars, sub);
+            close_replay_tab(
+                env.sessions,
+                env.session_id,
+                state.page_id,
+                state.tab_names,
+                state.vars,
+                sub,
+            );
             continue;
         }
         // A restart resets the whole run (see perform_restart): it takes
         // over immediately — later actions belong to the abandoned pass.
         if sub.kind == HumanStepKind::Restart {
             match perform_restart(
-                sessions,
-                session_id,
-                initial_page_id,
-                page_id,
-                tab_names,
-                completed,
-                restart_count,
+                env.sessions,
+                env.session_id,
+                env.initial_page_id,
+                state.page_id,
+                state.tab_names,
+                state.completed,
+                state.restart_count,
             ) {
                 Ok(()) => {
                     log::info!(
@@ -5923,18 +6691,45 @@ fn run_branch_actions(
         }
         // A stop requested mid-branch ends the branch loudly: the result
         // maps ACTION_CANCELLED so the run stops as cancelled, not failed.
-        if options.cancelled() {
+        if env.options.cancelled() {
             return (false, Some(REPLAY_STOPPED_MSG.to_string()));
         }
+        // AI is a first-class branch action: one shared runner, no duplicate
+        // prompt/provider/output logic. It produces values, so a failure
+        // stops the parent condition instead of silently carrying on.
+        if sub.kind == HumanStepKind::Ai {
+            match run_ai_step(
+                env,
+                state,
+                sub,
+                StepPlace::Branch {
+                    parent_seq: step_seq,
+                },
+                None,
+                None,
+            ) {
+                Ok(StepEffect::Continue) => continue,
+                Ok(StepEffect::Goto(target)) => {
+                    return (
+                        false,
+                        Some(format!(
+                            "AI step {} jumped to step {target} from inside a condition — jumps are only allowed for top-level AI steps",
+                            sub.seq
+                        )),
+                    );
+                }
+                Err(error) => return (false, Some(error.message)),
+            }
+        }
         let outcome = execute_step(
-            automation,
-            sessions,
-            session_id,
-            page_id,
+            env.automation,
+            env.sessions,
+            env.session_id,
+            state.page_id,
             sub,
-            vars,
-            storage,
-            Some(options),
+            state.vars,
+            env.storage,
+            Some(env.options),
             &mut Vec::new(),
         );
         let mut err = match outcome {
@@ -5947,17 +6742,24 @@ fn run_branch_actions(
         // Same wrong-tab recovery as top-level steps: the branch may run on
         // a stale tab while its target sits elsewhere.
         if is_missing_target_error(err.code, err.message.as_str())
-            && adopt_tab_with_target(automation, sessions, session_id, page_id, sub, options)
+            && adopt_tab_with_target(
+                env.automation,
+                env.sessions,
+                env.session_id,
+                state.page_id,
+                sub,
+                env.options,
+            )
         {
             match execute_step(
-                automation,
-                sessions,
-                session_id,
-                page_id,
+                env.automation,
+                env.sessions,
+                env.session_id,
+                state.page_id,
                 sub,
-                vars,
-                storage,
-                Some(options),
+                state.vars,
+                env.storage,
+                Some(env.options),
                 &mut Vec::new(),
             ) {
                 Ok(_) => continue,
@@ -5976,7 +6778,7 @@ fn run_branch_actions(
         );
         // Branch actions stay best-effort, but never silent: the log names
         // the sub-step that didn't stick so a doomed run reads honestly.
-        options.emit(
+        env.options.emit(
             "healing",
             format!(
                 "Step {step_seq} follow-up: “{}” didn't stick ({}) — carrying on.",
@@ -6463,7 +7265,7 @@ pub(crate) enum StepRecovery {
 
 #[allow(clippy::too_many_arguments)]
 pub fn execute_step(
-    automation: &AutomationManager,
+    automation: &Arc<AutomationManager>,
     _sessions: &SessionManager,
     session_id: &str,
     page_id: &str,
@@ -6488,6 +7290,11 @@ pub fn execute_step(
     let clipboard_text = read_clipboard();
     let resolve =
         |raw: Option<&String>| raw.map(|s| substitute_vars(s, vars, clipboard_text.as_deref()));
+    if step.kind == HumanStepKind::App {
+        return Err(KeresError::invalid_argument(
+            "App steps run at the top level of a workflow - move this action out of the branch",
+        ));
+    }
 
     let op: Option<AutomationOperation> = match step.kind {
         HumanStepKind::Navigate => {
@@ -6574,12 +7381,102 @@ pub fn execute_step(
         }),
         HumanStepKind::Extract => {
             let var_name = step.variable.clone().unwrap_or_else(|| "value".to_string());
+            // API response capture: the page makes the request, we read the
+            // matching response body into a variable. No cookies/headers are
+            // persisted, and the body never reaches a log.
+            if step.meta.get("scope").map(String::as_str) == Some("network")
+                || step.attribute.as_deref() == Some("network")
+            {
+                let pattern = step
+                    .meta
+                    .get("urlPattern")
+                    .or_else(|| step.meta.get("pattern"))
+                    .map(|value| value.trim().to_string())
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        KeresError::invalid_argument(
+                            "network extract needs a URL pattern (for example /api/ or graphql)",
+                        )
+                    })?;
+                let method = step
+                    .meta
+                    .get("method")
+                    .map(|value| value.trim().to_ascii_uppercase())
+                    .filter(|value| !value.is_empty() && value != "ANY");
+                let timeout_ms = step
+                    .meta
+                    .get("timeoutMs")
+                    .or_else(|| step.meta.get("timeout"))
+                    .and_then(|value| value.parse::<u64>().ok());
+                let max_bytes = step
+                    .meta
+                    .get("maxBytes")
+                    .and_then(|value| value.parse::<usize>().ok());
+                let result = automation.execute(crate::automation::model::AutomationRequest {
+                    session_id: session_id.to_string(),
+                    action_id: None,
+                    operation: AutomationOperation::WaitForResponse {
+                        page_id: page_id.to_string(),
+                        url_pattern: pattern,
+                        method,
+                        timeout_ms,
+                        max_bytes,
+                        include_existing: step
+                            .meta
+                            .get("includeExisting")
+                            .is_some_and(|value| value == "true" || value == "1"),
+                    },
+                })?;
+                if result.status != crate::automation::model::ActionStatus::Completed {
+                    return Err(KeresError::internal(format!(
+                        "network extract failed: {}",
+                        result
+                            .error
+                            .as_ref()
+                            .map(|error| error.message.clone())
+                            .unwrap_or_else(|| "no matching response arrived".to_string())
+                    )));
+                }
+                let data: crate::automation::model::NetworkCaptureData =
+                    serde_json::from_value(result.data.ok_or_else(|| {
+                        KeresError::internal("network extract returned no response")
+                    })?)
+                    .map_err(|error| {
+                        KeresError::internal(format!("network response was unreadable: {error}"))
+                    })?;
+                let body_len = data.body.len();
+                let mut value = data.body;
+                if data.truncated {
+                    log::warn!(
+                        "human playback: network extract truncated {} at the byte cap",
+                        data.url
+                    );
+                }
+                if value.trim().is_empty() {
+                    value = "{}".to_string();
+                }
+                vars.insert(var_name, value);
+                log::info!(
+                    "human playback: captured network response {} ({} bytes)",
+                    data.url,
+                    body_len
+                );
+                return Ok(StepRecovery::Direct);
+            }
             // Whole-page extract (meta scope == "page") — no selector, read page innerText
             if step.meta.get("scope").map(|s| s.as_str()) == Some("page")
                 && target_for(step).is_none()
             {
+                // A challenge document also fires its load event; wait for
+                // the real page before handing HTML to a Script step.
+                wait_for_page_content(
+                    automation,
+                    session_id,
+                    page_id,
+                    Duration::from_millis(AUTO_WAIT_TIMEOUT_MS),
+                );
                 // Attribute "html" reads the document source instead of the
-                // visible text — the page-source-to-variable bridge that
+                // visible text �?" the page-source-to-variable bridge that
                 // Script parse_html/extract_* consume.
                 let script = page_read_script(step.attribute.as_deref() == Some("html"));
                 let res = automation.execute(crate::automation::model::AutomationRequest {
@@ -6761,7 +7658,159 @@ pub fn execute_step(
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect();
-            let ctx = std::sync::Arc::new(crate::human::script::ScriptCtx::new(files_root, seed));
+            // The connected page is part of the recipe's inputs. page_source
+            // is auto-filled only when the source asks for it; browser_* is
+            // available for explicit visits, network refreshes and inspection.
+            let browser = (!session_id.is_empty() && !page_id.is_empty()).then(|| {
+                crate::human::script::BrowserContext::new(
+                    std::sync::Arc::clone(automation),
+                    session_id.to_string(),
+                    page_id.to_string(),
+                )
+            });
+            if let Some(batch) = spec.batch.as_ref() {
+                // Batch mode: the recipe is a single-row body. The runtime owns
+                // the loop, so every row gets its own HTTP budget and no DOM
+                // template is re-analysed per row.
+                let format = if batch.format.trim().is_empty() {
+                    batch
+                        .file_path
+                        .rsplit_once('.')
+                        .map(|(_, ext)| ext.to_ascii_lowercase())
+                        .unwrap_or_else(|| "csv".to_string())
+                } else {
+                    batch.format.to_ascii_lowercase()
+                };
+                let column_map: HashMap<String, String> = batch
+                    .column_map
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let row_var = if batch.row_var.trim().is_empty() {
+                    "row"
+                } else {
+                    batch.row_var.as_str()
+                };
+                let mut items = load_loop_rows(
+                    &substitute_vars(&batch.file_path, vars, None),
+                    &format,
+                    &column_map,
+                    row_var,
+                )
+                .map_err(KeresError::internal)?;
+                if let Some(limit) = batch.limit {
+                    if limit > 0 {
+                        items.truncate(limit);
+                    }
+                }
+                if items.is_empty() {
+                    vars.insert(var_name, "[]".to_string());
+                    return Ok(StepRecovery::Direct);
+                }
+                // Prove the body against the first row exactly once. Later rows
+                // are data, not new templates, so they are not re-authored.
+                let first_scope = {
+                    let mut scope = scope_vars.clone();
+                    for (key, value) in &items[0] {
+                        scope.insert(key.clone(), value.clone());
+                    }
+                    scope
+                };
+                let mut first_proof =
+                    crate::human::script::ScriptCtx::new(files_root.clone(), seed).with_dry_run();
+                if let Some(browser) = browser.clone() {
+                    first_proof = first_proof.with_browser(browser);
+                }
+                crate::human::script::run_script(
+                    &spec.source,
+                    &first_scope,
+                    std::sync::Arc::new(first_proof),
+                )
+                .map_err(|error| KeresError::internal(format!("batch proof failed: {error}")))?;
+
+                let mut outputs: Vec<serde_json::Value> = Vec::with_capacity(items.len());
+                for (index, item) in items.iter().enumerate() {
+                    let mut row_scope = scope_vars.clone();
+                    for (key, value) in item {
+                        row_scope.insert(key.clone(), value.clone());
+                    }
+                    let mut ctx = crate::human::script::ScriptCtx::new(
+                        files_root.clone(),
+                        seed.wrapping_add(index as u64),
+                    );
+                    if let Some(browser) = browser.clone() {
+                        ctx = ctx.with_browser(browser);
+                    }
+                    let raw = crate::human::script::run_script(
+                        &spec.source,
+                        &row_scope,
+                        std::sync::Arc::new(ctx),
+                    )
+                    .map_err(|error| {
+                        KeresError::internal(format!(
+                            "batch row {}/{} failed: {error}",
+                            index + 1,
+                            items.len()
+                        ))
+                    })?;
+                    outputs
+                        .push(serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw)));
+                }
+                let rendered = serde_json::to_string(&outputs).map_err(|error| {
+                    KeresError::internal(format!("batch output is not serializable: {error}"))
+                })?;
+                if let Some(path) = batch
+                    .output_path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                {
+                    let target = crate::agent::workspace::resolve_sandboxed(&files_root, path)
+                        .map_err(|error| KeresError::internal(error.message))?;
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    std::fs::write(&target, &rendered).map_err(|error| {
+                        KeresError::internal(format!("batch output write failed: {error}"))
+                    })?;
+                }
+                vars.insert(var_name, rendered);
+                return Ok(StepRecovery::Direct);
+            }
+            // Proof first, effects second: the validation run suppresses
+            // file writes and external sends, so a stale draft cannot write
+            // a bad CSV (test7) or send anything before its output is
+            // grounded. Only a clean proof is allowed to execute for real.
+            let mut proof_ctx =
+                crate::human::script::ScriptCtx::new(files_root.clone(), seed).with_dry_run();
+            if let Some(browser) = browser.clone() {
+                proof_ctx = proof_ctx.with_browser(browser);
+            }
+            let proof_ctx = std::sync::Arc::new(proof_ctx);
+            let proof_capture = std::sync::Arc::clone(&proof_ctx);
+            let proof = match crate::human::script::run_script(&spec.source, &scope_vars, proof_ctx)
+            {
+                Ok(output) => output,
+                Err(error) => {
+                    return Err(KeresError::internal(format!("script step failed: {error}")))
+                }
+            };
+            let captured_pages = proof_capture.captured_html();
+            if let Some(reason) = crate::human::script::output_grounding_problem_with_pages(
+                &proof,
+                "",
+                &scope_vars,
+                &captured_pages,
+            ) {
+                return Err(KeresError::internal(format!(
+                    "script step did not match the page - regenerate it: {reason}"
+                )));
+            }
+            let mut real_ctx = crate::human::script::ScriptCtx::new(files_root, seed);
+            if let Some(browser) = browser {
+                real_ctx = real_ctx.with_browser(browser);
+            }
+            let ctx = std::sync::Arc::new(real_ctx);
             match crate::human::script::run_script(&spec.source, &scope_vars, ctx) {
                 Ok(output) => {
                     vars.insert(var_name, output);
@@ -6865,6 +7914,14 @@ pub fn execute_step(
                 return Err(error);
             }
             return Ok(StepRecovery::Direct);
+        }
+        HumanStepKind::App => {
+            // App actions need the Composio manager, which only the main loop
+            // wires. Refuse inside If/branch actions instead of silently
+            // skipping an external side effect.
+            return Err(KeresError::invalid_argument(
+                "App steps run at the top level of a workflow - move this action out of the branch",
+            ));
         }
         HumanStepKind::Ai => {
             // AI steps need a provider manager, which only the main playback
@@ -7916,7 +8973,118 @@ pub fn execute_step(
             );
             return Ok(StepRecovery::Direct);
         }
-        HumanStepKind::Screenshot => return Ok(StepRecovery::Direct),
+        HumanStepKind::Screenshot => {
+            use crate::automation::model::{ScreenshotFormat, ScreenshotMode, ScreenshotOptions};
+            let storage = storage.ok_or_else(|| {
+                KeresError::internal(
+                    "screenshot step needs saved-file storage in this replay context",
+                )
+            })?;
+            let format = match step
+                .meta
+                .get("format")
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("jpeg") | Some("jpg") => ScreenshotFormat::Jpeg,
+                _ => ScreenshotFormat::Png,
+            };
+            let mode = match step
+                .meta
+                .get("mode")
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("full") | Some("fullpage") | Some("full_page") => ScreenshotMode::FullPage,
+                Some("element") => ScreenshotMode::Element,
+                _ => ScreenshotMode::Viewport,
+            };
+            let quality = step
+                .meta
+                .get("quality")
+                .and_then(|value| value.parse::<u8>().ok())
+                .filter(|value| (1..=100).contains(value));
+            let operation = if mode == ScreenshotMode::Element {
+                let locator = step.locator.clone().or_else(|| {
+                    step.selector.as_ref().map(|selector| Locator::Css {
+                        selector: selector.clone(),
+                    })
+                });
+                match locator {
+                    Some(locator) => AutomationOperation::ScreenshotElement {
+                        page_id: page_id.to_string(),
+                        target: ElementTarget::Locator { locator },
+                        format,
+                        quality,
+                    },
+                    None => {
+                        log::warn!(
+                            "human playback: screenshot step {} asked for an element but has no target; using the viewport",
+                            step.seq
+                        );
+                        AutomationOperation::Screenshot {
+                            page_id: page_id.to_string(),
+                            options: ScreenshotOptions {
+                                mode: ScreenshotMode::Viewport,
+                                format,
+                                quality,
+                                full_page: false,
+                            },
+                        }
+                    }
+                }
+            } else {
+                AutomationOperation::Screenshot {
+                    page_id: page_id.to_string(),
+                    options: ScreenshotOptions {
+                        mode,
+                        format,
+                        quality,
+                        full_page: mode == ScreenshotMode::FullPage,
+                    },
+                }
+            };
+            let result = automation.execute(crate::automation::model::AutomationRequest {
+                session_id: session_id.to_string(),
+                action_id: None,
+                operation,
+            })?;
+            if result.status != crate::automation::model::ActionStatus::Completed {
+                return Err(KeresError::internal(format!(
+                    "screenshot step {} failed: {}",
+                    step.seq,
+                    result
+                        .error
+                        .as_ref()
+                        .map(|error| error.message.clone())
+                        .unwrap_or_else(|| "the browser returned no screenshot".to_string())
+                )));
+            }
+            let data: crate::automation::model::ScreenshotData =
+                serde_json::from_value(result.data.ok_or_else(|| {
+                    KeresError::internal("screenshot step returned no image data")
+                })?)
+                .map_err(|error| {
+                    KeresError::internal(format!("screenshot data was unreadable: {error}"))
+                })?;
+            let rel = save_recorder_screenshot(storage, step, &data)?;
+            if let Some(variable) = step
+                .variable
+                .as_deref()
+                .or_else(|| step.meta.get("variable").map(String::as_str))
+                .filter(|name| !name.trim().is_empty())
+            {
+                vars.insert(variable.to_string(), rel.clone());
+            }
+            log::info!(
+                "human playback: screenshot step {} saved {} ({}x{})",
+                step.seq,
+                rel,
+                data.width,
+                data.height
+            );
+            return Ok(StepRecovery::Direct);
+        }
         // Handled by the replay loop itself (close tabs + restart from step 1).
         HumanStepKind::Restart => return Ok(StepRecovery::Direct),
         HumanStepKind::Loop | HumanStepKind::EndLoop => {
@@ -8512,7 +9680,7 @@ fn emit_run_cancelled(options: &PlaybackRunOptions, index: usize, total: usize) 
 #[allow(clippy::too_many_arguments)]
 pub fn playback_recording_with_ai(
     recording: &HumanRecording,
-    automation: &AutomationManager,
+    automation: &Arc<AutomationManager>,
     sessions: &SessionManager,
     session_id: &str,
     initial_page_id: &str,
@@ -8526,6 +9694,10 @@ pub fn playback_recording_with_ai(
     // if a SetVariable step ran before step 1: references resolve, extracts
     // overwrite them.
     let mut vars: HashMap<String, String> = seed_vars.clone();
+    // Empty ids are the internal sentinel for a LOCAL run (file/script/
+    // variable/page-blind AI steps). The shared API keeps live callers
+    // unchanged; browserless commands pass empty session/page ids.
+    let live = !session_id.trim().is_empty() && !initial_page_id.trim().is_empty();
     // Billed usage for every model call this run makes (AI steps + scoped
     // repairs), per answering model. Empty = fully free run.
     let mut usage_log = UsageLog::default();
@@ -8548,8 +9720,23 @@ pub fn playback_recording_with_ai(
     // Paid job calls, shared by every AI step of THIS run: the same job with
     // the same inputs is charged once per run, not once per step.
     let run_jobs = RunJobLedger::default();
+    let env = ReplayEnv {
+        automation,
+        sessions,
+        session_id,
+        initial_page_id,
+        live,
+        storage: storage.as_ref(),
+        ai: ai_manager.as_deref(),
+        composio: composio.as_deref(),
+        profile_id: &recording.profile_id,
+        options,
+    };
 
     let refresh_page = |current: &str, sessions: &SessionManager| -> String {
+        if !live {
+            return current.to_string();
+        }
         if let Ok(pages) = sessions.list_pages(session_id) {
             if pages.iter().any(|p| p.page_id == current) {
                 return current.to_string();
@@ -8698,186 +9885,138 @@ pub fn playback_recording_with_ai(
         }
 
         match step.kind {
-            HumanStepKind::Ai => {
-                let prompt_raw = step.value.as_deref().unwrap_or("");
-                // Empty variable = AI-decides mode (the dialog no longer
-                // makes users declare answer names): the model names its own
-                // answers and every key becomes a saved value. Declared
-                // names keep the legacy exact behavior.
-                let var_names = step
-                    .variable
-                    .as_deref()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
+            HumanStepKind::App => {
+                // Explicit App node (ADR-074): deterministic connector call,
+                let seq = step.seq;
+                // no model. Inputs are mapped in `meta.arguments` and resolved
+                // against live variables. The existing connector dispatcher
+                // enforces connection, entitlement, scope, and destructive
+                // action rules.
+                let slug = step
+                    .meta
+                    .get("toolSlug")
+                    .map(|raw| substitute_vars(raw, &vars, read_clipboard().as_deref()))
                     .unwrap_or_default();
-                // Heal old recordings (and hand-written prompts): the step's
-                // own output tokens can never resolve while it runs — drop
-                // them before the model sees the instruction.
-                let prompt = strip_own_output_tokens(
-                    &substitute_vars(prompt_raw, &vars, read_clipboard().as_deref()),
-                    &var_names,
-                );
-                // Pre-flight: every bare {{name}} the instruction needs must
-                // already hold a value. An unresolvable placeholder reaches
-                // the model verbatim and burns the whole turn budget on
-                // identifier errors at the service (observed live: the
-                // step's own future answer used as a spreadsheet id). Stop
-                // loudly with the missing names instead — before any
-                // provider is even called.
-                let missing = find_unresolved_placeholders(&prompt, &vars);
-                if !missing.is_empty() {
-                    // Name the fix, not just the fault: a near-miss saved
-                    // variable is suggested (`{{link}}` vs `verification_link`)
-                    // so a typo costs one edit, not a debugging session.
-                    let list = missing
-                        .iter()
-                        .map(|name| match suggest_placeholder(name, &vars) {
-                            Some(similar) => {
-                                format!("{{{{{name}}}}} (did you mean {{{{{similar}}}}})")
-                            }
-                            None => format!("{{{{{name}}}}}"),
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    log::warn!(
-                        "human playback: AI step {} has unresolvable placeholders: {}",
-                        step.seq,
-                        list
-                    );
-                    options.emit(
-                        "finished",
-                        format!("Cannot start — {list} has no value yet. Fix the instruction and replay."),
-                        Some(step),
-                        Some(step_idx + 1),
-                        Some(recording.steps.len()),
-                        Some(false),
-                    );
-                    failed_step = Some(step.seq);
-                    error = Some(format!(
-                        "Step {} mentions {list} but no such value exists in this run. If a sheet ID, key, or other input belongs there, set it in an earlier step or paste it into the instruction literally. Placeholders for this step's own answer also have no value while it runs — remove them from the instruction; the answer is stored automatically.",
-                        step.seq
-                    ));
+                if slug.trim().is_empty() {
+                    failed_step = Some(seq);
+                    error = Some("this app step has no action selected".to_string());
                     break;
                 }
-                let provider_hint = normalize_provider_hint(step.meta.get("provider").cloned());
-                let model_hint = normalize_provider_hint(step.meta.get("model").cloned());
-                // Per-step delete toggle (meta flag, absent = off): the
-                // only structural line in the recorder's service path.
+                let args = step
+                    .meta
+                    .get("arguments")
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let args = substitute_json_vars(&args, &vars, read_clipboard().as_deref());
+                let mut payload = serde_json::json!({
+                    "tool_slug": slug,
+                    "arguments": args,
+                });
+                if let Some(account) = step
+                    .meta
+                    .get("connectedAccountId")
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    payload["connected_account_id"] = serde_json::json!(account);
+                }
+                let call = crate::agent::provider::NormalizedToolCall {
+                    id: format!("app_{seq}"),
+                    name: RECORDER_EXECUTE_TOOL.to_string(),
+                    arguments: payload,
+                };
                 let allow_destructive = step
                     .meta
                     .get("allowDestructive")
-                    .is_some_and(|value| value.eq_ignore_ascii_case("true"));
-                let flow = flow_overview(&recording.steps);
-                let outcome = match ai_manager.as_ref() {
-                    Some(manager) => {
-                        let ctx = RecorderAiContext {
-                            ai: manager,
-                            composio: composio.as_deref(),
-                            automation: Some(automation),
-                            sessions: Some(sessions),
-                            session_id: Some(session_id),
-                            page_id: Some(&page_id),
-                            storage: storage.as_ref(),
-                            profile_id: Some(recording.profile_id.as_str()),
-                            jobs: Some(&run_jobs),
-                        };
-                        // Files attached in the editor (meta.files) travel
-                        // into the run so replay works the same files.
-                        let attached_files: Vec<String> = step
-                            .meta
-                            .get("files")
-                            .and_then(|raw| serde_json::from_str(raw).ok())
-                            .unwrap_or_default();
-                        run_recorder_ai_step(
-                            &ctx,
-                            &prompt,
-                            &var_names,
-                            &vars,
-                            provider_hint,
-                            model_hint,
-                            step.seq,
-                            0.7,
-                            allow_destructive,
-                            Some(&flow),
-                            &attached_files,
-                            options,
-                        )
-                    }
-                    None => RecorderAiOutcome {
-                        text: None,
-                        records: Vec::new(),
-                        goto_seq: None,
-                        error: None,
-                        actions: Vec::new(),
-                        usage: Vec::new(),
-                    },
-                };
-                usage_log.merge(&outcome.usage);
-                // Retained for post-replay promotion ("Save actions as
-                // steps"): the actions die with the session, so the verdict
-                // is built from this capture at finish, never re-executed.
-                ai_runs.push(crate::human::promote::AiRunCapture {
-                    seq: step.seq,
-                    prompt: prompt.clone(),
-                    var_names: var_names.clone(),
-                    actions: outcome.actions.clone(),
-                    record_kinds: outcome
-                        .records
-                        .iter()
-                        .map(|record| record.kind.clone())
-                        .collect(),
-                    goto_seq: outcome.goto_seq,
-                    answer: outcome.text.clone().unwrap_or_default(),
-                });
-                ai_fixes.extend(outcome.records);
-                // Goto directive: jump instead of answering. Unknown step
-                // numbers fall through as visible text rather than a
-                // mysterious jump — the user sees what the model meant.
-                if let Some(target) = outcome.goto_seq {
-                    match recording
-                        .steps
-                        .iter()
-                        .position(|candidate| candidate.seq == target)
-                    {
-                        Some(idx) => {
-                            ai_fixes.push(AiFixRecord {
-                                step_seq: step.seq,
-                                kind: "goto".to_string(),
-                                detail: format!("jumped to step {target}"),
-                            });
-                            completed += 1;
-                            step_idx = idx;
-                            continue;
-                        }
-                        None => {
-                            log::warn!(
-                                "human playback: AI step {} jumped to unknown step {target} — answering as text",
-                                step.seq
-                            );
-                        }
-                    }
-                }
-                let Some(final_text) = outcome.text else {
-                    // No model output: pause loudly WITH the reason the step
-                    // itself reported (which providers failed and how) — the
-                    // generic setup message only when nothing was connected.
-                    // Never invent values: a stopped run beats fabricated data.
-                    log::warn!(
-                        "human playback: AI step {} produced no model result — pausing",
-                        step.seq
-                    );
-                    failed_step = Some(step.seq);
-                    error = Some(
-                        outcome
-                            .error
-                            .unwrap_or_else(|| AI_PROVIDER_REQUIRED_MSG.to_string()),
-                    );
+                    .map(|value| value == "true")
+                    .unwrap_or(false);
+                let output = execute_recorder_connector_tool_with_storage(
+                    env.composio,
+                    env.storage,
+                    &call,
+                    allow_destructive,
+                );
+                if !output.starts_with("done:") {
+                    failed_step = Some(seq);
+                    error = Some(format!(
+                        "the app action did not complete: {}",
+                        output.chars().take(240).collect::<String>()
+                    ));
                     break;
-                };
-                distribute_ai_output(&var_names, &final_text, &mut vars);
+                }
+                let result = output
+                    .strip_prefix("done: ")
+                    .unwrap_or(output.as_str())
+                    .to_string();
+                if let Some(variable) = step
+                    .variable
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| step.meta.get("outputVariable").map(String::as_str))
+                {
+                    vars.insert(variable.to_string(), result);
+                }
                 completed += 1;
                 step_idx += 1;
                 continue;
+            }
+            HumanStepKind::Ai => {
+                let goto_targets: Vec<u32> = recording.steps.iter().map(|s| s.seq).collect();
+                let flow = flow_overview(&recording.steps);
+                let effect = {
+                    let mut state = ReplayState {
+                        vars: &mut vars,
+                        page_id: &mut page_id,
+                        tab_names: &mut tab_names,
+                        completed: &mut completed,
+                        restart_count: &mut restart_count,
+                        usage: &mut usage_log,
+                        ai_fixes: &mut ai_fixes,
+                        ai_runs: &mut ai_runs,
+                        run_jobs: &run_jobs,
+                    };
+                    run_ai_step(
+                        &env,
+                        &mut state,
+                        step,
+                        StepPlace::TopLevel,
+                        Some(&flow),
+                        Some(&goto_targets),
+                    )
+                };
+                match effect {
+                    Ok(StepEffect::Continue) => {
+                        completed += 1;
+                        step_idx += 1;
+                        continue;
+                    }
+                    Ok(StepEffect::Goto(target)) => {
+                        match recording
+                            .steps
+                            .iter()
+                            .position(|candidate| candidate.seq == target)
+                        {
+                            Some(idx) => {
+                                completed += 1;
+                                step_idx = idx;
+                                continue;
+                            }
+                            None => {
+                                log::warn!(
+                                    "human playback: AI step {} jumped to unknown step {target} — answering as text",
+                                    step.seq
+                                );
+                            }
+                        }
+                        completed += 1;
+                        step_idx += 1;
+                        continue;
+                    }
+                    Err(failure) => {
+                        failed_step = Some(step.seq);
+                        error = Some(failure.message);
+                        break;
+                    }
+                }
             }
             HumanStepKind::TabOpen => {
                 match open_replay_tab(
@@ -9129,21 +10268,19 @@ pub fn playback_recording_with_ai(
                         }
                         match matched {
                             Some((_bi, actions)) => {
-                                let (restart, fatal) = run_branch_actions(
-                                    automation,
-                                    sessions,
-                                    session_id,
-                                    initial_page_id,
-                                    &mut page_id,
-                                    &mut tab_names,
-                                    &mut completed,
-                                    &mut restart_count,
-                                    &mut vars,
-                                    storage.as_ref(),
-                                    step.seq,
-                                    actions,
-                                    options,
-                                );
+                                let mut state = ReplayState {
+                                    vars: &mut vars,
+                                    page_id: &mut page_id,
+                                    tab_names: &mut tab_names,
+                                    completed: &mut completed,
+                                    restart_count: &mut restart_count,
+                                    usage: &mut usage_log,
+                                    ai_fixes: &mut ai_fixes,
+                                    ai_runs: &mut ai_runs,
+                                    run_jobs: &run_jobs,
+                                };
+                                let (restart, fatal) =
+                                    run_branch_actions(&env, &mut state, step.seq, actions);
                                 if let Some(message) = fatal {
                                     if message == REPLAY_STOPPED_MSG {
                                         emit_run_cancelled(
@@ -9164,21 +10301,19 @@ pub fn playback_recording_with_ai(
                                 }
                             }
                             None if !else_actions.is_empty() => {
-                                let (restart, fatal) = run_branch_actions(
-                                    automation,
-                                    sessions,
-                                    session_id,
-                                    initial_page_id,
-                                    &mut page_id,
-                                    &mut tab_names,
-                                    &mut completed,
-                                    &mut restart_count,
-                                    &mut vars,
-                                    storage.as_ref(),
-                                    step.seq,
-                                    &else_actions,
-                                    options,
-                                );
+                                let mut state = ReplayState {
+                                    vars: &mut vars,
+                                    page_id: &mut page_id,
+                                    tab_names: &mut tab_names,
+                                    completed: &mut completed,
+                                    restart_count: &mut restart_count,
+                                    usage: &mut usage_log,
+                                    ai_fixes: &mut ai_fixes,
+                                    ai_runs: &mut ai_runs,
+                                    run_jobs: &run_jobs,
+                                };
+                                let (restart, fatal) =
+                                    run_branch_actions(&env, &mut state, step.seq, &else_actions);
                                 if let Some(message) = fatal {
                                     if message == REPLAY_STOPPED_MSG {
                                         emit_run_cancelled(
@@ -9245,21 +10380,19 @@ pub fn playback_recording_with_ai(
                                 }
                             },
                         };
-                        let (restart_requested, fatal) = run_branch_actions(
-                            automation,
-                            sessions,
-                            session_id,
-                            initial_page_id,
-                            &mut page_id,
-                            &mut tab_names,
-                            &mut completed,
-                            &mut restart_count,
-                            &mut vars,
-                            storage.as_ref(),
-                            step.seq,
-                            &steps_json,
-                            options,
-                        );
+                        let mut state = ReplayState {
+                            vars: &mut vars,
+                            page_id: &mut page_id,
+                            tab_names: &mut tab_names,
+                            completed: &mut completed,
+                            restart_count: &mut restart_count,
+                            usage: &mut usage_log,
+                            ai_fixes: &mut ai_fixes,
+                            ai_runs: &mut ai_runs,
+                            run_jobs: &run_jobs,
+                        };
+                        let (restart_requested, fatal) =
+                            run_branch_actions(&env, &mut state, step.seq, &steps_json);
                         if let Some(message) = fatal {
                             if message == REPLAY_STOPPED_MSG {
                                 emit_run_cancelled(options, step_idx + 1, recording.steps.len());
@@ -11797,7 +12930,7 @@ mod tests {
         // Quotes and backslashes in captured text must survive embedding.
         // The query runs against `doc` (top document or the recorded frame).
         let script = selection_rehighlight_script("div.content", "say \"hi\" \\ bye", None);
-        assert!(script.contains("doc.querySelector(\"div.content\")"));
+        assert!(script.contains("__keresResolve(doc, \"div.content\")"));
         assert!(script.contains("say \\\"hi\\\" \\\\ bye"));
         assert!(script.contains("scrollIntoView"));
         assert!(script.contains("removeAllRanges"));
@@ -13030,6 +14163,7 @@ mod tests {
                 })
                 .collect(),
             selected_model: None,
+            is_default: false,
             error: None,
         }
     }
@@ -13287,6 +14421,45 @@ mod tests {
             })
         ));
         assert!(alternate_target_for(&step).is_none());
+    }
+
+    #[test]
+    fn custom_element_tag_is_the_stable_locator() {
+        use super::super::recording::HumanStep;
+        use super::super::recording::HumanStepKind;
+        use crate::automation::model::Locator;
+        // Reddit's recorded path rotates utility classes; the custom tag is
+        // stable and fill descends into its shadow tree.
+        let step = HumanStep {
+            seq: 1,
+            kind: HumanStepKind::Fill,
+            label: None,
+            selector: Some("nav > reddit-search-large.translate-x-0".to_string()),
+            tag: Some("reddit-search-large".to_string()),
+            role: None,
+            name: None,
+            text: None,
+            value: Some("automation".to_string()),
+            url: None,
+            page_url: None,
+            variable: None,
+            attribute: None,
+            key: None,
+            condition: None,
+            resilience: None,
+            frame_selector: None,
+            meta: Default::default(),
+            transform: None,
+            script: None,
+            run_recording: None,
+            locator: None,
+        };
+        assert!(matches!(
+            super::target_for(&step),
+            Some(super::ElementTarget::Locator {
+                locator: Locator::Css { selector }
+            }) if selector == "reddit-search-large"
+        ));
     }
 
     #[test]
@@ -13809,6 +14982,45 @@ mod tests {
     }
 
     #[test]
+    fn false_success_guard_distinguishes_claims_from_negations() {
+        assert!(answer_claims_service_success(
+            "The report was sent to halabione1@gmail.com."
+        ));
+        assert!(answer_claims_service_success(
+            "Email sent successfully with the PDF attached."
+        ));
+        assert!(answer_claims_service_success("{\"email_sent\": true}"));
+        assert!(!answer_claims_service_success("{\"email_sent\": false}"));
+        // Honest failure text must pass through untouched.
+        assert!(!answer_claims_service_success(
+            "I could not send the email because the provider rejected the attachment."
+        ));
+        assert!(!answer_claims_service_success(
+            "The email was not sent; the attachment upload failed."
+        ));
+        assert!(!answer_claims_service_success("Here are the top 3 items."));
+    }
+
+    #[test]
+    fn composio_file_uploadable_shapes_are_detected() {
+        // Gmail's attachment is an anyOf(object, array), each branch marked
+        // file_uploadable; the outer node carries no flag.
+        assert!(schema_is_file_uploadable(&serde_json::json!({
+            "anyOf": [
+                {"type": "object", "file_uploadable": true},
+                {"type": "array", "items": {"type": "object", "file_uploadable": true}}
+            ]
+        })));
+        assert!(schema_is_file_uploadable(&serde_json::json!({
+            "type": "array",
+            "items": {"type": "object", "file_uploadable": true}
+        })));
+        assert!(!schema_is_file_uploadable(
+            &serde_json::json!({"type": "string"})
+        ));
+    }
+
+    #[test]
     fn ai_call_descriptions_name_the_work_plainly() {
         assert_eq!(
             describe_ai_call_for_user("browser", "snapshot", true),
@@ -13835,7 +15047,7 @@ mod tests {
         let long = "x".repeat(200);
         let got = progress_snippet(&long, 20);
         assert_eq!(got.chars().count(), 21);
-        assert!(got.ends_with('…'));
+        assert!(got.ends_with('\u{2026}'));
     }
 
     #[test]

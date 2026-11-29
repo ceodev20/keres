@@ -107,7 +107,9 @@ describe("GatewayCard", () => {
     expect(section).toHaveTextContent(/bypass Keres sessions/i);
 
     fireEvent.click(screen.getByLabelText("Show raw protocol endpoints on runtimes"));
-    await waitFor(() => expect(mock.configureDevAccess).toHaveBeenCalledWith(true));
+    await waitFor(() =>
+      expect(mock.configureDevAccess).toHaveBeenCalledWith({ showEndpoints: true }),
+    );
   });
 
   it("surfaces load errors with a dismissible banner", async () => {

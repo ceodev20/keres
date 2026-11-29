@@ -933,3 +933,19 @@ The user should never need to understand:
 to recover a normal Keres cloud deployment.
 
 Recovery is Keres's responsibility. Infrastructure ownership remains the provider's responsibility.
+---
+
+## Stage 31 Addendum - Recovery (ADR-060)
+
+| Failure | Recovery |
+|---|---|
+| Runner crashes or exits early | Lease expires; watchdog marks the job failed and stops the machine |
+| Machine stuck waking | Boot deadline fails the machine and stops it |
+| Provider start fails | Machine state `error`; next cron retries when a job is still queued |
+| Volume lost | Re-sync the encrypted bundle; task history is not reconstructed |
+| Key envelope lost | Device-key mode requires desktop unlock; escrow mode requires re-consent |
+| Duplicate cron tick | `occurrence_id` unique constraint and atomic claim prevent duplicates |
+| Overlapping schedules | Second job stays queued on the same machine; no second machine starts |
+
+Recovery never silently reruns a completed occurrence and never falls back to
+plaintext profile data.

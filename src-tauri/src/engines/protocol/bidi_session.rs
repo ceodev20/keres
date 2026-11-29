@@ -214,14 +214,20 @@ impl BidiSession {
         // such actions evaluate directly in the child browsing context.
         let (frame, selector) = parse_element_handle(handle);
         let selector_json = serde_json::to_string(selector).unwrap_or_default();
-        let mut parts = vec![selector_json];
+        // Shadow-piercing selectors (`host >>> inner`) are resolved by the
+        // shared in-page helper; the function receives the element itself.
+        let mut parts = vec![format!("__keresResolveEl({selector_json})")];
         if let Some(items) = args.as_array() {
             for item in items {
                 let inner = item.get("value").cloned().unwrap_or_else(|| item.clone());
                 parts.push(serde_json::to_string(&inner).unwrap_or_default());
             }
         }
-        let expression = format!("({function_declaration})({})", parts.join(", "));
+        let expression = format!(
+            "(function() {{ {helpers} return ({function_declaration})({args}); }})()",
+            helpers = js::shadow_query_helpers(),
+            args = parts.join(", ")
+        );
         self.evaluate_value(frame.unwrap_or(context), &expression)
     }
 
@@ -365,7 +371,8 @@ impl BidiSession {
     }
 
     fn wait_for_load(&self, context: &str, wait: NavigationWaitUntil) -> Result<(), KeresError> {
-        let deadline = crate::runtime::model::now_millis().saturating_add(30_000);
+        let deadline = crate::runtime::model::now_millis()
+            .saturating_add(crate::automation::model::timeouts::NAVIGATION_MS);
         loop {
             // A transient evaluate error during the navigation transition means
             // "still navigating": retry rather than fail, bounded by the deadline.
@@ -1403,12 +1410,13 @@ impl AutomationBackend for BidiSession {
         let info = self.evaluate_value(
             context,
             &format!(
-                "(function(css) {{ const f = document.querySelector(css); \
+                "(function(css) {{ {helpers} const f = __keresResolveEl(css); \
                  if (!f) return null; let docUrl = ''; \
                  try {{ docUrl = (f.contentDocument && f.contentDocument.documentURI) || ''; }} catch (e) {{}} \
                  return {{ srcAttr: f.getAttribute('src') || '', \
                  srcProp: f.src || '', docUrl: docUrl, \
-                 name: f.getAttribute('name') || f.id || '' }}; }})({css_json})"
+                 name: f.getAttribute('name') || f.id || '' }}; }})({css_json})",
+                helpers = js::shadow_query_helpers()
             ),
         )?;
         let src_attr = info
@@ -1479,8 +1487,10 @@ impl AutomationBackend for BidiSession {
         let (frame, selector) = parse_element_handle(handle);
         let target_context = frame.unwrap_or(context);
         let selector_json = serde_json::to_string(selector).unwrap_or_default();
-        let expression =
-            format!("(function(css) {{ return document.querySelector(css); }})({selector_json})");
+        let expression = format!(
+            "(function(css) {{ {helpers} return __keresResolveEl(css); }})({selector_json})",
+            helpers = js::shadow_query_helpers()
+        );
         let result = self.client.command(
             "script.evaluate",
             serde_json::json!({

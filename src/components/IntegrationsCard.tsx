@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { PlugZap } from "lucide-react";
 
 import { useIntegrationStore } from "../stores/integrationStore";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { useIsKnownFree } from "../lib/entitlement";
-import { COMPOSIO_KEY_PAGE_URL } from "../services/integrations";
+import { COMPOSIO_KEY_PAGE_URL, listAuthConfigs } from "../services/integrations";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
 import type {
+  AuthConfig,
   ConnectedAccount,
   ConnectorHealth,
   IntegrationActionClass,
@@ -45,6 +47,30 @@ const POPULAR_SERVICES: Array<{ slug: string; label: string }> = [
   { slug: "github", label: "GitHub" },
   { slug: "notion", label: "Notion" },
 ];
+
+const SERVICE_LABELS: Record<string, string> = {
+  gmail: "Gmail",
+  slack: "Slack",
+  outlook: "Outlook",
+  discord: "Discord",
+  github: "GitHub",
+  notion: "Notion",
+  googlesheets: "Google Sheets",
+  googlecalendar: "Google Calendar",
+  googledrive: "Google Drive",
+  hubspot: "HubSpot",
+  salesforce: "Salesforce",
+  trello: "Trello",
+  asana: "Asana",
+  notioncalendar: "Notion Calendar",
+};
+
+/** Plain service name for an auth-config toolkit slug. */
+function serviceLabel(slug: string): string {
+  const known = SERVICE_LABELS[slug];
+  if (known) return known;
+  return slug.replace(/[_-]+/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
+}
 
 /**
  * Settings card for external integrations (Stage 25, Composio).
@@ -91,6 +117,8 @@ export function IntegrationsCard() {
   /** Toolkit slug whose key form is open (API-key services like Apify). */
   const [keyFormFor, setKeyFormFor] = useState<string | null>(null);
   const [connectedNotice, setConnectedNotice] = useState<string | null>(null);
+  /** Services already configured on the Keres platform account (ADR-072). */
+  const [readyServices, setReadyServices] = useState<Array<{ slug: string; label: string }>>([]);
 
   useEffect(() => {
     void load();
@@ -119,7 +147,35 @@ export function IntegrationsCard() {
   }, [anySettling, accounts.length, load]);
 
   const configured = status?.configured === true;
+  // ADR-072: managed is the default. A response without `mode` is a
+  // pre-managed build/status and behaves exactly as before (BYO key).
+  const managed = status?.mode === "managed";
   const health: ConnectorHealth = status?.health ?? "disconnected";
+
+  // Managed mode: every auth config the platform account already has becomes
+  // a one-click service (Gmail, Slack, ...). No catalog search, no keys.
+  useEffect(() => {
+    if (!managed || !configured) {
+      setReadyServices([]);
+      return;
+    }
+    let cancelled = false;
+    void listAuthConfigs(null)
+      .then((configs: AuthConfig[]) => {
+        if (cancelled) return;
+        const byToolkit = new Map<string, string>();
+        for (const config of configs) {
+          const slug = config.toolkit?.trim().toLowerCase();
+          if (!slug || byToolkit.has(slug)) continue;
+          byToolkit.set(slug, serviceLabel(slug));
+        }
+        setReadyServices([...byToolkit.entries()].map(([slug, label]) => ({ slug, label })));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [managed, configured]);
 
   // ADR-039 taste-then-pay: connecting is free for everyone (the first
   // connect enrolls the monthly trial); RUNS are metered at execute, where
@@ -275,7 +331,11 @@ export function IntegrationsCard() {
             ) : null}
           </span>
         }
-        description="Send finished task results to Slack, email, and other apps. Keys stay in your OS keyring."
+        description={
+          managed
+            ? "Send finished task results to Slack, email, and other apps. One click to connect — no keys."
+            : "Send finished task results to Slack, email, and other apps. Keys stay in your OS keyring."
+        }
       />
       <CardBody className="space-y-4">
         {isFree && grandfathered ? (
@@ -316,19 +376,6 @@ export function IntegrationsCard() {
             ) : null}
           </div>
         ) : null}
-        <div className="flex flex-wrap items-center gap-2" data-testid="integrations-status">
-          <StatusDot
-            state={health === "healthy" ? "ok" : health === "disconnected" ? "idle" : "error"}
-            label={HEALTH_LABEL[health]}
-          />
-          {configured ? (
-            <span className="text-xs text-muted">
-              {status?.accountCount ?? 0} connected account(s)
-              {lastTest !== null ? ` · last test saw ${lastTest}` : ""}
-            </span>
-          ) : null}
-        </div>
-
         {error ? (
           <p className="text-sm text-danger-strong dark:text-danger" role="alert">
             {error}
@@ -363,53 +410,68 @@ export function IntegrationsCard() {
         ) : null}
 
         {!configured ? (
-          <div className="space-y-3">
-            <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
-              Step 1 — get a Composio key (one time, about a minute)
-            </h3>
-            <ol className="list-decimal space-y-2 pl-5 text-sm text-text">
-              <li>
-                Get your project key{" "}
-                <Button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void tryOpenExternalUrl(COMPOSIO_KEY_PAGE_URL)}
-                >
-                  Get your key
-                </Button>
-                <p className="mt-1 text-xs text-muted">
-                  Composio → sign in → Platform → your project → Settings → API Keys.
-                </p>
-              </li>
-              <li>Copy the project API key (not the personal “For you” key).</li>
-              <li>
-                Paste it here — extra spaces or quotes are cleaned automatically.
-                <form onSubmit={handleConnectKey} className="mt-2 flex flex-wrap items-end gap-2">
-                  <Field label="Project API key" htmlFor="composio-key">
-                    <Input
-                      id="composio-key"
-                      type="password"
-                      value={apiKey}
-                      onChange={(event) => setApiKey(event.target.value)}
-                      placeholder="Paste the key"
-                      autoComplete="off"
-                      className="max-w-md"
-                    />
-                  </Field>
-                  <Button type="submit" disabled={busy || apiKey.trim().length < 8}>
-                    {busy ? "Connecting…" : "Save key"}
+          managed ? (
+            <div
+              className="space-y-2 rounded-lg border border-line bg-surface2 p-3 text-sm text-muted"
+              data-testid="integrations-sign-in"
+            >
+              <p>Sign in to Keres to connect Gmail, Slack, and other apps — no keys or setup.</p>
+              <Link
+                to="/settings"
+                className="inline-flex text-xs font-medium text-brand-600 hover:underline dark:text-brand-300"
+              >
+                Go to Settings → Account
+              </Link>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                Step 1 — get a Composio key (one time, about a minute)
+              </h3>
+              <ol className="list-decimal space-y-2 pl-5 text-sm text-text">
+                <li>
+                  Get your project key{" "}
+                  <Button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void tryOpenExternalUrl(COMPOSIO_KEY_PAGE_URL)}
+                  >
+                    Get your key
                   </Button>
-                </form>
-              </li>
-            </ol>
-            <p className="text-xs text-muted">
-              Stored in your OS keyring, never shown again. Afterwards every service below connects
-              with one click — no more keys.
-              {isFree
-                ? " Connecting apps needs Keres Pro — saving a key will ask you to upgrade."
-                : null}
-            </p>
-          </div>
+                  <p className="mt-1 text-xs text-muted">
+                    Composio → sign in → Platform → your project → Settings → API Keys.
+                  </p>
+                </li>
+                <li>Copy the project API key (not the personal “For you” key).</li>
+                <li>
+                  Paste it here — extra spaces or quotes are cleaned automatically.
+                  <form onSubmit={handleConnectKey} className="mt-2 flex flex-wrap items-end gap-2">
+                    <Field label="Project API key" htmlFor="composio-key">
+                      <Input
+                        id="composio-key"
+                        type="password"
+                        value={apiKey}
+                        onChange={(event) => setApiKey(event.target.value)}
+                        placeholder="Paste the key"
+                        autoComplete="off"
+                        className="max-w-md"
+                      />
+                    </Field>
+                    <Button type="submit" disabled={busy || apiKey.trim().length < 8}>
+                      {busy ? "Connecting…" : "Save key"}
+                    </Button>
+                  </form>
+                </li>
+              </ol>
+              <p className="text-xs text-muted">
+                Stored in your OS keyring, never shown again. Afterwards every service below
+                connects with one click — no more keys.
+                {isFree
+                  ? " Connecting apps needs Keres Pro — saving a key will ask you to upgrade."
+                  : null}
+              </p>
+            </div>
+          )
         ) : (
           <>
             {keyNotice ? (
@@ -420,48 +482,79 @@ export function IntegrationsCard() {
                 {keyNotice}
               </p>
             ) : null}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  void test();
-                }}
+            {!managed ? (
+              <details
+                className="rounded-lg border border-line bg-surface2/40 p-3"
+                data-testid="integrations-advanced"
               >
-                {busy ? "Testing…" : "Test connection"}
-              </Button>
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => {
-                  void load();
-                }}
-              >
-                Refresh
-              </Button>
-              {confirmClear ? (
-                <>
-                  <Button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      void clearKey().then((ok) => {
-                        if (ok) setConfirmClear(false);
-                      });
-                    }}
+                <summary className="cursor-pointer text-xs font-medium text-muted select-none">
+                  Advanced — connection status and key
+                </summary>
+                <div className="mt-3 space-y-3">
+                  <div
+                    className="flex flex-wrap items-center gap-2"
+                    data-testid="integrations-status"
                   >
-                    Confirm disconnect
-                  </Button>
-                  <Button type="button" disabled={busy} onClick={() => setConfirmClear(false)}>
-                    Keep
-                  </Button>
-                </>
-              ) : (
-                <Button type="button" disabled={busy} onClick={() => setConfirmClear(true)}>
-                  Disconnect key
-                </Button>
-              )}
-            </div>
+                    <StatusDot
+                      state={
+                        health === "healthy" ? "ok" : health === "disconnected" ? "idle" : "error"
+                      }
+                      label={HEALTH_LABEL[health]}
+                    />
+                    <span className="text-xs text-muted">
+                      {status?.accountCount ?? 0} connected account(s)
+                      {lastTest !== null ? ` · last test saw ${lastTest}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void test();
+                      }}
+                    >
+                      {busy ? "Testing…" : "Test connection"}
+                    </Button>
+                    <Button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void load();
+                      }}
+                    >
+                      Refresh
+                    </Button>
+                    {confirmClear ? (
+                      <>
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => {
+                            void clearKey().then((ok) => {
+                              if (ok) setConfirmClear(false);
+                            });
+                          }}
+                        >
+                          Confirm disconnect
+                        </Button>
+                        <Button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setConfirmClear(false)}
+                        >
+                          Keep
+                        </Button>
+                      </>
+                    ) : (
+                      <Button type="button" disabled={busy} onClick={() => setConfirmClear(true)}>
+                        Disconnect key
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </details>
+            ) : null}
 
             <div>
               <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">
@@ -494,35 +587,78 @@ export function IntegrationsCard() {
               )}
             </div>
 
+            {managed && readyServices.length > 0 ? (
+              <div className="space-y-2" data-testid="ready-services">
+                <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
+                  Ready to connect
+                </h3>
+                <p className="-mt-1 text-xs text-muted">
+                  These services are already set up for your Keres account. Pick one to sign in.
+                </p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {readyServices.map((service) => {
+                    const connected = accounts.some(
+                      (account) =>
+                        account.toolkit.toLowerCase() === service.slug &&
+                        account.status === "active" &&
+                        !account.disabled,
+                    );
+                    return (
+                      <button
+                        key={service.slug}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleConnectService(service.slug)}
+                        className="flex items-center justify-between rounded-xl border border-line bg-surface px-3 py-2.5 text-left text-sm transition-colors hover:border-brand-500/40 focus-visible:outline-2 focus-visible:outline-brand-500 disabled:opacity-50"
+                        data-testid={`ready-service-${service.slug}`}
+                      >
+                        <span className="font-medium text-text">{service.label}</span>
+                        <span className="text-xs font-medium text-brand-600 dark:text-brand-300">
+                          {connected ? "Connected" : "Connect"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
             <div className="space-y-2">
               <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
-                Step 2 — connect a service
+                {managed
+                  ? readyServices.length > 0
+                    ? "Connect another service"
+                    : "Connect a service"
+                  : "Step 2 — connect a service"}
               </h3>
               <p className="-mt-1 text-xs text-muted">
-                Browser sign-in opens automatically; key-based services ask for the key right here.
-                No dashboard visits either way.
+                {managed
+                  ? "Pick a service and sign in in your browser. Nothing to install."
+                  : "Browser sign-in opens automatically; key-based services ask for the key right here. No dashboard visits either way."}
               </p>
-              <div className="flex flex-wrap gap-2" data-testid="service-picker">
-                {POPULAR_SERVICES.map((service) => {
-                  const connected = accounts.some(
-                    (account) =>
-                      account.toolkit.toLowerCase() === service.slug &&
-                      account.status === "active" &&
-                      !account.disabled,
-                  );
-                  return (
-                    <Button
-                      key={service.slug}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleConnectService(service.slug)}
-                      title={connected ? "Add another account" : `Connect ${service.label}`}
-                    >
-                      {connected ? `${service.label} ✓` : `Connect ${service.label}`}
-                    </Button>
-                  );
-                })}
-              </div>
+              {managed && readyServices.length > 0 ? null : (
+                <div className="flex flex-wrap gap-2" data-testid="service-picker">
+                  {POPULAR_SERVICES.map((service) => {
+                    const connected = accounts.some(
+                      (account) =>
+                        account.toolkit.toLowerCase() === service.slug &&
+                        account.status === "active" &&
+                        !account.disabled,
+                    );
+                    return (
+                      <Button
+                        key={service.slug}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleConnectService(service.slug)}
+                        title={connected ? "Add another account" : `Connect ${service.label}`}
+                      >
+                        {connected ? `${service.label} ✓` : `Connect ${service.label}`}
+                      </Button>
+                    );
+                  })}
+                </div>
+              )}
               <ServicePicker
                 toolkits={toolkits}
                 busy={busy}

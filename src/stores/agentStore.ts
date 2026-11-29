@@ -79,6 +79,7 @@ interface AgentStore {
     providerId: AdapterStatus["providerId"],
     model: string | null,
   ) => Promise<boolean>;
+  setProviderDefault: (providerId: AdapterStatus["providerId"] | null) => Promise<boolean>;
   /** One-shot connect: save key (+ optional URL), auto-test, refresh. Returns
    * a success line or null (error lands in store state). */
   connectProvider: (
@@ -402,6 +403,19 @@ export const useAgentStore = create<AgentStore>((set, get) => ({
     set({ providerBusyId: providerId, error: null });
     try {
       await api.setProviderModel(providerId, model);
+      await get().loadProviders();
+      set({ providerBusyId: null });
+      return true;
+    } catch (cause) {
+      set({ error: toKeresError(cause).message, providerBusyId: null });
+      return false;
+    }
+  },
+
+  setProviderDefault: async (providerId) => {
+    set({ providerBusyId: providerId ?? "default", error: null });
+    try {
+      await api.setProviderDefault(providerId);
       await get().loadProviders();
       set({ providerBusyId: null });
       return true;

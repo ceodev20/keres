@@ -871,6 +871,171 @@ pub fn read_json(path: &Path) -> Result<Value, KeresError> {
         .map_err(|error| invalid(format!("'{}' is not valid JSON: {error}", display(path))))
 }
 
+/// Simple, dependency-light PDF report writer used by Script steps.
+///
+/// The built-in Courier font keeps the output deterministic and avoids
+/// shipping a font asset. Values outside WinAnsi are transliterated (the
+/// Naira sign becomes `NGN`) rather than silently corrupted; a Unicode-font
+/// PDF writer is a separate feature.
+pub fn write_pdf(path: &Path, title: Option<&str>, lines: &[String]) -> Result<String, KeresError> {
+    use lopdf::content::{Content, Operation};
+    use lopdf::{dictionary, Document, Object, Stream};
+
+    const PAGE_WIDTH: i64 = 595;
+    const PAGE_HEIGHT: i64 = 842;
+    const MARGIN: i64 = 50;
+    const LEADING: i64 = 12;
+    const BODY_SIZE: i64 = 10;
+    const WRAP_CHARS: usize = 80;
+    const LINES_PER_PAGE: usize = 60;
+
+    if lines.len() > 10_000 {
+        return Err(invalid("PDF report has too many lines (max 10,000)"));
+    }
+    let mut logical: Vec<String> = Vec::new();
+    if let Some(title) = title.map(str::trim).filter(|value| !value.is_empty()) {
+        logical.push(format!("== {} ==", sanitize_pdf_text(title)));
+        logical.push(String::new());
+    }
+    for line in lines {
+        for raw in line.split('\n') {
+            if raw.trim().is_empty() {
+                logical.push(String::new());
+                continue;
+            }
+            logical.extend(wrap_pdf_line(&sanitize_pdf_text(raw), WRAP_CHARS));
+        }
+    }
+    if logical.is_empty() {
+        logical.push(String::new());
+    }
+
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let font_id = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Courier",
+    });
+    let resources_id = doc.add_object(dictionary! {
+        "Font" => dictionary! { "F1" => font_id },
+    });
+
+    let mut page_ids: Vec<Object> = Vec::new();
+    let pages: Vec<&[String]> = logical.chunks(LINES_PER_PAGE).collect();
+    for chunk in pages {
+        let mut operations = vec![
+            Operation::new("BT", vec![]),
+            Operation::new("Tf", vec!["F1".into(), BODY_SIZE.into()]),
+            Operation::new("TL", vec![LEADING.into()]),
+            Operation::new("Td", vec![MARGIN.into(), (PAGE_HEIGHT - MARGIN).into()]),
+        ];
+        for (index, line) in chunk.iter().enumerate() {
+            if index > 0 {
+                operations.push(Operation::new("T*", vec![]));
+            }
+            operations.push(Operation::new(
+                "Tj",
+                vec![Object::string_literal(line.as_str())],
+            ));
+        }
+        operations.push(Operation::new("ET", vec![]));
+        let content = Content { operations };
+        let content_id = doc.add_object(Stream::new(
+            dictionary! {},
+            content
+                .encode()
+                .map_err(|error| invalid(format!("unable to encode the PDF: {error}")))?,
+        ));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), PAGE_WIDTH.into(), PAGE_HEIGHT.into()],
+        });
+        page_ids.push(page_id.into());
+    }
+    let page_count = page_ids.len();
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => page_ids,
+            "Count" => page_count as i64,
+            "Resources" => resources_id,
+            "MediaBox" => vec![0.into(), 0.into(), PAGE_WIDTH.into(), PAGE_HEIGHT.into()],
+        }),
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.compress();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| invalid(format!("unable to create the PDF folder: {error}")))?;
+    }
+    doc.save(path)
+        .map_err(|error| invalid(format!("unable to write the PDF: {error}")))?;
+    Ok(format!("wrote {page_count} page(s) to the PDF"))
+}
+
+/// WinAnsi-safe text: transliterate the common report characters and replace
+/// anything else the built-in Courier font cannot represent.
+fn sanitize_pdf_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '₦' => out.push_str("NGN "),
+            '\u{2013}' | '\u{2014}' => out.push('-'),
+            '\u{2018}' | '\u{2019}' => out.push('\''),
+            '\u{201c}' | '\u{201d}' => out.push('"'),
+            '\u{2026}' => out.push_str("..."),
+            '\u{2022}' => out.push('-'),
+            '\t' => out.push_str("    "),
+            ch if ch.is_ascii() => out.push(ch),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+/// Wraps a single logical line at a word boundary, splitting only words that
+/// are themselves longer than the page width.
+fn wrap_pdf_line(text: &str, width: usize) -> Vec<String> {
+    if text.len() <= width {
+        return vec![text.to_string()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        if current.is_empty() {
+            current.push_str(word);
+        } else if current.len() + 1 + word.len() <= width {
+            current.push(' ');
+            current.push_str(word);
+        } else {
+            lines.push(current);
+            current = word.to_string();
+        }
+        while current.len() > width {
+            let split = current
+                .char_indices()
+                .nth(width)
+                .map(|(index, _)| index)
+                .unwrap_or(current.len());
+            lines.push(current[..split].to_string());
+            current = current[split..].to_string();
+        }
+    }
+    if !current.is_empty() {
+        lines.push(current);
+    }
+    lines
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,5 +1120,24 @@ mod tests {
         std::fs::write(&path, r#"{"a":1,"b":"two"}"#).expect("write");
         let value = read_json(&path).expect("json");
         assert_eq!(value.get("a").and_then(Value::as_i64), Some(1));
+    }
+
+    #[test]
+    fn pdf_report_writes_readable_text_and_transliterates_naira() {
+        let dir = temp_dir("pdf-write");
+        let path = dir.join("report.pdf");
+        let lines = vec![
+            "1. Xiaomi Redmi 15C".to_string(),
+            "NGN 174,499 | 4.1 stars | 797 reviews".to_string(),
+            "Why: strong reviews and a lower price.".to_string(),
+        ];
+        write_pdf(&path, Some("Best 3 phones"), &lines).expect("write pdf");
+        let bytes = std::fs::read(&path).expect("pdf bytes");
+        assert!(bytes.starts_with(b"%PDF"));
+        let text = pdf_extract::extract_text_from_mem(&bytes).expect("read pdf text");
+        assert!(text.contains("Best 3 phones"), "{text}");
+        assert!(text.contains("NGN 174,499"), "{text}");
+        assert!(text.contains("Xiaomi Redmi 15C"), "{text}");
+        assert!(!text.contains('₦'), "{text}");
     }
 }

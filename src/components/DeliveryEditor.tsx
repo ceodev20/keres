@@ -1,9 +1,15 @@
 import { useEffect, useState } from "react";
+import {
+  DEFAULT_MESSAGE,
+  NOTIFICATION_SERVICES,
+  newChannelId,
+  type NotificationService,
+} from "../lib/notificationServices";
 
 import { useIntegrationStore } from "../stores/integrationStore";
 import { useTaskStore } from "../stores/taskStore";
 import type { DeliveryChannel, TaskDefinition } from "../types";
-import { Badge, Button, Field, Input, Select, Textarea } from "./ui";
+import { Badge, Button, Field, Input, Select } from "./ui";
 
 const STATUS_TONES: Record<string, "neutral" | "success" | "warning" | "danger"> = {
   pending: "neutral",
@@ -12,15 +18,27 @@ const STATUS_TONES: Record<string, "neutral" | "success" | "warning" | "danger">
   skipped: "warning",
 };
 
-function newChannelId(): string {
-  return `del_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e6).toString(36)}`;
+function serviceLabel(toolkit: string): string {
+  return NOTIFICATION_SERVICES[toolkit.toLowerCase()]?.label ?? toolkit;
+}
+
+function channelDestination(channel: DeliveryChannel): string {
+  const service = NOTIFICATION_SERVICES[channel.toolkit.toLowerCase()];
+  if (!service) return "";
+  const value = channel.arguments[service.destinationKey];
+  return typeof value === "string" ? value : "";
+}
+
+/** Human name for a delivery record without exposing its tool slug (ADR-070). */
+function serviceFromSlug(toolSlug: string): string {
+  const prefix = toolSlug.split("_")[0]?.toLowerCase() ?? "";
+  return NOTIFICATION_SERVICES[prefix]?.label ?? "Destination";
 }
 
 /**
- * Per-task external delivery (Stage 25): where a finished attempt's result
- * goes outside Keres. Plain choice-first UI — service, action, optional
- * account, optional message template — with raw JSON escaping only for the
- * static arguments advanced users need.
+ * Per-task external delivery. The user only chooses a connected notification
+ * service and its destination; the action, account, and arguments are resolved
+ * from the connected account so there is no tool/JSON configuration.
  */
 export function DeliveryEditor({ task }: { task: TaskDefinition }) {
   const updateDelivery = useTaskStore((state) => state.updateDelivery);
@@ -30,17 +48,24 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
   const accounts = useIntegrationStore((state) => state.accounts);
   const loadIntegrations = useIntegrationStore((state) => state.load);
 
-  const [toolkit, setToolkit] = useState("");
-  const [toolSlug, setToolSlug] = useState("");
-  const [accountId, setAccountId] = useState("");
-  const [message, setMessage] = useState("{task} {status}: {summary}");
-  const [extraArgs, setExtraArgs] = useState("");
+  const [serviceKey, setServiceKey] = useState("");
+  const [destination, setDestination] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
-  // The destination form stays tucked away until asked for — most tasks
-  // never notify anywhere, and the form is the tallest thing on the row.
   const [adding, setAdding] = useState(false);
 
   const channels = task.delivery?.channels ?? [];
+  const connectedServices = Array.from(
+    new Map(
+      accounts
+        .filter((account) => !account.disabled && account.status === "active")
+        .map((account) => {
+          const service = NOTIFICATION_SERVICES[account.toolkit.toLowerCase()];
+          return service ? [service.key, service] : null;
+        })
+        .filter((entry): entry is [string, NotificationService] => entry !== null),
+    ).values(),
+  );
+  const selectedService = serviceKey ? NOTIFICATION_SERVICES[serviceKey] : null;
 
   useEffect(() => {
     void loadDeliveries(task.id);
@@ -54,45 +79,41 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
       task.status === "scheduled" ||
       task.status === "disabled" ||
       task.status === "expired") &&
-    task.executionTarget !== "recording";
+    task.executionTarget !== "recording" &&
+    task.executionTarget !== "workflow";
 
   async function handleAdd(event: React.FormEvent) {
     event.preventDefault();
     setFormError(null);
-    const cleanToolkit = toolkit.trim().toLowerCase();
-    const cleanSlug = toolSlug.trim().toUpperCase();
-    if (!cleanToolkit || !cleanSlug) {
-      setFormError("Choose a service and an action.");
+    if (!selectedService) {
+      setFormError("Choose a connected notification service.");
       return;
     }
-    let args: Record<string, unknown> = {};
-    if (extraArgs.trim()) {
-      try {
-        const parsed: unknown = JSON.parse(extraArgs);
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-          setFormError("Extra arguments must be a JSON object.");
-          return;
-        }
-        args = parsed as Record<string, unknown>;
-      } catch {
-        setFormError("Extra arguments must be valid JSON.");
-        return;
-      }
+    const cleanDestination = destination.trim();
+    if (!cleanDestination) {
+      setFormError(`Enter the ${selectedService.destinationLabel.toLowerCase()}.`);
+      return;
     }
-    if (message.trim() && args["text"] === undefined) args["text"] = message.trim();
+    const account = accounts.find(
+      (candidate) =>
+        !candidate.disabled &&
+        candidate.status === "active" &&
+        candidate.toolkit.toLowerCase() === selectedService.key,
+    );
     const channel: DeliveryChannel = {
       id: newChannelId(),
-      toolkit: cleanToolkit,
-      toolSlug: cleanSlug,
-      connectedAccountId: accountId.trim() || null,
-      arguments: args,
+      toolkit: selectedService.key,
+      toolSlug: selectedService.toolSlug,
+      connectedAccountId: account?.id ?? null,
+      arguments: selectedService.buildArguments(cleanDestination, DEFAULT_MESSAGE),
     };
-    const ok = await updateDelivery(task.id, { channels: [...channels, channel] });
+    const ok = await updateDelivery(task.id, {
+      channels: [...channels, channel],
+      remote: task.delivery?.remote ?? false,
+    });
     if (ok) {
-      setToolkit("");
-      setToolSlug("");
-      setAccountId("");
-      setExtraArgs("");
+      setServiceKey("");
+      setDestination("");
       setAdding(false);
     } else {
       setFormError(useTaskStore.getState().error ?? "Could not save delivery.");
@@ -107,10 +128,6 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
     if (!ok) setFormError(useTaskStore.getState().error ?? "Could not save delivery.");
   }
 
-  const matchingAccounts = accounts.filter(
-    (account) => !toolkit.trim() || account.toolkit.toLowerCase() === toolkit.trim().toLowerCase(),
-  );
-
   return (
     <div className="mt-2 space-y-2" data-testid={`delivery-editor-${task.id}`}>
       <p className="text-xs font-medium text-text">
@@ -124,106 +141,98 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
 
       {channels.length > 0 ? (
         <ul className="space-y-1">
-          {channels.map((channel) => (
-            <li
-              key={channel.id}
-              className="flex flex-wrap items-center gap-2 rounded-lg bg-surface2 px-3 py-1.5 text-xs"
-              data-testid={`delivery-channel-${channel.id}`}
-            >
-              <span className="font-medium text-text">{channel.toolkit}</span>
-              <span className="font-mono text-muted">{channel.toolSlug}</span>
-              {editable ? (
-                <button
-                  type="button"
-                  className="ml-auto text-danger-strong hover:underline disabled:opacity-40 dark:text-danger"
-                  disabled={busy}
-                  onClick={() => void handleRemove(channel.id)}
-                >
-                  Remove
-                </button>
-              ) : null}
-            </li>
-          ))}
+          {channels.map((channel) => {
+            const destinationValue = channelDestination(channel);
+            return (
+              <li
+                key={channel.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg bg-surface2 px-3 py-1.5 text-xs"
+                data-testid={`delivery-channel-${channel.id}`}
+              >
+                <span className="font-medium text-text">{serviceLabel(channel.toolkit)}</span>
+                {destinationValue ? (
+                  <span className="text-muted">{destinationValue}</span>
+                ) : (
+                  <span className="text-muted italic">No destination set</span>
+                )}
+                {editable ? (
+                  <button
+                    type="button"
+                    className="ml-auto text-danger-strong hover:underline disabled:opacity-40 dark:text-danger"
+                    disabled={busy}
+                    onClick={() => void handleRemove(channel.id)}
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
 
       {editable && !adding ? (
-        <Button variant="ghost" size="sm" onClick={() => setAdding(true)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setAdding(true)}
+          disabled={connectedServices.length === 0}
+        >
           + Notify somewhere else
         </Button>
       ) : null}
+
       {editable && adding ? (
         <form onSubmit={handleAdd} className="space-y-2 rounded-lg border border-line p-3">
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="Service" htmlFor={`del-toolkit-${task.id}`}>
-              <Input
-                id={`del-toolkit-${task.id}`}
-                value={toolkit}
-                onChange={(event) => setToolkit(event.target.value)}
-                placeholder="slack"
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="Action" htmlFor={`del-action-${task.id}`}>
-              <Input
-                id={`del-action-${task.id}`}
-                value={toolSlug}
-                onChange={(event) => setToolSlug(event.target.value)}
-                placeholder="SLACK_SEND_MESSAGE"
-                autoComplete="off"
-                className="font-mono"
-              />
-            </Field>
-          </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="Account (optional)" htmlFor={`del-account-${task.id}`}>
-              <Select
-                id={`del-account-${task.id}`}
-                value={accountId}
-                onChange={(event) => setAccountId(event.target.value)}
-              >
-                <option value="">Default account</option>
-                {matchingAccounts.map((account) => (
-                  <option key={account.id} value={account.id}>
-                    {account.toolkit} · {account.status}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field
-              label="Message"
-              htmlFor={`del-message-${task.id}`}
-              hint="{task}, {status} and {summary} fill in per run. Sent as text."
-            >
-              <Textarea
-                id={`del-message-${task.id}`}
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                rows={2}
-              />
-            </Field>
-          </div>
-          <Field
-            label="Extra arguments (JSON, optional)"
-            htmlFor={`del-args-${task.id}`}
-            hint='For actions needing more than text, e.g. {"channel": "#ops"}. Same placeholders apply.'
-          >
-            <Textarea
-              id={`del-args-${task.id}`}
-              value={extraArgs}
-              onChange={(event) => setExtraArgs(event.target.value)}
-              rows={2}
-              className="font-mono"
-              placeholder='{"channel": "#ops"}'
-            />
-          </Field>
+          {connectedServices.length === 0 ? (
+            <p className="text-xs text-muted">
+              Connect Slack, Discord, Telegram, Gmail, or Outlook in Integrations first.
+            </p>
+          ) : (
+            <>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <Field label="Service" htmlFor={`del-service-${task.id}`}>
+                  <Select
+                    id={`del-service-${task.id}`}
+                    value={serviceKey}
+                    onChange={(event) => {
+                      setServiceKey(event.target.value);
+                      setDestination("");
+                      setFormError(null);
+                    }}
+                  >
+                    <option value="">Choose a connected service</option>
+                    {connectedServices.map((service) => (
+                      <option key={service.key} value={service.key}>
+                        {service.label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <Field
+                  label={selectedService?.destinationLabel ?? "Destination"}
+                  htmlFor={`del-destination-${task.id}`}
+                  hint="Only the destination is needed. Keres sends a standard finish message."
+                >
+                  <Input
+                    id={`del-destination-${task.id}`}
+                    value={destination}
+                    onChange={(event) => setDestination(event.target.value)}
+                    placeholder={selectedService?.placeholder ?? "Choose a service first"}
+                    autoComplete="off"
+                    disabled={!selectedService}
+                  />
+                </Field>
+              </div>
+            </>
+          )}
           {formError ? (
             <p className="text-xs text-danger-strong dark:text-danger" role="alert">
               {formError}
             </p>
           ) : null}
           <div className="flex gap-1.5">
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || connectedServices.length === 0}>
               Add destination
             </Button>
             <Button variant="ghost" type="button" onClick={() => setAdding(false)}>
@@ -235,13 +244,18 @@ export function DeliveryEditor({ task }: { task: TaskDefinition }) {
 
       {(deliveries ?? []).length > 0 ? (
         <ul className="space-y-1" data-testid={`delivery-history-${task.id}`}>
-          {deliveries?.map((delivery) => (
-            <li key={delivery.deliveryId} className="flex items-center gap-2 text-xs text-muted">
-              <Badge tone={STATUS_TONES[delivery.status] ?? "neutral"}>{delivery.status}</Badge>
-              <span className="font-mono">{delivery.toolSlug}</span>
-              {delivery.errorCode ? <span>· {delivery.errorCode}</span> : null}
-            </li>
-          ))}
+          {deliveries?.map((delivery) => {
+            const channel = channels.find((entry) => entry.id === delivery.channelId);
+            return (
+              <li key={delivery.deliveryId} className="flex items-center gap-2 text-xs text-muted">
+                <Badge tone={STATUS_TONES[delivery.status] ?? "neutral"}>{delivery.status}</Badge>
+                <span>
+                  {channel ? serviceLabel(channel.toolkit) : serviceFromSlug(delivery.toolSlug)}
+                </span>
+                {delivery.errorCode ? <span>· {delivery.errorCode}</span> : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </div>

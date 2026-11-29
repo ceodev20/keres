@@ -17,3 +17,16 @@ export type { ExpectOptions } from "./expect.js";
 export type { ConnectOptions } from "./connect.js";
 export type { SdkOptions } from "./management.js";
 export { keresRequest } from "./management.js";
+
+export { KeresCloudClient, CloudApiError } from "./cloud.js";
+export type {
+  CloudStatus,
+  CloudJob,
+  CloudSchedule,
+  CloudFileEntry,
+  CloudFilesList,
+  CloudScheduleInput,
+  CloudSyncProfileInput,
+  CloudRemoteLogin,
+  CloudClientOptions,
+} from "./cloud.js";

@@ -181,6 +181,10 @@ pub struct AdapterStatus {
     /// `None` means "no choice yet", in which case callers fall back to the
     /// catalog's first entry.
     pub selected_model: Option<String>,
+    /// True for the user's default provider (fallback target when an agent's
+    /// own provider has no credentials).
+    #[serde(default)]
+    pub is_default: bool,
     /// Present when listing failed (e.g. bad key) so the UI shows why.
     pub error: Option<String>,
 }

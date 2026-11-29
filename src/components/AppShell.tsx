@@ -2,25 +2,26 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   BookOpen,
-  ChevronDown,
+  Cloud,
   Command,
   DatabaseBackup,
   FolderOpen,
+  Globe,
   Home,
   LayoutGrid,
+  MousePointer2,
   PanelRight,
   Search,
   Settings2,
   TerminalSquare,
-  Video,
   Workflow as WorkflowIcon,
 } from "lucide-react";
 
 import { useAccountKeepAlive, useAppBootstrap } from "../hooks/useAppBootstrap";
+import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useAppStore } from "../stores/appStore";
 import { initActivityFeed } from "../stores/activityStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
-import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { ActivityRail } from "./ActivityRail";
 import { CommandBar } from "./CommandBar";
 import { FloatingHumanRecorder } from "./FloatingHumanRecorder";
@@ -33,31 +34,34 @@ import { UpgradeModal } from "./UpgradeModal";
 import { VersionBadge } from "./VersionBadge";
 import { Toaster } from "./ui";
 import { initNotificationPolling } from "../stores/notificationStore";
+import { syncCloudProfileCatalog } from "../services/cloud";
 
 const PRIMARY_NAV = [
   { to: "/", label: "Home", icon: Home, end: true },
   { to: "/profiles", label: "Profiles", icon: LayoutGrid, end: false },
-  { to: "/agents", label: "Workflows", icon: WorkflowIcon, end: false },
+  { to: "/browsers", label: "Browsers", icon: Globe, end: false },
+  { to: "/agents", label: "Tasks", icon: WorkflowIcon, end: false },
+  { to: "/cloud", label: "Cloud", icon: Cloud, end: false },
   { to: "/backups", label: "Backups", icon: DatabaseBackup, end: false },
   { to: "/files", label: "Files", icon: FolderOpen, end: false },
   { to: "/guide", label: "Guide", icon: BookOpen, end: false },
 ];
 
+/** Developer Mode only (ADR-070) â€” never rendered on the default surface. */
 const DEVELOPER_NAV = [
   { to: "/diagnostics", label: "Diagnostics", icon: TerminalSquare, end: false },
-  { to: "/settings", label: "Settings", icon: Settings2, end: false },
 ];
 
 export function AppShell() {
   useAppBootstrap();
   useAccountKeepAlive();
   const navigate = useNavigate();
+  const developerMode = useDeveloperMode();
   const error = useAppStore((state) => state.error);
   const runningCount = useRuntimeStore(
     (state) => state.runtimes.filter((runtime) => runtime.state === "RUNNING").length,
   );
   const [commandOpen, setCommandOpen] = useState(false);
-  const [developerOpen, setDeveloperOpen] = useState(true);
   const [railOpen, setRailOpen] = useState(() => {
     try {
       return window.localStorage.getItem("keres.railOpen") !== "0";
@@ -65,12 +69,29 @@ export function AppShell() {
       return true;
     }
   });
-  const openRecorder = useHumanRecorderOverlay((s) => s.openFor);
 
   useEffect(() => {
     initRuntimeEvents();
     initActivityFeed();
     initNotificationPolling();
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    const sync = async (attempt = 0) => {
+      try {
+        await syncCloudProfileCatalog();
+      } catch {
+        if (!cancelled && attempt < 4) {
+          timer = window.setTimeout(() => void sync(attempt + 1), 5_000);
+        }
+      }
+    };
+    timer = window.setTimeout(() => void sync(), 3_000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, []);
 
   useEffect(() => {
@@ -120,20 +141,31 @@ export function AppShell() {
           </ul>
 
           <div>
-            <button
-              type="button"
-              onClick={() => setDeveloperOpen((value) => !value)}
-              aria-expanded={developerOpen}
-              className="flex w-full items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-faint transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-brand-500"
-            >
-              Developer
-              <ChevronDown
-                size={13}
-                aria-hidden="true"
-                className={`ml-auto transition-transform duration-150 ${developerOpen ? "" : "-rotate-90"}`}
-              />
-            </button>
-            {developerOpen ? (
+            <ul className="space-y-1">
+              <li>
+                <NavLink
+                  to="/settings"
+                  end={false}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-2 focus-visible:outline-brand-500 ${
+                      isActive
+                        ? "bg-brand-gradient text-white shadow-glow-sm"
+                        : "text-muted hover:bg-surface2 hover:text-text"
+                    }`
+                  }
+                >
+                  <Settings2 size={16} aria-hidden="true" />
+                  <span className="flex-1">Settings</span>
+                </NavLink>
+              </li>
+            </ul>
+          </div>
+
+          {developerMode ? (
+            <div data-testid="developer-nav">
+              <p className="px-3 py-1.5 text-xs font-semibold tracking-wide text-faint uppercase">
+                Advanced tools
+              </p>
               <ul className="mt-1 space-y-1">
                 {DEVELOPER_NAV.map((item) => (
                   <li key={item.to}>
@@ -154,8 +186,8 @@ export function AppShell() {
                   </li>
                 ))}
               </ul>
-            ) : null}
-          </div>
+            </div>
+          ) : null}
         </nav>
 
         <div className="space-y-2 border-t border-line p-3">
@@ -212,17 +244,17 @@ export function AppShell() {
             )}
             <button
               type="button"
-              onClick={() => openRecorder(null)}
-              data-testid="global-record-button"
+              onClick={() => navigate("/create")}
+              data-testid="global-create-task-button"
               className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-500/15 dark:text-brand-300"
-              title="Open workflow recorder — drag anywhere, capture clicks in the live browser"
+              title="Capture steps or create a task by describing the outcome"
             >
-              <Video size={12} /> Record
+              <MousePointer2 size={12} /> Capture
             </button>
             {runningCount > 0 ? (
               <button
                 type="button"
-                onClick={() => navigate("/diagnostics")}
+                onClick={() => navigate(developerMode ? "/diagnostics" : "/profiles")}
                 title={`${runningCount} browser${runningCount === 1 ? "" : "s"} running`}
                 className="flex items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-2.5 py-1 text-xs font-medium text-success-strong transition-colors dark:text-success"
               >
@@ -259,7 +291,7 @@ export function AppShell() {
       ) : null}
 
       <CommandBar open={commandOpen} onClose={() => setCommandOpen(false)} />
-      <FloatingHumanRecorder />
+      {developerMode ? <FloatingHumanRecorder /> : null}
       <SuspendedOverlay />
       <HighPriorityNotice />
       <UpgradeModal />

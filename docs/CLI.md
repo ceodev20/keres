@@ -249,7 +249,7 @@ keres connectors run TOOL --params '{"to":"..."}' / disconnect ID
 First connect is free; ongoing runs use the integration trial, then Pro
 (see `keres auth upgrade`).
 
-### `keres backup` / `keres koofr` — your workspace, in files you own
+### `keres backup` — your workspace, in files you own
 
 ```text
 keres backup create --profile NAME [--output FILE]          # single profile (.kprofile)
@@ -257,12 +257,6 @@ keres backup workspace [--profiles A,B] [--no-agents] [--no-tasks]
   [--no-config] [--no-enterprise] [--include-recordings] [--output FILE] [--encrypt]
 keres backup restore FILE [--as NAME] [--only kind:id,...] [--exclude ...] [--replace]
 keres backup inspect FILE / verify FILE / history / list [--dir DIR]
-keres koofr status
-keres koofr connect you@example.com                         # app password via KOOFR_APP_PASSWORD or prompt
-keres koofr disconnect / test / list
-keres koofr upload FILE / download NAME [--output FILE]
-keres koofr delete NAME                                      # prune the shelf (asks first)
-keres koofr backup-now [--encrypt]                          # straight to Koofr
 ```
 
 Moving a workspace between two machines:
@@ -270,13 +264,14 @@ Moving a workspace between two machines:
 ```bash
 # machine A
 keres backup workspace --output workspace.kbackup
-keres koofr upload workspace.kbackup
 
 # machine B
-keres koofr list
-keres koofr download workspace.kbackup --output workspace.kbackup
 keres backup restore workspace.kbackup
 ```
+
+To keep a copy off-device, upload the `.kbackup` file to Cloud Files from
+the desktop app's Backups page, then download and restore it on the other
+machine. Cloud Files backups are listed and downloaded in the same page.
 
 ### `keres update` — application updates
 

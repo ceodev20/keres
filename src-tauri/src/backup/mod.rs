@@ -29,7 +29,7 @@ pub mod model;
 pub mod password;
 pub mod single;
 
-pub use manager::{ensure_extension, parse_selector_list, BackupManager};
+pub use manager::{ensure_extension, parse_selector_list, BackupManager, FREE_BACKUP_LIMIT};
 pub use model::{
     BackupHistoryEntry, CreateOptions, InspectReport, RestoreOptions, RestoreReport, VerifyReport,
     BACKUP_FORMAT,

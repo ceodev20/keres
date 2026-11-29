@@ -1,9 +1,38 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ValueAssist, VariableSelect } from "./HumanRecorder";
+import { AgentStepSheet, ValueAssist, VariableSelect } from "./HumanRecorder";
 
 vi.mock("../services/humanRecording", () => ({}));
+vi.mock("../services/agent", () => ({
+  providerStatus: vi.fn(async () => [
+    { providerId: "test", displayName: "TestAI", configured: true, models: [] },
+  ]),
+}));
+
+describe("AgentStepSheet", () => {
+  it("offers a simple condition, a Smart step, and a live AI step", async () => {
+    const onAi = vi.fn();
+    const onCondition = vi.fn();
+    render(
+      <AgentStepSheet
+        onAdd={() => undefined}
+        onClose={() => undefined}
+        variables={[]}
+        varValues={{}}
+        onAi={onAi}
+        onCondition={onCondition}
+      />,
+    );
+    expect(await screen.findByTestId("agent-provider-line")).toHaveTextContent("Connected: TestAI");
+    expect(screen.getByTestId("agent-choose-script")).toHaveTextContent("replays it free");
+    expect(screen.getByTestId("agent-choose-ai")).toHaveTextContent("thinks every run");
+    fireEvent.click(screen.getByTestId("agent-choose-condition"));
+    expect(onCondition).toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("agent-choose-ai"));
+    expect(onAi).toHaveBeenCalled();
+  });
+});
 
 describe("VariableSelect", () => {
   it("shows a freshly created name even before it exists in any step", () => {

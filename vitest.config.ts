@@ -12,7 +12,7 @@ export default defineConfig({
           name: "web",
           environment: "jsdom",
           setupFiles: ["./src/test/setup.ts"],
-          include: ["src/**/*.test.{ts,tsx}"],
+          include: ["src/**/*.test.{ts,tsx}", "web/src/**/*.test.ts"],
           css: false,
         },
       },
