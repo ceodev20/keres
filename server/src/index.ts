@@ -2154,6 +2154,17 @@ export default {
         release: async (orgId, _workspaceId, runId) => {
           await credits.releaseRun(orgId, runId);
         },
+        chargeNetwork: async (orgId, workspaceId, runId, providerCostUsd, breakdown) => {
+          const result = await credits.chargeRawCost({
+            orgId,
+            workspaceId,
+            runId,
+            idempotencyKey: `network:${orgId}:${runId}`,
+            providerCostUsd,
+            breakdown,
+          });
+          return result.chargedCredits;
+        },
       });
       await credits.expireAll();
     }

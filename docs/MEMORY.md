@@ -5008,3 +5008,10 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - **Final image:** `registry.fly.io/keres-cloud-runner-production:v0.1.56`, digest `sha256:a6b593fd...`.
 - **Final Worker versions:** production `0080319b-848e-4799-88c0-3bc93dffadd0`; staging `e43059ca-28bd-4980-84da-24899e8b0206`.
 - **No cloud machines remain running.**
+
+### Network billing cron fix (Dec 2026)
+
+- **Root cause:** scheduled cron built its own `CloudService` credit hooks and omitted `chargeNetwork`. `collectNetworkUsage()` returns early when that hook is absent, so fixed IP/data rows and network ledger debits were never created.
+- **Fix:** added `chargeNetwork` to the scheduled hook block (mirrors the request-path hook).
+- **Verified production:** next cron created fixed-IP usage `18 h`, `270` credits (`$0.09` provider cost) and network ledger debit `cle_mxbecj9j_k0pptvi7`; Cloud page shows `27c total`, `Fixed IP 18 h`.
+- **Deployed:** production `55cd50a3-1486-4996-bae5-39da6fe5b9c8`; staging `7d5abe34-8054-4fb6-8529-b2a072e79aed`.
