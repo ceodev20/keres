@@ -393,27 +393,41 @@ export class FlyProvider implements CloudProvider {
   }
 
   async appUsage(appName: string, sinceMs: number): Promise<{ bytes: number }> {
-    const res = await fetch("https://api.fly.io/graphql", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${this.config.apiToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        query:
-          "query($name:String!){app(name:$name){usage{ts totalDataOutGB}}}",
-        variables: { name: appName },
-      }),
-    });
-    if (!res.ok) throw new Error(`fly usage read failed (${res.status})`);
-    const body = (await res.json()) as {
-      data?: { app?: { usage?: Array<{ ts: string; totalDataOutGB: number }> } };
+    const now = Date.now();
+    if (sinceMs <= 0 || sinceMs >= now) return { bytes: 0 };
+    // AppUsage is empty for machine-only Apps V2 in the public GraphQL API.
+    // Fly's managed Prometheus endpoint is the supported source for bandwidth.
+    const seconds = Math.max(
+      60,
+      Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)),
+    );
+    const org = this.config.orgSlug || "personal";
+    const auth = this.config.apiToken.trim().startsWith("FlyV1 ")
+      ? this.config.apiToken.trim()
+      : `Bearer ${this.config.apiToken}`;
+    const queryMetric = async (metric: string): Promise<number> => {
+      const query = `sum(increase(${metric}{app="${appName.replace(/"/g, '\\"')}"}[${seconds}s]))`;
+      const res = await fetch(
+        `https://api.fly.io/prometheus/${encodeURIComponent(org)}/api/v1/query?query=${encodeURIComponent(query)}`,
+        { headers: { authorization: auth } },
+      );
+      if (!res.ok) throw new Error(`fly metrics read failed (${res.status})`);
+      const body = (await res.json()) as {
+        data?: { result?: Array<{ value?: [number, string] }> };
+      };
+      const raw = body.data?.result?.[0]?.value?.[1];
+      return Math.max(0, Number(raw) || 0);
     };
-    const samples = body.data?.app?.usage ?? [];
-    const gb = samples
-      .filter((sample) => Date.parse(sample.ts) >= sinceMs)
-      .reduce((sum, sample) => sum + (Number(sample.totalDataOutGB) || 0), 0);
-    return { bytes: Math.max(0, Math.round(gb * 1024 * 1024 * 1024)) };
+    try {
+      const [instance, edge] = await Promise.all([
+        queryMetric("fly_instance_net_sent_bytes"),
+        queryMetric("fly_edge_data_out"),
+      ]);
+      return { bytes: Math.round(Math.max(instance, edge)) };
+    } catch (error) {
+      console.warn("fly_metrics_usage_failed", String(error));
+      return { bytes: 0 };
+    }
   }
 
   async regions(): Promise<CloudRegion[]> {

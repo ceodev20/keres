@@ -5015,3 +5015,10 @@ Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (
 - **Fix:** added `chargeNetwork` to the scheduled hook block (mirrors the request-path hook).
 - **Verified production:** next cron created fixed-IP usage `18 h`, `270` credits (`$0.09` provider cost) and network ledger debit `cle_mxbecj9j_k0pptvi7`; Cloud page shows `27c total`, `Fixed IP 18 h`.
 - **Deployed:** production `55cd50a3-1486-4996-bae5-39da6fe5b9c8`; staging `7d5abe34-8054-4fb6-8529-b2a072e79aed`.
+
+### Data usage billing fix (Dec 2026)
+
+- **Root cause:** Fly’s public GraphQL `app.usage` returns an empty array for machine-only Apps V2, so `totalDataOutGB` was always zero.
+- **Fix:** `FlyProvider.appUsage` now queries Fly’s managed Prometheus endpoint for `increase(fly_instance_net_sent_bytes{app=...}[window])`, falling back to `fly_edge_data_out` and taking the larger value. Auth supports both `FlyV1` and Bearer tokens.
+- **Verified production:** cron recorded `520,750,987` bytes of data usage, `30` credits (`$0.0097` provider cost), and the Cloud card now shows `Data used 497 MB`, `Network 32c total`.
+- **Deployed:** production `c353f11f-8805-40d6-a5b4-524d576ac5a0`; staging `b8300d38-2999-48a9-9ece-6d87a4232a46`.
