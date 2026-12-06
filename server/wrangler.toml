@@ -15,17 +15,26 @@ compatibility_date = "2024-06-14"
 name = "keres-backend-staging"
 # Custom domain (Stage 31): the worker answers on its own hostname.
 # Deploying with `custom_domain = true` provisions the certificate and the
-# DNS record automatically — the domain must already be on this account.
+# DNS record automatically â€” the domain must already be on this account.
 [[env.staging.routes]]
 pattern = "staging-api.keresruntime.com"
 custom_domain = true
 [env.staging.vars]
+FREEMIUS_PRODUCT_ID = "46929"
+FREEMIUS_PLAN_PRO_ID = "82661"
+FREEMIUS_PLAN_AGENCY_ID = "82662"
+FREEMIUS_PACK_10K_ID = "82663"
+FREEMIUS_PACK_60K_ID = "82664"
+FREEMIUS_PACK_150K_ID = "82665"
+FREEMIUS_SANDBOX = "true"
+CLOUD_CREDITS_ENFORCED = "1"
+CLOUD_EPHEMERAL_ONLY = "1"
+FLY_ORG_SLUG = "personal"
+KERES_ENVIRONMENT = "staging"
 KERES_API_VERSION = "v1"
 PUBLIC_ORIGIN = "https://staging-api.keresruntime.com"
-LEMON_SQUEEZY_STORE_ID = "475284"
 # Pro variant: create the product in the Lemon Squeezy dashboard, then set
 # the real id here. Until then checkout honestly reports unconfigured.
-LEMON_SQUEEZY_TEST_MODE = "true"
 [[env.staging.kv_namespaces]]
 binding = "LINKS"
 id = "84b1903c3e3c447b913385db6edae231"
@@ -48,11 +57,20 @@ name = "keres-backend-production"
 pattern = "api.keresruntime.com"
 custom_domain = true
 [env.production.vars]
+FREEMIUS_PRODUCT_ID = "46929"
+FREEMIUS_PLAN_PRO_ID = "82661"
+FREEMIUS_PLAN_AGENCY_ID = "82662"
+FREEMIUS_PACK_10K_ID = "82663"
+FREEMIUS_PACK_60K_ID = "82664"
+FREEMIUS_PACK_150K_ID = "82665"
+FREEMIUS_SANDBOX = "true"
+CLOUD_CREDITS_ENFORCED = "1"
+CLOUD_EPHEMERAL_ONLY = "1"
+FLY_ORG_SLUG = "personal"
+KERES_ENVIRONMENT = "production"
 KERES_API_VERSION = "v1"
 PUBLIC_ORIGIN = "https://api.keresruntime.com"
 PWA_ORIGIN = "https://app.keresruntime.com"
-LEMON_SQUEEZY_STORE_ID = "475284"
-LEMON_SQUEEZY_TEST_MODE = "true"
 [[env.production.kv_namespaces]]
 binding = "LINKS"
 id = "e62b7dd8c3d946f7b11aeb5c5c3ca1a7"
@@ -62,3 +80,6 @@ binding = "CLOUD_BUNDLES"
 bucket_name = "keres-cloud-bundles-production"
 [env.production.triggers]
 crons = ["* * * * *"]
+
+
+

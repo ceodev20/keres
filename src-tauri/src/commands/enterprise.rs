@@ -36,15 +36,19 @@ fn enforce_read(
 
 #[tauri::command]
 pub fn enterprise_status(state: State<AppState>) -> Result<EnterpriseStatus, KeresErrorDto> {
-    Ok(state.enterprise.status())
+    Ok(state.workspace().enterprise.status())
 }
 
 #[tauri::command]
 pub fn enterprise_org_get(state: State<AppState>) -> Result<Organization, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::OrganizationRead)?;
+    enforce_read(&state.workspace().enterprise, Permission::OrganizationRead)?;
     // Every member may see the organization record; the permission check is
     // what gates future non-member actors (fail closed today).
-    state.enterprise.organization().map_err(Into::into)
+    state
+        .workspace()
+        .enterprise
+        .organization()
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -53,21 +57,22 @@ pub fn enterprise_org_rename(
     name: String,
 ) -> Result<Organization, KeresErrorDto> {
     state
+        .workspace()
         .enterprise
         .guarded(
             "organization.rename",
             Permission::OrganizationManage,
             None,
             None,
-            || state.enterprise.rename_organization(&name),
+            || state.workspace().enterprise.rename_organization(&name),
         )
         .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn enterprise_workspace_list(state: State<AppState>) -> Result<Vec<Workspace>, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::WorkspaceManage)?;
-    Ok(state.enterprise.workspaces())
+    enforce_read(&state.workspace().enterprise, Permission::WorkspaceManage)?;
+    Ok(state.workspace().enterprise.workspaces())
 }
 
 #[tauri::command]
@@ -76,47 +81,49 @@ pub fn enterprise_workspace_create(
     name: String,
 ) -> Result<Workspace, KeresErrorDto> {
     state
+        .workspace()
         .enterprise
         .guarded(
             "workspace.create",
             Permission::OrganizationManage,
             None,
             None,
-            || state.enterprise.create_workspace(&name),
+            || state.workspace().enterprise.create_workspace(&name),
         )
         .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn enterprise_member_list(state: State<AppState>) -> Result<Vec<MemberView>, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::WorkspaceManage)?;
-    Ok(state.enterprise.members())
+    enforce_read(&state.workspace().enterprise, Permission::WorkspaceManage)?;
+    Ok(state.workspace().enterprise.members())
 }
 
 #[tauri::command]
 pub fn enterprise_team_list(state: State<AppState>) -> Result<Vec<Team>, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::WorkspaceManage)?;
-    Ok(state.enterprise.teams())
+    enforce_read(&state.workspace().enterprise, Permission::WorkspaceManage)?;
+    Ok(state.workspace().enterprise.teams())
 }
 
 #[tauri::command]
 pub fn enterprise_team_create(state: State<AppState>, name: String) -> Result<Team, KeresErrorDto> {
     state
+        .workspace()
         .enterprise
         .guarded(
             "team.create",
             Permission::WorkspaceManage,
             None,
             None,
-            || state.enterprise.create_team(&name),
+            || state.workspace().enterprise.create_team(&name),
         )
         .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn enterprise_policy_get(state: State<AppState>) -> Result<PolicyView, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::SettingsManage)?;
-    Ok(state.enterprise.policy_view())
+    enforce_read(&state.workspace().enterprise, Permission::SettingsManage)?;
+    Ok(state.workspace().enterprise.policy_view())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,15 +142,18 @@ pub fn enterprise_policy_set(
     request: SetPolicyRequest,
 ) -> Result<(), KeresErrorDto> {
     let scope_id = match request.level {
-        PolicyLevel::Organization => state.enterprise.status().organization_id,
+        PolicyLevel::Organization => state.workspace().enterprise.status().organization_id,
         PolicyLevel::Workspace => request.scope_id.clone(),
     };
     state
+        .workspace()
         .enterprise
         .guarded("policy.set", Permission::PolicyManage, None, None, || {
-            state
-                .enterprise
-                .set_scope_policy(request.level, &scope_id, request.policy.clone())
+            state.workspace().enterprise.set_scope_policy(
+                request.level,
+                &scope_id,
+                request.policy.clone(),
+            )
         })
         .map_err(Into::into)
 }
@@ -153,8 +163,9 @@ pub fn enterprise_audit_query(
     state: State<AppState>,
     query: Option<AuditQuery>,
 ) -> Result<AuditPage, KeresErrorDto> {
-    enforce_read(&state.enterprise, Permission::AuditRead)?;
+    enforce_read(&state.workspace().enterprise, Permission::AuditRead)?;
     state
+        .workspace()
         .enterprise
         .query_audit(&query.unwrap_or_default())
         .map_err(Into::into)

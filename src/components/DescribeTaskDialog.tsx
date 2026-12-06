@@ -256,7 +256,7 @@ export function DescribeTaskDialog({
       toast(
         "success",
         conversion.skipped > 0
-          ? `Opened the steps in the recorder � ${conversion.skipped} planning steps were skipped.`
+          ? `Opened the steps in the recorder — ${conversion.skipped} planning steps were skipped.`
           : "Opened the steps in the recorder.",
       );
       onClose();

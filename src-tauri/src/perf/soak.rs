@@ -10,7 +10,7 @@
 //!
 //! Env gates: `KERES_TEST_SOAK=1` to run, `KERES_TEST_SOAK_SECS` to override
 //! the duration (default 90 s), `KERES_TEST_SOAK_MAX_GROWTH_KB` for the memory
-//! bound (default 300_000 KB â€” coarse on purpose: this catches leaks, it does
+//! bound (default 300_000 KB — coarse on purpose: this catches leaks, it does
 //! not budget precise footprints).
 
 use std::time::{Duration, Instant};
@@ -121,7 +121,7 @@ fn soak_keeps_concurrent_runtimes_stable() {
         .unwrap_or(DEFAULT_MAX_GROWTH_KB);
     let temp = tempfile::tempdir().expect("soak tempdir");
     // Engines resolve from the managed runtime root (lab convention) so
-    // Camoufox â€” which has no system-discovery fallback â€” is reachable.
+    // Camoufox — which has no system-discovery fallback — is reachable.
     let runtime_dir = match std::env::var(crate::lab::runner::ENV_LAB_RUNTIME_DIR) {
         Ok(dir) if !dir.trim().is_empty() => std::path::PathBuf::from(dir),
         _ => crate::mcp::stdio_proxy::mirrored_app_data_dir()

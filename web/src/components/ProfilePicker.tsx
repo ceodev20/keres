@@ -1,4 +1,4 @@
-﻿import { Check, MonitorSmartphone, X } from "lucide-react";
+import { Check, MonitorSmartphone, X } from "lucide-react";
 
 import type { CloudProfile } from "../lib/types";
 

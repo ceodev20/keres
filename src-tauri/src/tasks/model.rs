@@ -213,7 +213,7 @@ pub enum ExecutionTarget {
 /// never duplicates their definition (stage23.md §9) — and inherits their
 /// bound browser profile (ADR-024 D3).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TaskDefinition {
     pub id: String,
     pub name: String,
@@ -288,6 +288,19 @@ const MAX_NAME_CHARS: usize = 100;
 const MAX_DESCRIPTION_CHARS: usize = 500;
 
 impl TaskDefinition {
+    /// Persisted documents may come from another Keres version. Unknown keys
+    /// are tolerated for forward compatibility, but a newer schema is refused
+    /// explicitly instead of being misread.
+    pub fn check_schema(&self) -> Result<(), crate::errors::KeresError> {
+        if self.schema_version > TASK_SCHEMA_VERSION {
+            return Err(crate::errors::KeresError::task_schema_unsupported(
+                self.schema_version,
+                TASK_SCHEMA_VERSION,
+            ));
+        }
+        Ok(())
+    }
+
     /// Storage-independent field checks shared by create/update/import.
     /// Referential checks (agent/profile/engine) live in [`crate::tasks::validation`].
     pub fn validate(&self) -> Result<(), crate::errors::KeresError> {
@@ -579,14 +592,25 @@ mod tests {
     }
 
     #[test]
-    fn strict_rejects_unknown_fields_and_wrong_schema() {
+    fn unknown_fields_are_tolerated_but_newer_schemas_are_refused() {
         let raw = serde_json::json!({
             "id": "task_1", "name": "x", "agentId": "a", "goal": "g",
             "status": "draft", "createdAtMs": 1, "updatedAtMs": 1,
-            "schemaVersion": 99, "surprise": true
+            "schemaVersion": 1, "surprise": true
         });
-        let parsed: Result<TaskDefinition, _> = serde_json::from_value(raw);
-        assert!(parsed.is_err());
+        let parsed: TaskDefinition = serde_json::from_value(raw).unwrap();
+        assert!(parsed.check_schema().is_ok());
+
+        let newer = serde_json::json!({
+            "id": "task_1", "name": "x", "agentId": "a", "goal": "g",
+            "status": "draft", "createdAtMs": 1, "updatedAtMs": 1,
+            "schemaVersion": 99
+        });
+        let parsed: TaskDefinition = serde_json::from_value(newer).unwrap();
+        assert_eq!(
+            parsed.check_schema().unwrap_err().code,
+            "TASK_SCHEMA_UNSUPPORTED"
+        );
     }
 
     #[test]

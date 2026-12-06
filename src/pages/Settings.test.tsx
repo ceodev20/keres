@@ -84,6 +84,23 @@ vi.mock("../services/gateway", () => ({
   configureDevAccess: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("../services/tenancy", () => ({
+  listTenancy: vi.fn().mockResolvedValue([]),
+  getCredits: vi.fn().mockResolvedValue(null),
+  updateWorkspaceSettings: vi.fn(),
+  setWorkspaceAvailability: vi.fn(),
+}));
+
+vi.mock("../services/billing", () => ({
+  getBillingCatalog: vi.fn().mockResolvedValue({
+    provider: "freemius",
+    configured: true,
+    products: [],
+  }),
+  getBillingSummary: vi.fn().mockResolvedValue(null),
+  startBillingCheckout: vi.fn(),
+}));
+
 vi.mock("../services/logger", () => ({
   logInfo: vi.fn(),
   logError: vi.fn(),
@@ -202,7 +219,7 @@ describe("Settings", () => {
 
     expect(screen.getByTestId("ai-access-section")).toBeInTheDocument();
     expect(screen.getByTestId("developer-access-section")).toBeInTheDocument();
-    expect(screen.getByTestId("integrations-advanced-section")).toBeInTheDocument();
+    expect(screen.queryByTestId("integrations-advanced-section")).not.toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Developer Mode" })).toHaveAttribute(
       "aria-checked",
       "true",

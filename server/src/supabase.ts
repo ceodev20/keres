@@ -34,7 +34,7 @@ export function configured(env: Env): boolean {
 /**
  * First-sign-in provisioning: a verified Supabase user gains their Keres
  * service identity (account row + default Free entitlement) exactly once.
- * Webhooks and entitlement reads never create identities â€” only this does,
+ * Webhooks and entitlement reads never create identities — only this does,
  * and only after email proof. Safe to call on every callback (upsert).
  */
 export async function ensureAccount(
@@ -66,7 +66,7 @@ export async function ensureAccount(
   );
   if (!existingEnt.ok) return false;
   const entRows = (await existingEnt.json()) as Array<{ account_id: string }>;
-  if (entRows.length > 0) return true; // Pro (or Free) row stands â€” never touch it here.
+  if (entRows.length > 0) return true; // Pro (or Free) row stands — never touch it here.
   const ent = await fetch(`${restBase(env)}/keres_entitlements`, {
     method: "POST",
     headers,
@@ -118,7 +118,7 @@ export async function fetchEntitlement(
   const expiresAtMs = Number(row.pro_expires_at_ms) || 0;
   const plan: Plan = parsePlan(row.plan) ?? "free";
   // Operator grant window (migration 0008): past the window the lease
-  // reads Free â€” no cron, evaluated on every read. The row itself is
+  // reads Free — no cron, evaluated on every read. The row itself is
   // left for the console (and the next grant) to see.
   if (plan === "pro" && expiresAtMs > 0 && Date.now() >= expiresAtMs) {
     return { ...entitlementForPlan("free"), planVersion: row.plan_version, proExpiresAtMs: 0 };
@@ -329,7 +329,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
       return toRegistry({ ...row, name: input.name || row.name });
     }
     // Email proof bootstraps trust (ADR-040 D8): every completing device is
-    // the owner â€” active immediately, first or tenth. No approval queue.
+    // the owner — active immediately, first or tenth. No approval queue.
     const status: DeviceStatus = "active";
     const payload = {
       device_id: input.deviceId,
@@ -371,7 +371,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
     // Exactly one lifecycle event per device per account: audit only when
     // THIS call created the row (its registered stamp is fresh). Re-reports
     // refresh descriptors silently, heartbeats never audit, and a failed
-    // insert audits nothing â€” the error above is the signal, not the audit.
+    // insert audits nothing — the error above is the signal, not the audit.
     if (inserted && created.length > 0 && created[0].registered_at_ms >= nowMs - 5000) {
       await recordAudit(this.env, accountId, "device.auto_approved", input.deviceId, nowMs);
     }
@@ -504,7 +504,7 @@ export class SupabaseDeviceRegistry implements DeviceRegistry {
   ): Promise<void> {
     // Read-modify-write on a per-device counter. Sign-ins are rare per
     // machine (one per session start), so a lost increment under true
-    // concurrency is acceptable â€” presence (last_seen) never races.
+    // concurrency is acceptable — presence (last_seen) never races.
     const found = await this.rows(accountId, deviceId);
     const current = found.length > 0 ? (found[0].sign_in_count ?? 0) : 0;
     const body: Record<string, unknown> = {

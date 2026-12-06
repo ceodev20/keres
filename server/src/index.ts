@@ -25,14 +25,6 @@ import {
   setSuspended,
 } from "./admin.js";
 import {
-  applyBillingEvent,
-  billingProductForVariant,
-  createCloudCheckout,
-  isProGrant,
-  verifyWebhookSignature,
-} from "./billing.js";
-import {
-  adminPage,
   billingSuccessPage,
   callbackPage,
   landingPage,
@@ -81,6 +73,63 @@ import { SupabaseCloudStore } from "./cloud/store.js";
 import { createPwaGateway, pwaAccountId } from "./pwa/handlers.js";
 import { notifyBroadcast } from "./pwa/push.js";
 import { onRunStarted, onRunTerminal } from "./pwa/alerts.js";
+import { createTenancyGateway } from "./tenancy/handlers.js";
+import { MemoryTenancyStore, SupabaseTenancyStore, type TenancyStore } from "./tenancy/store.js";
+import { TenancyError, TenancyService } from "./tenancy/service.js";
+import { availabilityState } from "./tenancy/model.js";
+import { createClientAccessGateway } from "./client/handlers.js";
+import { ClientAccessService } from "./client/service.js";
+import {
+  MemoryClientAccessStore,
+  SupabaseClientAccessStore,
+  type ClientAccessStore,
+} from "./client/store.js";
+import {
+  MemoryAnnouncementStore,
+  SupabaseAnnouncementStore,
+  type AnnouncementStore,
+} from "./announcements.js";
+import { createAnnouncementGateway } from "./announcements-handlers.js";
+import {
+  CreditService,
+  MemoryCreditStore,
+  SupabaseCreditStore,
+  DEFAULT_MARKUP,
+  BOOT_ALLOWANCE_SECONDS,
+  type CreditStore,
+} from "./billing/credits.js";
+import { createCreditGateway } from "./billing/credits-handlers.js";
+import { createLlmGateway } from "./integrations/llm-handlers.js";
+import { BillingService } from "./billing/service.js";
+import { createBillingGateway } from "./billing/handlers.js";
+import { PLAN_CLOUD_FILES_BYTES } from "./cloud/packs.js";
+import {
+  addOrgCredits,
+  AdminConfigError,
+  deleteAiProvider,
+  discoverAiModels,
+  deleteVault,
+  getAdminLedgerEntry,
+  getAdminLedgerOverview,
+  getAdminOrgLedger,
+  getRuntimeSetting,
+  grantOrgPlan,
+  listAdminAudit,
+  listAdminOrgs,
+  listAiProviders,
+  listVault,
+  loadManagedProviders,
+  materializeVaultEnv,
+  providerIdFromLabel,
+  putVault,
+  revokeOrgPlan,
+  reorderAiProviders,
+  saveAiProvider,
+  setRuntimeSetting,
+  testAiProvider,
+  testVault,
+  vaultCatalog,
+} from "./admin-console.js";
 
 // --- minimal fixed-window rate limiting (per isolate) -----------------------
 
@@ -102,6 +151,7 @@ function productionCloudService(env: Env): CloudService | null {
       image: env.KERES_CLOUD_IMAGE,
       controlUrl: env.KERES_CLOUD_CONTROL_URL ?? "https://api.keresruntime.com",
       volumeSizeGb: Number(env.KERES_CLOUD_VOLUME_GB) || 3,
+      orgSlug: env.FLY_ORG_SLUG,
     }),
     env.KERES_CLOUD_IMAGE,
     caps,
@@ -112,7 +162,10 @@ function productionCloudService(env: Env): CloudService | null {
       return {
         computeMinutes: entitlement?.computeMinutesLimit ?? caps.monthlyMinutes,
         volumeGb: entitlement?.volumeGb ?? 7,
-        cloudFilesBytes: entitlement?.cloudFilesQuotaBytes ?? 7 * 1024 * 1024 * 1024,
+        cloudFilesBytes: Math.max(
+          entitlement?.cloudFilesQuotaBytes ?? 0,
+          PLAN_CLOUD_FILES_BYTES,
+        ),
         periodStartMs:
           entitlement?.cloudPeriodStartMs ||
           Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
@@ -143,8 +196,19 @@ export function createApp(deps?: {
   telemetry?: TelemetryStore;
   broadcasts?: BroadcastStore;
   cloud?: CloudService;
-  /** Test seams for cloud routes. Production uses Supabase verification. */
+  /** Tenancy store override for hermetic tests. */
+  tenancy?: TenancyStore;
+  /** Client access store override for hermetic tests. */
+  clientAccess?: ClientAccessStore;
+  /** Announcement store override for hermetic tests. */
+  announcements?: AnnouncementStore;
+  /** Credit store override for hermetic tests. */
+  credits?: CreditStore;
+  /** LLM fetch override for hermetic tests. */
+  llmFetch?: typeof fetch;
+  /** Test seams for cloud and tenancy routes. Production verifies Supabase. */
   cloudSession?: (req: Request, env: Env) => Promise<string | null>;
+  tenancySession?: (req: Request, env: Env) => Promise<string | null>;
   integrationsFetch?: typeof fetch;
   cloudEntitlement?: (
     env: Env,
@@ -156,7 +220,7 @@ export function createApp(deps?: {
   // Device trust registry. Production uses Supabase (per-request instance,
   // stateless REST); local dev and hermetic tests share one in-memory
   // registry per app instance. Unconfigured deployments skip caller
-  // verification ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â that mode is dev/test only, never production.
+  // verification — that mode is dev/test only, never production.
   const memoryDevices = new MemoryDeviceRegistry();
   const registryFor = (env: Env): DeviceRegistry =>
     deps?.devices ?? (configured(env) ? new SupabaseDeviceRegistry(env) : memoryDevices);
@@ -176,8 +240,176 @@ export function createApp(deps?: {
     broadcasts: broadcastsFor,
     verifyCaller,
     entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
+    planSku: async (env: Env, accountId: string) => {
+      const orgId = await new BillingService(env, creditServiceFor(env), now).orgForAccount(accountId);
+      const summary = await new BillingService(env, creditServiceFor(env), now).summary(orgId);
+      return summary.plan.sku;
+    },
   };
   const pwa = createPwaGateway(pwaDeps);
+  // Tenancy (Stage 32A): organizations and workspaces are service metadata.
+  // Deployed environments use Supabase; tests and local dev stay in memory.
+  const memoryTenancy = new MemoryTenancyStore();
+  const tenancyFor = (env: Env): TenancyStore =>
+    deps?.tenancy ?? (configured(env) ? new SupabaseTenancyStore(env) : memoryTenancy);
+  const sessionAccount =
+    deps?.tenancySession ??
+    deps?.cloudSession ??
+    (async (request: Request, workerEnv: Env): Promise<string | null> => {
+      const token = bearerToken(request);
+      if (token) return verifyCaller(workerEnv, token);
+      return pwaAccountId(request, workerEnv, pwaDeps);
+    });
+  const tenancy = createTenancyGateway({
+    storeFor: tenancyFor,
+    verifySession: sessionAccount,
+    now,
+    planFor: async (env, orgId) => {
+      if (!configured(env)) return { workspaceLimit: 1000 };
+      const summary = await new BillingService(env, creditServiceFor(env), now).summary(orgId);
+      return { workspaceLimit: summary.plan.workspaceLimit };
+    },
+  });
+  const memoryClientAccess = new MemoryClientAccessStore();
+  const clientAccessFor = (env: Env): ClientAccessStore =>
+    deps?.clientAccess ??
+    (configured(env) ? new SupabaseClientAccessStore(env) : memoryClientAccess);
+  const clientServiceFor = (env: Env): ClientAccessService =>
+    new ClientAccessService(
+      clientAccessFor(env),
+      new TenancyService(tenancyFor(env), now),
+      now,
+    );
+  const clientAccess = createClientAccessGateway({
+    serviceFor: clientServiceFor,
+    cloudFor: (env: Env) => cloudFor(env),
+    verifySession: sessionAccount,
+    planSkuFor: async (env, orgId) => {
+      if (!configured(env)) return "plan_agency";
+      const summary = await new BillingService(env, creditServiceFor(env), now).summary(orgId);
+      return summary.plan.sku;
+    },
+    now,
+  });
+  const memoryAnnouncements = new MemoryAnnouncementStore();
+  const announcementsFor = (env: Env): AnnouncementStore =>
+    deps?.announcements ??
+    (configured(env) ? new SupabaseAnnouncementStore(env) : memoryAnnouncements);
+  const announcements = createAnnouncementGateway({
+    storeFor: announcementsFor,
+    tenancyFor,
+    clientServiceFor,
+    verifySession: sessionAccount,
+    now,
+  });
+  const memoryCredits = new MemoryCreditStore();
+  const creditStoreFor = (env: Env): CreditStore =>
+    deps?.credits ?? (configured(env) ? new SupabaseCreditStore(env) : memoryCredits);
+  const creditServiceFor = (env: Env): CreditService =>
+    new CreditService(
+      creditStoreFor(env),
+      now,
+      Number(env.CLOUD_CREDIT_MARKUP) || DEFAULT_MARKUP,
+    );
+  const installCreditHooks = (service: CloudService, env: Env): void => {
+    if (env.CLOUD_CREDITS_ENFORCED !== "1") return;
+    const credits = creditServiceFor(env);
+    service.setCreditHooks({
+      reserve: async (orgId, workspaceId, runId, creditWeight) => {
+        let workspaceBudgetCredits = 0;
+        try {
+          const workspace = await new TenancyService(tenancyFor(env), now).workspaceById(
+            workspaceId,
+          );
+          workspaceBudgetCredits = Math.max(
+            0,
+            Math.floor(Number(workspace.workspace.settings.creditBudget) || 0),
+          );
+        } catch {
+          // No workspace metadata: fall back to the org wallet only.
+        }
+        const maxJobMinutes = Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes;
+        const holdCredits =
+          Math.ceil(45 * maxJobMinutes * creditWeight) +
+          Math.ceil((45 * BOOT_ALLOWANCE_SECONDS * creditWeight) / 60) +
+          50;
+        await credits.reserve({
+          orgId,
+          workspaceId,
+          runId,
+          credits: holdCredits,
+          workspaceBudgetCredits,
+        });
+      },
+      settle: async (orgId, _workspaceId, runId, seconds, creditWeight, meta) => {
+        await credits.settleRun(
+          orgId,
+          runId,
+          [{ kind: "compute", quantity: seconds, weight: creditWeight }],
+          meta,
+        );
+      },
+      release: async (orgId, _workspaceId, runId) => {
+        await credits.releaseRun(orgId, runId);
+      },
+      chargeNetwork: async (orgId, workspaceId, runId, providerCostUsd, breakdown) => {
+        const result = await credits.chargeRawCost({
+          orgId,
+          workspaceId,
+          runId,
+          idempotencyKey: `network:${orgId}:${runId}`,
+          providerCostUsd,
+          breakdown,
+        });
+        return result.chargedCredits;
+      },
+    });
+  };
+  const billingServiceFor = (env: Env): BillingService =>
+    new BillingService(env, creditServiceFor(env), now);
+  const billingGateway = createBillingGateway({
+    serviceFor: billingServiceFor,
+    verifySession: sessionAccount,
+    now,
+  });
+  const creditGateway = createCreditGateway({
+    serviceFor: creditServiceFor,
+    tenancyFor,
+    verifySession: sessionAccount,
+    now,
+  });
+  const llmGateway = createLlmGateway({
+    tenancyFor,
+    creditServiceFor,
+    verifySession: sessionAccount,
+    fetchImpl: deps?.llmFetch,
+    managedProviders: loadManagedProviders,
+    now,
+  });
+  // Cloud execution respects workspace availability (ADR-083). The gate is
+  // installed on the service instance, so scheduler and run-now both use it.
+  const cloudFor = (env: Env): CloudService | null => {
+    const service = deps?.cloud ?? productionCloudService(env);
+    if (!service) return null;
+    service.setExecutionGate(async (orgId, workspaceId) => {
+      if (!workspaceId) return { blocked: false, reason: "" };
+      const workspace = await new TenancyService(tenancyFor(env), now).workspaceById(
+        workspaceId,
+      );
+      if (orgId && workspace.org.orgId !== orgId) {
+        return { blocked: true, reason: "Workspace not found." };
+      }
+      const state = availabilityState(workspace.workspace, now());
+      return {
+        blocked: state.executionBlocked,
+        reason: state.executionBlocked
+          ? "Workspace execution is paused by the agency."
+          : "",
+      };
+    });
+    installCreditHooks(service, env);
+    return service;
+  };
 
   /** 2-letter country from Cloudflare (no IP is ever read or stored). */
   /** Canonical public origin for links shown to users (email, cloud VNC). */
@@ -212,7 +444,7 @@ export function createApp(deps?: {
         // the default names the way back.
         const notice =
           suspension.message.trim() ||
-          "This account has been suspended. Contact support if this is a mistake ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â your local data stays on your machines.";
+          "This account has been suspended. Contact support if this is a mistake — your local data stays on your machines.";
         return {
           ok: false,
           response: fail("ACCOUNT_SUSPENDED", notice, 403),
@@ -223,7 +455,7 @@ export function createApp(deps?: {
     const device = await registry.get(accountId, deviceId);
     if (!device) {
       // First contact (ADR-040 D8): email proof is the trust root, so an
-      // unknown device registers active immediately ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the owner sees it in
+      // unknown device registers active immediately — the owner sees it in
       // Devices, and caps + revocation bound sharing.
       await registry.register(
         accountId,
@@ -241,7 +473,7 @@ export function createApp(deps?: {
       };
     } else if (device.status === "pending") {
       // Legacy rows from the approval era (ADR-040 D8): heal on first
-      // contact ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â email proof already established this machine.
+      // contact — email proof already established this machine.
       await registry.activatePurchaser(accountId, deviceId, now());
     }
     await registry.heartbeat(accountId, deviceId, requestCountry(req), now());
@@ -340,7 +572,7 @@ export function createApp(deps?: {
     const fullEntitlement =
       (await fetchEntitlement(env, link.accountId)) ?? entitlementForPlan("free");
     // Trust standing travels with the session (ADR-040): a pending device
-    // gets a Free-shaped lease ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the buyer sees a working app with no Pro
+    // gets a Free-shaped lease — the buyer sees a working app with no Pro
     // value until the owner approves. A revoked device is told plainly.
     const registry = registryFor(env);
     const standing =
@@ -358,7 +590,7 @@ export function createApp(deps?: {
         now(),
       ));
     // The poll runs on the app itself (unlike completion, which runs in a
-    // browser): this is the true sign-in moment ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â presence now, one more
+    // browser): this is the true sign-in moment — presence now, one more
     // sign-in counted. The console's "last sign-in" comes from here.
     await registry.noteSignIn(link.accountId, link.deviceId, requestCountry(req), now());
     const active = standing.status === "active";
@@ -385,7 +617,7 @@ export function createApp(deps?: {
 
   /**
    * Magic-link landing: Supabase redirects here with the verified session in
-   * the URL FRAGMENT (#access_token=ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦), which browsers never send to servers.
+   * the URL FRAGMENT (#access_token=—), which browsers never send to servers.
    * This serves the page that reads the fragment and posts it to
    * /v1/auth/complete (see below). Server-side verification happens there.
    */
@@ -411,8 +643,8 @@ export function createApp(deps?: {
    * Completes a sign-in from the callback/landing page. Two proof shapes:
    * fragment session tokens (the live Supabase flow) or query
    * token(_hash) + type (kept for compatibility). The proof is verified with
-   * Supabase FIRST; then the link is resolved directly by link_id, or ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â for
-   * provider-fallback clicks that carry no link context ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â by the verified
+   * Supabase FIRST; then the link is resolved directly by link_id, or — for
+   * provider-fallback clicks that carry no link context — by the verified
    * email address. Every live pending link for that email completes, so each
    * requesting device picks up its own session on poll.
    */
@@ -590,7 +822,7 @@ export function createApp(deps?: {
         }
         return new Response(null, { status: 204 });
       }
-      // Strict: the caller acts only on their own account ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the account is
+      // Strict: the caller acts only on their own account — the account is
       // taken from the verified token, never from a client parameter.
       const caller = await verifyCaller(env, token ?? "");
       if (!caller) {
@@ -632,7 +864,7 @@ export function createApp(deps?: {
   /**
    * Device write path (backfill + heartbeat). The desktop reports its own
    * machine after sign-in and on every revalidation, so the server registry
-   * ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â and therefore the operator console ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â reflects reality even for
+   * — and therefore the operator console — reflects reality even for
    * accounts created before trust enforcement existed. New machines enter
    * active (ADR-040 D8 email proof); re-reports refresh descriptors and
    * heartbeat but never escalate standing, and audit exactly once.
@@ -680,7 +912,7 @@ export function createApp(deps?: {
 
   /**
    * Owner control (ADR-040 D8): deny still revokes a device; approve on an
-   * already-active device is a no-op (the approval queue is retired ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â email
+   * already-active device is a no-op (the approval queue is retired — email
    * proof activates). The caller's identity is verified live, and one
    * account can never touch another's devices.
    */
@@ -745,7 +977,7 @@ export function createApp(deps?: {
    * keeps one chatty machine from becoming a write firehose.
    *
    * Paid restore (ADR-041 D2f): a suspension is the operator's "go Pro"
-   * nudge, so paying must lift it ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â stranding a paying user behind a
+   * nudge, so paying must lift it — stranding a paying user behind a
    * stale flag would make the upgrade button a trap. When a banned
    * install beats and its claimed account is now Pro, the ban clears
    * here, server-side and verified (the client can never clear itself).
@@ -788,7 +1020,7 @@ export function createApp(deps?: {
     if (standing.suspended) {
       // Paid restore: the install already reported itself banned; check
       // whether its claimed account has since gone Pro. Best-effort and
-      // silent on lookup failure ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â the ban simply stands until next beat.
+      // silent on lookup failure — the ban simply stands until next beat.
       try {
         const row = await telemetry.get(installId);
         const accountId = row?.accountId ?? "";
@@ -799,7 +1031,7 @@ export function createApp(deps?: {
               installId,
               false,
               "upgraded",
-              "Restored ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Keres Pro is active on the linked account.",
+              "Restored — Keres Pro is active on the linked account.",
               now(),
             );
             if (cleared) standing = { suspended: false, message: "" };
@@ -816,7 +1048,7 @@ export function createApp(deps?: {
    * Operator console (ADR-041). All routes share one gate: the operator key
    * must be configured AND presented. No key configured = admin disabled
    * (503, never open). Wrong key = 403. Narrow by design: lookup, inspect,
-   * suspend/unsuspend ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no bulk actions, no plan editing, no data export.
+   * suspend/unsuspend — no bulk actions, no plan editing, no data export.
    */
   function adminGate(req: Request, env: Env): Response | null {
     if (!rateLimit("admin", 30, 60_000)) {
@@ -837,7 +1069,7 @@ export function createApp(deps?: {
   /**
    * Operator broadcasts (Stage 31). The public feed every app instance
    * polls behind its bell icon: newest first, expired entries already
-   * gone. No auth ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â broadcasts are public announcements by design.
+   * gone. No auth — broadcasts are public announcements by design.
    */
   async function handleBroadcasts(req: Request, env: Env): Promise<Response> {
     if (!rateLimit("broadcasts", 60, 60_000)) {
@@ -845,7 +1077,7 @@ export function createApp(deps?: {
     }
     // The app self-declares its slice: anonymous when signed out, its plan
     // when signed in. Untargeted broadcasts (empty set) reach everyone.
-    // Account-targeted items NEVER appear here ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â they surface only in the
+    // Account-targeted items NEVER appear here — they surface only in the
     // owning account's personal feed below.
     const slice = parseSlice(new URL(req.url).searchParams.get("audience"));
     const items = (await broadcastsFor(env).list(now())).filter(
@@ -1031,23 +1263,49 @@ export function createApp(deps?: {
       return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
     }
     const fields = (body ?? {}) as Record<string, unknown>;
-    const plan = fields.plan === "pro" ? "pro" : fields.plan === "free" ? "free" : null;
+    const plan =
+      fields.plan === "agency"
+        ? "agency"
+        : fields.plan === "pro"
+          ? "pro"
+          : fields.plan === "free"
+            ? "free"
+            : null;
     if (!plan) {
-      return fail("AUTH_INVALID_REQUEST", 'plan must be "pro" or "free".', 400);
+      return fail("AUTH_INVALID_REQUEST", 'plan must be "free", "pro", or "agency".', 400);
     }
     const days = typeof fields.days === "number" ? Math.floor(fields.days) : 0;
     if (!Number.isFinite(days) || days < 0 || days > 3650) {
       return fail(
         "AUTH_INVALID_REQUEST",
-        "days must be 0ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ3650 (0 = no expiry).",
+        "days must be 0—3650 (0 = no expiry).",
         400,
       );
     }
-    const ok = await setAccountPlan(env, accountId, plan, days, now());
-    if (!ok) {
+    const applied = await setAccountPlan(
+      env,
+      accountId,
+      plan === "free" ? "free" : "pro",
+      days,
+      now(),
+    );
+    if (!applied) {
       return fail("INTERNAL_ERROR", "Could not update the plan.", 500);
     }
-    return json({ accountId, plan, days });
+    const orgId = await billingServiceFor(env).orgForAccount(accountId);
+    if (plan !== "free") {
+      await grantOrgPlan(
+        env,
+        creditServiceFor(env),
+        orgId,
+        plan === "agency" ? "plan_agency" : "plan_pro",
+        days,
+        now(),
+      );
+    } else {
+                await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
+    }
+    return json({ accountId, orgId, plan, days });
   }
 
   /** Operator account delete: devices, entitlements, subscriptions, audit go too. */
@@ -1085,7 +1343,7 @@ export function createApp(deps?: {
 
   /**
    * Anonymous installs in the operator console (ADR-042): the free base
-   * made visible. Same narrow shape as accounts ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â lookup, inspect,
+   * made visible. Same narrow shape as accounts — lookup, inspect,
    * suspend/unsuspend with reason + user message. Installs have no
    * sessions to revoke; suspension is enforced by the desktop's saved
    * standing on its next heartbeat.
@@ -1241,229 +1499,11 @@ export function createApp(deps?: {
     // Session revocation executes against Supabase Auth in deployed
     // environments. Local keyring cleanup is always the desktop's job.
     // Behavior signal: stamp presence so the console shows when the machine
-    // was last active ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â signing out stays visible instead of going stale.
+    // was last active — signing out stays visible instead of going stale.
     // (Standing untouched: sign-out is not revocation; the machine may
     // return, and its row stays for the owner to manage.)
     await registryFor(env).heartbeat(accountId, deviceId as string, requestCountry(req), now());
     return new Response(null, { status: 204 });
-  }
-
-  async function handleCheckout(req: Request, env: Env): Promise<Response> {
-    if (!rateLimit("billing:checkout", 10, 60_000)) {
-      return fail("BILLING_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
-    }
-    const token = bearerToken(req);
-    if (!token) {
-      return fail("AUTH_REQUIRED", "Sign in to upgrade.", 401);
-    }
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
-    }
-    const { accountId, email, deviceId, installId, productKey, quantity } =
-      (body as {
-        accountId?: unknown;
-        email?: unknown;
-        deviceId?: unknown;
-        installId?: unknown;
-        productKey?: unknown;
-        quantity?: unknown;
-      }) ?? {};
-    if (typeof accountId !== "string" || !accountId) {
-      return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
-    }
-    const key =
-      productKey === "compute" ||
-      productKey === "storage" ||
-      productKey === "compute_once" ||
-      productKey === "storage_once" ||
-      productKey === "base"
-        ? productKey
-        : "base";
-    if (key !== "base") {
-      const ent = await fetchEntitlement(env, accountId);
-      if (!ent?.cloudEnabled) {
-        return fail("UPGRADE_REQUIRED", "Choose a Base plan before adding cloud add-ons.", 403);
-      }
-    }
-    const origin = publicOrigin(req, env);
-    const checkout = await createCloudCheckout(
-      env,
-      accountId,
-      typeof email === "string" ? email : null,
-      origin,
-      key,
-      Math.max(1, Math.min(50, Number(quantity) || 1)),
-      // Binds the buying device/install so the webhook can activate exactly
-      // this machine when payment clears (paid restore). Plain strings only;
-      // anything else is ignored, never trusted for identity.
-      {
-        deviceId: typeof deviceId === "string" ? deviceId : undefined,
-        installId: typeof installId === "string" ? installId : undefined,
-      },
-    );
-    if (!checkout.ok) {
-      return fail(checkout.code, checkout.message, checkout.status);
-    }
-    return json({ url: checkout.url });
-  }
-
-  async function handleLemonWebhook(req: Request, env: Env): Promise<Response> {
-    // Lemon Squeezy retries non-200s with backoff: 200 only when the event
-    // is verified AND durably stored; anything else asks for a retry.
-    const rawBody = await req.text();
-    const signature = req.headers.get("X-Signature");
-    const verified = await verifyWebhookSignature(
-      env.LEMON_SQUEEZY_WEBHOOK_SECRET ?? "",
-      rawBody,
-      signature,
-    );
-    if (!verified) {
-      return fail("AUTH_FORBIDDEN", "Forbidden.", 403);
-    }
-    let body: unknown;
-    try {
-      body = JSON.parse(rawBody) as unknown;
-    } catch {
-      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
-    }
-    const event = body as {
-      meta?: {
-        event_name?: string;
-        webhook_id?: unknown;
-        event_id?: unknown;
-        custom_data?: {
-          account_id?: unknown;
-          product_key?: unknown;
-          purchasing_device_id?: unknown;
-          purchasing_install_id?: unknown;
-        };
-      };
-      data?: {
-        attributes?: {
-          status?: string;
-          variant_id?: string | number;
-          first_order_item?: {
-            id?: string | number;
-            variant_id?: string | number;
-            quantity?: number;
-          };
-          first_subscription_item?: { id?: string | number; quantity?: number };
-          renews_at?: string | null;
-        };
-        id?: string;
-      };
-    };
-    const eventName = event.meta?.event_name ?? "";
-    const stored = await applyBillingEvent(
-      env,
-      eventName,
-      {
-        custom_data: event.meta?.custom_data,
-        webhook_id: event.meta?.webhook_id,
-        event_id: event.meta?.event_id,
-      },
-      { attributes: event.data?.attributes, id: event.data?.id },
-    );
-    if (!stored) {
-      return fail("INTERNAL_ERROR", "Could not record the payment. Will retry.", 500);
-    }
-    // Paid restore: a Pro-granting event activates the buying device (named
-    // in checkout custom data) and claims its install to the account, so the
-    // buyer never lands on the owner-approval dead end. Best-effort after a
-    // durable entitlement write ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a failure here retries with the webhook
-    // (non-200) while the plan itself is already safe.
-    const purchasedProduct = billingProductForVariant(
-      env,
-      event.data?.attributes?.variant_id ?? event.data?.attributes?.first_order_item?.variant_id,
-    );
-    const isBaseGrant =
-      purchasedProduct === "base" ||
-      (purchasedProduct === null &&
-        isProGrant(eventName, { attributes: event.data?.attributes, id: event.data?.id }));
-    if (isBaseGrant) {
-      const custom = event.meta?.custom_data ?? {};
-      const accountId = typeof custom.account_id === "string" ? custom.account_id : "";
-      const purchasingDevice =
-        typeof custom.purchasing_device_id === "string" ? custom.purchasing_device_id : "";
-      const purchasingInstall =
-        typeof custom.purchasing_install_id === "string" ? custom.purchasing_install_id : "";
-      if (accountId && purchasingDevice) {
-        await registryFor(env).activatePurchaser(accountId, purchasingDevice, now());
-      }
-      if (accountId && purchasingInstall) {
-        await telemetryFor(env).claim(purchasingInstall, accountId, now());
-      }
-    }
-    return json({ received: true });
-  }
-
-  /**
-   * Dead-end purchase claim (paid restore for checkouts that predate device
-   * binding, or where the webhook activation missed). Session-authenticated:
-   * the caller proves account ownership with a live session (same strength
-   * as the first-device email proof). Activates ONLY when the account is Pro,
-   * the device is pending on it, and NO active device exists to approve it ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
-   * the exact dead end. Any other state gets an explicit code the app turns
-   * into the right next step (upgrade button vs. ask-an-approved-device).
-   */
-  async function handleClaimPurchase(req: Request, env: Env): Promise<Response> {
-    if (!rateLimit("billing:claim", 10, 60_000)) {
-      return fail("BILLING_RATE_LIMITED", "Too many requests. Try again shortly.", 429);
-    }
-    const token = bearerToken(req);
-    if (!token) {
-      return fail("AUTH_REQUIRED", "Sign in to link your purchase.", 401);
-    }
-    let body: unknown;
-    try {
-      body = await req.json();
-    } catch {
-      return fail("AUTH_INVALID_REQUEST", "Request body must be JSON.", 400);
-    }
-    const deviceId = (body as { deviceId?: unknown })?.deviceId;
-    if (typeof deviceId !== "string" || !validDeviceId(deviceId)) {
-      return fail("AUTH_INVALID_REQUEST", "deviceId is required.", 400);
-    }
-    const caller = await verifyCaller(env, token ?? "");
-    if (!caller) {
-      return fail("AUTH_FORBIDDEN", "This session is no longer valid. Sign in again.", 403);
-    }
-    const registry = registryFor(env);
-    const device = await registry.get(caller, deviceId);
-    if (!device) {
-      return fail(
-        "UNKNOWN_DEVICE",
-        "This machine is not registered on the account. Sign in again.",
-        404,
-      );
-    }
-    if (device.status === "active") {
-      return json({ activated: false, reason: "already-active" });
-    }
-    if (device.status === "revoked" || device.revoked) {
-      return fail("DEVICE_REVOKED", "This device was revoked by the account owner.", 403);
-    }
-    const entitlement = await fetchEntitlement(env, caller);
-    if (!entitlement || entitlement.plan !== "pro") {
-      return fail(
-        "UPGRADE_REQUIRED",
-        "This account is not Pro yet ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â upgrade first, then check again.",
-        403,
-      );
-    }
-    const siblings = await registry.list(caller);
-    if (siblings.some((row) => row.status === "active")) {
-      return fail(
-        "NEEDS_APPROVAL",
-        "An approved device on this account must approve this one ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â open Devices to ask.",
-        403,
-      );
-    }
-    const result = await registry.activatePurchaser(caller, deviceId, now());
-    return json({ activated: result.ok });
   }
 
   return async function fetchHandler(req: Request, env: Env): Promise<Response> {
@@ -1474,7 +1514,7 @@ export function createApp(deps?: {
         return json({ status: "ok", version: "v1" });
       }
       if (req.method === "GET" && path === "/version") {
-        // Informational only ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no client gates on this. Pro has no device
+        // Informational only — no client gates on this. Pro has no device
         // cap ("unlimited"); Free covers FREE_DEVICE_CAP machines.
         return json({
           api: "v1",
@@ -1511,12 +1551,11 @@ export function createApp(deps?: {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
-      // Operator console (ADR-041). The page itself holds no authority ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â
+      // Operator console (ADR-041). The page itself holds no authority —
       // every call it makes re-presents the operator key.
       if (req.method === "GET" && path === "/admin") {
-        return new Response(adminPage(), {
-          headers: { "content-type": "text/html; charset=utf-8" },
-        });
+        const target = `${(env.KERES_PUBLIC_SITE ?? "https://app.keresruntime.com").replace(/\/$/, "")}/admin`;
+        return Response.redirect(target, 302);
       }
       if (req.method === "GET" && path === "/v1/entitlements") {
         return handleEntitlements(req, env);
@@ -1525,6 +1564,343 @@ export function createApp(deps?: {
       if (req.method === "POST" && path === "/v1/devices/approve") {
         return handleApprove(req, env);
       }
+      if (path.startsWith("/v1/admin/billing/")) {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        try {
+          if (req.method === "GET" && path === "/v1/admin/billing/status") {
+            return json(billingServiceFor(env).billingStatus());
+          }
+          if (req.method === "POST" && path === "/v1/admin/billing/checkout-test") {
+            const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+            const sku = typeof body.sku === "string" ? body.sku : "plan_pro";
+            if (
+              sku !== "plan_pro" &&
+              sku !== "plan_agency" &&
+              sku !== "pack_10k" &&
+              sku !== "pack_60k" &&
+              sku !== "pack_150k"
+            ) {
+              return fail("BILLING_INVALID_SKU", "Unknown plan or pack.", 400);
+            }
+            return json(await billingServiceFor(env).testCheckout(sku));
+          }
+        } catch (error) {
+          if (error instanceof Error) {
+            return fail("BILLING_SELF_TEST_FAILED", error.message, 503);
+          }
+          return fail("BILLING_SELF_TEST_FAILED", "Billing self-test failed.", 500);
+        }
+      }
+
+      if (path === "/v1/admin/orgs" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        const params = new URL(req.url).searchParams;
+        return json({
+          organizations: await listAdminOrgs(
+            env,
+            params.get("search") ?? "",
+            Number.parseInt(params.get("limit") ?? "100", 10),
+          ),
+        });
+      }
+
+      if (path === "/v1/admin/ledger/overview" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        return json(await getAdminLedgerOverview(env));
+      }
+
+      {
+        const ledgerOrg = /^\/v1\/admin\/orgs\/([^/]+)\/ledger\/?$/.exec(path);
+        if (ledgerOrg && req.method === "GET") {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const orgId = decodeURIComponent(ledgerOrg[1]);
+          if (!/^[A-Za-z0-9:_-]{1,128}$/.test(orgId)) {
+            return fail("AUTH_INVALID_REQUEST", "Organization reference is invalid.", 400);
+          }
+          return json(await getAdminOrgLedger(env, orgId, 300));
+        }
+      }
+
+      {
+        const ledgerEntry = /^\/v1\/admin\/ledger\/entries\/([^/]+)\/?$/.exec(path);
+        if (ledgerEntry && req.method === "GET") {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const entry = await getAdminLedgerEntry(env, decodeURIComponent(ledgerEntry[1]));
+          if (!entry) return fail("NOT_FOUND", "Ledger entry not found.", 404);
+          return json({ entry });
+        }
+      }
+
+      {
+        const orgMatch = /^\/v1\/admin\/orgs\/([^/]+)\/(plan|credits)\/?$/.exec(path);
+        if (orgMatch && req.method === "POST") {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const orgId = decodeURIComponent(orgMatch[1]);
+          if (!/^[A-Za-z0-9:_-]{1,128}$/.test(orgId)) {
+            return fail("AUTH_INVALID_REQUEST", "Organization reference is invalid.", 400);
+          }
+          const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+          try {
+            if (orgMatch[2] === "plan") {
+              if (body.sku === "plan_free") {
+      await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
+                return json({ orgId, plan: "free" });
+              }
+              const sku = body.sku === "plan_agency" ? "plan_agency" : "plan_pro";
+              const days = Math.max(0, Math.min(3650, Math.floor(Number(body.days) || 0)));
+              return json(await grantOrgPlan(env, creditServiceFor(env), orgId, sku, days, now()));
+            }
+            const amount = Math.floor(Number(body.credits) || 0);
+            const reason = typeof body.reason === "string" ? body.reason : "Manual operator grant";
+            const balance = await addOrgCredits(
+              env,
+              creditServiceFor(env),
+              orgId,
+              amount,
+              reason,
+              now(),
+            );
+            return json({ orgId, balanceCredits: balance });
+          } catch (error) {
+            if (error instanceof AdminConfigError) {
+              return fail(error.code, error.message, error.status);
+            }
+            return fail("ADMIN_ORG_UPDATE_FAILED", "Could not update the organization.", 500);
+          }
+        }
+      }
+
+      {
+        const workspaceMatch = /^\/v1\/admin\/orgs\/([^/]+)\/workspaces\/?$/.exec(path);
+        if (workspaceMatch && req.method === "POST") {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const orgId = decodeURIComponent(workspaceMatch[1]);
+          if (!/^[A-Za-z0-9:_-]{1,128}$/.test(orgId)) {
+            return fail("AUTH_INVALID_REQUEST", "Organization reference is invalid.", 400);
+          }
+          const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+          try {
+            const summary = await billingServiceFor(env).summary(orgId);
+            const workspace = await new TenancyService(tenancyFor(env), now).createWorkspaceAsAdmin(
+              orgId,
+              typeof body.name === "string" ? body.name : "Workspace",
+              summary.plan.workspaceLimit,
+            );
+            return json({ workspace }, 201);
+          } catch (error) {
+            if (error instanceof TenancyError) {
+              return fail(error.code, error.message, error.status);
+            }
+            return fail("ADMIN_WORKSPACE_CREATE_FAILED", "Could not create the workspace.", 500);
+          }
+        }
+      }
+
+      if (path === "/v1/admin/ai/routing") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        try {
+          if (req.method === "GET") {
+            return json({
+              route: (await getRuntimeSetting(env, "ai_route")) ?? { mode: "auto" },
+            });
+          }
+          if (req.method === "PUT" || req.method === "POST") {
+            const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+            const mode = body.mode === "pinned" ? "pinned" : "auto";
+            const providerId = typeof body.providerId === "string" ? body.providerId : "";
+            await setRuntimeSetting(env, "ai_route", { mode, providerId });
+            return json({ route: { mode, providerId } });
+          }
+        } catch (error) {
+          if (error instanceof AdminConfigError) {
+            return fail(error.code, error.message, error.status);
+          }
+          return fail("ADMIN_AI_FAILED", "Could not update AI routing.", 500);
+        }
+      }
+
+      if (path === "/v1/admin/ai/providers/order") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        if (req.method !== "PUT" && req.method !== "POST") {
+          return fail("NOT_FOUND", "Unknown endpoint.", 404);
+        }
+        try {
+          const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+          const ids = Array.isArray(body.ids)
+            ? body.ids.filter((id): id is string => typeof id === "string")
+            : [];
+          await reorderAiProviders(env, ids);
+          return json({ ok: true, ids });
+        } catch (error) {
+          if (error instanceof AdminConfigError) {
+            return fail(error.code, error.message, error.status);
+          }
+          return fail("ADMIN_AI_FAILED", "Could not reorder providers.", 500);
+        }
+      }
+
+      if (path === "/v1/admin/ai/providers") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        if (req.method === "GET") {
+          return json({ providers: await listAiProviders(env) });
+        }
+        if (req.method === "POST") {
+          try {
+            const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+            const label = typeof body.label === "string" ? body.label : "";
+            if (!label.trim()) {
+              return fail("AI_INVALID_PROVIDER", "Provider label is required.", 400);
+            }
+            const providerId = providerIdFromLabel(label);
+            const saved = await saveAiProvider(env, providerId, {
+              label,
+              kind: typeof body.kind === "string" ? body.kind : "openai_compatible",
+              baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+              apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+              enabled: body.enabled !== false,
+              priority: Number(body.priority) || 100,
+              supportsZdr: body.supportsZdr === true,
+              timeoutMs: Number(body.timeoutMs) || 60_000,
+            });
+            const models = await discoverAiModels(
+              env,
+              providerId,
+              deps?.llmFetch ?? fetch,
+            ).catch(() => null);
+            return json({ provider: saved, models: models?.models ?? [] });
+          } catch (error) {
+            if (error instanceof AdminConfigError) {
+              return fail(error.code, error.message, error.status);
+            }
+            return fail("ADMIN_AI_FAILED", "Could not add the provider.", 500);
+          }
+        }
+      }
+
+      {
+        const providerMatch = /^\/v1\/admin\/ai\/providers\/([^/]+)(\/test|\/models)?\/?$/.exec(path);
+        if (providerMatch) {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const providerId = decodeURIComponent(providerMatch[1]);
+          try {
+            if (providerMatch[2] === "/test" && req.method === "POST") {
+              return json(await testAiProvider(env, providerId, deps?.llmFetch ?? fetch));
+            }
+            if (providerMatch[2] === "/models" && req.method === "POST") {
+              return json(
+                await discoverAiModels(env, providerId, deps?.llmFetch ?? fetch),
+              );
+            }
+            if (req.method === "PUT") {
+              const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+              return json(
+                await saveAiProvider(env, providerId, {
+                  label: typeof body.label === "string" ? body.label : undefined,
+                  kind: typeof body.kind === "string" ? body.kind : undefined,
+                  baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined,
+                  model: typeof body.model === "string" ? body.model : undefined,
+                  apiKeyRef: typeof body.apiKeyRef === "string" ? body.apiKeyRef : undefined,
+                  apiKey: typeof body.apiKey === "string" ? body.apiKey : undefined,
+                  enabled: body.enabled !== false,
+                  priority: Number(body.priority) || 100,
+                  supportsZdr: body.supportsZdr === true,
+                  timeoutMs: Number(body.timeoutMs) || 60_000,
+                }),
+              );
+            }
+            if (req.method === "DELETE") {
+              await deleteAiProvider(env, providerId);
+              return json({ deleted: true, providerId });
+            }
+          } catch (error) {
+            if (error instanceof AdminConfigError) {
+              return fail(error.code, error.message, error.status);
+            }
+            return fail("ADMIN_AI_FAILED", "Could not update the provider.", 500);
+          }
+        }
+      }
+
+      if (path === "/v1/admin/vault/catalog" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        return json({ keys: await vaultCatalog(env) });
+      }
+
+      if (path === "/v1/admin/vault" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        return json({ secrets: await listVault(env) });
+      }
+
+      {
+        const vaultMatch = /^\/v1\/admin\/vault\/([A-Z][A-Z0-9_]{1,96})(\/test)?\/?$/.exec(path);
+        if (vaultMatch) {
+          const denied = adminGate(req, env);
+          if (denied) return denied;
+          const keyId = vaultMatch[1];
+          try {
+            if (vaultMatch[2] === "/test" && req.method === "POST") {
+              return json(await testVault(env, keyId));
+            }
+            if (req.method === "PUT") {
+              const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+              return json(
+                await putVault(env, keyId, {
+                  value: typeof body.value === "string" ? body.value : "",
+                  environment: body.environment === "staging" ? "staging" : "production",
+                  provider: typeof body.provider === "string" ? body.provider : "",
+                  label: typeof body.label === "string" ? body.label : "",
+                  expiresAtMs: Number(body.expiresAtMs) || 0,
+                }),
+              );
+            }
+            if (req.method === "DELETE") {
+              await deleteVault(env, keyId);
+              return json({ deleted: true, keyId });
+            }
+          } catch (error) {
+            if (error instanceof AdminConfigError) {
+              return fail(error.code, error.message, error.status);
+            }
+            return fail(
+              "ADMIN_VAULT_FAILED",
+              error instanceof Error ? error.message : "Could not update the secret.",
+              500,
+            );
+          }
+        }
+      }
+
+      if (path === "/v1/admin/audit" && req.method === "GET") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        const params = new URL(req.url).searchParams;
+        return json({
+          events: await listAdminAudit(env, {
+            action: params.get("action") ?? undefined,
+            orgId: params.get("orgId") ?? undefined,
+            accountId: params.get("accountId") ?? undefined,
+            workspaceId: params.get("workspaceId") ?? undefined,
+            actor: params.get("actor") ?? undefined,
+            fromMs: Number.parseInt(params.get("fromMs") ?? "", 10) || undefined,
+            toMs: Number.parseInt(params.get("toMs") ?? "", 10) || undefined,
+            limit: Number.parseInt(params.get("limit") ?? "100", 10),
+          }),
+        });
+      }
+
       if (req.method === "GET" && path === "/v1/admin/accounts") {
         return handleAdminAccounts(req, env);
       }
@@ -1557,7 +1933,7 @@ export function createApp(deps?: {
           const accountId = decodeURIComponent(match[1]);
           const action = match[3];
           // Supabase ids are uuids; keep the charset tight (no path tricks,
-          // no PostgREST operator injection ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â values still travel encoded).
+          // no PostgREST operator injection — values still travel encoded).
           if (!/^[A-Za-z0-9:_-]{1,128}$/.test(accountId)) {
             return fail("AUTH_INVALID_REQUEST", "accountId is required.", 400);
           }
@@ -1583,15 +1959,6 @@ export function createApp(deps?: {
       if (req.method === "POST" && path === "/v1/telemetry/heartbeat") {
         return handleTelemetry(req, env);
       }
-      if (req.method === "POST" && path === "/v1/billing/checkout") {
-        return handleCheckout(req, env);
-      }
-      if (req.method === "POST" && path === "/v1/billing/claim-purchase") {
-        return handleClaimPurchase(req, env);
-      }
-      if (req.method === "POST" && path === "/v1/webhooks/lemonsqueezy") {
-        return handleLemonWebhook(req, env);
-      }
       if (req.method === "GET" && path === "/v1/notifications") {
         return handleBroadcasts(req, env);
       }
@@ -1605,7 +1972,7 @@ export function createApp(deps?: {
         return handleBroadcastCreate(req, env);
       }
       {
-        // /v1/admin/notifications/<id> ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â broadcast ids are `bc_<base36>_<12>`.
+        // /v1/admin/notifications/<id> — broadcast ids are `bc_<base36>_<12>`.
         const notifMatch = /^\/v1\/admin\/notifications\/([^/]+)\/?$/.exec(path);
         if (notifMatch && req.method === "DELETE") {
           return handleBroadcastDelete(req, env, decodeURIComponent(notifMatch[1]));
@@ -1615,21 +1982,63 @@ export function createApp(deps?: {
         const pwaResponse = await pwa(req, env, path, url);
         if (pwaResponse) return pwaResponse;
       }
+      if (path.startsWith("/v1/billing/") || path.startsWith("/v1/orgs/") && path.endsWith("/billing") || path === "/v1/webhooks/billing/freemius") {
+        const billingResponse = await billingGateway(req, env, path, url);
+        if (billingResponse) return billingResponse;
+      }
+      if (path === "/v1/llm/chat") {
+        const llmResponse = await llmGateway(req, env, path, url);
+        if (llmResponse) return llmResponse;
+      }
+      if (
+        /^\/v1\/admin\/orgs\/[^/]+\/credits/.test(path) ||
+        /^\/v1\/orgs\/[^/]+\/(credits|workspaces\/[^/]+\/credits)/.test(path)
+      ) {
+        const creditResponse = await creditGateway(req, env, path, url);
+        if (creditResponse) return creditResponse;
+      }
+      if (
+        path.startsWith("/v1/admin/announcements") ||
+        path.startsWith("/v1/announcements") ||
+        path.startsWith("/v1/client/announcements")
+      ) {
+        const announcementResponse = await announcements(req, env, path, url);
+        if (announcementResponse) return announcementResponse;
+      }
+      if (path.startsWith("/v1/client") || /^\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/(access-keys|seats|messages)/.test(path)) {
+        const clientResponse = await clientAccess(req, env, path, url);
+        if (clientResponse) return clientResponse;
+      }
+      if (path.startsWith("/v1/orgs")) {
+        const tenancyResponse = await tenancy(req, env, path, url);
+        if (tenancyResponse) return tenancyResponse;
+      }
       {
         // Cloud control plane (Stage 31A, ADR-060). Session routes verify the
         // Keres account; runner routes verify a short-lived machine token.
         // Keres Remote presents the same account through its opaque cookie.
         const cloudResponse = await handleCloudRequest(
           {
-            service: deps?.cloud ?? productionCloudService(env),
+            service: cloudFor(env),
             verifySession:
               deps?.cloudSession ??
-              (async (request, workerEnv) => {
-                const token = bearerToken(request);
-                if (token) return verifyCaller(workerEnv, token);
-                return pwaAccountId(request, workerEnv, pwaDeps);
-              }),
+              (async (request, workerEnv) => sessionAccount(request, workerEnv)),
             entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
+            resolveWorkspace: async (accountId, requested, permission) => {
+              const service = new TenancyService(tenancyFor(env), now);
+              const target = requested
+                ? requested
+                : (await service.ensurePersonal(accountId)).workspace.workspaceId;
+              const access = await service.workspaceFor(
+                accountId,
+                target,
+                permission ?? "cloud.read",
+              );
+              return {
+                orgId: access.org.orgId,
+                workspaceId: access.workspace.workspaceId,
+              };
+            },
             now,
           },
           req,
@@ -1644,14 +2053,10 @@ export function createApp(deps?: {
         // only here; every user-scoped call is namespaced server-side.
         const integrationsResponse = await handleIntegrationsRequest(
           {
-            cloud: deps?.cloud ?? productionCloudService(env),
+            cloud: cloudFor(env),
             verifySession:
               deps?.cloudSession ??
-              (async (request, workerEnv) => {
-                const token = bearerToken(request);
-                if (token) return verifyCaller(workerEnv, token);
-                return pwaAccountId(request, workerEnv, pwaDeps);
-              }),
+              (async (request, workerEnv) => sessionAccount(request, workerEnv)),
             entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
             now,
             fetchImpl: deps?.integrationsFetch,
@@ -1674,19 +2079,89 @@ const app = createApp();
 // Deployed environments always have the LINKS binding (wrangler.toml); the
 // module-level app keeps a memory store for tests and binding-less dev.
 export default {
-  fetch(req: Request, env: Env): Promise<Response> {
-    if (env.LINKS) {
-      return createApp({ links: createKvLinkStore(env.LINKS) })(req, env);
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const effective = await materializeVaultEnv(env);
+    if (effective.LINKS) {
+      return createApp({ links: createKvLinkStore(effective.LINKS) })(req, effective);
     }
-    return app(req, env);
+    return app(req, effective);
   },
   /**
    * Cron trigger (every minute): wake due machines, queue overlapping jobs,
    * and run the runaway-billing watchdog. Idempotent by occurrence id.
    */
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
-    const cloud = productionCloudService(env);
+    const effective = await materializeVaultEnv(env);
+    const cloud = productionCloudService(effective);
     if (!cloud) return;
+    const tenancyStore = configured(env)
+      ? new SupabaseTenancyStore(env)
+      : new MemoryTenancyStore();
+    const tenancyService = new TenancyService(tenancyStore, Date.now);
+    cloud.setExecutionGate(async (orgId, workspaceId) => {
+      if (!workspaceId) return { blocked: false, reason: "" };
+      const workspace = await tenancyService.workspaceById(workspaceId);
+      if (orgId && workspace.org.orgId !== orgId) {
+        return { blocked: true, reason: "Workspace not found." };
+      }
+      const state = availabilityState(workspace.workspace, Date.now());
+      return {
+        blocked: state.executionBlocked,
+        reason: state.executionBlocked
+          ? "Workspace execution is paused by the agency."
+          : "",
+      };
+    });
+    if (env.CLOUD_CREDITS_ENFORCED === "1") {
+      const credits = new CreditService(
+        configured(env) ? new SupabaseCreditStore(env) : new MemoryCreditStore(),
+        Date.now,
+        Number(env.CLOUD_CREDIT_MARKUP) || DEFAULT_MARKUP,
+      );
+      cloud.setCreditHooks({
+        reserve: async (orgId, workspaceId, runId, creditWeight) => {
+          let workspaceBudgetCredits = 0;
+          try {
+            const workspace = await tenancyService.workspaceById(workspaceId);
+            workspaceBudgetCredits = Math.max(
+              0,
+              Math.floor(Number(workspace.workspace.settings.creditBudget) || 0),
+            );
+          } catch {
+            // No workspace metadata: fall back to the org wallet only.
+          }
+          const maxJobMinutes = Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes;
+          const holdCredits =
+          Math.ceil(45 * maxJobMinutes * creditWeight) +
+          Math.ceil((45 * BOOT_ALLOWANCE_SECONDS * creditWeight) / 60) +
+          50;
+          await credits.reserve({
+            orgId,
+            workspaceId,
+            runId,
+            credits: holdCredits,
+            workspaceBudgetCredits,
+          });
+        },
+        settle: async (orgId, _workspaceId, runId, seconds, creditWeight, meta) => {
+          await credits.settleRun(
+            orgId,
+            runId,
+            [{ kind: "compute", quantity: seconds, weight: creditWeight }],
+            meta,
+          );
+        },
+        release: async (orgId, _workspaceId, runId) => {
+          await credits.releaseRun(orgId, runId);
+        },
+      });
+      await credits.expireAll();
+    }
     await cloud.tick();
   },
 };
+
+
+
+
+

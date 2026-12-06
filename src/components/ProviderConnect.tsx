@@ -390,7 +390,7 @@ export function ProviderManagePanel({
           className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning-strong dark:text-warning"
           data-testid={`provider-unreachable-note-${id}`}
         >
-          Saved, but Keres can't reach it right now �?" start the server (or check the key) and Test
+          Saved, but Keres can't reach it right now — start the server (or check the key) and Test
           the connection below.
         </p>
       ) : null}

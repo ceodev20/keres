@@ -7,8 +7,6 @@
 //! in user-facing text). Reads always succeed locally — auth status must
 //! work with no account and no network (local-first).
 
-use std::sync::Arc;
-
 use serde::Serialize;
 use tauri::State;
 
@@ -20,6 +18,7 @@ use crate::state::AppState;
 
 fn audit(state: &AppState, action: &'static str, result: AuditResult, detail: Option<String>) {
     state
+        .workspace()
         .enterprise
         .record_event(action, None, None, result, detail);
 }
@@ -327,10 +326,11 @@ pub fn auth_set_backend(
             .map(|_| raw.trim().trim_end_matches('/').to_string()),
     };
     {
-        let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+        let workspace = state.workspace();
+        let mut config = workspace.config.write().map_err(|_| lock_poisoned())?;
         config.account.backend_url = normalized.clone().unwrap_or_default();
         config.account.validate().map_err(KeresErrorDto::from)?;
-        state
+        workspace
             .config_manager
             .save(&config)
             .map_err(KeresErrorDto::from)?;
@@ -409,7 +409,7 @@ pub fn auth_disconnect_all(
 
     // 3. AI provider keys — only kinds that actually have one saved, so the
     // report doesn't claim to clear fifteen keys when two were stored.
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     let mut keys = 0u32;
     for kind in ProviderKind::USER_SELECTABLE {
         if !providers.has_credentials(kind) {

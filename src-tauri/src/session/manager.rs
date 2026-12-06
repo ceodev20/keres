@@ -12,7 +12,7 @@
 //! - ownership + permission enforcement per operation,
 //! - session events on `session://event`,
 //! - crash/stop handling: a runtime that stops closes its sessions; a runtime
-//!   that crashes marks them Interrupted â†’ Failed (no silent auto-restore).
+//!   that crashes marks them Interrupted → Failed (no silent auto-restore).
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -181,7 +181,7 @@ impl SessionManager {
     /// Used by the MCP layer (Stage 11): an MCP connection owns its sessions as
     /// [`SessionOwner::ApiClient`], whose defaults are observation-only, but the
     /// user explicitly granted an access preset in Settings. The override is a
-    /// user-authorized policy, never a silent escalation (AGENTS.md Â§19/Â§51).
+    /// user-authorized policy, never a silent escalation (AGENTS.md §19/§51).
     pub fn create_session_with_permissions(
         &self,
         runtime_id: &str,

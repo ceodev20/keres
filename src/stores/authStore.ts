@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
+import { requestSettingsRefresh } from "../lib/settingsRefresh";
 import * as api from "../services/auth";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
 import type {
@@ -109,6 +110,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
       if (done) {
         const [status, devices] = await Promise.all([api.authStatus(), api.authDevices()]);
         set({ status, devices, pendingLink: null, polling: false });
+        requestSettingsRefresh();
         return true;
       }
       return false;
@@ -139,6 +141,7 @@ export const useAuthStore = create<AuthStore>((set, get) => ({
         linkNotice: null,
         copiedLink: false,
       });
+      requestSettingsRefresh();
       return true;
     } catch (cause) {
       set({ error: toKeresError(cause).message, busy: false });

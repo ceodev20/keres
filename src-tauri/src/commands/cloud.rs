@@ -3,6 +3,9 @@
 //! Thin desktop surface over the Keres control plane. The desktop never sees
 //! a provider token and never talks to Fly directly.
 
+use std::collections::HashSet;
+use std::sync::{LazyLock, Mutex};
+
 use tauri::State;
 use zeroize::Zeroizing;
 
@@ -10,13 +13,15 @@ use crate::auth::AuthManager;
 use crate::cloud::control::SyncScheduleRequest;
 use crate::cloud::control::{
     CloudEnrollDto, CloudFileEntryDto, CloudFilesListDto, CloudJobDto, CloudMachineDto,
-    CloudScheduleDefinitionDto, CloudStatusDto, ControlClient, EnableCloudRequest, RemoteLoginDto,
-    RemotePasskeyDto,
+    CloudScheduleDefinitionDto, CloudStatusDto, ControlClient, EnableCloudRequest, LatestBundleDto,
+    RemoteLoginDto, RemotePasskeyDto,
 };
+use crate::cloud::profile_state::{self, CloudProfileSyncMetadata, ProfileSyncState};
 use crate::cloud::sync;
 use crate::errors::{ErrorCategory, KeresError, KeresErrorDto};
 use crate::network::credential_store::{CredentialStore, KeyringCredentialStore};
 use crate::state::AppState;
+use crate::storage::StoragePaths;
 
 fn client(auth: &AuthManager) -> Result<ControlClient, KeresError> {
     if !auth.is_signed_in() {
@@ -41,12 +46,534 @@ fn client(auth: &AuthManager) -> Result<ControlClient, KeresError> {
 
 const CLOUD_BUNDLE_KEY_ID: &str = "cloud.bundle.data-key";
 
+static PUBLISHING_PROFILES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct PublishGuard {
+    profile_id: String,
+}
+
+impl Drop for PublishGuard {
+    fn drop(&mut self) {
+        if let Ok(mut publishing) = PUBLISHING_PROFILES.lock() {
+            publishing.remove(&self.profile_id);
+        }
+    }
+}
+
+fn begin_publish(profile_id: &str) -> Option<PublishGuard> {
+    let mut publishing = PUBLISHING_PROFILES.lock().ok()?;
+    if !publishing.insert(profile_id.to_string()) {
+        return None;
+    }
+    Some(PublishGuard {
+        profile_id: profile_id.to_string(),
+    })
+}
+
+fn cloud_data_key() -> Result<String, KeresError> {
+    let credentials = KeyringCredentialStore;
+    let (_, stored_key) = credentials
+        .get(CLOUD_BUNDLE_KEY_ID)?
+        .unwrap_or_else(|| (String::new(), String::new()));
+    if !stored_key.trim().is_empty() {
+        return Ok(stored_key);
+    }
+    use rand::RngCore;
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    use base64::Engine as _;
+    let key = base64::engine::general_purpose::STANDARD.encode(bytes);
+    credentials.set(CLOUD_BUNDLE_KEY_ID, "cloud-bundle", &key)?;
+    Ok(key)
+}
+
+fn cloud_provider_keys(
+    composio: &crate::integrations::composio::manager::ComposioManager,
+) -> Vec<(String, String)> {
+    let credentials = KeyringCredentialStore;
+    let mut provider_keys = Vec::new();
+    for kind in crate::agent::model::ProviderKind::USER_SELECTABLE {
+        let id = crate::agent::manager::credential_id(kind);
+        if let Ok(Some((_, key))) = credentials.get(&id) {
+            if !key.trim().is_empty() {
+                provider_keys.push((kind.as_str().to_string(), key));
+            }
+        }
+    }
+    if composio.effective_mode() == crate::config::IntegrationMode::Byo {
+        if let Ok(Some((_, key))) =
+            credentials.get(crate::integrations::composio::manager::API_KEY_CREDENTIAL_ID)
+        {
+            if !key.trim().is_empty() {
+                provider_keys.push(("composio".to_string(), key));
+            }
+        }
+    }
+    provider_keys
+}
+
+fn upload_profile_bundle(
+    auth: &AuthManager,
+    storage: &StoragePaths,
+    composio: &crate::integrations::composio::manager::ComposioManager,
+    profile_id: &str,
+    key_mode: &str,
+    base_bundle_id: &str,
+    source: &str,
+) -> Result<CloudSyncResult, KeresError> {
+    let key_mode = if key_mode == "device" {
+        "device"
+    } else {
+        "escrow"
+    };
+    let data_key = cloud_data_key()?;
+    let passphrase = Zeroizing::new(data_key.clone());
+    let provider_keys = if key_mode == "escrow" {
+        cloud_provider_keys(composio)
+    } else {
+        Vec::new()
+    };
+    let output = storage.temp_dir.join(format!(
+        "keres-cloud-bundle-{}.json",
+        crate::runtime::model::now_millis()
+    ));
+    let created =
+        sync::create_profile_bundle(storage, &passphrase, &provider_keys, profile_id, &output);
+    let result = created.and_then(|created| {
+        let bytes = std::fs::read(&output)
+            .map_err(|error| KeresError::io("unable to read the cloud bundle", error))?;
+        let client = client(auth)?;
+        let bundle_id = client.sync_bundle(
+            Some(storage.workspace_id.as_str()),
+            profile_id,
+            1,
+            &created.sha256,
+            created.bytes,
+            key_mode,
+            if key_mode == "escrow" {
+                Some(data_key.as_str())
+            } else {
+                None
+            },
+            base_bundle_id,
+            source,
+            &bytes,
+        )?;
+        Ok(CloudSyncResult {
+            bundle_id,
+            bytes: created.bytes,
+            key_mode: key_mode.to_string(),
+        })
+    });
+    let _ = std::fs::remove_file(&output);
+    result
+}
+
+fn synced_metadata(
+    bundle_id: &str,
+    created_at_ms: u64,
+    local_updated_at_ms: u64,
+    source: &str,
+) -> CloudProfileSyncMetadata {
+    CloudProfileSyncMetadata {
+        bundle_id: bundle_id.to_string(),
+        cloud_created_at_ms: created_at_ms,
+        local_updated_at_ms,
+        synced_at_ms: crate::runtime::model::now_millis(),
+        source: source.to_string(),
+        pending_local_changes: false,
+        pending_since_ms: 0,
+    }
+}
+
+fn read_sync_metadata(
+    storage: &StoragePaths,
+    profile_id: &str,
+) -> Option<CloudProfileSyncMetadata> {
+    match profile_state::read_metadata(storage, profile_id) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            log::warn!("cloud sync metadata for {profile_id} is unreadable: {error}");
+            None
+        }
+    }
+}
+
+fn sync_state_name(state: ProfileSyncState) -> &'static str {
+    match state {
+        ProfileSyncState::NoCloud => "noCloud",
+        ProfileSyncState::UpToDate => "upToDate",
+        ProfileSyncState::CloudNewer => "cloudNewer",
+        ProfileSyncState::LocalNewer => "localNewer",
+        ProfileSyncState::Conflict => "conflict",
+    }
+}
+
+fn sync_state_message(state: ProfileSyncState) -> &'static str {
+    match state {
+        ProfileSyncState::NoCloud => "This profile does not have cloud browser state yet.",
+        ProfileSyncState::UpToDate => "Cloud browser state is up to date.",
+        ProfileSyncState::CloudNewer => "Cloud has newer browser state.",
+        ProfileSyncState::LocalNewer => "This computer has newer browser state.",
+        ProfileSyncState::Conflict => {
+            "Cloud and this computer both changed. Choose which browser state to keep."
+        }
+    }
+}
+
+fn sync_status(
+    profile_id: &str,
+    state: &str,
+    latest: Option<&LatestBundleDto>,
+    local_updated_at_ms: u64,
+    pending: bool,
+    message: &str,
+) -> CloudProfileSyncStatus {
+    CloudProfileSyncStatus {
+        profile_id: profile_id.to_string(),
+        state: state.to_string(),
+        bundle_id: latest.map(|item| item.bundle_id.clone()),
+        source: latest.map(|item| item.source.clone()),
+        bytes: latest.map(|item| item.bytes).unwrap_or(0),
+        created_at_ms: latest.map(|item| item.created_at_ms).unwrap_or(0),
+        local_updated_at_ms,
+        pending,
+        message: message.to_string(),
+    }
+}
+
+fn unavailable_status(
+    profile_id: &str,
+    local_updated_at_ms: u64,
+    pending: bool,
+    message: String,
+) -> CloudProfileSyncStatus {
+    sync_status(
+        profile_id,
+        "unavailable",
+        None,
+        local_updated_at_ms,
+        pending,
+        &message,
+    )
+}
+
+fn apply_profile_bundle(
+    auth: &AuthManager,
+    storage: &StoragePaths,
+    profiles: &crate::profile::ProfileManager,
+    profile_id: &str,
+    latest: &LatestBundleDto,
+) -> Result<CloudProfilePullResult, KeresError> {
+    let data_key = cloud_data_key()?;
+    let passphrase = Zeroizing::new(data_key);
+    let _ = profiles.stop(profile_id);
+    let output = storage.temp_dir.join(format!(
+        "keres-cloud-pull-{}.kbundle",
+        crate::runtime::model::now_millis()
+    ));
+    let result = client(auth)
+        .and_then(|client| client.download_bundle(&latest.download_path, &output))
+        .and_then(|()| {
+            sync::install_profile_bundle(&output, Some(&passphrase), profile_id, storage)?;
+            let local_updated_at_ms =
+                profile_state::latest_modified_ms(&storage.profiles_dir.join(profile_id));
+            let metadata = synced_metadata(
+                &latest.bundle_id,
+                latest.created_at_ms,
+                local_updated_at_ms,
+                &latest.source,
+            );
+            profile_state::write_metadata(storage, profile_id, &metadata)?;
+            Ok(CloudProfilePullResult {
+                bundle_id: latest.bundle_id.clone(),
+                source: latest.source.clone(),
+                bytes: latest.bytes,
+                created_at_ms: latest.created_at_ms,
+                applied: true,
+                local_updated_at_ms,
+                state: "pulled".to_string(),
+            })
+        });
+    let _ = std::fs::remove_file(&output);
+    result
+}
+
+fn mark_pending_sync(
+    storage: &StoragePaths,
+    profile_id: &str,
+    existing: Option<CloudProfileSyncMetadata>,
+    latest: Option<&LatestBundleDto>,
+) {
+    let mut metadata = existing.unwrap_or_default();
+    if let Some(latest) = latest {
+        if metadata.bundle_id.is_empty() {
+            metadata.bundle_id = latest.bundle_id.clone();
+            metadata.cloud_created_at_ms = latest.created_at_ms;
+            metadata.source = latest.source.clone();
+        }
+    }
+    profile_state::mark_pending(&mut metadata, crate::runtime::model::now_millis());
+    if let Err(error) = profile_state::write_metadata(storage, profile_id, &metadata) {
+        log::warn!("could not mark cloud sync pending for {profile_id}: {error}");
+    }
+}
+
+fn publish_profile_inner(
+    auth: &AuthManager,
+    storage: &StoragePaths,
+    composio: &crate::integrations::composio::manager::ComposioManager,
+    profile_id: &str,
+    force: bool,
+) -> Result<CloudProfileSyncStatus, KeresError> {
+    let local_updated_at_ms =
+        profile_state::latest_modified_ms(&storage.profiles_dir.join(profile_id));
+    let metadata = read_sync_metadata(storage, profile_id);
+    let Some(_publish_guard) = begin_publish(profile_id) else {
+        return Ok(sync_status(
+            profile_id,
+            "pending",
+            None,
+            local_updated_at_ms,
+            true,
+            "A cloud save is already in progress for this profile.",
+        ));
+    };
+    let pending = metadata
+        .as_ref()
+        .map(|item| item.pending_local_changes)
+        .unwrap_or(false);
+    let client = match client(auth) {
+        Ok(client) => client,
+        Err(error) => {
+            mark_pending_sync(storage, profile_id, metadata, None);
+            return Ok(unavailable_status(
+                profile_id,
+                local_updated_at_ms,
+                true,
+                error.message,
+            ));
+        }
+    };
+    let latest = match client.latest_bundle_optional(&storage.workspace_id, profile_id) {
+        Ok(latest) => latest,
+        Err(error) => {
+            mark_pending_sync(storage, profile_id, metadata, None);
+            return Ok(unavailable_status(
+                profile_id,
+                local_updated_at_ms,
+                true,
+                error.message,
+            ));
+        }
+    };
+    let state = profile_state::assess(
+        metadata.as_ref(),
+        latest.as_ref().map(|item| item.bundle_id.as_str()),
+        latest.as_ref().map(|item| item.created_at_ms).unwrap_or(0),
+        local_updated_at_ms,
+    );
+    if latest.is_none() {
+        return Ok(sync_status(
+            profile_id,
+            "noCloud",
+            None,
+            local_updated_at_ms,
+            pending,
+            sync_state_message(ProfileSyncState::NoCloud),
+        ));
+    }
+    if !force {
+        match state {
+            ProfileSyncState::NoCloud => {
+                return Ok(sync_status(
+                    profile_id,
+                    "noCloud",
+                    latest.as_ref(),
+                    local_updated_at_ms,
+                    pending,
+                    sync_state_message(ProfileSyncState::NoCloud),
+                ));
+            }
+            ProfileSyncState::UpToDate => {
+                return Ok(sync_status(
+                    profile_id,
+                    "upToDate",
+                    latest.as_ref(),
+                    local_updated_at_ms,
+                    pending,
+                    sync_state_message(ProfileSyncState::UpToDate),
+                ));
+            }
+            ProfileSyncState::CloudNewer => {
+                return Ok(sync_status(
+                    profile_id,
+                    "cloudNewer",
+                    latest.as_ref(),
+                    local_updated_at_ms,
+                    pending,
+                    sync_state_message(ProfileSyncState::CloudNewer),
+                ));
+            }
+            ProfileSyncState::Conflict => {
+                mark_pending_sync(storage, profile_id, metadata, latest.as_ref());
+                return Ok(sync_status(
+                    profile_id,
+                    "conflict",
+                    latest.as_ref(),
+                    local_updated_at_ms,
+                    true,
+                    sync_state_message(ProfileSyncState::Conflict),
+                ));
+            }
+            ProfileSyncState::LocalNewer => {}
+        }
+    }
+    let base_bundle_id = if force {
+        ""
+    } else {
+        latest
+            .as_ref()
+            .map(|item| item.bundle_id.as_str())
+            .unwrap_or("")
+    };
+    mark_pending_sync(storage, profile_id, metadata.clone(), latest.as_ref());
+    match upload_profile_bundle(
+        auth,
+        storage,
+        composio,
+        profile_id,
+        "escrow",
+        base_bundle_id,
+        "desktop",
+    ) {
+        Ok(result) => {
+            let metadata = synced_metadata(
+                &result.bundle_id,
+                crate::runtime::model::now_millis(),
+                local_updated_at_ms,
+                "desktop",
+            );
+            if let Err(error) = profile_state::write_metadata(storage, profile_id, &metadata) {
+                log::warn!("could not record cloud sync metadata for {profile_id}: {error}");
+            }
+            Ok(CloudProfileSyncStatus {
+                profile_id: profile_id.to_string(),
+                state: "uploaded".to_string(),
+                bundle_id: Some(result.bundle_id),
+                source: Some("desktop".to_string()),
+                bytes: result.bytes,
+                created_at_ms: crate::runtime::model::now_millis(),
+                local_updated_at_ms,
+                pending: false,
+                message: "This computer's browser state was saved to Cloud.".to_string(),
+            })
+        }
+        Err(error) => {
+            mark_pending_sync(storage, profile_id, metadata, latest.as_ref());
+            let state = if error.code == "CLOUD_PROFILE_CONFLICT" {
+                "conflict"
+            } else {
+                "pending"
+            };
+            Ok(CloudProfileSyncStatus {
+                profile_id: profile_id.to_string(),
+                state: state.to_string(),
+                bundle_id: latest.as_ref().map(|item| item.bundle_id.clone()),
+                source: latest.as_ref().map(|item| item.source.clone()),
+                bytes: latest.as_ref().map(|item| item.bytes).unwrap_or(0),
+                created_at_ms: latest.as_ref().map(|item| item.created_at_ms).unwrap_or(0),
+                local_updated_at_ms,
+                pending: true,
+                message: error.message,
+            })
+        }
+    }
+}
+
+fn probe_profile_status(
+    auth: &AuthManager,
+    storage: &StoragePaths,
+    profile_id: &str,
+) -> Result<CloudProfileSyncStatus, KeresError> {
+    let local_updated_at_ms =
+        profile_state::latest_modified_ms(&storage.profiles_dir.join(profile_id));
+    let metadata = read_sync_metadata(storage, profile_id);
+    let pending = metadata
+        .as_ref()
+        .map(|item| item.pending_local_changes)
+        .unwrap_or(false);
+    let client = match client(auth) {
+        Ok(client) => client,
+        Err(error) => {
+            return Ok(unavailable_status(
+                profile_id,
+                local_updated_at_ms,
+                pending,
+                error.message,
+            ));
+        }
+    };
+    let latest = match client.latest_bundle_optional(&storage.workspace_id, profile_id) {
+        Ok(latest) => latest,
+        Err(error) => {
+            return Ok(unavailable_status(
+                profile_id,
+                local_updated_at_ms,
+                pending,
+                error.message,
+            ));
+        }
+    };
+    let state = profile_state::assess(
+        metadata.as_ref(),
+        latest.as_ref().map(|item| item.bundle_id.as_str()),
+        latest.as_ref().map(|item| item.created_at_ms).unwrap_or(0),
+        local_updated_at_ms,
+    );
+    Ok(sync_status(
+        profile_id,
+        sync_state_name(state),
+        latest.as_ref(),
+        local_updated_at_ms,
+        pending,
+        sync_state_message(state),
+    ))
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudSyncResult {
     pub bundle_id: String,
     pub bytes: u64,
     pub key_mode: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudProfilePullResult {
+    pub bundle_id: String,
+    pub source: String,
+    pub bytes: u64,
+    pub created_at_ms: u64,
+    pub applied: bool,
+    pub local_updated_at_ms: u64,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudProfileSyncStatus {
+    pub profile_id: String,
+    pub state: String,
+    pub bundle_id: Option<String>,
+    pub source: Option<String>,
+    pub bytes: u64,
+    pub created_at_ms: u64,
+    pub local_updated_at_ms: u64,
+    pub pending: bool,
+    pub message: String,
 }
 #[tauri::command]
 pub async fn task_report_remote_alert(
@@ -56,7 +583,7 @@ pub async fn task_report_remote_alert(
     error_code: Option<String>,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), KeresError> {
         let definition = tasks.get(&task_id)?;
         let remote = definition.delivery.as_ref().map(|item| item.remote).unwrap_or(false);
@@ -129,114 +656,343 @@ pub async fn task_report_remote_alert(
 }
 
 #[tauri::command]
+pub async fn cloud_locations(
+    state: State<'_, AppState>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.call_cloud_api("GET", "/v1/cloud/locations", None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn cloud_network_usage(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let workspace_id = workspace_id.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = format!(
+            "/v1/cloud/network-usage?workspaceId={}",
+            workspace_id.replace('%', "%25")
+        );
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn cloud_sync_profile(
     state: State<'_, AppState>,
     profile_group_id: String,
     key_mode: Option<String>,
 ) -> Result<CloudSyncResult, KeresErrorDto> {
     let auth = state.auth.clone();
-    let storage = state.storage.clone();
-    let tasks = state.tasks.clone();
-    let profiles = state.profiles.clone();
+    let storage = state.workspace().storage.clone();
+    let workspace_id = storage.workspace_id.clone();
+    let tasks = state.workspace().tasks.clone();
+    let profiles = state.workspace().profiles.clone();
     let composio = state.composio.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tauri::async_runtime::spawn_blocking(move || -> Result<CloudSyncResult, KeresError> {
         let key_mode = key_mode.unwrap_or_else(|| "escrow".to_string());
-        let credentials = KeyringCredentialStore;
-        let (_, stored_key) = credentials
-            .get(CLOUD_BUNDLE_KEY_ID)?
-            .unwrap_or_else(|| (String::new(), String::new()));
-        let data_key = if stored_key.trim().is_empty() {
-            use rand::RngCore;
-            let mut bytes = [0u8; 32];
-            rand::thread_rng().fill_bytes(&mut bytes);
-            use base64::Engine as _;
-            let key = base64::engine::general_purpose::STANDARD.encode(bytes);
-            credentials.set(CLOUD_BUNDLE_KEY_ID, "cloud-bundle", &key)?;
-            key
-        } else {
-            stored_key
-        };
-        let passphrase = Zeroizing::new(data_key.clone());
-        let mut provider_keys = Vec::new();
-        if key_mode == "escrow" {
-            for kind in crate::agent::model::ProviderKind::USER_SELECTABLE {
-                let id = crate::agent::manager::credential_id(kind);
-                if let Ok(Some((_, key))) = credentials.get(&id) {
-                    if !key.trim().is_empty() {
-                        provider_keys.push((kind.as_str().to_string(), key));
-                    }
-                }
+        let result = upload_profile_bundle(
+            &auth,
+            &storage,
+            &composio,
+            &profile_group_id,
+            &key_mode,
+            "",
+            "desktop",
+        )?;
+        let local_updated_at_ms =
+            profile_state::latest_modified_ms(&storage.profiles_dir.join(&profile_group_id));
+        let metadata = synced_metadata(
+            &result.bundle_id,
+            crate::runtime::model::now_millis(),
+            local_updated_at_ms,
+            "desktop",
+        );
+        if let Err(error) = profile_state::write_metadata(&storage, &profile_group_id, &metadata) {
+            log::warn!("could not record cloud sync metadata for {profile_group_id}: {error}");
+        }
+        let client = client(&auth)?;
+        if let Ok(definitions) = tasks.list() {
+            let catalog: Vec<(String, String)> = definitions
+                .iter()
+                .filter(|task| {
+                    matches!(
+                        task.execution_target,
+                        crate::tasks::model::ExecutionTarget::Cloud
+                    ) && task.schedule.is_none()
+                })
+                .map(|task| (task.id.clone(), task.name.clone()))
+                .collect();
+            let _ =
+                client.sync_task_catalog(Some(workspace_id.as_str()), &profile_group_id, &catalog);
+        }
+        let profile_catalog: Vec<(String, String, String)> = profiles
+            .list()
+            .into_iter()
+            .map(|profile| {
+                (
+                    profile.id,
+                    profile.name,
+                    format!("{:?}", profile.engine).to_lowercase(),
+                )
+            })
+            .collect();
+        let _ = client.sync_profile_catalog(Some(workspace_id.as_str()), &profile_catalog);
+        Ok(result)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn cloud_pull_profile(
+    state: State<'_, AppState>,
+    profile_id: String,
+    force: Option<bool>,
+) -> Result<CloudProfilePullResult, KeresErrorDto> {
+    let force = force.unwrap_or(false);
+    let auth = state.auth.clone();
+    let storage = state.workspace().storage.clone();
+    let profiles = state.workspace().profiles.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<CloudProfilePullResult, KeresError> {
+        profiles.get(&profile_id)?;
+        let workspace_id = storage.workspace_id.clone();
+        let local_updated_at_ms =
+            profile_state::latest_modified_ms(&storage.profiles_dir.join(&profile_id));
+        let metadata = read_sync_metadata(&storage, &profile_id);
+        let client = client(&auth)?;
+        let latest = client.latest_bundle(&workspace_id, &profile_id)?;
+        let state = profile_state::assess(
+            metadata.as_ref(),
+            Some(latest.bundle_id.as_str()),
+            latest.created_at_ms,
+            local_updated_at_ms,
+        );
+        if !force && state != ProfileSyncState::CloudNewer {
+            return Ok(CloudProfilePullResult {
+                bundle_id: latest.bundle_id,
+                source: latest.source,
+                bytes: latest.bytes,
+                created_at_ms: latest.created_at_ms,
+                applied: false,
+                local_updated_at_ms,
+                state: sync_state_name(state).to_string(),
+            });
+        }
+        apply_profile_bundle(&auth, &storage, &profiles, &profile_id, &latest)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+/// Checks cloud state before a manual desktop profile launch. Cloud changes are
+/// applied automatically; a genuine two-sided conflict is returned to the UI so
+/// the launch can pause until the user chooses a version.
+#[tauri::command]
+pub async fn cloud_profile_launch_plan(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<CloudProfileSyncStatus, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let storage = state.workspace().storage.clone();
+    let profiles = state.workspace().profiles.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<CloudProfileSyncStatus, KeresError> {
+        let descriptor = profiles.get(&profile_id)?;
+        let local_updated_at_ms =
+            profile_state::latest_modified_ms(&storage.profiles_dir.join(&profile_id));
+        if matches!(
+            descriptor.status,
+            crate::profile::model::ProfileState::Starting
+                | crate::profile::model::ProfileState::Running
+        ) {
+            return Ok(sync_status(
+                &profile_id,
+                "running",
+                None,
+                local_updated_at_ms,
+                false,
+                "This profile is already running.",
+            ));
+        }
+        let metadata = read_sync_metadata(&storage, &profile_id);
+        let pending = metadata
+            .as_ref()
+            .map(|item| item.pending_local_changes)
+            .unwrap_or(false);
+        let client = match client(&auth) {
+            Ok(client) => client,
+            Err(error) => {
+                return Ok(unavailable_status(
+                    &profile_id,
+                    local_updated_at_ms,
+                    pending,
+                    error.message,
+                ));
             }
-            // Delivery execution needs the Composio project key too. It
-            // travels inside the same encrypted escrow envelope and is
-            // restored into the runner's in-memory credential store.
-            // Managed mode (ADR-072) never escrows a key: the runner calls
-            // the Keres backend with its job token instead.
-            if composio.effective_mode() == crate::config::IntegrationMode::Byo {
-                if let Ok(Some((_, key))) =
-                    credentials.get(crate::integrations::composio::manager::API_KEY_CREDENTIAL_ID)
-                {
-                    if !key.trim().is_empty() {
-                        provider_keys.push(("composio".to_string(), key));
-                    }
+        };
+        let latest = match client.latest_bundle_optional(&storage.workspace_id, &profile_id) {
+            Ok(latest) => latest,
+            Err(error) => {
+                return Ok(unavailable_status(
+                    &profile_id,
+                    local_updated_at_ms,
+                    pending,
+                    error.message,
+                ));
+            }
+        };
+        let state = profile_state::assess(
+            metadata.as_ref(),
+            latest.as_ref().map(|item| item.bundle_id.as_str()),
+            latest.as_ref().map(|item| item.created_at_ms).unwrap_or(0),
+            local_updated_at_ms,
+        );
+        if state == ProfileSyncState::CloudNewer {
+            let Some(latest) = latest else {
+                return Ok(sync_status(
+                    &profile_id,
+                    "noCloud",
+                    None,
+                    local_updated_at_ms,
+                    pending,
+                    sync_state_message(ProfileSyncState::NoCloud),
+                ));
+            };
+            return match apply_profile_bundle(&auth, &storage, &profiles, &profile_id, &latest) {
+                Ok(result) => Ok(sync_status(
+                    &profile_id,
+                    "pulled",
+                    Some(&latest),
+                    result.local_updated_at_ms,
+                    false,
+                    "Cloud browser changes were applied before launch.",
+                )),
+                Err(error) => Ok(unavailable_status(
+                    &profile_id,
+                    local_updated_at_ms,
+                    pending,
+                    format!("Cloud state could not be applied: {}", error.message),
+                )),
+            };
+        }
+        Ok(sync_status(
+            &profile_id,
+            sync_state_name(state),
+            latest.as_ref(),
+            local_updated_at_ms,
+            pending,
+            sync_state_message(state),
+        ))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn cloud_profile_sync_status(
+    state: State<'_, AppState>,
+    profile_id: String,
+) -> Result<CloudProfileSyncStatus, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let storage = state.workspace().storage.clone();
+    let profiles = state.workspace().profiles.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        profiles.get(&profile_id)?;
+        probe_profile_status(&auth, &storage, &profile_id)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+/// Saves a stopped local profile to Cloud when this computer has newer state.
+/// Automatic callers pass force=false; explicit recovery actions may force an
+/// upload after the user has chosen this computer's state.
+#[tauri::command]
+pub async fn cloud_profile_publish(
+    state: State<'_, AppState>,
+    profile_id: String,
+    force: Option<bool>,
+) -> Result<CloudProfileSyncStatus, KeresErrorDto> {
+    let force = force.unwrap_or(false);
+    let auth = state.auth.clone();
+    let storage = state.workspace().storage.clone();
+    let profiles = state.workspace().profiles.clone();
+    let composio = state.composio.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<CloudProfileSyncStatus, KeresError> {
+        let descriptor = profiles.get(&profile_id)?;
+        let local_updated_at_ms =
+            profile_state::latest_modified_ms(&storage.profiles_dir.join(&profile_id));
+        if matches!(
+            descriptor.status,
+            crate::profile::model::ProfileState::Starting
+                | crate::profile::model::ProfileState::Running
+        ) {
+            return Ok(sync_status(
+                &profile_id,
+                "running",
+                None,
+                local_updated_at_ms,
+                false,
+                "Stop the browser before saving its state to Cloud.",
+            ));
+        }
+        publish_profile_inner(&auth, &storage, &composio, &profile_id, force)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+/// Retries uploads that failed while the app was shutting down or offline.
+/// Called once at startup. Cloud-side conflicts stay pending instead of being
+/// forced over a newer PWA copy.
+#[tauri::command]
+pub async fn cloud_flush_pending_profiles(
+    state: State<'_, AppState>,
+) -> Result<u64, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let storage = state.workspace().storage.clone();
+    let profiles = state.workspace().profiles.clone();
+    let composio = state.composio.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<u64, KeresError> {
+        let mut uploaded = 0;
+        for descriptor in profiles.list() {
+            let Some(metadata) = read_sync_metadata(&storage, &descriptor.id) else {
+                continue;
+            };
+            if !metadata.pending_local_changes {
+                continue;
+            }
+            if matches!(
+                descriptor.status,
+                crate::profile::model::ProfileState::Starting
+                    | crate::profile::model::ProfileState::Running
+            ) {
+                continue;
+            }
+            if let Ok(status) =
+                publish_profile_inner(&auth, &storage, &composio, &descriptor.id, false)
+            {
+                if status.state == "uploaded" {
+                    uploaded += 1;
                 }
             }
         }
-        let output = storage.temp_dir.join(format!(
-            "keres-cloud-bundle-{}.json",
-            crate::runtime::model::now_millis()
-        ));
-        let created = sync::create_bundle(&storage, &passphrase, &provider_keys, &output);
-        let result = created.and_then(|created| {
-            let bytes = std::fs::read(&output)
-                .map_err(|error| KeresError::io("unable to read the cloud bundle", error))?;
-            let client = client(&auth)?;
-            let bundle_id = client.sync_bundle(
-                &profile_group_id,
-                1,
-                &created.sha256,
-                created.bytes,
-                &key_mode,
-                if key_mode == "escrow" {
-                    Some(data_key.as_str())
-                } else {
-                    None
-                },
-                &bytes,
-            )?;
-            if let Ok(definitions) = tasks.list() {
-                let catalog: Vec<(String, String)> = definitions
-                    .iter()
-                    .filter(|task| {
-                        matches!(
-                            task.execution_target,
-                            crate::tasks::model::ExecutionTarget::Cloud
-                        ) && task.schedule.is_none()
-                    })
-                    .map(|task| (task.id.clone(), task.name.clone()))
-                    .collect();
-                let _ = client.sync_task_catalog(&profile_group_id, &catalog);
-            }
-            let profile_catalog: Vec<(String, String, String)> = profiles
-                .list()
-                .into_iter()
-                .map(|profile| {
-                    (
-                        profile.id,
-                        profile.name,
-                        format!("{:?}", profile.engine).to_lowercase(),
-                    )
-                })
-                .collect();
-            let _ = client.sync_profile_catalog(&profile_catalog);
-            Ok(CloudSyncResult {
-                bundle_id,
-                bytes: created.bytes,
-                key_mode,
-            })
-        });
-        let _ = std::fs::remove_file(&output);
-        result
+        Ok(uploaded)
     })
     .await
     .map_err(join_error)?
@@ -246,7 +1002,8 @@ pub async fn cloud_sync_profile(
 #[tauri::command]
 pub async fn cloud_sync_profile_catalog(state: State<'_, AppState>) -> Result<u64, KeresErrorDto> {
     let auth = state.auth.clone();
-    let profiles = state.profiles.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    let profiles = state.workspace().profiles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let catalog: Vec<(String, String, String)> = profiles
             .list()
@@ -259,7 +1016,7 @@ pub async fn cloud_sync_profile_catalog(state: State<'_, AppState>) -> Result<u6
                 )
             })
             .collect();
-        client(&auth)?.sync_profile_catalog(&catalog)
+        client(&auth)?.sync_profile_catalog(Some(workspace_id.as_str()), &catalog)
     })
     .await
     .map_err(join_error)?
@@ -272,7 +1029,8 @@ pub async fn cloud_sync_task_catalog(
     profile_group_id: String,
 ) -> Result<u64, KeresErrorDto> {
     let auth = state.auth.clone();
-    let tasks = state.tasks.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let definitions = tasks.list()?;
         let catalog: Vec<(String, String)> = definitions
@@ -285,7 +1043,7 @@ pub async fn cloud_sync_task_catalog(
             })
             .map(|task| (task.id, task.name))
             .collect();
-        client(&auth)?.sync_task_catalog(&profile_group_id, &catalog)
+        client(&auth)?.sync_task_catalog(Some(workspace_id.as_str()), &profile_group_id, &catalog)
     })
     .await
     .map_err(join_error)?
@@ -391,7 +1149,8 @@ pub async fn cloud_sync_schedule(
     task_id: String,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let definition = tasks.get(&task_id)?;
         let schedule = definition.schedule.clone().ok_or_else(|| {
@@ -414,7 +1173,7 @@ pub async fn cloud_sync_schedule(
             .map(|next| next.saturating_sub(run_at_ms))
             .unwrap_or(0);
         let client = client(&auth)?;
-        let status = client.status()?;
+        let status = client.status(Some(workspace_id.as_str()))?;
         let machine = status.machines.first().ok_or_else(|| {
             KeresError::new(
                 "CLOUD_NOT_CONFIGURED",
@@ -459,6 +1218,7 @@ pub async fn cloud_sync_schedule(
         });
         client.sync_schedule(&SyncScheduleRequest {
             task_id: &task_id,
+            workspace_id: workspace_id.as_str(),
             task_name: &definition.name,
             schedule_label: &schedule_label,
             profile_group_id: &machine.profile_group_id,
@@ -482,10 +1242,13 @@ pub async fn cloud_enroll_server(
     profile_group_id: String,
 ) -> Result<CloudEnrollDto, KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.enroll_byo(&profile_group_id))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.enroll_byo(&profile_group_id, Some(workspace_id.as_str()))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 #[tauri::command]
 pub async fn cloud_close_remote_login(
@@ -504,11 +1267,14 @@ pub async fn cloud_files_list(
     path: Option<String>,
 ) -> Result<CloudFilesListDto, KeresErrorDto> {
     let auth = state.auth.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     let path = path.unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.list_cloud_files(&path))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.list_cloud_files(&workspace_id, &path)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -518,8 +1284,9 @@ pub async fn cloud_files_upload(
     local_path: String,
 ) -> Result<CloudFileEntryDto, KeresErrorDto> {
     let auth = state.auth.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.upload_cloud_file(&path, &local_path)
+        client(&auth)?.upload_cloud_file(&workspace_id, &path, &local_path)
     })
     .await
     .map_err(join_error)?
@@ -533,8 +1300,9 @@ pub async fn cloud_files_download(
     destination: String,
 ) -> Result<u64, KeresErrorDto> {
     let auth = state.auth.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.download_cloud_file(&path, &destination)
+        client(&auth)?.download_cloud_file(&workspace_id, &path, &destination)
     })
     .await
     .map_err(join_error)?
@@ -547,10 +1315,13 @@ pub async fn cloud_files_delete(
     path: String,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.delete_cloud_path(&path))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.delete_cloud_path(&workspace_id, &path)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -559,10 +1330,13 @@ pub async fn cloud_files_create_folder(
     path: String,
 ) -> Result<CloudFileEntryDto, KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.create_cloud_folder(&path))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.create_cloud_folder(&workspace_id, &path)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -610,7 +1384,8 @@ pub async fn cloud_files_preview(
     path: String,
 ) -> Result<CloudFilePreviewDto, KeresErrorDto> {
     let auth = state.auth.clone();
-    let temp_dir = state.storage.temp_dir.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    let temp_dir = state.workspace().storage.temp_dir.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<CloudFilePreviewDto, KeresError> {
         use base64::Engine as _;
         let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -624,7 +1399,11 @@ pub async fn cloud_files_preview(
             }
         ));
         let result = (|| {
-            client(&auth)?.download_cloud_file(&path, local.to_string_lossy().as_ref())?;
+            client(&auth)?.download_cloud_file(
+                &workspace_id,
+                &path,
+                local.to_string_lossy().as_ref(),
+            )?;
             let metadata = std::fs::metadata(&local)
                 .map_err(|error| KeresError::io("unable to inspect cloud file", error))?;
             if let Some(mime) = preview_mime(&extension) {
@@ -686,8 +1465,9 @@ pub async fn cloud_files_copy(
     to_path: String,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.copy_cloud_path(&from_path, &to_path)
+        client(&auth)?.copy_cloud_path(&workspace_id, &from_path, &to_path)
     })
     .await
     .map_err(join_error)?
@@ -701,8 +1481,9 @@ pub async fn cloud_files_move(
     to_path: String,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.move_cloud_path(&from_path, &to_path)
+        client(&auth)?.move_cloud_path(&workspace_id, &from_path, &to_path)
     })
     .await
     .map_err(join_error)?
@@ -804,9 +1585,12 @@ pub async fn cloud_clear_jobs(state: State<'_, AppState>) -> Result<u64, KeresEr
 }
 
 #[tauri::command]
-pub async fn cloud_status(state: State<'_, AppState>) -> Result<CloudStatusDto, KeresErrorDto> {
+pub async fn cloud_status(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<CloudStatusDto, KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.status())
+    tauri::async_runtime::spawn_blocking(move || client(&auth)?.status(workspace_id.as_deref()))
         .await
         .map_err(join_error)?
         .map_err(Into::into)
@@ -820,6 +1604,8 @@ pub async fn cloud_enable(
     size: Option<String>,
     cloud_pack: Option<String>,
     region: Option<String>,
+    connection_mode: Option<String>,
+    workspace_id: Option<String>,
 ) -> Result<CloudMachineDto, KeresErrorDto> {
     let auth = state.auth.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -830,6 +1616,8 @@ pub async fn cloud_enable(
             size: size.unwrap_or_else(|| "standard".to_string()),
             cloud_pack: cloud_pack.unwrap_or_else(|| "balanced".to_string()),
             key_mode: key_mode.unwrap_or_else(|| "device".to_string()),
+            connection_mode,
+            workspace_id: workspace_id.filter(|id| !id.is_empty()),
         };
         client(&auth)?.enable(&request)
     })
@@ -867,15 +1655,21 @@ pub async fn cloud_run_now(
     state: State<'_, AppState>,
     task_id: String,
     profile_group_id: String,
+    workspace_id: Option<String>,
 ) -> Result<CloudJobDto, KeresErrorDto> {
     let auth = state.auth.clone();
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let task_name = tasks
             .get(&task_id)
             .map(|definition| definition.name)
             .unwrap_or_default();
-        client(&auth)?.run_now(&task_id, &task_name, &profile_group_id)
+        client(&auth)?.run_now(
+            &task_id,
+            &task_name,
+            &profile_group_id,
+            workspace_id.as_deref(),
+        )
     })
     .await
     .map_err(join_error)?

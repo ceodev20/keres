@@ -30,6 +30,7 @@ pub fn network_get(
 ) -> Result<NetworkStatus, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .profiles
         .get(&profile_id)
         .map_err(KeresErrorDto::from)?;
@@ -42,6 +43,7 @@ pub fn network_get(
 pub fn network_validate(state: State<AppState>, profile_id: String) -> Result<(), KeresErrorDto> {
     validate_id(&profile_id)?;
     let descriptor = state
+        .workspace()
         .profiles
         .get(&profile_id)
         .map_err(KeresErrorDto::from)?;
@@ -61,10 +63,12 @@ pub async fn network_test(
 ) -> Result<NetworkTestResult, KeresErrorDto> {
     validate_id(&profile_id)?;
     let descriptor = state
+        .workspace()
         .profiles
         .get(&profile_id)
         .map_err(KeresErrorDto::from)?;
     let engine = state
+        .workspace()
         .profiles
         .resolve_engine_preference(descriptor.engine)
         .map_err(KeresErrorDto::from)?;
@@ -107,6 +111,7 @@ pub fn credential_set(
     validate_id(&profile_id)?;
     // Enterprise guard (Stage 18): credentials are profile-sensitive.
     state
+        .workspace()
         .enterprise
         .enforce_local(
             crate::enterprise::Permission::ProfileCredentials,
@@ -114,6 +119,7 @@ pub fn credential_set(
         )
         .map_err(KeresErrorDto::from)?;
     let descriptor = state
+        .workspace()
         .profiles
         .get(&profile_id)
         .map_err(KeresErrorDto::from)?;
@@ -144,6 +150,7 @@ pub fn credential_set(
         };
     }
     state
+        .workspace()
         .profiles
         .update(
             &profile_id,
@@ -163,6 +170,7 @@ pub fn credential_set(
 pub fn credential_clear(state: State<AppState>, profile_id: String) -> Result<(), KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .enforce_local(
             crate::enterprise::Permission::ProfileCredentials,
@@ -170,6 +178,7 @@ pub fn credential_clear(state: State<AppState>, profile_id: String) -> Result<()
         )
         .map_err(KeresErrorDto::from)?;
     let descriptor = state
+        .workspace()
         .profiles
         .get(&profile_id)
         .map_err(KeresErrorDto::from)?;
@@ -187,6 +196,7 @@ pub fn credential_clear(state: State<AppState>, profile_id: String) -> Result<()
             proxy.auth = ProxyAuth::None;
         }
         state
+            .workspace()
             .profiles
             .update(
                 &profile_id,

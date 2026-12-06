@@ -5,6 +5,10 @@ use serde::Serialize;
 
 use crate::errors::KeresError;
 
+pub mod workspace;
+
+pub use workspace::{claim_legacy_default, is_valid_workspace_id, set_active_workspace};
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathInfoDto {
@@ -110,7 +114,15 @@ pub fn unique_path(path: &Path, is_dir: bool) -> PathBuf {
 /// Directory layouts can be extended in later stages without changing callers.
 #[derive(Debug, Clone)]
 pub struct StoragePaths {
+    /// Workspace-scoped data root. Every profile/task/recording/etc. path is
+    /// derived from this value.
     pub data_dir: PathBuf,
+    /// Global app root that owns the workspace catalog, auth, runtimes, and
+    /// endpoint files.
+    pub app_data_dir: PathBuf,
+    pub workspaces_dir: PathBuf,
+    pub workspace_id: String,
+    pub workspace_dir: PathBuf,
     pub cache_dir: PathBuf,
     pub log_dir: PathBuf,
     pub temp_dir: PathBuf,
@@ -148,7 +160,11 @@ impl StoragePaths {
             .temp_dir()
             .map_err(|error| KeresError::io("unable to resolve temporary directory", error))?;
 
-        Ok(Self::from_base(data_dir, cache_dir, log_dir, temp_dir))
+        let active = workspace::active_workspace_id(&data_dir);
+        workspace::migrate_legacy_layout(&data_dir, &active)?;
+        Ok(Self::from_workspace(
+            data_dir, cache_dir, log_dir, temp_dir, &active,
+        ))
     }
 
     /// Headless resolution for the Stage 28 CLI (`keres-cli`), which runs
@@ -217,11 +233,14 @@ impl StoragePaths {
             (data, cache, logs)
         };
 
-        Ok(Self::from_base(
+        let active = workspace::active_workspace_id(&data_dir);
+        workspace::migrate_legacy_layout(&data_dir, &active)?;
+        Ok(Self::from_workspace(
             data_dir,
             cache_dir,
             log_dir,
             std::env::temp_dir(),
+            &active,
         ))
     }
 
@@ -243,6 +262,10 @@ impl StoragePaths {
         let config_dir = data_dir.join("config");
         let config_file = config_dir.join("config.json");
         Self {
+            app_data_dir: data_dir.clone(),
+            workspaces_dir: data_dir.join("workspaces"),
+            workspace_id: workspace::DEFAULT_WORKSPACE_ID.to_string(),
+            workspace_dir: data_dir.clone(),
             data_dir,
             cache_dir,
             log_dir,
@@ -260,8 +283,32 @@ impl StoragePaths {
         }
     }
 
+    /// Builds paths for one physical workspace. `app_data_dir` is the global
+    /// root; all user data lives under `workspaces/<id>`.
+    pub fn from_workspace(
+        app_data_dir: PathBuf,
+        cache_dir: PathBuf,
+        log_dir: PathBuf,
+        temp_dir: PathBuf,
+        workspace_id: &str,
+    ) -> Self {
+        let workspace_dir = app_data_dir.join("workspaces").join(workspace_id);
+        let mut paths = Self::from_base(workspace_dir.clone(), cache_dir, log_dir, temp_dir);
+        paths.app_data_dir = app_data_dir.clone();
+        paths.workspaces_dir = app_data_dir.join("workspaces");
+        paths.workspace_id = workspace_id.to_string();
+        paths.workspace_dir = workspace_dir;
+        // Engines and sidecars are shared across workspaces; they are not
+        // repeated per tenant.
+        paths.runtime_dir = app_data_dir.join("runtimes");
+        paths
+    }
+
     pub fn ensure_dirs(&self) -> Result<(), KeresError> {
         for dir in [
+            &self.app_data_dir,
+            &self.workspaces_dir,
+            &self.workspace_dir,
             &self.data_dir,
             &self.cache_dir,
             &self.log_dir,
@@ -285,6 +332,9 @@ impl StoragePaths {
 
     pub fn to_dto(&self) -> Vec<PathInfoDto> {
         let locations: Vec<(&str, &Path)> = vec![
+            ("app_data", &self.app_data_dir),
+            ("workspaces", &self.workspaces_dir),
+            ("workspace", &self.workspace_dir),
             ("data", &self.data_dir),
             ("cache", &self.cache_dir),
             ("logs", &self.log_dir),
@@ -341,6 +391,26 @@ mod tests {
     fn config_file_lives_in_config_dir() {
         let paths = temp_paths();
         assert_eq!(paths.config_file, paths.config_dir.join("config.json"));
+    }
+
+    #[test]
+    fn workspace_paths_stay_under_their_workspace_root() {
+        let base = tempfile::tempdir().unwrap();
+        let paths = StoragePaths::from_workspace(
+            base.path().join("app"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+            "ws_client",
+        );
+        assert_eq!(paths.workspace_id, "ws_client");
+        assert_eq!(
+            paths.workspace_dir,
+            base.path().join("app").join("workspaces").join("ws_client")
+        );
+        assert!(paths.profiles_dir.starts_with(&paths.workspace_dir));
+        assert!(paths.tasks_dir.starts_with(&paths.workspace_dir));
+        assert_eq!(paths.runtime_dir, base.path().join("app").join("runtimes"));
     }
 
     #[test]

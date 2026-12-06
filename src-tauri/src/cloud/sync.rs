@@ -75,6 +75,36 @@ pub fn create_bundle(
     provider_keys: &[(String, String)],
     output: &Path,
 ) -> Result<CreatedBundle, KeresError> {
+    create_bundle_internal(storage, passphrase, provider_keys, None, output)
+}
+
+/// Builds a bundle containing one profile plus the workspace task/agent data.
+/// Cloud browser state belongs to one profile; uploading every profile made
+/// each sync unnecessarily large and made stale writes more likely.
+pub fn create_profile_bundle(
+    storage: &StoragePaths,
+    passphrase: &Zeroizing<String>,
+    provider_keys: &[(String, String)],
+    profile_id: &str,
+    output: &Path,
+) -> Result<CreatedBundle, KeresError> {
+    let safe = !profile_id.is_empty()
+        && !profile_id.contains('/')
+        && !profile_id.contains('\\')
+        && !profile_id.contains("..");
+    if !safe {
+        return Err(cloud_error("CLOUD_INVALID_BUNDLE", "invalid profile id"));
+    }
+    create_bundle_internal(storage, passphrase, provider_keys, Some(profile_id), output)
+}
+
+fn create_bundle_internal(
+    storage: &StoragePaths,
+    passphrase: &Zeroizing<String>,
+    provider_keys: &[(String, String)],
+    profile_id: Option<&str>,
+    output: &Path,
+) -> Result<CreatedBundle, KeresError> {
     const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
     let mut buffer = Cursor::new(Vec::new());
     let mut total: u64 = 0;
@@ -93,6 +123,22 @@ pub fn create_bundle(
         ] {
             if !root.exists() {
                 continue;
+            }
+            if name == "profiles" {
+                if let Some(profile_id) = profile_id {
+                    let profile_root = root.join(profile_id);
+                    if profile_root.exists() {
+                        add_directory(
+                            &mut writer,
+                            &profile_root,
+                            &format!("profiles/{profile_id}"),
+                            options,
+                            &mut total,
+                            MAX_ARCHIVE_BYTES,
+                        )?;
+                    }
+                    continue;
+                }
             }
             add_directory(
                 &mut writer,
@@ -233,6 +279,21 @@ pub fn install_bundle(
     install_bundle_at(bundle_path, passphrase, &paths)
 }
 
+/// Installs only one profile from a bundle. Used when pulling cloud browser
+/// state back to the desktop without replacing local tasks/agents.
+pub fn install_profile_bundle(
+    bundle_path: &Path,
+    passphrase: Option<&Zeroizing<String>>,
+    profile_id: &str,
+    paths: &StoragePaths,
+) -> Result<InstallReport, KeresError> {
+    let bytes = std::fs::read(bundle_path)
+        .map_err(|error| KeresError::io("unable to read cloud bundle", error))?;
+    let payload = decode_payload(&bytes, passphrase)?;
+    paths.ensure_dirs()?;
+    extract_zip(&payload, paths, Some(profile_id), true)
+}
+
 fn install_bundle_at(
     bundle_path: &Path,
     passphrase: Option<&Zeroizing<String>>,
@@ -242,7 +303,7 @@ fn install_bundle_at(
         .map_err(|error| KeresError::io("unable to read cloud bundle", error))?;
     let payload = decode_payload(&bytes, passphrase)?;
     paths.ensure_dirs()?;
-    extract_zip(&payload, paths)
+    extract_zip(&payload, paths, None, false)
 }
 
 fn decode_payload(
@@ -294,7 +355,12 @@ fn decode_payload(
     Ok(plaintext)
 }
 
-fn extract_zip(payload: &[u8], paths: &StoragePaths) -> Result<InstallReport, KeresError> {
+fn extract_zip(
+    payload: &[u8],
+    paths: &StoragePaths,
+    profile_id: Option<&str>,
+    overwrite: bool,
+) -> Result<InstallReport, KeresError> {
     let reader = Cursor::new(payload);
     let mut archive = zip::ZipArchive::new(reader)
         .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "bundle is not a valid archive"))?;
@@ -328,6 +394,16 @@ fn extract_zip(payload: &[u8], paths: &StoragePaths) -> Result<InstallReport, Ke
             continue;
         };
         let relative = sanitize_relative(&relative)?;
+        if let Some(profile_id) = profile_id {
+            let mut parts = relative.components();
+            let first = parts.next().and_then(component_text);
+            if first.as_deref() == Some("profiles") {
+                let second = parts.next().and_then(component_text);
+                if second.as_deref() != Some(profile_id) {
+                    continue;
+                }
+            }
+        }
         let Some(target) = map_target(paths, &relative) else {
             continue;
         };
@@ -341,7 +417,8 @@ fn extract_zip(payload: &[u8], paths: &StoragePaths) -> Result<InstallReport, Ke
         // cookies, logins, or a Cloudflare clearance solved in the cloud
         // browser. Only files that do not exist yet are added.
         let relative_text = relative.to_string_lossy().replace('\\', "/");
-        if relative_text.starts_with("profiles/")
+        if !overwrite
+            && relative_text.starts_with("profiles/")
             && relative_text.contains("/browser-data/")
             && target.exists()
         {
@@ -477,6 +554,56 @@ mod tests {
         let report = install_bundle_at(&output, Some(&passphrase), &storage).unwrap();
         assert!(report.files_written >= 2);
         assert!(storage.tasks_dir.join("task.json").exists());
+    }
+
+    #[test]
+    fn profile_bundle_contains_only_selected_profile_and_overwrites_state() {
+        let base = tempfile::tempdir().unwrap();
+        let source = StoragePaths::from_base(
+            base.path().join("source"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+        );
+        source.ensure_dirs().unwrap();
+        std::fs::create_dir_all(source.profiles_dir.join("p1")).unwrap();
+        std::fs::create_dir_all(source.profiles_dir.join("p2")).unwrap();
+        std::fs::write(
+            source.profiles_dir.join("p1").join("Cookies"),
+            b"cloud-cookie",
+        )
+        .unwrap();
+        std::fs::write(source.profiles_dir.join("p2").join("Cookies"), b"other").unwrap();
+        std::fs::write(source.tasks_dir.join("task.json"), b"{}").unwrap();
+        let passphrase = Zeroizing::new("bundle-test-key".to_string());
+        let output = base.path().join("profile.json");
+        create_profile_bundle(&source, &passphrase, &[], "p1", &output).unwrap();
+
+        let target = StoragePaths::from_base(
+            base.path().join("target"),
+            base.path().join("cache2"),
+            base.path().join("logs2"),
+            base.path().join("temp2"),
+        );
+        target.ensure_dirs().unwrap();
+        std::fs::create_dir_all(target.profiles_dir.join("p1")).unwrap();
+        std::fs::create_dir_all(target.profiles_dir.join("p2")).unwrap();
+        std::fs::write(
+            target.profiles_dir.join("p1").join("Cookies"),
+            b"local-cookie",
+        )
+        .unwrap();
+        std::fs::write(target.profiles_dir.join("p2").join("Cookies"), b"keep").unwrap();
+
+        install_profile_bundle(&output, Some(&passphrase), "p1", &target).unwrap();
+        assert_eq!(
+            std::fs::read(target.profiles_dir.join("p1").join("Cookies")).unwrap(),
+            b"cloud-cookie"
+        );
+        assert_eq!(
+            std::fs::read(target.profiles_dir.join("p2").join("Cookies")).unwrap(),
+            b"keep"
+        );
     }
 
     #[test]

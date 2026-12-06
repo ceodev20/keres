@@ -46,7 +46,7 @@ interface TaskStore {
   previewSchedule: (schedule: ScheduleRequest, count?: number) => Promise<number[] | null>;
   /**
    * Creates an LLM-free replay task for a human recording and arms it on a
-   * schedule: create Ã¢â€ ’ activate Ã¢â€ ’ schedule. Returns the task, or null with
+   * schedule: create → activate → schedule. Returns the task, or null with
    * `error` set when any step fails.
    */
   scheduleRecordingReplay: (request: {
@@ -58,7 +58,7 @@ interface TaskStore {
   }) => Promise<TaskDefinition | null>;
   /**
    * Creates an LLM-free replay task for a human recording without a schedule:
-   * create Ã¢â€ ’ activate, ready for manual runs. Returns the task, or null with
+   * create → activate, ready for manual runs. Returns the task, or null with
    * `error` set when any step fails.
    */
   createRecordingReplay: (request: {
@@ -327,7 +327,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         delivery: delivery ?? null,
         recordingId,
       });
-      // Draft Ã¢â€ ’ Ready (arming), then attach the schedule. No run is queued.
+      // Draft → Ready (arming), then attach the schedule. No run is queued.
       await api.activateTask(task.id);
       const armed = await api.setSchedule(task.id, schedule);
       await get().load();
@@ -351,7 +351,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         executionTarget: "recording",
         recordingId,
       });
-      // Draft A�A�A��,� �?T Ready (arming). No schedule, no run queued.
+      // Draft or captured task, ready to arm. No schedule and no run queued.
       await api.activateTask(task.id);
       await get().load();
       set({ busyId: null });
@@ -472,7 +472,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
   clearError: () => set({ error: null }),
 
   initTaskEvents: async () => {
-    // ONE pump for the webview lifetime Ã¢â‚¬â€ the bus has no unsubscribe
+    // ONE pump for the webview lifetime — the bus has no unsubscribe
     // (Stage 12 lesson; the Stage 22 double-feed bug came from exactly this).
     if (taskEventsInitialized) return;
     taskEventsInitialized = true;

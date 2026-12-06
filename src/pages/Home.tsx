@@ -124,7 +124,7 @@ export function Home() {
               onClick={() => void installUpdate()}
               data-testid="home-install-update"
             >
-              {installing ? "Preparing�" : "Update now"}
+              {installing ? "Preparing…" : "Update now"}
             </Button>
           </CardBody>
         </Card>
@@ -281,7 +281,7 @@ export function Home() {
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-faint">
                         <span>{ENGINE_LABELS[profile.engine] ?? "Automatic"}</span>
-                        <span aria-hidden="true">�</span>
+                        <span aria-hidden="true">·</span>
                         <span className="capitalize">{profile.environment}</span>
                       </p>
                     </CardBody>
@@ -302,7 +302,7 @@ export function Home() {
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-text">Workflows</p>
               <p className="mt-0.5 text-xs text-muted">
-                Record a browser workflow once, then replay it on demand or on a schedule � AI steps
+                Record a browser workflow once, then replay it on demand or on a schedule — AI steps
                 in wherever you allow it.
               </p>
               <div className="mt-2">

@@ -9,7 +9,6 @@ import { TasksPanel } from "../components/TasksPanel";
 import { Button, Card, SectionHeader, Tabs, toast } from "../components/ui";
 import { useAgentStore } from "../stores/agentStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
-import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderOverlay } from "../stores/humanRecorderOverlayStore";
 import { useProfileStore } from "../stores/profileStore";
 import { useTaskStore } from "../stores/taskStore";
@@ -33,13 +32,11 @@ export function Agents() {
   const initTaskEvents = useTaskStore((state) => state.initTaskEvents);
   const loadTasks = useTaskStore((state) => state.load);
   const draft = useHumanRecorderDraft();
-  const recordings = useHumanRecordingStore((state) => state.recordings);
-  const loadRecordings = useHumanRecordingStore((state) => state.load);
   const [tab, setTab] = useState("tasks");
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskScheduled, setNewTaskScheduled] = useState(false);
   const localTasks = tasks.filter((task) => task.executionTarget !== "cloud");
-  const scheduledCount = tasks.filter((task) => task.schedule != null).length;
+  const scheduledCount = tasks.filter((task) => task.schedule != null && task.executionTarget !== "cloud").length;
 
   useEffect(() => {
     void loadAgents();
@@ -48,21 +45,20 @@ export function Agents() {
     // The record flow needs the profile registry; without this a user coming
     // straight to Workflows sees an empty profile list downstream.
     void useProfileStore.getState().load();
-    void loadRecordings();
-  }, [loadAgents, initTaskEvents, loadTasks, loadRecordings]);
+  }, [loadAgents, initTaskEvents, loadTasks]);
 
   return (
     <div className="space-y-5">
       <SectionHeader
         title="Tasks"
-        description="Run, schedule, and review the work Keres does. Everything stays on this machine."
+        description="Run, schedule, and review local tasks. Cloud work lives under Cloud."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               onClick={() => navigate("/create")}
               data-testid="new-task-link"
-              title="Describe the outcome, capture steps, or build it yourself"
+              title="Describe the outcome, capture it yourself, or use a saved capture"
             >
               <ListPlus size={12} aria-hidden="true" /> New task
             </Button>
@@ -70,7 +66,7 @@ export function Agents() {
         }
       />
 
-      {/* 2 â€” Tasks, schedules, recordings: one tab each, one word each. */}
+      {/* 2 — Tasks, schedules, recordings: one tab each, one word each. */}
       {draft.steps.length > 0 ? (
         <Card data-testid="continue-draft">
           <div className="flex flex-wrap items-center gap-3 px-5 py-4">
@@ -104,12 +100,15 @@ export function Agents() {
             content: !tasksLoaded ? (
               <p className="text-sm text-muted">Loading tasks...</p>
             ) : (
-              <TasksPanel
-                agents={agents}
-                compact={false}
-                scope="all"
-                onCreate={() => navigate("/create")}
-              />
+              <div className="space-y-4">
+                <FlowTasksPanel />
+                <TasksPanel
+                  agents={agents}
+                  compact={false}
+                  scope="all"
+                  onCreate={() => navigate("/create")}
+                />
+              </div>
             ),
           },
           {
@@ -123,11 +122,6 @@ export function Agents() {
                 }}
               />
             ),
-          },
-          {
-            id: "captured",
-            label: `Captured (${recordings.length})`,
-            content: <FlowTasksPanel />,
           },
         ]}
       />
@@ -149,3 +143,4 @@ export function Agents() {
     </div>
   );
 }
+

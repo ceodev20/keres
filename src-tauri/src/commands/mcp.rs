@@ -21,7 +21,8 @@ fn lock_poisoned() -> KeresError {
 
 #[tauri::command]
 pub fn mcp_status(state: State<'_, AppState>) -> Result<McpStatusDto, KeresErrorDto> {
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let workspace = state.workspace();
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.mcp.status(&config))
 }
 
@@ -42,10 +43,11 @@ pub async fn mcp_configure(
     // administration. Async work cannot run inside the synchronous
     // `guarded` wrapper, so enforcement + audit are applied explicitly.
     if let Err(error) = state
+        .workspace()
         .enterprise
         .enforce_local(Permission::SecurityManage, None)
     {
-        state.enterprise.record_event(
+        state.workspace().enterprise.record_event(
             "security.mcp_configure",
             None,
             None,
@@ -56,7 +58,7 @@ pub async fn mcp_configure(
     }
     match apply_mcp_updates(state.inner(), &updates).await {
         Ok(status) => {
-            state.enterprise.record_event(
+            state.workspace().enterprise.record_event(
                 "security.mcp_configure",
                 None,
                 None,
@@ -66,7 +68,7 @@ pub async fn mcp_configure(
             Ok(status)
         }
         Err(error) => {
-            state.enterprise.record_event(
+            state.workspace().enterprise.record_event(
                 "security.mcp_configure",
                 None,
                 None,
@@ -84,10 +86,11 @@ async fn apply_mcp_updates(
     state: &AppState,
     updates: &McpUpdates,
 ) -> Result<McpStatusDto, KeresError> {
-    let before = serde_json::to_value(&*state.config.read().map_err(|_| lock_poisoned())?)
+    let workspace = state.workspace();
+    let before = serde_json::to_value(&*workspace.config.read().map_err(|_| lock_poisoned())?)
         .map_err(|error| KeresError::internal(error.to_string()))?;
     let settings = {
-        let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+        let mut config = workspace.config.write().map_err(|_| lock_poisoned())?;
         if let Some(enabled) = updates.enabled {
             config.mcp.enabled = enabled;
         }
@@ -100,8 +103,8 @@ async fn apply_mcp_updates(
         config.mcp.validate()?;
         let after = serde_json::to_value(&*config)
             .map_err(|error| KeresError::internal(error.to_string()))?;
-        state.enterprise.check_config_change(&before, &after)?;
-        state.config_manager.save(&config)?;
+        workspace.enterprise.check_config_change(&before, &after)?;
+        workspace.config_manager.save(&config)?;
         log::info!(
             "mcp configuration updated (enabled={}, port={}, preset={})",
             config.mcp.enabled,
@@ -122,7 +125,7 @@ async fn apply_mcp_updates(
     // keep the gateway's authorization in sync with the preset.
     state.gateway.core.set_preset(settings.default_preset);
 
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.mcp.status(&config))
 }
 
@@ -174,12 +177,13 @@ pub async fn mcp_reveal_token(state: State<'_, AppState>) -> Result<String, Kere
 /// Enterprise enforcement for security-manage actions (fail closed).
 fn guard_security_action(state: &AppState, action: &'static str) -> Result<(), KeresError> {
     match state
+        .workspace()
         .enterprise
         .enforce_local(crate::enterprise::Permission::SecurityManage, None)
     {
         Ok(()) => Ok(()),
         Err(error) => {
-            state.enterprise.record_event(
+            state.workspace().enterprise.record_event(
                 action,
                 None,
                 None,
@@ -202,6 +206,7 @@ fn audit_outcome<T>(state: &AppState, action: &'static str, result: &Result<T, K
         ),
     };
     state
+        .workspace()
         .enterprise
         .record_event(action, None, None, audit_result, detail);
 }

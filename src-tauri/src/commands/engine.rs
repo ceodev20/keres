@@ -54,6 +54,7 @@ pub async fn engine_install(
     // Enterprise guard (Stage 18): engine runtimes are organization-managed
     // resources; installing one is an EngineManage action.
     state
+        .workspace()
         .enterprise
         .enforce_local(crate::enterprise::Permission::EngineManage, None)
         .map_err(KeresErrorDto::from)?;
@@ -120,6 +121,7 @@ pub async fn engine_rollback(
     engine: Engine,
 ) -> Result<String, KeresErrorDto> {
     state
+        .workspace()
         .enterprise
         .enforce_local(crate::enterprise::Permission::EngineManage, None)
         .map_err(KeresErrorDto::from)?;

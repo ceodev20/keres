@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   AppWindow,
   ArrowLeft,
-  ArrowRight,
   ChevronDown,
   ChevronRight,
   ListChecks,
@@ -19,10 +18,9 @@ import {
 import { CaptureSetupDialog } from "../components/CaptureSetupDialog";
 import { DescribeTaskDialog } from "../components/DescribeTaskDialog";
 import { HumanRecorder, type HumanRecorderHandle } from "../components/HumanRecorder";
+import { NewTaskDialog } from "../components/NewTaskDialog";
 import { StepComposerDialog } from "../components/StepComposerDialog";
-import { Button, Card, CardBody, Input, Switch, Textarea, toast } from "../components/ui";
-import { WhenPicker } from "../components/WhenPicker";
-import { DESCRIBE_TEMPLATES } from "../lib/describeTemplates";
+import { Button, Card, CardBody, Input, toast } from "../components/ui";
 import { toKeresError } from "../lib/errors";
 import { collectStepVariables, KIND_LABEL, newStep } from "../lib/humanFlow";
 import { actionGroupSummary, groupTimelineSteps } from "../lib/taskTimeline";
@@ -35,7 +33,6 @@ import { useProfileStore } from "../stores/profileStore";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useTaskStore } from "../stores/taskStore";
 import type { WorkflowDefinition } from "../types";
-import type { ScheduleRequest } from "../types";
 import { runAutomationSoon } from "../services/automation";
 import { generateScriptSource } from "../services/humanRecording";
 import { saveWorkflow } from "../services/workflow";
@@ -62,13 +59,13 @@ export function TaskStudio() {
   const developerMode = useDeveloperMode();
   const openRecorder = useHumanRecorderOverlay((state) => state.openFor);
   const draft = useHumanRecorderDraft();
-  const [prompt, setPrompt] = useState("");
+  const prompt = "";
+  const [mode, setMode] = useState<"choose" | "describe" | "capture" | "saved">("choose");
+  const [savedOpen, setSavedOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [replaying, setReplaying] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [scheduled, setScheduled] = useState(false);
-  const [when, setWhen] = useState<ScheduleRequest | null>(null);
   const [showRouter, setShowRouter] = useState(false);
   const [freeBusy, setFreeBusy] = useState<number | null>(null);
   const [captureMode, setCaptureMode] = useState(false);
@@ -94,7 +91,6 @@ export function TaskStudio() {
     void useProfileStore.getState().load();
   }, []);
 
-  const canAsk = prompt.trim().length > 0;
   const hasDraft = draft.steps.length > 0;
   const grouped = useMemo(() => groupTimelineSteps(draft.steps as TimelineStep[]), [draft.steps]);
   const variables = useMemo(() => collectStepVariables(draft.steps), [draft.steps]);
@@ -119,6 +115,7 @@ export function TaskStudio() {
     recorderRef.current?.stop();
     setCaptureMode(false);
     setCaptureStartUrl(null);
+    setMode("choose");
     toast("success", "Capture finished - review the timeline and create the task.");
   }
 
@@ -263,12 +260,6 @@ export function TaskStudio() {
       if (!task) {
         throw new Error(useTaskStore.getState().error ?? "Could not create the task.");
       }
-      if (scheduled && when) {
-        const armed = await useTaskStore.getState().setSchedule(task.id, when);
-        if (!armed) {
-          toast("info", `Task "${task.name}" was created, but the schedule could not be attached.`);
-        }
-      }
       toast("success", `Task "${task.name}" created.`);
       navigate("/agents");
     } catch (cause) {
@@ -295,59 +286,118 @@ export function TaskStudio() {
 
       <div>
         <p className="text-sm font-medium text-brand-600 dark:text-brand-300">New task</p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-text">Create a task</h1>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-text">New task</h1>
         <p className="mt-1 max-w-2xl text-sm text-muted">
-          Tell Keres the outcome. It can browse, read, decide, extract, and send, not just click.
+          Choose how Keres should learn this task. One method at a time, then review before saving.
         </p>
       </div>
 
-      <Card>
-        <CardBody className="space-y-4">
-          <label htmlFor="task-studio-prompt" className="block text-sm font-medium text-text">
-            What should this task get done?
-          </label>
-          <Textarea
-            id="task-studio-prompt"
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            rows={4}
-            placeholder="e.g. Every Monday, download the newest invoice from Acme and email it to accounting@agency.com"
-            data-testid="task-studio-prompt"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              onClick={() => setAskOpen(true)}
-              disabled={!canAsk}
-              data-testid="task-studio-ask"
+      {mode === "choose" && !hasDraft ? (
+        <div className="space-y-3" data-testid="task-studio-methods">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMode("describe");
+                setAskOpen(true);
+              }}
+              data-testid="task-studio-describe"
+              className="rounded-2xl border border-brand-500/40 bg-gradient-to-b from-brand-500/10 to-surface p-4 text-left transition-colors hover:border-brand-500"
             >
-              <Sparkles size={15} aria-hidden="true" />
-              Ask Keres
-            </Button>
-            <Button
-              variant="secondary"
-              onClick={() => setCaptureSetupOpen(true)}
+              <span className="flex items-center gap-2 text-sm font-semibold text-text">
+                <Sparkles size={15} className="text-brand-500" aria-hidden="true" />
+                Describe the outcome
+                <span className="ml-auto rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-medium text-brand-600 dark:text-brand-300">
+                  Recommended
+                </span>
+              </span>
+              <span className="mt-1.5 block text-xs leading-relaxed text-muted">
+                Tell Keres what to do. It runs once in a real browser, then saves the steps as a
+                reusable task.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("capture");
+                setCaptureSetupOpen(true);
+              }}
               data-testid="task-studio-capture"
+              className="rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-brand-500/40 hover:bg-surface2"
             >
-              <MousePointer2 size={15} aria-hidden="true" />
-              Capture steps
-            </Button>
+              <span className="flex items-center gap-2 text-sm font-semibold text-text">
+                <MousePointer2 size={15} className="text-brand-500" aria-hidden="true" />
+                Capture it yourself
+              </span>
+              <span className="mt-1.5 block text-xs leading-relaxed text-muted">
+                Record your own clicks in a browser you control. Best when you already know the
+                exact path.
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("saved");
+                setSavedOpen(true);
+              }}
+              data-testid="task-studio-saved"
+              className="rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-brand-500/40 hover:bg-surface2"
+            >
+              <span className="flex items-center gap-2 text-sm font-semibold text-text">
+                <ListChecks size={15} className="text-brand-500" aria-hidden="true" />
+                Use a saved capture
+              </span>
+              <span className="mt-1.5 block text-xs leading-relaxed text-muted">
+                Start from a browser flow you already recorded, then name it and save it as a task.
+              </span>
+            </button>
             {developerMode ? (
-              <Button
-                variant="ghost"
-                onClick={() => setCaptureSetupOpen(true)}
+              <button
+                type="button"
+                onClick={() => openRecorder(null)}
                 data-testid="task-studio-build"
+                className="rounded-2xl border border-line bg-surface p-4 text-left transition-colors hover:border-brand-500/40 hover:bg-surface2"
               >
-                <ListChecks size={15} aria-hidden="true" />
-                Build by capturing
-              </Button>
+                <span className="flex items-center gap-2 text-sm font-semibold text-text">
+                  <ListChecks size={15} className="text-brand-500" aria-hidden="true" />
+                  Open the full recorder
+                </span>
+                <span className="mt-1.5 block text-xs leading-relaxed text-muted">
+                  Developer Mode: use the complete recorder and step editor.
+                </span>
+              </button>
             ) : null}
           </div>
           <p className="text-xs text-faint">
-            Capture with the Keres pill, or describe the task and let Keres prove it live. The full
-            recorder is available in Developer Mode.
+            Pick one method. You can always add steps, test, and schedule the task after it is
+            saved.
           </p>
-        </CardBody>
-      </Card>
+        </div>
+      ) : null}
+
+      {mode !== "choose" && !hasDraft ? (
+        <div className="flex items-center gap-3" data-testid="task-studio-method-header">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAskOpen(false);
+              setCaptureSetupOpen(false);
+              setSavedOpen(false);
+              setMode("choose");
+            }}
+          >
+            <ArrowLeft size={13} aria-hidden="true" /> Change method
+          </Button>
+          <span className="text-xs text-muted">
+            {mode === "describe"
+              ? "Describe the outcome"
+              : mode === "capture"
+                ? "Capture your own steps"
+                : "Use a saved capture"}
+          </span>
+        </div>
+      ) : null}
 
       {captureMode ? (
         <div
@@ -559,16 +609,6 @@ export function TaskStudio() {
                 should run in.
               </p>
             ) : null}
-            <div className="flex items-center gap-2">
-              <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
-              <span className="text-sm text-text">Run on a schedule</span>
-            </div>
-            {scheduled ? (
-              <div data-testid="task-studio-when">
-                <WhenPicker onChange={setWhen} testIdPrefix="task-studio" />
-              </div>
-            ) : null}
-
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] text-faint">
                 {draft.steps.length} step{draft.steps.length === 1 ? "" : "s"}
@@ -589,7 +629,7 @@ export function TaskStudio() {
                 </Button>
                 <Button
                   onClick={() => void finishDraft()}
-                  disabled={creating || (scheduled && !when)}
+                  disabled={creating}
                   data-testid="task-studio-create-draft"
                 >
                   {creating ? "Creating..." : "Create task"}
@@ -600,59 +640,14 @@ export function TaskStudio() {
         </Card>
       ) : null}
 
-      <div className="grid gap-2 sm:grid-cols-5" data-testid="task-studio-capabilities">
-        {[
-          ["Browse", "Open pages and move through them"],
-          ["Read", "Understand what is on the page"],
-          ["Decide", "Choose when a step should happen"],
-          ["Extract", "Pull out the fields you need"],
-          ["Send", "Deliver the result where it belongs"],
-        ].map(([title, description]) => (
-          <div key={title} className="rounded-xl border border-line bg-surface px-3 py-2.5">
-            <p className="text-xs font-semibold text-text">{title}</p>
-            <p className="mt-0.5 text-[11px] text-muted">{description}</p>
-          </div>
-        ))}
-      </div>
-
-      <section className="space-y-3">
-        <div className="flex items-end justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold text-text">Start from a task</h2>
-            <p className="mt-0.5 text-xs text-muted">
-              Templates are starting points. Edit the prompt before asking Keres.
-            </p>
-          </div>
-          <Wand2 size={16} className="text-faint" aria-hidden="true" />
-        </div>
-        <div className="grid gap-2 sm:grid-cols-2" data-testid="task-studio-templates">
-          {DESCRIBE_TEMPLATES.map((template) => (
-            <button
-              key={template.id}
-              type="button"
-              onClick={() => setPrompt(template.prompt)}
-              data-testid={`task-studio-template-${template.id}`}
-              className="group rounded-xl border border-line bg-surface px-3 py-3 text-left transition-colors hover:border-brand-500/40 hover:bg-brand-500/5"
-            >
-              <span className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-text">{template.title}</span>
-                <ArrowRight
-                  size={13}
-                  className="text-faint transition-transform group-hover:translate-x-0.5"
-                  aria-hidden="true"
-                />
-              </span>
-              <span className="mt-0.5 block text-[11px] text-muted">{template.description}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
       <CaptureSetupDialog
         open={captureSetupOpen}
         profiles={profiles}
         initialProfileId={draft.profileId}
-        onClose={() => setCaptureSetupOpen(false)}
+        onClose={() => {
+          setCaptureSetupOpen(false);
+          if (!captureMode) setMode("choose");
+        }}
         onStart={beginCapture}
         onCreateProfile={() => navigate("/profiles?new=1")}
       />
@@ -677,10 +672,32 @@ export function TaskStudio() {
       <DescribeTaskDialog
         open={askOpen}
         initialPrompt={prompt}
-        onClose={() => setAskOpen(false)}
+        onClose={() => {
+          setAskOpen(false);
+          if (!hasDraft) setMode("choose");
+        }}
         onCreated={() => {
           setAskOpen(false);
           navigate("/agents");
+        }}
+      />
+
+      <NewTaskDialog
+        open={savedOpen}
+        allowSchedule={false}
+        onClose={() => {
+          setSavedOpen(false);
+          setMode("choose");
+        }}
+        onCreated={() => {
+          setSavedOpen(false);
+          setMode("choose");
+          navigate("/agents");
+        }}
+        onRecordNew={() => {
+          setSavedOpen(false);
+          setMode("capture");
+          setCaptureSetupOpen(true);
         }}
       />
     </div>

@@ -17,6 +17,7 @@ pub mod runtime;
 pub mod session;
 pub mod updates;
 pub mod workflow;
+pub mod workspace;
 
 // Stage 19 module (kept separate for a focused review diff).
 pub mod agent;
@@ -30,3 +31,5 @@ pub mod integrations;
 // Stage 31 module (operator broadcasts).
 pub mod notify;
 pub mod recording;
+// Stage 32 module: desktop workspace management over the account server.
+pub mod tenancy;

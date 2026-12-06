@@ -4,7 +4,7 @@
 //!
 //! Trust model: the manifest lives on the same controlled mirror as updater
 //! assets. Artifact integrity is verified against digests published in that
-//! manifest â€” the `release-digest` strength from the Stage 16 ledger; a
+//! manifest — the `release-digest` strength from the Stage 16 ledger; a
 //! mismatched artifact is deleted and refuses to install.
 
 use std::path::Path;
@@ -52,7 +52,7 @@ pub struct RemoteManifest {
     pub models: std::collections::HashMap<String, RemoteArtifact>,
 }
 
-/// Injectable manifest fetcher (production: ureq GET â†’ body string).
+/// Injectable manifest fetcher (production: ureq GET → body string).
 pub type FetchFn = Box<dyn Fn(&str) -> Result<String, KeresError> + Send + Sync>;
 
 fn error(code: &'static str, message: impl Into<String>) -> KeresError {
@@ -103,7 +103,7 @@ pub fn fetch_manifest(fetch: Option<&FetchFn>, url: &str) -> Result<RemoteManife
 }
 
 /// Verifies one downloaded file against its pinned digest. Mismatch deletes
-/// the staged file â€” a bad artifact never survives to activation.
+/// the staged file — a bad artifact never survives to activation.
 fn verify_pinned(staged: &Path, expected_sha256: &str) -> Result<(), KeresError> {
     let actual = sha256_file(staged)?;
     if !actual.eq_ignore_ascii_case(expected_sha256.trim()) {
@@ -130,7 +130,7 @@ fn size_guard(declared: u64, max: u64) -> Result<(), KeresError> {
 }
 
 /// Installs (or replaces) the llama-server binary from the manifest's
-/// sidecar entry: zip â†’ scratch staging â†’ flatten into versions/<tag>/.
+/// sidecar entry: zip → scratch staging → flatten into versions/<tag>/.
 pub fn install_sidecar(root: &Path, manifest: &RemoteManifest) -> Result<String, KeresError> {
     let artifact = &manifest.sidecar;
     size_guard(artifact.size_bytes, MAX_BINARY_BYTES)?;

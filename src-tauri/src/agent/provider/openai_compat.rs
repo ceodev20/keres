@@ -2,8 +2,8 @@
 //!
 //! Speaks the `/chat/completions` dialect. Because the dialect is the de-facto
 //! standard for self-hosted inference (Ollama, vLLM, LM Studio, llama.cpp
-//! server), one adapter covers cloud and local endpoints alike Ã¢â‚¬â€ only the
-//! base URL changes (AI_PROVIDER_ARCHITECTURE Ã‚Â§9/Ã‚Â§66).
+//! server), one adapter covers cloud and local endpoints alike — only the
+//! base URL changes (AI_PROVIDER_ARCHITECTURE §9/§66).
 
 use super::{
     http_post_json, invalid_response, normalize_http_error, ChatRequest, ChatResponse, ChatRole,
@@ -341,7 +341,7 @@ impl ProviderAdapter for OpenAiCompatAdapter {
 }
 
 /// JSON-schema grammar for one constrained agent turn (keres_local only):
-/// either prose or well-formed tool calls â€” never garbage.
+/// either prose or well-formed tool calls — never garbage.
 fn turn_schema(tools: &[ToolSpec]) -> serde_json::Value {
     let names: Vec<serde_json::Value> = tools
         .iter()
@@ -376,7 +376,7 @@ fn turn_schema(tools: &[ToolSpec]) -> serde_json::Value {
 
 /// Completion-specific error normalization. Auth-shaped failures are the
 /// most confusing agent failure there is, so the message says exactly which
-/// endpoint and model were involved â€” and 403 is called out as a model-access
+/// endpoint and model were involved — and 403 is called out as a model-access
 /// problem, because several providers (Ollama Cloud observed) LIST models an
 /// account may not run, rejecting those with empty-body 403s that look
 /// exactly like bad-key errors otherwise.
@@ -393,7 +393,7 @@ fn completion_error(provider: &str, status: u16, body: &str, model: &str, url: &
             error.code = "PROVIDER_REQUEST_REJECTED";
             error.message = format!(
                 "{host} refused access to model '{model}' (HTTP 403). The provider lists this \
-                 model but your account/plan cannot run it â€” pick another model."
+                 model but your account/plan cannot run it — pick another model."
             );
         }
         _ => {
@@ -569,7 +569,7 @@ mod tests {
     #[test]
     fn listed_but_unentitled_models_report_access_not_auth() {
         // Ollama Cloud observed: empty-body 403 for models the plan cannot
-        // run â€” must NOT read as "bad API key".
+        // run — must NOT read as "bad API key".
         let error = completion_error(
             "Ollama Cloud",
             403,

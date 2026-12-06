@@ -98,10 +98,15 @@ impl TaskStore {
         }
         let bytes = std::fs::read(&path)
             .map_err(|error| KeresError::io(format!("reading {task_id} definition"), error))?;
-        serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes)).map_err(|error| {
-            KeresError::task_data_corrupted(error.to_string())
-                .with_context(format!("task {task_id}"))
-        })
+        let definition =
+            serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes)).map_err(|error| {
+                KeresError::task_data_corrupted(error.to_string())
+                    .with_context(format!("task {task_id}"))
+            })?;
+        definition
+            .check_schema()
+            .map_err(|error| error.with_context(format!("task {task_id}")))?;
+        Ok(definition)
     }
 
     /// All definitions oldest-first by creation time; corrupt entries sort
@@ -123,8 +128,10 @@ impl TaskStore {
             match std::fs::read(path.join("task.json"))
                 .map_err(|error| KeresError::io("reading task file", error))
                 .and_then(|bytes| {
-                    serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes))
-                        .map_err(|error| KeresError::task_data_corrupted(error.to_string()))
+                    let definition = serde_json::from_slice::<TaskDefinition>(strip_bom(&bytes))
+                        .map_err(|error| KeresError::task_data_corrupted(error.to_string()))?;
+                    definition.check_schema()?;
+                    Ok(definition)
                 }) {
                 Ok(definition) => tasks.push(definition),
                 Err(error) => {

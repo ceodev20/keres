@@ -47,6 +47,7 @@ pub fn runtime_create(
     let mut proxy_url = None;
     if let Some(profile_id) = &request.profile_id {
         let descriptor = state
+            .workspace()
             .profiles
             .get(profile_id)
             .map_err(KeresErrorDto::from)?;
@@ -59,12 +60,14 @@ pub fn runtime_create(
             .map_err(KeresErrorDto::from)?;
         profile_data_dir = Some(
             state
+                .workspace()
                 .profiles
                 .browser_data_dir(profile_id)
                 .map_err(KeresErrorDto::from)?,
         );
         environment = Some(
             state
+                .workspace()
                 .profiles
                 .environment_manifest(profile_id)
                 .map_err(KeresErrorDto::from)?,

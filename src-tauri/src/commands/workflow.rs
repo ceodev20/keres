@@ -16,7 +16,7 @@ use crate::workflows::model::WorkflowDefinition;
 use crate::workflows::store::WorkflowStore;
 
 fn store(state: &AppState) -> WorkflowStore {
-    WorkflowStore::new(state.storage.workflows_dir.clone())
+    WorkflowStore::new(state.workspace().storage.workflows_dir.clone())
 }
 
 fn not_found(id: &str) -> KeresError {
@@ -35,12 +35,12 @@ pub fn workflow_list(state: State<'_, AppState>) -> Result<Vec<WorkflowDefinitio
     let mut out = store.list()?;
     let mut known: HashSet<String> = out.iter().map(|w| w.workflow_id.clone()).collect();
 
-    for recording in state.human_recordings.list()? {
+    for recording in state.workspace().human_recordings.list()? {
         if known.insert(recording.recording_id.clone()) {
             out.push(WorkflowDefinition::from_human(recording));
         }
     }
-    for recording in state.recordings.list()? {
+    for recording in state.workspace().recordings.list()? {
         if known.insert(recording.recording_id.clone()) {
             out.push(convert::from_agent(recording));
         }
@@ -58,10 +58,10 @@ pub fn workflow_get(
     if store.exists(&workflow_id) {
         return store.load(&workflow_id).map_err(Into::into);
     }
-    if let Ok(recording) = state.human_recordings.load(&workflow_id) {
+    if let Ok(recording) = state.workspace().human_recordings.load(&workflow_id) {
         return Ok(WorkflowDefinition::from_human(recording));
     }
-    if let Ok(recording) = state.recordings.load(&workflow_id) {
+    if let Ok(recording) = state.workspace().recordings.load(&workflow_id) {
         return Ok(convert::from_agent(recording));
     }
     Err(not_found(&workflow_id).into())
@@ -92,9 +92,9 @@ pub fn workflow_ensure(
     if store.exists(&recording_id) {
         return store.load(&recording_id).map_err(Into::into);
     }
-    let workflow = if let Ok(recording) = state.human_recordings.load(&recording_id) {
+    let workflow = if let Ok(recording) = state.workspace().human_recordings.load(&recording_id) {
         WorkflowDefinition::from_human(recording)
-    } else if let Ok(recording) = state.recordings.load(&recording_id) {
+    } else if let Ok(recording) = state.workspace().recordings.load(&recording_id) {
         convert::from_agent(recording)
     } else {
         return Err(not_found(&recording_id).into());
@@ -148,8 +148,8 @@ pub fn workflow_migrate(
 ) -> Result<WorkflowMigrationReport, KeresErrorDto> {
     migrate_legacy(
         &store(&state),
-        &state.human_recordings,
-        &state.recordings,
+        &state.workspace().human_recordings,
+        &state.workspace().recordings,
         dry_run.unwrap_or(true),
     )
     .map_err(Into::into)

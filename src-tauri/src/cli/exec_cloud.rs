@@ -67,7 +67,7 @@ fn task_id(ctx: &Ctx, selector: &str) -> Result<(String, String), CliError> {
 }
 
 fn machine_id(client: &ControlClient) -> Result<String, CliError> {
-    let status = client.status().map_err(CliError::from)?;
+    let status = client.status(None).map_err(CliError::from)?;
     status
         .machines
         .first()
@@ -80,7 +80,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
     let client = client(ctx)?;
     match action {
         CloudCmd::Status => {
-            let status = client.status().map_err(CliError::from)?;
+            let status = client.status(None).map_err(CliError::from)?;
             let value = serde_json::to_value(&status).unwrap_or(serde_json::Value::Null);
             if format == super::output::OutputFormat::Json {
                 print_json(&value);
@@ -126,6 +126,8 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
                     size: size.to_string(),
                     cloud_pack: pack.clone(),
                     key_mode: "escrow".to_string(),
+                    connection_mode: None,
+                    workspace_id: None,
                 })
                 .map_err(CliError::from)?;
             print_success(
@@ -199,12 +201,15 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
                 let bytes = std::fs::read(&output)
                     .map_err(|error| KeresError::io("unable to read the cloud bundle", error))?;
                 client.sync_bundle(
+                    Some(ctx.core.storage.workspace_id.as_str()),
                     &profile_group_id,
                     1,
                     &created.sha256,
                     created.bytes,
                     "escrow",
                     Some(data_key.as_str()),
+                    "",
+                    "desktop",
                     &bytes,
                 )
             });
@@ -221,7 +226,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             let (id, name) = task_id(ctx, task)?;
             let profile_group_id = profile_id(ctx, profile.as_deref())?;
             let job = client
-                .run_now(&id, &name, &profile_group_id)
+                .run_now(&id, &name, &profile_group_id, None)
                 .map_err(CliError::from)?;
             print_success(
                 format,
@@ -231,7 +236,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::Schedules => {
-            let status = client.status().map_err(CliError::from)?;
+            let status = client.status(None).map_err(CliError::from)?;
             let value = serde_json::to_value(&status.schedules).unwrap_or_default();
             if format == super::output::OutputFormat::Json {
                 print_json(&value);
@@ -260,7 +265,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::Jobs => {
-            let status = client.status().map_err(CliError::from)?;
+            let status = client.status(None).map_err(CliError::from)?;
             let value = serde_json::to_value(&status.jobs).unwrap_or_default();
             if format == super::output::OutputFormat::Json {
                 print_json(&value);
@@ -295,7 +300,10 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
         }
         CloudCmd::FilesList { path } => {
             let list = client
-                .list_cloud_files(path.as_deref().unwrap_or(""))
+                .list_cloud_files(
+                    ctx.core.storage.workspace_id.as_str(),
+                    path.as_deref().unwrap_or(""),
+                )
                 .map_err(CliError::from)?;
             print_success(
                 format,
@@ -318,7 +326,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
                     .unwrap_or_else(|| "upload.bin".to_string())
             });
             let entry = client
-                .upload_cloud_file(&remote, local)
+                .upload_cloud_file(ctx.core.storage.workspace_id.as_str(), &remote, local)
                 .map_err(CliError::from)?;
             print_success(
                 format,
@@ -335,7 +343,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
                     .unwrap_or_else(|| "download.bin".to_string())
             });
             let bytes = client
-                .download_cloud_file(path, &destination)
+                .download_cloud_file(ctx.core.storage.workspace_id.as_str(), path, &destination)
                 .map_err(CliError::from)?;
             print_success(
                 format,
@@ -345,7 +353,9 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::FilesMkdir { path } => {
-            let entry = client.create_cloud_folder(path).map_err(CliError::from)?;
+            let entry = client
+                .create_cloud_folder(ctx.core.storage.workspace_id.as_str(), path)
+                .map_err(CliError::from)?;
             print_success(
                 format,
                 &format!("Created {}.", entry.path),
@@ -354,7 +364,9 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::FilesDelete { path } => {
-            client.delete_cloud_path(path).map_err(CliError::from)?;
+            client
+                .delete_cloud_path(ctx.core.storage.workspace_id.as_str(), path)
+                .map_err(CliError::from)?;
             print_success(
                 format,
                 &format!("Deleted {path}."),
@@ -363,7 +375,9 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::FilesCopy { from, to } => {
-            client.copy_cloud_path(from, to).map_err(CliError::from)?;
+            client
+                .copy_cloud_path(ctx.core.storage.workspace_id.as_str(), from, to)
+                .map_err(CliError::from)?;
             print_success(
                 format,
                 &format!("Copied {from} to {to}."),
@@ -372,7 +386,9 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
             Ok(())
         }
         CloudCmd::FilesMove { from, to } => {
-            client.move_cloud_path(from, to).map_err(CliError::from)?;
+            client
+                .move_cloud_path(ctx.core.storage.workspace_id.as_str(), from, to)
+                .map_err(CliError::from)?;
             print_success(
                 format,
                 &format!("Moved {from} to {to}."),
@@ -396,7 +412,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
         CloudCmd::Enroll { profile } => {
             let profile_group_id = profile_id(ctx, profile.as_deref())?;
             let enrolled = client
-                .enroll_byo(&profile_group_id)
+                .enroll_byo(&profile_group_id, None)
                 .map_err(CliError::from)?;
             print_success(
                 format,

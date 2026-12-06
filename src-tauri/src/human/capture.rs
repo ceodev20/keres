@@ -1,4 +1,4 @@
-//! Human capture â€” injected JS that observes real user interactions in the page.
+//! Human capture — injected JS that observes real user interactions in the page.
 
 /// The script injected via `AutomationOperation::Evaluate`.
 pub fn capture_script() -> String {
@@ -145,7 +145,7 @@ pub fn capture_script() -> String {
   // (plain <button>, <a href>, <input placeholder=...>) carry no explicit
   // role attribute, so without this the recorder could only ever emit
   // brittle CSS paths for them. Mirrors defaultRole() in the replay
-  // finder (engines/protocol/js.rs) â€” keep the two in sync.
+  // finder (engines/protocol/js.rs) — keep the two in sync.
   function implicitRole(el) {
     if (!el || !el.tagName) return null;
     const tag = el.tagName.toLowerCase();
@@ -169,7 +169,7 @@ pub fn capture_script() -> String {
   // Best-effort accessible name: aria-label wins, then the associated
   // <label>, then author-provided names (name/placeholder/alt), then the
   // visible value of button-type inputs, then title. The replay finder
-  // matches names against this same set â€” keep the two in sync.
+  // matches names against this same set — keep the two in sync.
   function accessibleName(el) {
     if (!el || !el.getAttribute) return null;
     const aria = el.getAttribute("aria-label");
@@ -297,14 +297,14 @@ pub fn capture_script() -> String {
   }, true);
 
   // Click-only navigation (no "navigate" events): the click that causes a
-  // navigation â€” full page load or SPA pushState â€” already replays into the
+  // navigation — full page load or SPA pushState — already replays into the
   // same navigation, so a separate navigate step only adds friction. Worse,
   // for dynamic links (signed URLs, session tokens, expiring hrefs) a frozen
-  // navigate URL replays STALE while the click's locator still resolves â€”
+  // navigate URL replays STALE while the click's locator still resolves —
   // recording both made link flows fail for no reason. History wrappers and
   // popstate listeners used to emit "navigate" here; they are gone on
   // purpose. Users who want an explicit goto still add Navigate manually
-  // (Add-step picker, "navigate" tool) â€” capture just never invents one.
+  // (Add-step picker, "navigate" tool) — capture just never invents one.
 
   // In-page floating recorder pill (ADR-074 UX). Commands are drained to
   // Keres; the host is excluded from capture so clicking it never becomes a
@@ -785,7 +785,7 @@ pub fn capture_script() -> String {
 
 /// Sets the in-page pause flag (`window.__keresHumanPaused`) so `push()`
 /// drops interactions while the recorder is paused, and clears whatever the
-/// page queued before the flag landed. Pausing only stops the drain poll â€”
+/// page queued before the flag landed. Pausing only stops the drain poll —
 /// without this, pause-era clicks queue up and land as steps on resume.
 pub fn pause_script() -> String {
     r##"

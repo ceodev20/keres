@@ -56,7 +56,7 @@ use gateway::auth::TokenService as GatewayTokenService;
 use gateway::core::GatewayCore;
 use gateway_app::GatewayState;
 use mcp::auth::TokenService;
-use mcp::backend::ManagerToolBackend;
+use mcp::backend::WorkspaceToolBackend;
 use mcp::server::ServerCore;
 use mcp_app::McpState;
 use network::credential_store::{CredentialStore, KeyringCredentialStore};
@@ -71,13 +71,14 @@ use runtime::registry::RuntimeRegistry;
 use runtime::{EventBus, RuntimeEvent};
 use session::events::{SessionEvent, SessionEventBus};
 use session::manager::SessionManager;
-use state::AppState;
+use sidecar::SidecarManager;
+use state::{AppState, WorkspaceRegistry};
 use storage::StoragePaths;
 
 /// Shared Core builders (Stage 28): every builder accepts an optional Tauri
 /// app handle. The Desktop passes `Some` so runtime events fan out to the
 /// frontend; the headless CLI passes `None` and the same managers run without
-/// any UI subscription. One wiring, two interfaces ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â never a second runtime.
+/// any UI subscription. One wiring, two interfaces — never a second runtime.
 pub(crate) fn build_runtime(
     app: Option<&tauri::AppHandle>,
     engines: &EngineRegistry,
@@ -194,7 +195,7 @@ pub(crate) fn build_updates(
 
 /// Wires the Stage 19 agent service: definition store, AI provider registry
 /// (keyring-backed), and the execution runtime. Events emit on
-/// `agent://event` through the same busÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢Tauri pattern as every other layer.
+/// `agent://event` through the same bus→Tauri pattern as every other layer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_agents(
     app: Option<&tauri::AppHandle>,
@@ -258,7 +259,7 @@ pub(crate) fn build_agents(
 }
 
 /// Stage 22 audit sink: funnels permission/approval events into the existing
-/// enterprise append-only audit store (ADR-022 D5). Metadata only ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â never
+/// enterprise append-only audit store (ADR-022 D5). Metadata only — never
 /// action previews or payloads.
 struct EnterprisePermissionAudit {
     enterprise: std::sync::Arc<enterprise::EnterpriseManager>,
@@ -340,7 +341,7 @@ pub(crate) fn build_tasks(
         events,
     );
     // Stage 25 delivery: finished attempts hand results to Composio on a
-    // detached worker. Decoupled ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â delivery can never rewrite task status.
+    // detached worker. Decoupled — delivery can never rewrite task status.
     manager.attach_delivery_executor(
         Arc::clone(composio) as Arc<dyn tasks::delivery::DeliveryExecutor>
     );
@@ -358,7 +359,8 @@ fn run_startup_update_check(state: &AppState) {
     // Fire-and-forget startup check (Stage 17): log-only on result so a feed
     // failure never nags the user at boot. Uses the built-in default feed
     // unless a custom one is configured; respects the user's off switch.
-    let update = state.config.read().unwrap().update.clone();
+    let workspace = state.workspace();
+    let update = workspace.config.read().unwrap().update.clone();
     if !update.enabled || !update.check_on_startup {
         return;
     }
@@ -422,7 +424,7 @@ pub fn run() {
 
             // Reclaim regenerable browser-data caches (allowlist-only; user
             // data never touched). Best-effort and logged, like the orphan
-            // sweep above ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a busy machine otherwise fills its disk with
+            // sweep above — a busy machine otherwise fills its disk with
             // Chromium/Gecko caches and metrics logs until builds fail.
             let cache_report = profile::housekeeping::sweep_profile_caches(&storage.profiles_dir);
             if !cache_report.is_empty() {
@@ -434,51 +436,69 @@ pub fn run() {
                 );
             }
 
-            let config_manager = ConfigManager::new(storage.config_file.clone());
-            let config = config_manager.load()?;
-
-            log::set_max_level(config.logging.level.as_level_filter());
+            let startup_config = ConfigManager::new(storage.config_file.clone()).load()?;
+            log::set_max_level(startup_config.logging.level.as_level_filter());
 
             let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
             let runtime = build_runtime(Some(app.handle()), &engines);
             let sessions = build_sessions(Some(app.handle()), &runtime);
             let automation = build_automation(Some(app.handle()), &sessions);
-            // Saved-workflow store is needed by the MCP backend (workflow_*
-            // tools), so it is built before the backend below.
-            let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
-                storage.human_recordings_dir.clone(),
-            ));
-            let environment_runtime = runtime.clone();
-            let environments = Arc::new(EnvironmentManager::new(
-                EnvironmentRepository::new(storage.profiles_dir.clone()),
-                Box::new(move |profile_id| {
-                    environment_runtime.profile_has_active_runtime(profile_id)
-                }),
-            ));
-            // Production always wires the OS keyring for proxy credentials.
             let network = build_network(
                 Some(app.handle()),
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
             );
-            let profiles = build_profiles(
+            let sidecar = Arc::new(sidecar::SidecarManager::new(
+                storage.runtime_dir.join("keres-local"),
+            ));
+            let composio = Arc::new(integrations::composio::ComposioManager::new(
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+                Arc::new(integrations::composio::HttpComposioClient::new(
+                    integrations::composio::DEFAULT_BASE_URL,
+                )),
+            ));
+            composio.set_mode(startup_config.integrations.mode);
+            let auth = Arc::new(auth::AuthManager::production(
+                storage.app_data_dir.clone(),
+                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+                &startup_config.account.backend_url,
+                "desktop",
+            ));
+            {
+                let heartbeat = Arc::clone(&auth);
+                std::thread::spawn(move || heartbeat.install_heartbeat_loop());
+            }
+            let notifications = Arc::new(notifications::NotificationManager::new(
+                &storage.app_data_dir,
+            ));
+            composio.set_auth_gate(Arc::clone(&auth));
+            let updates = build_updates(
+                storage.cache_dir.join("updates"),
+                app.package_info().version.to_string(),
+            );
+
+            runtime.set_auth_gate(Arc::clone(&auth));
+            sessions.set_auth_gate(Arc::clone(&auth));
+            automation.set_auth_gate(Arc::clone(&auth));
+
+            let core = build_workspace_core(
                 Some(app.handle()),
-                storage.profiles_dir.clone(),
+                storage,
                 &runtime,
                 &engines,
-                Arc::clone(&environments),
-                Arc::clone(&network),
-            );
-            // Opt-in crash recovery reacts to runtime crashes (Stage 15).
-            profiles.arm_crash_auto_restart();
+                &sessions,
+                &automation,
+                &network,
+                &sidecar,
+                &composio,
+                &auth,
+            )?;
 
-            // Native MCP (Stage 11) + Automation Gateway (Stage 12): both are
-            // interfaces onto the SAME browser-control seam (ManagerToolBackend),
-            // each with its own transport and keyring-scoped token.
-            let backend = Arc::new(ManagerToolBackend {
+            let workspaces = Arc::new(WorkspaceRegistry::new(core));
+            let active_core = workspaces.active();
+            let backend = Arc::new(WorkspaceToolBackend {
                 sessions: Arc::clone(&sessions),
-                profiles: Arc::clone(&profiles),
                 automation: Arc::clone(&automation),
-                human_recordings: Arc::clone(&human_recordings),
+                workspaces: Arc::clone(&workspaces),
             });
             let mcp_tokens = Arc::new(TokenService::new(
                 Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
@@ -489,206 +509,35 @@ pub fn run() {
             let mcp = Arc::new(McpState::new(
                 mcp_core,
                 mcp_tokens,
-                storage.data_dir.clone(),
+                active_core.storage.app_data_dir.clone(),
             ));
-            mcp.apply_settings(&config.mcp)?;
-
+            mcp.apply_settings(&startup_config.mcp)?;
             let gateway_core = Arc::new(GatewayCore::new(
                 Arc::clone(&backend) as Arc<dyn mcp::backend::ToolBackend>
             ));
-            gateway_core.set_preset(config.mcp.default_preset);
+            gateway_core.set_preset(startup_config.mcp.default_preset);
             let gateway = Arc::new(GatewayState::new(
                 gateway_core,
                 Arc::new(GatewayTokenService::new(
                     Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>
                 )),
-                storage.data_dir.clone(),
+                active_core.storage.app_data_dir.clone(),
             ));
-            gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
-
-            let updates = build_updates(
-                storage.cache_dir.join("updates"),
-                app.package_info().version.to_string(),
-            );
-
-            // Enterprise Foundation (Stage 18): bootstraps the implicit
-            // personal organization + workspace (idempotent), loads the
-            // ownership registry and policy documents, and installs the
-            // launch-policy gate onto the profile manager so every launch
-            // path ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â desktop or MCP ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes policy enforcement.
-            let enterprise = enterprise::EnterpriseManager::open(&storage.data_dir)?;
-            enterprise.adopt_profiles(
-                &profiles
-                    .list()
-                    .into_iter()
-                    .map(|descriptor| descriptor.id)
-                    .collect::<Vec<_>>(),
+            gateway.apply_settings(
+                &startup_config.gateway,
+                automation.events(),
+                sessions.events(),
             )?;
-            // Built-in local model sidecar (ADR-023): one process, lazy
-            // start, stopped in shutdown order beside MCP/gateway.
-            let sidecar = Arc::new(sidecar::SidecarManager::new(
-                storage.runtime_dir.join("keres-local"),
-            ));
 
-            // External-service integrations (Stage 25): Composio boundary over
-            // the OS keyring. Stateless + local-first: the API key never
-            // leaves the keyring except inside HTTPS calls to Composio.
-            let composio = Arc::new(integrations::composio::ComposioManager::new(
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
-                Arc::new(integrations::composio::HttpComposioClient::new(
-                    integrations::composio::DEFAULT_BASE_URL,
-                )),
-            ));
-            composio.set_mode(config.integrations.mode);
-
-            // Keres account + licensing (Stage 26): local-first, optional
-            // sign-in. The account server comes from Settings (default:
-            // production) unless KERES_BACKEND_URL overrides it (Stage 27,
-            // ADR-033). Built before tasks so every surface can gate on
-            // entitlements from first launch.
-            let auth = Arc::new(auth::AuthManager::production(
-                storage.data_dir.clone(),
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
-                &config.account.backend_url,
-                "desktop",
-            ));
-            // Anonymous install heartbeat loop (ADR-042): beats now, then
-            // roughly every 10 minutes, on a background thread. Never
-            // blocks boot, never fails it. Suspension lands within minutes
-            // on a running app ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â no restart required.
-            {
-                let heartbeat = Arc::clone(&auth);
-                std::thread::spawn(move || heartbeat.install_heartbeat_loop());
-            }
-            // Operator broadcasts (Stage 31): local seen/dismissed state;
-            // the feed itself is polled from the frontend on a timer.
-            let notifications =
-                Arc::new(notifications::NotificationManager::new(&storage.data_dir));
-            // ADR-038: every Composio execute ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â IPC, recorder, tasks ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes
-            // the Pro-or-grandfathered gate installed here.
-            composio.set_auth_gate(Arc::clone(&auth));
-            // Launch-policy gate (enterprise policy + Camoufox entitlement)
-            // onto the profile manager so every launch path ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â desktop or
-            // MCP ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â passes enforcement.
-            profiles.set_launch_policy(Arc::new(auth::EntitlementLaunchGate::wrapping(
-                enterprise::EnterpriseLaunchGate {
-                    active_runtimes: {
-                        let runtime = Arc::clone(&runtime);
-                        Arc::new(move || runtime.list_runtimes().len())
-                    },
-                    enterprise: Arc::clone(&enterprise),
-                },
-                Arc::clone(&auth),
-                {
-                    let engines = Arc::clone(&engines);
-                    Arc::new(move |engine| engines.is_usable(engine))
-                },
-            )));
-
-            // Agent platform integration (Stage 19): definitions + provider
-            // registry + execution runtime, all over the existing seams.
-            let agents = build_agents(
-                Some(app.handle()),
-                &storage,
-                &runtime,
-                &profiles,
-                &sessions,
-                &automation,
-                &enterprise,
-                &sidecar,
-                Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
-            )?;
-            // Stage 25 mid-run connector tools ride the agent permission
-            // funnel (attach_connectors wires the manager, below).
-            agents.runtime.attach_connectors(Arc::clone(&composio));
-
-            // Task system (Stage 23): durable tasks + queue + dispatcher over
-            // the agent service seam; the runner also replays recordings.
-            let recordings = Arc::new(agent::recording::RecordingStore::new(
-                storage.recordings_dir.clone(),
-            ));
-            let compiled = Arc::new(agent::compiler::CompiledStore::new(
-                storage.recordings_dir.clone(),
-            ));
-            // Human recordings store is built earlier (MCP backend needs it).
-            // MCP workflow capture: runs driven by external agents (MCP/API
-            // sessions) are recorded as replayable human recordings. The
-            // capture subscribes to session events and the automation
-            // pipeline feeds it finished ops; both are best-effort.
-            let mcp_capture = human::mcp_capture::McpCapture::new(
-                Arc::clone(&sessions),
-                Arc::clone(&human_recordings),
-            );
-            sessions.events().subscribe(Box::new({
-                let capture = Arc::clone(&mcp_capture);
-                move |event: &session::events::SessionEvent| capture.on_session_event(event)
-            }));
-            automation.set_mcp_capture(mcp_capture);
-            let tasks = build_tasks(
-                Some(app.handle()),
-                storage.tasks_dir.clone(),
-                &agents,
-                &profiles,
-                Arc::clone(&recordings),
-                &composio,
-                &sessions,
-                &automation,
-                &human_recordings,
-                &storage,
-            )?;
-            // Heals tasks that reached disk without registry entries
-            // (pre-fix desktop duplicates): listed-but-undeletable ghosts
-            // become ordinary tasks on next launch. Best-effort ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â a
-            // listing failure must never fail startup.
-            match tasks.list() {
-                Ok(definitions) => {
-                    let ids = definitions
-                        .into_iter()
-                        .map(|task| task.id)
-                        .collect::<Vec<_>>();
-                    if let Err(error) = enterprise.adopt_tasks(&ids) {
-                        log::warn!("task ownership adoption failed: {error}");
-                    }
-                }
-                Err(error) => log::warn!("task listing for ownership adoption failed: {error}"),
-            };
-
-            // ADR-041 D2g: enforcement lives in the managers, not the UI.
-            // A suspended machine refuses spawning (runtime), new sessions,
-            // driving (automation ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â playback/replay/MCP funnel through it),
-            // agent effects, and task/schedule work from EVERY surface:
-            // desktop commands, CLI, MCP, and devtools-deleted overlays
-            // alike. Reads, stops, sign-out, and export stay open.
-            runtime.set_auth_gate(Arc::clone(&auth));
-            sessions.set_auth_gate(Arc::clone(&auth));
-            automation.set_auth_gate(Arc::clone(&auth));
-            agents.set_auth_gate(Arc::clone(&auth));
-            tasks.set_auth_gate(Arc::clone(&auth));
-
-            // Autonomy preset sync (ADR-037 D6): the agent runtime reads its
-            // snapshot at spawn, so seed it from disk config before manage.
-            let autonomy_settings = config.autonomy.clone();
             app.manage(AppState {
-                storage,
-                config: RwLock::new(config),
-                config_manager,
-                runtime: runtime.clone(),
+                workspaces,
+                network,
+                runtime,
                 sessions,
                 automation,
-                profiles,
-                environments,
-                network,
                 engines,
                 mcp,
                 gateway,
-                enterprise,
-                agents,
-                tasks,
-                recordings,
-                compiled,
-                human_recordings,
-                replay_cancels: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-                promote_stash: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
                 updates,
                 sidecar,
                 composio,
@@ -696,11 +545,6 @@ pub fn run() {
                 notifications,
                 started_at: Instant::now(),
             });
-
-            app.state::<AppState>()
-                .agents
-                .runtime
-                .apply_autonomy_settings(&autonomy_settings);
 
             // Opt-in startup update check (no-op unless a feed is configured).
             run_startup_update_check(app.state::<AppState>().inner());
@@ -722,7 +566,14 @@ pub fn run() {
             commands::cloud::cloud_remove,
             commands::cloud::cloud_run_now,
             commands::cloud::cloud_remote_login,
+            commands::cloud::cloud_locations,
+            commands::cloud::cloud_network_usage,
             commands::cloud::cloud_sync_profile,
+            commands::cloud::cloud_pull_profile,
+            commands::cloud::cloud_profile_launch_plan,
+            commands::cloud::cloud_profile_sync_status,
+            commands::cloud::cloud_profile_publish,
+            commands::cloud::cloud_flush_pending_profiles,
             commands::cloud::cloud_sync_profile_catalog,
             commands::cloud::cloud_sync_task_catalog,
             commands::cloud::task_report_remote_alert,
@@ -773,6 +624,20 @@ pub fn run() {
             commands::agent::agent_memory_delete,
             commands::agent::agent_memory_clear,
             commands::auth::auth_status,
+            commands::tenancy::tenancy_list,
+            commands::tenancy::tenancy_update_workspace,
+            commands::tenancy::tenancy_set_availability,
+            commands::tenancy::tenancy_create_workspace,
+            commands::tenancy::tenancy_update_workspace_info,
+            commands::tenancy::tenancy_client_keys_list,
+            commands::tenancy::tenancy_client_key_create,
+            commands::tenancy::tenancy_client_key_revoke,
+            commands::tenancy::tenancy_client_seats_list,
+            commands::tenancy::tenancy_client_seat_revoke,
+            commands::tenancy::tenancy_credits,
+            commands::tenancy::billing_catalog,
+            commands::tenancy::billing_summary,
+            commands::tenancy::billing_checkout,
             commands::auth::auth_sign_in,
             commands::auth::auth_poll,
             commands::auth::auth_sign_out,
@@ -888,6 +753,8 @@ pub fn run() {
             commands::engine::engine_update_check,
             commands::engine::engine_rollback,
             commands::paths::paths_list,
+            commands::workspace::workspace_active,
+            commands::workspace::workspace_activate,
             commands::runtime::runtime_create,
             commands::runtime::runtime_start,
             commands::runtime::runtime_stop,
@@ -1002,14 +869,177 @@ pub fn run() {
                 state.gateway.stop();
                 // Tasks first: cancelling attempts propagates through the
                 // agent runtime while it is still alive (Stage 23 ordering).
-                state.tasks.shutdown_all();
-                state.agents.shutdown_all();
+                for core in state.workspaces.all() {
+                    core.tasks.shutdown_all();
+                    core.agents.shutdown_all();
+                }
                 // Built-in AI sidecar next (ADR-023): no agent can need it
                 // anymore, and its port must not outlive us.
                 state.sidecar.stop();
+                // A browser may still be open at shutdown. Mark its cloud
+                // bookkeeping dirty so the next launch retries the upload
+                // instead of silently leaving the PWA on an older copy.
+                for core in state.workspaces.all() {
+                    for profile in core.profiles.list() {
+                        if !matches!(
+                            profile.status,
+                            crate::profile::model::ProfileState::Starting
+                                | crate::profile::model::ProfileState::Running
+                        ) {
+                            continue;
+                        }
+                        if let Ok(Some(mut metadata)) =
+                            crate::cloud::profile_state::read_metadata(&core.storage, &profile.id)
+                        {
+                            crate::cloud::profile_state::mark_pending(
+                                &mut metadata,
+                                crate::runtime::model::now_millis(),
+                            );
+                            let _ = crate::cloud::profile_state::write_metadata(
+                                &core.storage,
+                                &profile.id,
+                                &metadata,
+                            );
+                        }
+                    }
+                }
                 state.sessions.shutdown_all();
                 state.runtime.shutdown_all();
             }
         }
     });
+}
+
+/// Builds every manager that is scoped to one physical workspace.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_workspace_core(
+    app: Option<&tauri::AppHandle>,
+    storage: StoragePaths,
+    runtime: &Arc<RuntimeManager>,
+    engines: &Arc<EngineRegistry>,
+    sessions: &Arc<SessionManager>,
+    automation: &Arc<AutomationManager>,
+    network: &Arc<NetworkManager>,
+    sidecar: &Arc<SidecarManager>,
+    composio: &Arc<integrations::composio::ComposioManager>,
+    auth: &Arc<auth::AuthManager>,
+) -> Result<Arc<state::WorkspaceCore>, KeresErrorBox> {
+    let config_manager = ConfigManager::new(storage.config_file.clone());
+    let config = config_manager.load()?;
+
+    let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
+        storage.human_recordings_dir.clone(),
+    ));
+    let environment_runtime = Arc::clone(runtime);
+    let environments = Arc::new(EnvironmentManager::new(
+        EnvironmentRepository::new(storage.profiles_dir.clone()),
+        Box::new(move |profile_id| environment_runtime.profile_has_active_runtime(profile_id)),
+    ));
+    let profiles = build_profiles(
+        app,
+        storage.profiles_dir.clone(),
+        runtime,
+        engines,
+        Arc::clone(&environments),
+        Arc::clone(network),
+    );
+    profiles.arm_crash_auto_restart();
+
+    let enterprise = enterprise::EnterpriseManager::open(&storage.data_dir)?;
+    enterprise.adopt_profiles(
+        &profiles
+            .list()
+            .into_iter()
+            .map(|descriptor| descriptor.id)
+            .collect::<Vec<_>>(),
+    )?;
+    profiles.set_launch_policy(Arc::new(auth::EntitlementLaunchGate::wrapping(
+        enterprise::EnterpriseLaunchGate {
+            active_runtimes: {
+                let runtime = Arc::clone(runtime);
+                Arc::new(move || runtime.list_runtimes().len())
+            },
+            enterprise: Arc::clone(&enterprise),
+        },
+        Arc::clone(auth),
+        {
+            let engines = Arc::clone(engines);
+            Arc::new(move |engine| engines.is_usable(engine))
+        },
+    )));
+
+    let agents = build_agents(
+        app,
+        &storage,
+        runtime,
+        &profiles,
+        sessions,
+        automation,
+        &enterprise,
+        sidecar,
+        Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+    )?;
+    agents.runtime.attach_connectors(Arc::clone(composio));
+
+    let recordings = Arc::new(agent::recording::RecordingStore::new(
+        storage.recordings_dir.clone(),
+    ));
+    let compiled = Arc::new(agent::compiler::CompiledStore::new(
+        storage.recordings_dir.clone(),
+    ));
+    let mcp_capture =
+        human::mcp_capture::McpCapture::new(Arc::clone(sessions), Arc::clone(&human_recordings));
+    sessions.events().subscribe(Box::new({
+        let capture = Arc::clone(&mcp_capture);
+        move |event: &session::events::SessionEvent| capture.on_session_event(event)
+    }));
+    automation.set_mcp_capture(mcp_capture);
+
+    let tasks = build_tasks(
+        app,
+        storage.tasks_dir.clone(),
+        &agents,
+        &profiles,
+        Arc::clone(&recordings),
+        composio,
+        sessions,
+        automation,
+        &human_recordings,
+        &storage,
+    )?;
+    match tasks.list() {
+        Ok(definitions) => {
+            let ids = definitions
+                .into_iter()
+                .map(|task| task.id)
+                .collect::<Vec<_>>();
+            if let Err(error) = enterprise.adopt_tasks(&ids) {
+                log::warn!("task ownership adoption failed: {error}");
+            }
+        }
+        Err(error) => log::warn!("task listing for ownership adoption failed: {error}"),
+    }
+
+    agents.set_auth_gate(Arc::clone(auth));
+    tasks.set_auth_gate(Arc::clone(auth));
+
+    let autonomy_settings = config.autonomy.clone();
+    agents.runtime.apply_autonomy_settings(&autonomy_settings);
+
+    Ok(Arc::new(state::WorkspaceCore {
+        workspace_id: storage.workspace_id.clone(),
+        storage,
+        config: RwLock::new(config),
+        config_manager,
+        profiles,
+        environments,
+        enterprise,
+        agents,
+        tasks,
+        recordings,
+        compiled,
+        human_recordings,
+        replay_cancels: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        promote_stash: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+    }))
 }

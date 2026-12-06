@@ -52,9 +52,18 @@ vi.mock("../stores/activityStore", () => ({
 }));
 
 vi.mock("../stores/profileStore", () => {
-  const state = { profiles: [], launch: vi.fn() };
+  const state = {
+    profiles: [],
+    busyId: null,
+    error: null,
+    cloudConflict: null,
+    launch: vi.fn(),
+    resolveCloudConflict: vi.fn(),
+    dismissCloudConflict: vi.fn(),
+    flushPendingCloudUploads: vi.fn(),
+  };
   const hook = (selector?: (s: typeof state) => unknown) => (selector ? selector(state) : state);
-  return { useProfileStore: hook };
+  return { useProfileStore: hook, initProfileEvents: vi.fn() };
 });
 
 vi.mock("./ActivityRail", () => ({

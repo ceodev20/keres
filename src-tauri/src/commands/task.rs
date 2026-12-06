@@ -221,8 +221,8 @@ pub async fn task_create(
             "agent_id must not be empty",
         )));
     }
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let saved =
             enterprise.guarded("task.create", Permission::TaskCreate, None, None, || {
@@ -249,8 +249,8 @@ pub async fn task_update(
     request: CreateTaskRequest,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.update",
@@ -275,7 +275,7 @@ pub async fn task_get(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.get(&task_id))
         .await
         .map_err(|error| {
@@ -288,7 +288,7 @@ pub async fn task_get(
 
 #[tauri::command]
 pub async fn task_list(state: State<'_, AppState>) -> Result<Vec<TaskDefinition>, KeresErrorDto> {
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.list())
         .await
         .map_err(|error| {
@@ -303,8 +303,8 @@ pub async fn task_list(state: State<'_, AppState>) -> Result<Vec<TaskDefinition>
 #[tauri::command]
 pub async fn task_delete(state: State<'_, AppState>, task_id: String) -> Result<(), KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.delete",
@@ -332,7 +332,7 @@ pub async fn task_validate(
     task_id: String,
 ) -> Result<Vec<String>, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.validate(&task_id))
         .await
         .map_err(|error| {
@@ -351,8 +351,8 @@ pub async fn task_activate(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.activate",
@@ -379,8 +379,8 @@ pub async fn task_run(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Running a task creates new work under the task's identity.
         enterprise.enforce_local(
@@ -422,8 +422,8 @@ pub async fn task_rearm(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.rearm",
@@ -448,8 +448,8 @@ pub async fn task_cancel(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.cancel",
@@ -474,8 +474,8 @@ pub async fn task_pause(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.pause",
@@ -500,8 +500,8 @@ pub async fn task_resume(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.resume",
@@ -535,8 +535,8 @@ pub async fn task_duplicate(
     include_schedule: Option<bool>,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let copy =
             enterprise.guarded("task.duplicate", Permission::TaskCreate, None, None, || {
@@ -561,7 +561,7 @@ pub async fn task_attempts(
     task_id: String,
 ) -> Result<Vec<AttemptRecord>, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.attempts(&task_id))
         .await
         .map_err(|error| {
@@ -584,7 +584,7 @@ pub async fn task_attempt_get(
             "attempt_id must not be empty",
         )));
     }
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.attempt(&task_id, &attempt_id))
         .await
         .map_err(|error| {
@@ -603,7 +603,7 @@ pub async fn task_deliveries(
     task_id: String,
 ) -> Result<Vec<crate::tasks::delivery::DeliveryRecord>, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
+    let tasks = state.workspace().tasks.clone();
     tauri::async_runtime::spawn_blocking(move || tasks.deliveries(&task_id))
         .await
         .map_err(|error| {
@@ -627,8 +627,8 @@ pub async fn task_set_schedule(
     schedule: ScheduleRequest,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.set",
@@ -654,8 +654,8 @@ pub async fn task_clear_schedule(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.clear",
@@ -681,8 +681,8 @@ pub async fn task_pause_schedule(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.pause",
@@ -708,8 +708,8 @@ pub async fn task_resume_schedule(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.resume",
@@ -735,8 +735,8 @@ pub async fn task_disable_schedule(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.disable",
@@ -762,8 +762,8 @@ pub async fn task_enable_schedule(
     task_id: String,
 ) -> Result<TaskDefinition, KeresErrorDto> {
     validate_task_id(&task_id)?;
-    let tasks = state.tasks.clone();
-    let enterprise = state.enterprise.clone();
+    let tasks = state.workspace().tasks.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "task.schedule.enable",

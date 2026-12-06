@@ -130,7 +130,7 @@ export function HumanRecordingsPanel({ filterProfileId }: { filterProfileId?: st
       <Modal
         open={planRecording !== null}
         onClose={() => setPlanRecording(null)}
-        title={planRecording ? `Execution plan � ${planRecording.name}` : "Execution plan"}
+        title={planRecording ? `Execution plan — ${planRecording.name}` : "Execution plan"}
         wide
       >
         <div className="space-y-3">

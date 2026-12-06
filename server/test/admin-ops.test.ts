@@ -4,6 +4,7 @@
 
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { accountAnomalies, isRoutineAuditEvent } from "../src/admin.js";
+import { MemoryCreditStore } from "../src/billing/credits.js";
 import { createApp } from "../src/index.js";
 import { createMemoryBroadcastStore } from "../src/notifications.js";
 import { createMemoryLinkStore } from "../src/store.js";
@@ -201,7 +202,12 @@ function adminWorld() {
     audit: [] as Row[],
   };
   const broadcasts = createMemoryBroadcastStore();
-  const app = createApp({ links: createMemoryLinkStore(), now: () => NOW, broadcasts });
+  const app = createApp({
+    links: createMemoryLinkStore(),
+    now: () => NOW,
+    broadcasts,
+    credits: new MemoryCreditStore(),
+  });
   const call = (req: Request) => app(req, { ...ENV });
   const admin = { "x-admin-key": ADMIN_KEY, "content-type": "application/json" };
   return { world, call, admin };
@@ -248,7 +254,12 @@ describe("timed Pro grants", () => {
     // world runs on real time.
     const realNow = Date.now();
     const broadcasts = createMemoryBroadcastStore();
-    const app = createApp({ links: createMemoryLinkStore(), now: () => realNow, broadcasts });
+    const app = createApp({
+      links: createMemoryLinkStore(),
+      now: () => realNow,
+      broadcasts,
+      credits: new MemoryCreditStore(),
+    });
     const call = (req: Request) => app(req, { ...ENV });
     const restore = stubSupabase(world);
     const grant = await call(

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -20,53 +21,103 @@ use crate::sidecar::SidecarManager;
 use crate::storage::StoragePaths;
 use crate::updates::UpdateManager;
 
-pub struct AppState {
+/// Everything that belongs to one physical workspace.
+pub struct WorkspaceCore {
     pub storage: StoragePaths,
+    pub workspace_id: String,
     pub config: RwLock<AppConfig>,
     pub config_manager: ConfigManager,
+    pub profiles: Arc<ProfileManager>,
+    pub environments: Arc<EnvironmentManager>,
+    pub enterprise: Arc<EnterpriseManager>,
+    pub agents: Arc<AgentService>,
+    pub tasks: Arc<crate::tasks::TaskManager>,
+    pub recordings: Arc<crate::agent::recording::RecordingStore>,
+    pub compiled: Arc<crate::agent::compiler::CompiledStore>,
+    pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
+    pub replay_cancels: Arc<std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+    pub promote_stash:
+        Arc<std::sync::Mutex<HashMap<String, Vec<crate::human::promote::PromotedCandidate>>>>,
+}
+
+/// Loaded workspace cores plus the currently active workspace.
+pub struct WorkspaceRegistry {
+    active: RwLock<Arc<WorkspaceCore>>,
+    cores: RwLock<HashMap<String, Arc<WorkspaceCore>>>,
+}
+
+impl WorkspaceRegistry {
+    pub fn new(core: Arc<WorkspaceCore>) -> Self {
+        let mut cores = HashMap::new();
+        cores.insert(core.workspace_id.clone(), Arc::clone(&core));
+        Self {
+            active: RwLock::new(core),
+            cores: RwLock::new(cores),
+        }
+    }
+
+    pub fn active(&self) -> Arc<WorkspaceCore> {
+        Arc::clone(
+            &self
+                .active
+                .read()
+                .expect("workspace registry lock poisoned"),
+        )
+    }
+
+    pub fn all(&self) -> Vec<Arc<WorkspaceCore>> {
+        self.cores
+            .read()
+            .expect("workspace core lock poisoned")
+            .values()
+            .cloned()
+            .collect()
+    }
+
+    pub fn get(&self, workspace_id: &str) -> Option<Arc<WorkspaceCore>> {
+        self.cores
+            .read()
+            .expect("workspace core lock poisoned")
+            .get(workspace_id)
+            .cloned()
+    }
+
+    pub fn insert(&self, core: Arc<WorkspaceCore>) {
+        self.cores
+            .write()
+            .expect("workspace core lock poisoned")
+            .insert(core.workspace_id.clone(), core);
+    }
+
+    pub fn activate(&self, workspace_id: &str) -> Option<Arc<WorkspaceCore>> {
+        let core = self.get(workspace_id)?;
+        *self
+            .active
+            .write()
+            .expect("workspace registry lock poisoned") = Arc::clone(&core);
+        Some(core)
+    }
+}
+
+pub struct AppState {
+    pub workspaces: Arc<WorkspaceRegistry>,
+    pub network: Arc<NetworkManager>,
     pub updates: Arc<UpdateManager>,
     pub runtime: Arc<RuntimeManager>,
     pub sessions: Arc<SessionManager>,
     pub automation: Arc<AutomationManager>,
-    pub profiles: Arc<ProfileManager>,
-    pub environments: Arc<EnvironmentManager>,
-    pub network: Arc<NetworkManager>,
     pub engines: Arc<EngineRegistry>,
     pub mcp: Arc<McpState>,
     pub gateway: Arc<GatewayState>,
-    pub enterprise: Arc<EnterpriseManager>,
-    /// Agent platform integration (Stage 19).
-    pub agents: Arc<AgentService>,
-    /// Task system (Stage 23): durable tasks, queue, dispatcher.
-    pub tasks: Arc<crate::tasks::TaskManager>,
-    /// Compiled task recordings (recording/playback stage).
-    pub recordings: Arc<crate::agent::recording::RecordingStore>,
-    /// Compiled-artifact store (replay compiler IR).
-    pub compiled: Arc<crate::agent::compiler::CompiledStore>,
-    /// Human interactive recordings (human recorder).
-    pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
-    /// Live replay stop flags, keyed by frontend-generated run id. A replay
-    /// command registers its flag before playback and removes it after; the
-    /// cancel command sets it. Lets the user stop a run mid-flight.
-    pub replay_cancels: Arc<
-        std::sync::Mutex<std::collections::HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
-    >,
-    /// Promotion verdicts from the latest successful replay per recording
-    /// ("Save actions as steps"). Memory-only: actions die with the browser
-    /// session, so a restart (or a new replay) clears them — preview/apply
-    /// say so instead of promoting a stale plan.
-    pub promote_stash: Arc<
-        std::sync::Mutex<
-            std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
-        >,
-    >,
-    /// Built-in local-model sidecar (ADR-023).
     pub sidecar: Arc<SidecarManager>,
-    /// External-service integrations (Stage 25): Composio boundary.
     pub composio: Arc<crate::integrations::composio::ComposioManager>,
-    /// Keres account + licensing (Stage 26): local-first, optional sign-in.
     pub auth: Arc<AuthManager>,
-    /// Operator broadcasts (Stage 31): bell icon + high-priority modal.
     pub notifications: Arc<NotificationManager>,
     pub started_at: Instant,
+}
+
+impl AppState {
+    pub fn workspace(&self) -> Arc<WorkspaceCore> {
+        self.workspaces.active()
+    }
 }

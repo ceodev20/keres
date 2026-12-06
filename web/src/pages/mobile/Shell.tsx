@@ -1,9 +1,11 @@
-﻿import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Outlet, useNavigate } from "react-router-dom";
 import { MobileLayout } from "../../components/MobileLayout";
 import { ApiError, api, clearApiCache, readCache } from "../../lib/api";
+import { ensurePushRegistration } from "../../lib/push";
 import { SessionContext } from "../../lib/session";
+import { WorkspaceProvider, useWorkspace } from "../../lib/workspace";
 import type { SessionResponse } from "../../lib/types";
 
 export function MobileShell() {
@@ -29,10 +31,35 @@ export function MobileShell() {
   }, [navigate]);
 
   useEffect(() => {
+    if (!session) return;
+    void ensurePushRegistration();
+  }, [session]);
+
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "PUSH_SUBSCRIPTION_CHANGED") void ensurePushRegistration();
+    };
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+  }, []);
+
+  useEffect(() => {
     void refresh().finally(() => setLoading(false));
     const online = () => void refresh();
+    const visible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
     window.addEventListener("online", online);
-    return () => window.removeEventListener("online", online);
+    window.addEventListener("focus", online);
+    window.addEventListener("pageshow", online);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.removeEventListener("online", online);
+      window.removeEventListener("focus", online);
+      window.removeEventListener("pageshow", online);
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [refresh]);
 
   if (loading) {
@@ -83,9 +110,20 @@ export function MobileShell() {
         },
       }}
     >
-      <MobileLayout>
-        <Outlet />
-      </MobileLayout>
+      <WorkspaceProvider>
+        <MobileLayout>
+          <WorkspaceOutlet />
+        </MobileLayout>
+      </WorkspaceProvider>
     </SessionContext.Provider>
+  );
+}
+
+function WorkspaceOutlet() {
+  const { current } = useWorkspace();
+  return (
+    <div key={current?.workspaceId ?? "none"}>
+      <Outlet />
+    </div>
   );
 }

@@ -2,13 +2,21 @@ import { useEffect, useState } from "react";
 import { Cloud, FileText, MonitorSmartphone, RefreshCw } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
-import { dateTime, minutes } from "../../lib/format";
+import { creditMoney, dateTime, minutes } from "../../lib/format";
 import { useLiveRefresh } from "../../lib/live";
 import type { CloudStatus } from "../../lib/types";
 import { ProfilePicker } from "../../components/ProfilePicker";
 import { CloudFilesPanel } from "./Files";
+import { useWorkspace } from "../../lib/workspace";
+
+function creditRateForSize(size: string): number {
+  if (size === "light") return 1350;
+  if (size === "heavy") return 5400;
+  return 2700;
+}
 
 export function MobileCloud() {
+  const { current } = useWorkspace();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "files" ? "files" : "browsers";
@@ -17,17 +25,34 @@ export function MobileCloud() {
   const [error, setError] = useState("");
   const [picker, setPicker] = useState(false);
   const [profileId, setProfileId] = useState("");
+  const [credits, setCredits] = useState<number | null>(null);
 
   const load = async (quiet = false) => {
     if (!quiet) setLoading(true);
     setError("");
     try {
-      const next = await api.cloudStatus();
+      const [next, wallet] = await Promise.all([
+        api.cloudStatus(current?.workspaceId),
+        current?.orgId
+          ? api.orgCredits(current.orgId).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       setStatus(next);
-      setProfileId(
-        (current) =>
-          current || next.profiles?.[0]?.profileId || next.machines[0]?.profileGroupId || "",
-      );
+      setCredits(wallet?.wallet.balanceCredits ?? null);
+      const saved = current?.workspaceId
+        ? localStorage.getItem(`keres.cloud.profile.${current.workspaceId}`)
+        : null;
+      setProfileId((selected) => {
+        const valid = (value: string | null | undefined) =>
+          value && next.profiles?.some((profile) => profile.profileId === value) ? value : "";
+        return (
+          valid(selected) ||
+          valid(saved) ||
+          next.profiles?.[0]?.profileId ||
+          next.machines[0]?.profileGroupId ||
+          ""
+        );
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load cloud status.");
     } finally {
@@ -37,7 +62,7 @@ export function MobileCloud() {
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [current?.workspaceId]);
   useLiveRefresh(() => load(true));
 
   return (
@@ -94,8 +119,14 @@ export function MobileCloud() {
                   <p
                     style={{ marginTop: 4, color: "var(--muted)", fontSize: 12.5, lineHeight: 1.5 }}
                   >
-                    {machine.size} machine ·{" "}
-                    {machine.keyMode === "escrow" ? "unattended ready" : "device key"}{" "}
+                    {machine.specs
+                      ? `${machine.specs.cpu} · ${machine.specs.memoryMb} MB RAM`
+                      : `${machine.size} machine`}{" "}
+                    · {machine.keyMode === "escrow" ? "unattended ready" : "device key"}
+                  </p>
+                  <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
+                    ~{creditMoney(creditRateForSize(machine.size))}/hour · Cloud Files
+                    in R2
                   </p>
                   <div className="inline" style={{ marginTop: 14 }}>
                     <button
@@ -119,17 +150,17 @@ export function MobileCloud() {
                 </div>
               ))}
               <div className="mobile-card">
-                <p className="badge">Usage</p>
+                <p className="badge">Credits &amp; storage</p>
                 <p style={{ marginTop: 10, fontSize: 13, fontWeight: 700 }}>
-                  {minutes(status.usage?.remainingMinutes ?? 0)} compute left
+                  {credits !== null ? `${creditMoney(credits)} usage balance` : "Credits in Keres"}
                 </p>
                 <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
-                  {minutes(status.usageMinutes)} machine time used this period · next period{" "}
+                  Cloud storage is persistent in R2 · next period{" "}
                   {dateTime(status.addons?.periodEndMs)}
                 </p>
                 <p style={{ marginTop: 6, color: "var(--muted)", fontSize: 12 }}>
-                  Scheduled tasks {minutes(status.usage?.jobMinutes ?? 0)} · browser/machine{" "}
-                  {minutes(status.usage?.interactiveMinutes ?? 0)}
+                  Machine time this period {minutes(status.usageMinutes)} · scheduled work{" "}
+                  {minutes(status.usage?.jobMinutes ?? 0)}
                 </p>
                 {status.usage?.days?.length ? (
                   <div style={{ display: "grid", gap: 5, marginTop: 12 }}>
@@ -171,12 +202,25 @@ export function MobileCloud() {
           profiles={status.profiles ?? []}
           selected={profileId}
           fallbackProfileId={status.machines[0].profileGroupId}
-          onSelect={setProfileId}
+          onSelect={(id) => {
+            setProfileId(id);
+            if (current?.workspaceId) {
+              localStorage.setItem(`keres.cloud.profile.${current.workspaceId}`, id);
+            }
+          }}
           onClose={() => setPicker(false)}
           onOpen={() => {
+            const selected =
+              status.profiles?.find((entry) => entry.profileId === profileId)?.profileId ||
+              status.profiles?.[0]?.profileId ||
+              status.machines[0].profileGroupId;
+            if (!selected) return;
+            if (current?.workspaceId) {
+              localStorage.setItem(`keres.cloud.profile.${current.workspaceId}`, selected);
+            }
             setPicker(false);
             navigate(
-              `/mobile/session?machine=${encodeURIComponent(status.machines[0].machineId)}&profile=${encodeURIComponent(profileId || status.machines[0].profileGroupId)}`,
+              `/mobile/session?machine=${encodeURIComponent(status.machines[0].machineId)}&profile=${encodeURIComponent(selected)}`,
             );
           }}
         />
@@ -184,3 +228,6 @@ export function MobileCloud() {
     </>
   );
 }
+
+
+

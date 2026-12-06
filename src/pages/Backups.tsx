@@ -101,7 +101,6 @@ export function Backups() {
   const [includeTasks, setIncludeTasks] = useState(true);
   const [includeConfig, setIncludeConfig] = useState(true);
   const [includeEnterprise, setIncludeEnterprise] = useState(true);
-  const [includeRecordings, setIncludeRecordings] = useState(false);
   const [encrypt, setEncrypt] = useState(false);
   const [password, setPassword] = useState("");
   const [creating, setCreating] = useState(false);
@@ -222,6 +221,10 @@ export function Backups() {
 
   async function handleCreate() {
     setCreateStatus(null);
+    if (selectedProfiles !== null && selectedProfiles.length === 0) {
+      setCreateStatus({ kind: "error", message: "Select at least one profile, or choose all." });
+      return;
+    }
     if (encrypt && password.trim() === "") {
       setCreateStatus({ kind: "error", message: "Set a backup password, or turn encryption off." });
       return;
@@ -236,7 +239,7 @@ export function Backups() {
         includeTasks,
         includeConfig,
         includeEnterprise,
-        includeRecordings,
+        includeRecordings: false,
         outputPath: dest,
         encrypt,
         password: encrypt ? password : null,
@@ -341,6 +344,10 @@ export function Backups() {
           kind: "error",
           message: "This backup is encrypted — enter its password.",
         });
+        return;
+      }
+      if (buildOnlySelectors().length === 0) {
+        setRestoreStatus({ kind: "error", message: "Select at least one item to restore." });
         return;
       }
       const report = await restoreBackup({
@@ -500,14 +507,18 @@ export function Backups() {
             </div>
           </Field>
 
+          <p className="text-xs text-muted">
+            AI agents &amp; memory includes agent definitions, memory, and run history. Provider keys stay
+            in the OS keychain. Tasks &amp; schedules includes task definitions and their schedules; saved
+            task flows are not included yet, so restored tasks may need their flow reattached.
+          </p>
           <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
             {(
               [
-                ["Agents", includeAgents, setIncludeAgents],
+                ["AI agents & memory", includeAgents, setIncludeAgents],
                 ["Tasks & schedules", includeTasks, setIncludeTasks],
                 ["App settings", includeConfig, setIncludeConfig],
                 ["Organization & policies", includeEnterprise, setIncludeEnterprise],
-                ["Tasks (large)", includeRecordings, setIncludeRecordings],
               ] as const
             ).map(([label, value, setValue]) => (
               <label key={label} className="flex cursor-pointer items-center gap-2">
@@ -545,7 +556,9 @@ export function Backups() {
             <Button
               onClick={() => void handleCreate()}
               disabled={
-                creating || (usage !== null && usage.remaining !== null && usage.remaining <= 0)
+                creating ||
+                (selectedProfiles !== null && selectedProfiles.length === 0) ||
+                (usage !== null && usage.remaining !== null && usage.remaining <= 0)
               }
             >
               {creating ? "Backing up…" : "Choose location & back up"}
@@ -565,7 +578,7 @@ export function Backups() {
                 ? "Pro plan: unlimited local backups."
                 : usage.remaining === 0
                   ? `Free backups used: ${usage.created} of ${usage.limit}. Upgrade to Pro for unlimited local backups.`
-                  : `Free backups: ${usage.remaining} of ${usage.limit} left (${usage.created} used). Cloud backups require Pro.`}
+                  : `Free backups: ${usage.remaining} of ${usage.limit} lifetime local backups remaining on this install (${usage.created} used). Cloud backups require Pro.`}
             </p>
           ) : null}
         </CardBody>
@@ -658,7 +671,7 @@ export function Backups() {
                             })
                           }
                         />
-                        {id}
+                        {profiles.find((profile) => profile.id === id)?.name ?? id}
                       </label>
                     );
                   })}
@@ -667,7 +680,7 @@ export function Backups() {
               <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
                 {(
                   [
-                    ["Agents", inspect.agents, restoreAgents, setRestoreAgents],
+                    ["AI agents & memory", inspect.agents, restoreAgents, setRestoreAgents],
                     ["Tasks", inspect.tasks, restoreTasks, setRestoreTasks],
                     ["App settings", inspect.config, restoreConfig, setRestoreConfig],
                     ["Organization", inspect.enterprise, restoreEnterprise, setRestoreEnterprise],
@@ -745,7 +758,7 @@ export function Backups() {
               Backup history
             </span>
           }
-          description="Backups this machine has created. The files themselves live where you saved them."
+          description="Backups created in this workspace. The files themselves live where you saved them."
         />
         <CardBody>
           {history.length === 0 ? (
@@ -783,3 +796,8 @@ export function Backups() {
     </div>
   );
 }
+
+
+
+
+

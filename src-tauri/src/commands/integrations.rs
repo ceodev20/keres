@@ -62,7 +62,7 @@ fn health_str(health: ConnectorHealth) -> &'static str {
 pub fn integrations_status(
     state: State<'_, AppState>,
 ) -> Result<IntegrationsStatusDto, KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.status",
@@ -112,12 +112,13 @@ pub fn integrations_set_mode(
         }
     };
     {
-        let mut config = state
+        let workspace = state.workspace();
+        let mut config = workspace
             .config
             .write()
             .map_err(|_| KeresErrorDto::from(KeresError::internal("config lock poisoned")))?;
         config.integrations.mode = parsed;
-        state
+        workspace
             .config_manager
             .save(&config)
             .map_err(|error| error.to_dto())?;
@@ -135,7 +136,7 @@ pub fn integrations_set_key(
     api_key: String,
 ) -> Result<(), KeresErrorDto> {
     validate_api_key(&api_key)?;
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     let auth = state.auth.clone();
     enterprise
         .guarded(
@@ -157,7 +158,7 @@ pub fn integrations_set_key(
 
 #[tauri::command]
 pub fn integrations_clear_key(state: State<'_, AppState>) -> Result<(), KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.key_clear",
@@ -175,7 +176,7 @@ pub fn integrations_clear_key(state: State<'_, AppState>) -> Result<(), KeresErr
 
 #[tauri::command]
 pub fn integrations_test(state: State<'_, AppState>) -> Result<usize, KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.test",
@@ -198,7 +199,7 @@ pub struct ToolkitDto {
 
 #[tauri::command]
 pub fn integrations_toolkits(state: State<'_, AppState>) -> Result<Vec<ToolkitDto>, KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.toolkits",
@@ -251,7 +252,7 @@ pub fn integrations_tools(
             )));
         }
     }
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.tools",
@@ -304,7 +305,7 @@ fn account_status_str(status: AccountStatus) -> &'static str {
 pub fn integrations_accounts(
     state: State<'_, AppState>,
 ) -> Result<Vec<ConnectedAccountDto>, KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.accounts",
@@ -360,7 +361,7 @@ pub fn integrations_auth_configs(
             )));
         }
     }
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.auth_configs",
@@ -429,7 +430,7 @@ pub fn integrations_toolkit_auth(
             "choose a service from the list, then press Connect",
         )));
     }
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.toolkit_auth",
@@ -522,7 +523,7 @@ pub fn integrations_connect_with_key(
         .into_iter()
         .map(|field| (field.name, field.value))
         .collect();
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     let auth = state.auth.clone();
     enterprise
         .guarded(
@@ -560,7 +561,7 @@ pub fn integrations_connect_service(
             "choose a service from the list, then press Connect",
         )));
     }
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     let auth = state.auth.clone();
     enterprise
         .guarded(
@@ -595,7 +596,7 @@ pub fn integrations_connect(
     auth_config_id: String,
 ) -> Result<LinkSessionDto, KeresErrorDto> {
     validate_id(&auth_config_id, "integration")?;
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     let auth = state.auth.clone();
     enterprise
         .guarded(
@@ -623,7 +624,7 @@ pub fn integrations_disconnect(
     account_id: String,
 ) -> Result<(), KeresErrorDto> {
     validate_id(&account_id, "connected account")?;
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.disconnect",
@@ -642,7 +643,7 @@ pub fn integrations_set_account_enabled(
     enabled: bool,
 ) -> Result<(), KeresErrorDto> {
     validate_id(&account_id, "connected account")?;
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.account_status",
@@ -694,7 +695,7 @@ pub fn integrations_execute_tool(
         connected_account_id: request.connected_account_id,
     };
     inner.validate().map_err(KeresErrorDto::from)?;
-    let enterprise = state.enterprise.clone();
+    let enterprise = state.workspace().enterprise.clone();
     enterprise
         .guarded(
             "connector.execute",

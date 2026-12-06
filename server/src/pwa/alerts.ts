@@ -66,6 +66,7 @@ export function parseAlertPolicy(value: unknown): AlertPolicy {
 
 export interface RunEventInput {
   accountId: string;
+  workspaceId?: string;
   scheduleId: string;
   taskId: string;
   taskName: string;
@@ -139,6 +140,7 @@ export async function onRunStarted(env: Env, input: RunEventInput): Promise<void
   if (!policy.events.includes("started")) return;
   const alert = await createAlert(env, {
     accountId: input.accountId,
+    workspaceId: input.workspaceId,
     kind: "run_started",
     severity: "info",
     scheduleId: input.scheduleId,
@@ -160,6 +162,7 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
   const hadOpen = await hasOpenScheduleAlerts(env, input.accountId, input.scheduleId);
   const base = {
     accountId: input.accountId,
+    workspaceId: input.workspaceId,
     scheduleId: input.scheduleId,
     taskId: input.taskId,
     taskName: input.taskName,

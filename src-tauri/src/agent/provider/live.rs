@@ -1,16 +1,16 @@
 //! Live AI-provider gate (test-only).
 //!
 //! Exercises the REAL OpenAI-compatible adapter against a reachable
-//! endpoint (xAI, OpenAI, Ollama, â€¦) using credentials supplied through the
-//! environment â€” never committed, never printed. Matches
-//! AI_PROVIDER_ARCHITECTURE Â§15 (env-based secrets) and the house rule that
+//! endpoint (xAI, OpenAI, Ollama, …) using credentials supplied through the
+//! environment — never committed, never printed. Matches
+//! AI_PROVIDER_ARCHITECTURE §15 (env-based secrets) and the house rule that
 //! live checks are skipped unless explicitly enabled.
 //!
 //! ```text
 //! KERES_TEST_PROVIDER_LIVE=1
-//! KERES_PROVIDER_LIVE_KEY=â€¦        (required)
-//! KERES_PROVIDER_LIVE_BASE_URL=â€¦   (optional override, e.g. https://api.x.ai/v1)
-//! KERES_PROVIDER_LIVE_MODEL=â€¦      (optional; defaults to first listed model)
+//! KERES_PROVIDER_LIVE_KEY=…        (required)
+//! KERES_PROVIDER_LIVE_BASE_URL=…   (optional override, e.g. https://api.x.ai/v1)
+//! KERES_PROVIDER_LIVE_MODEL=…      (optional; defaults to first listed model)
 //! ```
 
 #![cfg(test)]
@@ -37,7 +37,7 @@ fn live_openai_compatible_list_and_complete() {
     let adapter = OpenAiCompatAdapter::new();
 
     // 1. Authentication + discovery: listing models proves the key works
-    //    without spending tokens (Â§27 lightweight health checks).
+    //    without spending tokens (§27 lightweight health checks).
     let models = adapter
         .list_models(&connection)
         .expect("model listing should succeed with a valid key");
@@ -67,7 +67,7 @@ fn live_openai_compatible_list_and_complete() {
         response.input_tokens,
         response.output_tokens,
     );
-    // Honest assertion: SOMETHING came back â€” content or a tool call.
+    // Honest assertion: SOMETHING came back — content or a tool call.
     assert!(
         response
             .text
@@ -95,7 +95,7 @@ fn redact(url: &str) -> String {
 
 /// A known-good model per catalog kind, used ONLY to tell "this provider's
 /// catalog picked an unusable model" apart from "this provider's endpoint or
-/// adapter is broken". Not a product default â€” the diagnostic only.
+/// adapter is broken". Not a product default — the diagnostic only.
 const KNOWN_GOOD: &[(ProviderKind, &str)] = &[
     (ProviderKind::Openai, "gpt-4o-mini"),
     (ProviderKind::Anthropic, "claude-3-5-haiku-latest"),
@@ -118,7 +118,7 @@ const KNOWN_GOOD: &[(ProviderKind, &str)] = &[
 /// Diagnoses the USER'S REAL stored provider configuration: for every
 /// connected provider, does the key authenticate, does `/models` answer,
 /// which model id the runtime would actually pick, and does a one-token
-/// completion with THAT id work â€” plus a known-good id for comparison when
+/// completion with THAT id work — plus a known-good id for comparison when
 /// the picked one fails. Never prints keys; only host, counts, model ids and
 /// error text.
 ///

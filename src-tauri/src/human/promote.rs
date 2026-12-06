@@ -1,4 +1,4 @@
-﻿//! Post-replay promotion ("Save actions as steps").
+//! Post-replay promotion ("Save actions as steps").
 //!
 //! A successful AI step proves its browser actions work on the live page
 //! TODAY. Promotion converts that proof into deterministic replay steps so

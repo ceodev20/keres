@@ -67,3 +67,10 @@ export function scheduleSummary(schedule: {
 export function dayName(index: number): string {
   return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index] ?? "";
 }
+/** User-facing money display: 1 credit = $0.001. Keep the ledger integer. */
+export function creditMoney(credits: number): string {
+  const cents = Math.max(0, credits) * 0.1;
+  if (cents >= 100) return `$${(cents / 100).toFixed(2)}`;
+  if (cents >= 10) return `${Math.round(cents)}c`;
+  return `${cents.toFixed(1)}c`;
+}

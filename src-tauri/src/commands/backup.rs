@@ -22,11 +22,12 @@ use crate::errors::KeresErrorDto;
 use crate::state::AppState;
 
 fn manager(state: &State<'_, AppState>) -> BackupManager {
-    BackupManager::new(state.storage.clone())
+    BackupManager::new(state.workspace().storage.clone())
 }
 
 fn live_profile_ids(state: &State<'_, AppState>) -> Vec<String> {
     state
+        .workspace()
         .profiles
         .list()
         .into_iter()
@@ -79,7 +80,11 @@ pub fn backup_create(
     let profile_ids = request.profile_ids.filter(|ids| !ids.is_empty());
     if let Some(ids) = &profile_ids {
         for id in ids {
-            state.profiles.get(id).map_err(KeresErrorDto::from)?;
+            state
+                .workspace()
+                .profiles
+                .get(id)
+                .map_err(KeresErrorDto::from)?;
         }
     }
     let options = CreateOptions {
@@ -114,7 +119,7 @@ pub fn backup_create(
             return Err(KeresErrorDto::from(error));
         }
     };
-    state.enterprise.record_event(
+    state.workspace().enterprise.record_event(
         "backup.created",
         None,
         None,
@@ -225,17 +230,20 @@ pub fn backup_restore(
         )
         .map_err(KeresErrorDto::from)?;
     if !report.restored_profiles.is_empty() {
-        let _ = state.enterprise.adopt_profiles(&report.restored_profiles);
+        let _ = state
+            .workspace()
+            .enterprise
+            .adopt_profiles(&report.restored_profiles);
         for id in &report.restored_profiles {
-            if let Err(error) = state.profiles.get(id) {
+            if let Err(error) = state.workspace().profiles.get(id) {
                 for stale in &report.restored_profiles {
-                    let _ = state.profiles.delete(stale, true);
+                    let _ = state.workspace().profiles.delete(stale, true);
                 }
                 return Err(KeresErrorDto::from(error));
             }
         }
     }
-    state.enterprise.record_event(
+    state.workspace().enterprise.record_event(
         "backup.restored",
         None,
         None,
@@ -283,15 +291,15 @@ pub fn backup_restore_profile(
     request: BackupRestoreProfileRequest,
 ) -> Result<SingleRestoreReport, KeresErrorDto> {
     let report = restore_single_profile(
-        &state.storage,
-        &state.profiles,
-        &state.enterprise,
-        &state.environments,
+        &state.workspace().storage,
+        &state.workspace().profiles,
+        &state.workspace().enterprise,
+        &state.workspace().environments,
         &request.path,
         request.name.as_deref(),
     )
     .map_err(KeresErrorDto::from)?;
-    state.enterprise.record_event(
+    state.workspace().enterprise.record_event(
         "backup.restored_profile",
         None,
         None,

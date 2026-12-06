@@ -89,6 +89,10 @@ vi.mock("../services/pagePicker", () => ({
   pickElement: mocks.pickElement,
 }));
 
+vi.mock("../components/NewTaskDialog", () => ({
+  NewTaskDialog: () => null,
+}));
+
 vi.mock("../components/DescribeTaskDialog", () => ({
   DescribeTaskDialog: ({ open, initialPrompt }: { open: boolean; initialPrompt: string }) =>
     open ? <div data-testid="describe-dialog">Describe: {initialPrompt}</div> : null,
@@ -128,26 +132,25 @@ beforeEach(() => {
 });
 
 describe("TaskStudio", () => {
-  it("leads with the outcome prompt, not a record button", () => {
+  it("starts with a method chooser instead of merging describe and capture", () => {
     renderPage();
-    expect(screen.getByText("Create a task")).toBeInTheDocument();
-    expect(screen.getByTestId("task-studio-prompt")).toBeInTheDocument();
-    expect(screen.getByTestId("task-studio-ask")).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "New task" })).toBeInTheDocument();
+    expect(screen.getByTestId("task-studio-describe")).toBeInTheDocument();
     expect(screen.getByTestId("task-studio-capture")).toBeInTheDocument();
+    expect(screen.getByTestId("task-studio-saved")).toBeInTheDocument();
+    expect(screen.queryByTestId("task-studio-prompt")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("task-studio-ask")).not.toBeInTheDocument();
     expect(screen.queryByTestId("task-studio-build")).toBeNull();
-    expect(screen.queryByText(/^Record/)).not.toBeInTheDocument();
   });
 
-  it("fills the prompt from a template and asks Keres with it", () => {
+  it("opens the describe flow as its own method", () => {
     renderPage();
-    fireEvent.click(screen.getByTestId("task-studio-template-watch-price"));
-    const prompt = screen.getByTestId("task-studio-prompt") as HTMLTextAreaElement;
-    expect(prompt.value).toMatch(/price/i);
-    fireEvent.click(screen.getByTestId("task-studio-ask"));
-    expect(screen.getByTestId("describe-dialog")).toHaveTextContent(prompt.value);
+    fireEvent.click(screen.getByTestId("task-studio-describe"));
+    expect(screen.getByTestId("describe-dialog")).toHaveTextContent("Describe:");
+    expect(screen.queryByTestId("task-studio-capture")).not.toBeInTheDocument();
   });
 
-  it("reveals the full capture recorder only in Developer Mode", () => {
+  it("reveals the full recorder only in Developer Mode", () => {
     mocks.developerMode = true;
     renderPage();
     expect(screen.getByTestId("task-studio-capture")).toBeInTheDocument();

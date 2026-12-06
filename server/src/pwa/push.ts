@@ -45,10 +45,18 @@ function vapid(env: Env): VapidKeys {
   };
 }
 
-async function deliver(
+export interface PushTarget {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export async function deliverPushTarget(
   env: Env,
-  subscription: PushSubscriptionRow,
+  subscription: PushTarget,
   message: PushMessage,
+  onDead: (id: string) => Promise<void>,
 ): Promise<"ok" | "dead" | "failed"> {
   if (!pushConfigured(env)) return "failed";
   try {
@@ -67,13 +75,21 @@ async function deliver(
       body: payload.body,
     });
     if (response.status === 404 || response.status === 410) {
-      await markPushDead(env, subscription.id);
+      await onDead(subscription.id);
       return "dead";
     }
     return response.ok ? "ok" : "failed";
   } catch {
     return "failed";
   }
+}
+
+async function deliver(
+  env: Env,
+  subscription: PushSubscriptionRow,
+  message: PushMessage,
+): Promise<"ok" | "dead" | "failed"> {
+  return deliverPushTarget(env, subscription, message, (id) => markPushDead(env, id));
 }
 
 export async function notifyAccount(

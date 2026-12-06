@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Smartphone, X } from "lucide-react";
 import { isStandalone, promptInstall, subscribeInstall } from "../lib/install";
 

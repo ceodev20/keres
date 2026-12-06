@@ -1,19 +1,19 @@
-﻿//! Post-task delivery through external connectors (Stage 25).
+//! Post-task delivery through external connectors (Stage 25).
 //!
 //! When an attempt finishes, its result may be handed to an external service
 //! (Slack message, email, CRM record) through Composio:
 //!
 //! ```text
 //! Attempt terminal
-//!     â†“  (task status already decided â€” delivery never rewrites it)
+//!     ↓  (task status already decided — delivery never rewrites it)
 //! Delivery worker (detached thread, best-effort)
-//!     â†“  idempotent per attempt+channel, bounded retries
-//! Composio â†’ External Service
-//!     â†“
+//!     ↓  idempotent per attempt+channel, bounded retries
+//! Composio → External Service
+//!     ↓
 //! DeliveryRecord (Delivered / Failed / Skipped) + DeliveryFinished event
 //! ```
 //!
-//! Decoupling rules (OUTPUT_ARCHITECTURE Â§53):
+//! Decoupling rules (OUTPUT_ARCHITECTURE §53):
 //! - A task is COMPLETED even when its notification FAILED. Delivery has its
 //!   own records, its own retries, and its own events.
 //! - Delivery failures never requeue attempts and never change task status.
@@ -27,7 +27,7 @@ use crate::integrations::composio::ExecuteRequest;
 
 /// Maximum delivery channels per task. A task notifies a handful of places;
 /// anything more is a workflow engine, which Keres is not (TASK_ARCHITECTURE
-/// Â§64â€“66 stays data-model-only).
+/// §64–66 stays data-model-only).
 pub const MAX_DELIVERY_CHANNELS: usize = 4;
 /// Attempts per delivery (initial try + retries).
 pub const MAX_DELIVERY_ATTEMPTS: u32 = 3;
@@ -142,7 +142,7 @@ fn render_value(value: &serde_json::Value, context: &RenderContext) -> serde_jso
 // --- records ---------------------------------------------------------------------
 
 /// Delivery outcome. `Skipped` is honest non-delivery (not connected, no
-/// usable account, invalid config) â€” distinct from `Failed` (attempted, and
+/// usable account, invalid config) — distinct from `Failed` (attempted, and
 /// the attempt is retryable or exhausted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -175,7 +175,7 @@ pub struct DeliveryRecord {
     pub tool_slug: String,
     pub status: DeliveryStatus,
     pub attempts: u32,
-    /// `"{attempt_id}:{channel_id}"` â€” a retry resumes the same record,
+    /// `"{attempt_id}:{channel_id}"` — a retry resumes the same record,
     /// never a duplicate delivery.
     pub idempotency_key: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,7 +224,7 @@ pub fn error_skip(code: Option<&str>) -> bool {
 
 /// One delivery attempt against a connector. Implemented by the Composio
 /// manager; tests inject fakes. Synchronous and bounded by the client's own
-/// timeouts â€” the worker thread owns retry/backoff.
+/// timeouts — the worker thread owns retry/backoff.
 pub trait DeliveryExecutor: Send + Sync {
     fn deliver(
         &self,
@@ -238,7 +238,7 @@ pub trait DeliveryExecutor: Send + Sync {
 /// Runs every channel for one finished attempt on the calling thread.
 /// Intended for a detached worker thread: bounded retries with fixed
 /// backoff, honest Skips, and one terminal record + event per channel.
-/// Never touches task status â€” decoupling is structural, not a convention.
+/// Never touches task status — decoupling is structural, not a convention.
 pub fn run_channel_deliveries(
     store: &DeliveryStore,
     events: &super::events::TaskEventBus,
@@ -520,7 +520,7 @@ mod tests {
             assert!(error_skip(Some(code)), "{code}");
             assert!(!error_retryable(Some(code)), "{code}");
         }
-        // Unknown codes: neither retry nor skip â€” terminal failure, honest.
+        // Unknown codes: neither retry nor skip — terminal failure, honest.
         assert!(!error_retryable(Some("CONNECTOR_PERMISSION_DENIED")));
         assert!(!error_skip(Some("CONNECTOR_PERMISSION_DENIED")));
         assert!(!error_retryable(None));

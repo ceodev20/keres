@@ -26,6 +26,7 @@ export interface SessionResponse {
   deviceId: string;
   displayLabel: string;
   entitlement: Entitlement | null;
+  planSku?: string;
   passkeyConfigured: boolean;
   session: RemoteSession;
 }

@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { classifyTouch, takeWheelSteps, wheelDelta } from "./remoteGesture";
 
 const at = (x: number, y: number, ms = 0) => ({ x, y, at: ms });

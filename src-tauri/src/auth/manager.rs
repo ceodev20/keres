@@ -230,7 +230,32 @@ impl AuthManager {
     /// announcement feed). `None` when signed out, unconfigured, or
     /// offline — callers degrade to the public feed, never to an error.
     pub fn personal_feed_token(&self) -> Option<String> {
-        self.provider.session_token(self.now())
+        let token = self.provider.session_token(self.now());
+        if token.is_some() {
+            // Supabase rotates refresh handles. Persist the new handle or the
+            // next app restart will present an already-consumed token and all
+            // backend calls will fail until the user signs in again.
+            if let Some(refresh) = self.provider.rotated_refresh_token() {
+                if let Ok(Some((account, _))) = self.store.load_account() {
+                    let current = self
+                        .credentials
+                        .get(REFRESH_TOKEN_CREDENTIAL_ID)
+                        .ok()
+                        .flatten()
+                        .map(|(_, value)| value);
+                    if current.as_deref() != Some(refresh.as_str()) {
+                        if let Err(error) = self.credentials.set(
+                            REFRESH_TOKEN_CREDENTIAL_ID,
+                            &account.id,
+                            &refresh,
+                        ) {
+                            log::info!("auth rotated refresh token persist failed: {error}");
+                        }
+                    }
+                }
+            }
+        }
+        token
     }
 
     /// Switches the account server at runtime (Settings). `None`/blank means
@@ -1280,6 +1305,350 @@ impl AuthManager {
     pub fn provider_name(&self) -> &'static str {
         self.provider.inner_name()
     }
+
+    /// Authenticated tenancy request against the account server. Returns only
+    /// JSON service metadata; never tokens, cookies, or workspace contents.
+    fn tenancy_call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let base = self
+            .backend_info()
+            .url
+            .ok_or_else(KeresError::backend_not_configured)?;
+        let token = self
+            .personal_feed_token()
+            .ok_or_else(KeresError::auth_required)?;
+        let url = format!("{}{}", base.trim_end_matches('/'), path);
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(20))
+            .build();
+        let request = match method {
+            "POST" => agent.post(&url),
+            "PUT" => agent.put(&url),
+            "PATCH" => agent.patch(&url),
+            "DELETE" => agent.delete(&url),
+            _ => agent.get(&url),
+        }
+        .set("authorization", &format!("Bearer {token}"))
+        .set("content-type", "application/json");
+        let response = match body {
+            Some(value) => request.send_json(value),
+            None => request.call(),
+        };
+        match response {
+            Ok(response) => response
+                .into_json::<serde_json::Value>()
+                .map_err(|_| KeresError::internal("the account server returned an invalid reply")),
+            Err(ureq::Error::Status(401 | 403, _)) => Err(KeresError::auth_required()),
+            Err(ureq::Error::Status(status, _)) => Err(KeresError::internal(format!(
+                "workspace request failed ({status})"
+            ))),
+            Err(_) => Err(KeresError::internal(
+                "the account server is unavailable right now",
+            )),
+        }
+    }
+
+    /// Organizations and workspaces the signed-in account can see.
+    pub fn tenancy_list(&self) -> Result<serde_json::Value, KeresError> {
+        self.tenancy_call("GET", "/v1/orgs", None)
+    }
+
+    /// Updates workspace settings (e.g. routing mode, credit budget).
+    pub fn tenancy_update_workspace(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        settings: serde_json::Value,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "PATCH",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            Some(serde_json::json!({ "settings": settings })),
+        )
+    }
+
+    /// Sets or clears workspace availability (client/execution pause).
+    pub fn tenancy_set_availability(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        body: serde_json::Value,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "PUT",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/availability",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            Some(body),
+        )
+    }
+
+    /// Creates a workspace under an organization, subject to its plan limit.
+    pub fn tenancy_create_workspace(
+        &self,
+        org_id: &str,
+        name: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) {
+            return Err(KeresError::invalid_argument(
+                "organization reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "POST",
+            &format!("/v1/orgs/{}/workspaces", encode(org_id)),
+            Some(serde_json::json!({ "name": name })),
+        )
+    }
+
+    /// Renames or archives a workspace.
+    pub fn tenancy_update_workspace_info(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        name: Option<&str>,
+        status: Option<&str>,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        if let Some(status) = status {
+            if status != "active" && status != "paused" && status != "archived" {
+                return Err(KeresError::invalid_argument("workspace status is invalid"));
+            }
+        }
+        self.tenancy_call(
+            "PATCH",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            Some(serde_json::json!({ "name": name, "status": status })),
+        )
+    }
+
+    /// One-time client access keys for a workspace (Agency only server-side).
+    pub fn tenancy_client_keys_list(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "GET",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/access-keys",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            None,
+        )
+    }
+
+    pub fn tenancy_client_key_create(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        label: &str,
+        role: &str,
+        expires_in_days: u64,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        if role != "viewer" && role != "operator" {
+            return Err(KeresError::invalid_argument("client role is invalid"));
+        }
+        self.tenancy_call(
+            "POST",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/access-keys",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            Some(serde_json::json!({
+                "label": label,
+                "role": role,
+                "expiresInDays": expires_in_days,
+            })),
+        )
+    }
+
+    pub fn tenancy_client_key_revoke(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        key_id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) || !is_safe_id(key_id) {
+            return Err(KeresError::invalid_argument(
+                "client access reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "DELETE",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/access-keys/{}",
+                encode(org_id),
+                encode(workspace_id),
+                encode(key_id)
+            ),
+            None,
+        )
+    }
+
+    pub fn tenancy_client_seats_list(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "GET",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/seats",
+                encode(org_id),
+                encode(workspace_id)
+            ),
+            None,
+        )
+    }
+
+    pub fn tenancy_client_seat_revoke(
+        &self,
+        org_id: &str,
+        workspace_id: &str,
+        seat_id: &str,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) || !is_safe_id(workspace_id) || !is_safe_id(seat_id) {
+            return Err(KeresError::invalid_argument(
+                "client seat reference is invalid",
+            ));
+        }
+        self.tenancy_call(
+            "DELETE",
+            &format!(
+                "/v1/orgs/{}/workspaces/{}/seats/{}",
+                encode(org_id),
+                encode(workspace_id),
+                encode(seat_id)
+            ),
+            None,
+        )
+    }
+
+    /// Organization credit wallet and recent ledger.
+    pub fn tenancy_credits(&self, org_id: &str) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) {
+            return Err(KeresError::invalid_argument(
+                "organization reference is invalid",
+            ));
+        }
+        self.tenancy_call("GET", &format!("/v1/orgs/{}/credits", encode(org_id)), None)
+    }
+
+    /// Internal billing catalog (plans + credit packs). Provider-neutral.
+    pub fn billing_catalog(&self) -> Result<serde_json::Value, KeresError> {
+        self.tenancy_call("GET", "/v1/billing/catalog", None)
+    }
+
+    /// Current plan and credit balance for an organization the caller owns.
+    pub fn billing_summary(&self, org_id: &str) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(org_id) {
+            return Err(KeresError::invalid_argument(
+                "organization reference is invalid",
+            ));
+        }
+        self.tenancy_call("GET", &format!("/v1/orgs/{}/billing", encode(org_id)), None)
+    }
+
+    /// Starts a provider checkout for an internal SKU and returns the URL.
+    pub fn billing_checkout(
+        &self,
+        sku: &str,
+        quantity: u64,
+        org_id: Option<&str>,
+    ) -> Result<String, KeresError> {
+        if !is_safe_id(sku) {
+            return Err(KeresError::invalid_argument("billing SKU is invalid"));
+        }
+        if let Some(org_id) = org_id {
+            if !is_safe_id(org_id) {
+                return Err(KeresError::invalid_argument(
+                    "organization reference is invalid",
+                ));
+            }
+        }
+        let mut body = serde_json::json!({
+            "sku": sku,
+            "quantity": quantity.clamp(1, 10),
+            "origin": "https://app.keresruntime.com",
+        });
+        if let Some(org_id) = org_id {
+            body["orgId"] = serde_json::json!(org_id);
+        }
+        let response = self.tenancy_call("POST", "/v1/billing/checkout", Some(body))?;
+        response
+            .get("url")
+            .and_then(|value| value.as_str())
+            .filter(|url| url.starts_with("https://"))
+            .map(str::to_string)
+            .ok_or_else(|| KeresError::internal("the billing service returned an invalid checkout"))
+    }
+}
+
+fn is_safe_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, ':' | '.' | '_' | '-'))
+}
+
+fn encode(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, ':' | '.' | '_' | '-') {
+                ch.to_string()
+            } else {
+                format!("%{:02X}", ch as u32)
+            }
+        })
+        .collect()
 }
 
 /// Launch-policy wrapper adding the Camoufox entitlement (ADR-038 D1/D2) in

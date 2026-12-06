@@ -7,6 +7,7 @@ pub mod client;
 pub mod control;
 pub mod control_server;
 pub mod model;
+pub mod profile_state;
 pub mod runner;
 pub mod sync;
 

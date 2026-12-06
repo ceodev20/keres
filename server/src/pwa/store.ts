@@ -57,6 +57,7 @@ export interface SessionRow {
 export interface AlertRow {
   id: string;
   accountId: string;
+  workspaceId: string;
   kind: string;
   severity: AlertSeverity;
   state: AlertState;
@@ -94,6 +95,7 @@ export interface PushSubscriptionRow {
 
 export interface TaskCatalogRow {
   accountId: string;
+  workspaceId: string;
   profileGroupId: string;
   taskId: string;
   taskName: string;
@@ -102,6 +104,7 @@ export interface TaskCatalogRow {
 
 export interface ProfileCatalogRow {
   accountId: string;
+  workspaceId: string;
   profileId: string;
   profileName: string;
   engine: string;
@@ -110,6 +113,7 @@ export interface ProfileCatalogRow {
 
 export interface AlertInput {
   accountId: string;
+  workspaceId?: string;
   kind: string;
   severity: AlertSeverity;
   scheduleId?: string;
@@ -428,7 +432,9 @@ export async function revokePushForSession(env: Env, sessionId: string): Promise
 export async function createAlert(env: Env, input: AlertInput): Promise<AlertRow | null> {
   const existing = await getRows<Record<string, unknown>>(
     env,
-    `keres_pwa_alerts?account_id=eq.${encodeURIComponent(input.accountId)}&dedupe_key=eq.${encodeURIComponent(input.dedupeKey)}&select=*`,
+    `keres_pwa_alerts?account_id=eq.${encodeURIComponent(input.accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(input.workspaceId ?? "")}` +
+      `&dedupe_key=eq.${encodeURIComponent(input.dedupeKey)}&select=*`,
   );
   if (existing[0]) {
     const row = alertFromRow(existing[0]);
@@ -454,6 +460,7 @@ export async function createAlert(env: Env, input: AlertInput): Promise<AlertRow
   const row: AlertRow = {
     id: alertId(),
     accountId: input.accountId,
+    workspaceId: input.workspaceId ?? "",
     kind: input.kind,
     severity: input.severity,
     state: "open",
@@ -477,6 +484,7 @@ export async function createAlert(env: Env, input: AlertInput): Promise<AlertRow
   const inserted = await insert<Record<string, unknown>>(env, "keres_pwa_alerts", {
     id: row.id,
     account_id: row.accountId,
+    workspace_id: row.workspaceId,
     kind: row.kind,
     severity: row.severity,
     state: row.state,
@@ -500,28 +508,47 @@ export async function createAlert(env: Env, input: AlertInput): Promise<AlertRow
 export async function listAlerts(
   env: Env,
   accountId: string,
+  workspaceId: string,
   view: "current" | "past",
 ): Promise<AlertRow[]> {
   const states =
     view === "current" ? "state=in.(open,acknowledged)" : "state=in.(resolved,superseded,expired)";
+  const scope = workspaceId
+    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
+    : "";
   const rows = await getRows<Record<string, unknown>>(
     env,
-    `keres_pwa_alerts?account_id=eq.${encodeURIComponent(accountId)}&${states}&order=created_at.desc&limit=100&select=*`,
+    `keres_pwa_alerts?account_id=eq.${encodeURIComponent(accountId)}${scope}&${states}&order=created_at.desc&limit=100&select=*`,
   );
   return rows.map(alertFromRow);
 }
 
-export async function clearPastAlerts(env: Env, accountId: string): Promise<boolean> {
+export async function clearPastAlerts(
+  env: Env,
+  accountId: string,
+  workspaceId: string,
+): Promise<boolean> {
+  const scope = workspaceId
+    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
+    : "";
   return remove(
     env,
     "keres_pwa_alerts",
-    `account_id=eq.${encodeURIComponent(accountId)}&state=in.(resolved,superseded,expired)`,
+    `account_id=eq.${encodeURIComponent(accountId)}${scope}&state=in.(resolved,superseded,expired)`,
   );
 }
-export async function getAlert(env: Env, accountId: string, id: string): Promise<AlertRow | null> {
+export async function getAlert(
+  env: Env,
+  accountId: string,
+  workspaceId: string,
+  id: string,
+): Promise<AlertRow | null> {
+  const scope = workspaceId
+    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
+    : "";
   const rows = await getRows<Record<string, unknown>>(
     env,
-    `keres_pwa_alerts?id=eq.${encodeURIComponent(id)}&account_id=eq.${encodeURIComponent(accountId)}&select=*`,
+    `keres_pwa_alerts?id=eq.${encodeURIComponent(id)}&account_id=eq.${encodeURIComponent(accountId)}${scope}&select=*`,
   );
   return rows[0] ? alertFromRow(rows[0]) : null;
 }
@@ -529,6 +556,7 @@ export async function getAlert(env: Env, accountId: string, id: string): Promise
 export async function setAlertState(
   env: Env,
   accountId: string,
+  workspaceId: string,
   id: string,
   state: AlertState,
 ): Promise<AlertRow | null> {
@@ -537,13 +565,16 @@ export async function setAlertState(
   if (state === "acknowledged") body.acknowledged_at = now;
   if (state === "resolved") body.resolved_at = now;
   if (state === "superseded") body.superseded_at = now;
+  const scope = workspaceId
+    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
+    : "";
   const ok = await patch(
     env,
     "keres_pwa_alerts",
-    `id=eq.${encodeURIComponent(id)}&account_id=eq.${encodeURIComponent(accountId)}`,
+    `id=eq.${encodeURIComponent(id)}&account_id=eq.${encodeURIComponent(accountId)}${scope}`,
     body,
   );
-  return ok ? getAlert(env, accountId, id) : null;
+  return ok ? getAlert(env, accountId, workspaceId, id) : null;
 }
 
 export async function archiveRunAlerts(
@@ -651,6 +682,22 @@ export async function pushSubscriptions(
   return rows.map(pushFromRow);
 }
 
+export async function pushSubscriptionStatus(
+  env: Env,
+  accountId: string,
+): Promise<{ active: number; lastSeenAt: string | null }> {
+  const rows = await getRows<Record<string, unknown>>(
+    env,
+    `keres_pwa_push_subscriptions?account_id=eq.${encodeURIComponent(accountId)}&revoked_at=is.null&select=last_seen_at`,
+  ).catch(() => []);
+  let lastSeenAt: string | null = null;
+  for (const row of rows) {
+    const value = String(row.last_seen_at ?? "");
+    if (value && (!lastSeenAt || value > lastSeenAt)) lastSeenAt = value;
+  }
+  return { active: rows.length, lastSeenAt };
+}
+
 export async function allPushSubscriptions(env: Env): Promise<PushSubscriptionRow[]> {
   const rows = await getRows<Record<string, unknown>>(
     env,
@@ -710,6 +757,7 @@ export async function markPushDead(env: Env, id: string): Promise<void> {
 export async function syncTaskCatalog(
   env: Env,
   accountId: string,
+  workspaceId: string,
   tasks: Array<{ taskId: string; taskName: string; profileGroupId: string }>,
 ): Promise<number> {
   if (!configured(env)) return 0;
@@ -717,7 +765,8 @@ export async function syncTaskCatalog(
   const keep = new Set(scoped.map((task) => task.taskId));
   const existing = await getRows<Record<string, unknown>>(
     env,
-    `keres_cloud_task_catalog?account_id=eq.${encodeURIComponent(accountId)}&select=task_id`,
+    `keres_cloud_task_catalog?account_id=eq.${encodeURIComponent(accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(workspaceId)}&select=task_id`,
   ).catch(() => []);
   for (const row of existing) {
     const taskId = String(row.task_id ?? "");
@@ -725,7 +774,9 @@ export async function syncTaskCatalog(
       await remove(
         env,
         "keres_cloud_task_catalog",
-        `account_id=eq.${encodeURIComponent(accountId)}&task_id=eq.${encodeURIComponent(taskId)}`,
+        `account_id=eq.${encodeURIComponent(accountId)}` +
+          `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+          `&task_id=eq.${encodeURIComponent(taskId)}`,
       );
     }
   }
@@ -733,6 +784,7 @@ export async function syncTaskCatalog(
   for (const task of scoped) {
     const ok = await upsert(env, "keres_cloud_task_catalog", "account_id,task_id", {
       account_id: accountId,
+      workspace_id: workspaceId,
       profile_group_id: task.profileGroupId,
       task_id: task.taskId,
       task_name: task.taskName,
@@ -746,15 +798,19 @@ export async function syncTaskCatalog(
 export async function taskCatalog(
   env: Env,
   accountId: string,
+  workspaceId: string,
   profileGroupId = "",
 ): Promise<TaskCatalogRow[]> {
   const scope = profileGroupId ? `&profile_group_id=eq.${encodeURIComponent(profileGroupId)}` : "";
   const rows = await getRows<Record<string, unknown>>(
     env,
-    `keres_cloud_task_catalog?account_id=eq.${encodeURIComponent(accountId)}${scope}&order=task_name.asc&select=*`,
+    `keres_cloud_task_catalog?account_id=eq.${encodeURIComponent(accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(workspaceId)}${scope}` +
+      `&order=task_name.asc&select=*`,
   );
   return rows.map((row) => ({
     accountId: String(row.account_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     profileGroupId: String(row.profile_group_id ?? ""),
     taskId: String(row.task_id ?? ""),
     taskName: String(row.task_name ?? ""),
@@ -765,6 +821,7 @@ export async function taskCatalog(
 export async function syncProfileCatalog(
   env: Env,
   accountId: string,
+  workspaceId: string,
   profiles: Array<{ profileId: string; profileName: string; engine: string }>,
 ): Promise<number> {
   if (!configured(env)) return 0;
@@ -775,7 +832,8 @@ export async function syncProfileCatalog(
   const keep = new Set(scoped.map((profile) => profile.profileId));
   const existing = await getRows<Record<string, unknown>>(
     env,
-    `keres_cloud_profile_catalog?account_id=eq.${encodeURIComponent(accountId)}&select=profile_id`,
+    `keres_cloud_profile_catalog?account_id=eq.${encodeURIComponent(accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(workspaceId)}&select=profile_id`,
   ).catch(() => []);
   for (const row of existing) {
     const profileId = String(row.profile_id ?? "");
@@ -783,7 +841,9 @@ export async function syncProfileCatalog(
       await remove(
         env,
         "keres_cloud_profile_catalog",
-        `account_id=eq.${encodeURIComponent(accountId)}&profile_id=eq.${encodeURIComponent(profileId)}`,
+        `account_id=eq.${encodeURIComponent(accountId)}` +
+          `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+          `&profile_id=eq.${encodeURIComponent(profileId)}`,
       );
     }
   }
@@ -791,6 +851,7 @@ export async function syncProfileCatalog(
   for (const profile of scoped) {
     const ok = await upsert(env, "keres_cloud_profile_catalog", "account_id,profile_id", {
       account_id: accountId,
+      workspace_id: workspaceId,
       profile_id: profile.profileId,
       profile_name: profile.profileName,
       engine: profile.engine,
@@ -801,13 +862,20 @@ export async function syncProfileCatalog(
   return count;
 }
 
-export async function profileCatalog(env: Env, accountId: string): Promise<ProfileCatalogRow[]> {
+export async function profileCatalog(
+  env: Env,
+  accountId: string,
+  workspaceId: string,
+): Promise<ProfileCatalogRow[]> {
   const rows = await getRows<Record<string, unknown>>(
     env,
-    `keres_cloud_profile_catalog?account_id=eq.${encodeURIComponent(accountId)}&order=profile_name.asc&select=*`,
+    `keres_cloud_profile_catalog?account_id=eq.${encodeURIComponent(accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+      `&order=profile_name.asc&select=*`,
   );
   return rows.map((row) => ({
     accountId: String(row.account_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     profileId: String(row.profile_id ?? ""),
     profileName: String(row.profile_name ?? ""),
     engine: String(row.engine ?? ""),
@@ -818,24 +886,32 @@ export async function profileCatalog(env: Env, accountId: string): Promise<Profi
 export async function deleteTaskCatalogEntry(
   env: Env,
   accountId: string,
+  workspaceId: string,
   taskId: string,
 ): Promise<void> {
+  const scope = workspaceId
+    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
+    : "";
   await remove(
     env,
     "keres_cloud_task_catalog",
-    `account_id=eq.${encodeURIComponent(accountId)}&task_id=eq.${encodeURIComponent(taskId)}`,
+    `account_id=eq.${encodeURIComponent(accountId)}${scope}` +
+      `&task_id=eq.${encodeURIComponent(taskId)}`,
   );
 }
 
 export async function deleteTaskCatalog(
   env: Env,
   accountId: string,
+  workspaceId: string,
   profileGroupId: string,
 ): Promise<void> {
   await remove(
     env,
     "keres_cloud_task_catalog",
-    `account_id=eq.${encodeURIComponent(accountId)}&profile_group_id=eq.${encodeURIComponent(profileGroupId)}`,
+    `account_id=eq.${encodeURIComponent(accountId)}` +
+      `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+      `&profile_group_id=eq.${encodeURIComponent(profileGroupId)}`,
   );
 }
 
@@ -897,6 +973,7 @@ function alertFromRow(row: Record<string, unknown>): AlertRow {
   return {
     id: String(row.id ?? ""),
     accountId: String(row.account_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     kind: String(row.kind ?? ""),
     severity: (String(row.severity ?? "error") as AlertSeverity) ?? "error",
     state: (String(row.state ?? "open") as AlertState) ?? "open",

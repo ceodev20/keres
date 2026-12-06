@@ -2098,3 +2098,157 @@ p {
 .cloud-more .cloud-bar-btn {
   width: 100%;
 }
+
+.operator-shell{max-width:1180px;width:100%;margin:0 auto;padding:24px 16px 60px;overflow-x:clip}
+.operator-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px}
+.operator-head-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.operator-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 18px}
+.operator-tabs button{flex:1 1 110px;min-width:0;white-space:nowrap}
+.operator-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:12px 0 18px}
+.operator-kpis-small{grid-template-columns:repeat(3,1fr)}
+.operator-kpi{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px}
+.operator-kpi-label{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700;margin-top:8px}
+.operator-kpi-value{font-size:26px;font-weight:750;letter-spacing:-.03em;margin-top:4px}
+.operator-grid{display:grid;grid-template-columns:1.6fr 1fr;gap:14px}
+.operator-grid-wide{grid-template-columns:1.7fr .9fr}
+.operator-panel{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:16px;min-width:0}
+.operator-panel h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:10px}
+.operator-table{width:100%;border-collapse:collapse;font-size:12px}
+.operator-table th{text-align:left;color:var(--muted);font-weight:600;padding:7px 8px;border-bottom:1px solid var(--line)}
+.operator-table td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.operator-table tr{cursor:default}
+.operator-table tbody tr:hover,.operator-table tr.selected{background:var(--surface-2)}
+.operator-muted{color:var(--muted);font-size:11.5px;line-height:1.45}
+.operator-stack{display:flex;flex-direction:column;gap:9px}
+.operator-field{display:flex;flex-direction:column;gap:5px;font-size:11.5px;color:var(--muted)}
+.operator-field input,.operator-field select,.operator-stack>input,.operator-stack>select,.operator-input{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);padding:10px 12px;font:inherit;font-size:13px}
+.operator-input{margin-top:14px}
+.operator-check{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted)}
+.operator-row{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:7px 0;font-size:12px}
+.operator-row-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.operator-provider{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:10px 0}
+.operator-error{background:rgba(153,27,27,.1);border:1px solid rgba(153,27,27,.35);color:var(--red);border-radius:10px;padding:10px 12px;font-size:12px;margin:10px 0}
+@media(max-width:900px){.operator-grid,.operator-grid-wide{grid-template-columns:1fr}.operator-tabs button{flex-basis:calc(33.333% - 6px)}.operator-kpis-small{grid-template-columns:1fr}}
+@media(max-width:520px){.operator-tabs button{flex-basis:calc(50% - 6px)}.operator-shell{padding-left:10px;padding-right:10px}.operator-table th,.operator-table td{overflow-wrap:anywhere}}
+
+.operator-skeleton{height:54px;border-radius:12px;background:linear-gradient(90deg,var(--surface-2),rgba(255,255,255,.55),var(--surface-2));background-size:200% 100%;animation:operator-shimmer 1.4s ease-in-out infinite}
+@keyframes operator-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.operator-routing{display:grid;gap:8px;margin-bottom:12px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)}
+
+.workspace-chip {
+  max-width: 46vw;
+}
+.workspace-chip-label {
+  max-width: 28vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-sheet {
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+}
+.workspace-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.workspace-sheet-list {
+  display: grid;
+  gap: 8px;
+}
+.workspace-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+.workspace-sheet-row.active {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  background: color-mix(in srgb, var(--brand) 8%, var(--surface));
+}
+.workspace-sheet-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--brand);
+  flex: 0 0 auto;
+}
+.workspace-sheet-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 650;
+}
+.workspace-sheet-copy small {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.workspace-sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.workspace-sheet-search input {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.workspace-sheet-empty {
+  padding: 18px 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.workspace-switching {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 12px 30px -16px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.workspace-switching-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--brand);
+  animation: workspace-pulse 700ms ease-in-out infinite alternate;
+}
+@keyframes workspace-pulse {
+  from { opacity: 0.35; transform: scale(0.85); }
+  to { opacity: 1; transform: scale(1); }
+}

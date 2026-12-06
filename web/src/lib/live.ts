@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 /**
  * Refreshes PWA data when the tab becomes active and on a short background

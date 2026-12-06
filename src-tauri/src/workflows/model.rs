@@ -392,8 +392,7 @@ fn replace_identifier(source: &str, old: &str, new: &str) -> String {
         if source.as_bytes()[index..].starts_with(old_bytes) {
             let before_ok = index == 0 || !is_ident_byte(source.as_bytes()[index - 1]);
             let after = index + old_bytes.len();
-            let after_ok =
-                after == source.len() || !is_ident_byte(source.as_bytes()[after]);
+            let after_ok = after == source.len() || !is_ident_byte(source.as_bytes()[after]);
             if before_ok && after_ok {
                 out.push_str(new);
                 index = after;

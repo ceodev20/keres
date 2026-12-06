@@ -12,6 +12,8 @@ pub struct ClaimedJob {
     pub job_id: String,
     pub machine_id: String,
     pub task_id: String,
+    #[serde(default)]
+    pub workspace_id: String,
     pub occurrence_id: String,
     #[serde(default)]
     pub kind: String,

@@ -179,7 +179,7 @@ impl CliCore {
                 Arc::clone(&backend) as Arc<dyn crate::mcp::backend::ToolBackend>
             )),
             Arc::new(TokenService::new(Arc::clone(&credentials))),
-            storage.data_dir.clone(),
+            storage.app_data_dir.clone(),
         ));
         // The MCP listener belongs to the desktop app; a short-lived CLI
         // command must not own that port (it would fail with "address
@@ -193,7 +193,7 @@ impl CliCore {
         let gateway = Arc::new(GatewayState::new(
             gateway_core,
             Arc::new(GatewayTokenService::new(Arc::clone(&credentials))),
-            storage.data_dir.clone(),
+            storage.app_data_dir.clone(),
         ));
         if serve_gateway {
             gateway.apply_settings(&config.gateway, automation.events(), sessions.events())?;
@@ -224,7 +224,7 @@ impl CliCore {
         composio.set_mode(config.integrations.mode);
 
         let auth = Arc::new(AuthManager::production(
-            storage.data_dir.clone(),
+            storage.app_data_dir.clone(),
             Arc::clone(&credentials),
             &config.account.backend_url,
             "cli",
@@ -379,22 +379,22 @@ impl CliCore {
     #[allow(dead_code)]
     fn _assert_parity(state: &AppState) -> Self {
         let _ = (
-            &state.storage,
+            &state.workspace().storage,
             &state.runtime,
             &state.sessions,
             &state.automation,
-            &state.profiles,
-            &state.environments,
+            &state.workspace().profiles,
+            &state.workspace().environments,
             &state.network,
             &state.engines,
             &state.mcp,
             &state.gateway,
-            &state.enterprise,
-            &state.agents,
-            &state.tasks,
-            &state.recordings,
-            &state.compiled,
-            &state.human_recordings,
+            &state.workspace().enterprise,
+            &state.workspace().agents,
+            &state.workspace().tasks,
+            &state.workspace().recordings,
+            &state.workspace().compiled,
+            &state.workspace().human_recordings,
             &state.updates,
             &state.sidecar,
             &state.composio,

@@ -9903,7 +9903,9 @@ fn value_matches_role(role: &str, value: &str) -> bool {
     match role {
         "email" => value.contains('@') && value.contains('.'),
         "link" => value.starts_with("http://") || value.starts_with("https://"),
-        "code" => (4..=10).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric()),
+        "code" => {
+            (4..=10).contains(&value.len()) && value.chars().all(|c| c.is_ascii_alphanumeric())
+        }
         "password" => value.len() >= 6,
         "username" => value.len() >= 3,
         _ => false,
@@ -14417,12 +14419,8 @@ article
         let mut vars = BTreeMap::new();
         vars.insert("email".to_string(), "person@example.com".to_string());
         vars.insert("backup".to_string(), "other@example.com".to_string());
-        let explicit = local_value_recipe(
-            "fill this with {{email}}",
-            "input[name=email]",
-            &vars,
-        )
-        .expect("explicit placeholder");
+        let explicit = local_value_recipe("fill this with {{email}}", "input[name=email]", &vars)
+            .expect("explicit placeholder");
         assert!(explicit.source.contains(", email)"), "{}", explicit.source);
         // Two plausible email-shaped values with no name match is ambiguous:
         // stay with the model instead of guessing.

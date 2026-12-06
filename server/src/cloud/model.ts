@@ -18,9 +18,13 @@ export type CloudJobState =
 
 export type CloudSessionState = "pending" | "active" | "closed" | "expired";
 
+export type CloudConnectionMode = "automatic" | "fixed";
+
 export interface CloudMachine {
   machineId: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   provider: string;
   providerMachineId: string;
   volumeId: string;
@@ -29,8 +33,22 @@ export interface CloudMachine {
   size: string;
   volumeGb: number;
   keyMode: "device" | "escrow";
+  executionMode: "persistent" | "ephemeral";
+  /** User-facing connection choice: automatic (dynamic IP) or fixed IP. */
+  connectionMode?: CloudConnectionMode;
+  /** Static egress IPv4 assigned to this workspace app, when fixed. */
+  fixedIp?: string;
+  /** Fly app that owns this machine. Fixed-IP workspaces get their own app. */
+  workspaceAppName?: string;
+  /** Last time fixed-IP/network usage was settled, in epoch milliseconds. */
+  networkBilledAtMs?: number;
   state: CloudMachineState;
   imageVersion: string;
+  /** Version reported by `runner/ready`; empty until the runner checks in. */
+  runnerVersion: string;
+  /** Highest task schema this runner can load. 0 means an older runner. */
+  taskSchemaVersion: number;
+  readyAtMs: number;
   tokenHash: string;
   tokenExpiresAtMs: number;
   lastWakeAtMs: number;
@@ -65,6 +83,8 @@ export interface CloudScheduleDefinition {
 export interface CloudSchedule {
   scheduleId: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   machineId: string;
   taskId: string;
   /** Human-readable task name snapshot (survives task rename/delete). */
@@ -94,6 +114,8 @@ export interface CloudSchedule {
 export interface CloudJob {
   jobId: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   machineId: string;
   taskId: string;
   /** Human-readable task name snapshot (survives task rename/delete). */
@@ -119,12 +141,31 @@ export interface CloudJob {
 export interface CloudUsageEntry {
   id: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   machineId: string;
   jobId: string;
   startedAtMs: number;
   endedAtMs: number;
   seconds: number;
   kind?: "job" | "interactive" | "machine";
+}
+
+export interface CloudNetworkUsage {
+  id: string;
+  accountId: string;
+  orgId: string;
+  workspaceId: string;
+  appName: string;
+  region: string;
+  kind: "fixed_ip" | "data";
+  bytes: number;
+  hours: number;
+  providerCostMicros: number;
+  credits: number;
+  periodStartMs: number;
+  periodEndMs: number;
+  createdAtMs: number;
 }
 
 export interface CloudKeyEnvelope {
@@ -145,12 +186,18 @@ export interface CloudKeyEnvelope {
 export interface CloudBundle {
   bundleId: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   profileGroupId: string;
   revision: number;
   sha256: string;
   bytes: number;
   objectKey: string;
   keyEnvelope: CloudKeyEnvelope;
+  /** Where this bundle came from. Cloud bundles carry browser state changes. */
+  source?: "desktop" | "cloud";
+  /** Bundle this cloud-state upload was based on (stale-upload protection). */
+  baseBundleId?: string;
   createdAtMs: number;
   revokedAtMs: number | null;
 }
@@ -158,11 +205,19 @@ export interface CloudBundle {
 export interface CloudSession {
   sessionId: string;
   accountId: string;
+  orgId: string;
+  workspaceId: string;
   machineId: string;
   tokenHash: string;
   purpose: "remote_login";
   state: CloudSessionState;
+  /** Set by the first real VNC/control WebSocket upgrade; 0 = never connected. */
+  connectedAtMs: number;
+  lastSeenAtMs: number;
   expiresAtMs: number;
+  /** Bundle uploaded by the runner when this interactive session closed. */
+  stateBundleId?: string;
+  stateSyncedAtMs?: number;
   createdAtMs: number;
 }
 

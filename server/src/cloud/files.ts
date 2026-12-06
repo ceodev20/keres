@@ -58,16 +58,22 @@ export function normalizeCloudPath(raw: string): string {
   return segments.join("/");
 }
 
-function accountPrefix(accountId: string): string {
-  return `files/${accountId}/`;
+function workspacePrefix(accountId: string, workspaceId: string): string {
+  const base = `files/${accountId}/`;
+  if (!workspaceId || workspaceId.startsWith("ws_personal_")) {
+    // Preserve the original account-wide personal file area. Other
+    // workspaces get a physical R2 subtree.
+    return base;
+  }
+  return `${base}workspaces/${encodeURIComponent(workspaceId)}/`;
 }
 
-function fileKey(accountId: string, path: string): string {
-  return `${accountPrefix(accountId)}${path}`;
+function fileKey(accountId: string, workspaceId: string, path: string): string {
+  return `${workspacePrefix(accountId, workspaceId)}${path}`;
 }
 
-function folderKey(accountId: string, path: string): string {
-  return `${fileKey(accountId, path)}/`;
+function folderKey(accountId: string, workspaceId: string, path: string): string {
+  return `${fileKey(accountId, workspaceId, path)}/`;
 }
 
 function splitFileExtension(name: string): [string, string] {
@@ -92,9 +98,10 @@ function splitNumericSuffix(stem: string): [string, number] {
 async function cloudPathExists(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   path: string,
 ): Promise<boolean> {
-  const key = fileKey(accountId, path);
+  const key = fileKey(accountId, workspaceId, path);
   if (await bucket.head(key)) return true;
   if (await bucket.head(`${key}/`)) return true;
   return (await bucket.list({ prefix: `${key}/`, limit: 1 })).objects.length > 0;
@@ -104,10 +111,11 @@ async function cloudPathExists(
 export async function uniqueCloudPath(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   path: string,
   isDir = false,
 ): Promise<string> {
-  if (!(await cloudPathExists(bucket, accountId, path))) return path;
+  if (!(await cloudPathExists(bucket, accountId, workspaceId, path))) return path;
   const slash = path.lastIndexOf("/");
   const parent = slash < 0 ? "" : path.slice(0, slash + 1);
   const name = slash < 0 ? path : path.slice(slash + 1);
@@ -115,7 +123,7 @@ export async function uniqueCloudPath(
   const [base, start] = splitNumericSuffix(stem);
   for (let number = start; number < start + 10_000; number += 1) {
     const candidate = `${parent}${base} (${number})${ext}`;
-    if (!(await cloudPathExists(bucket, accountId, candidate))) return candidate;
+    if (!(await cloudPathExists(bucket, accountId, workspaceId, candidate))) return candidate;
   }
   return `${parent}${base} (${Date.now()})${ext}`;
 }
@@ -171,18 +179,29 @@ async function allObjects(bucket: R2Bucket, prefix: string): Promise<R2Object[]>
 }
 
 export async function cloudFilesUsage(bucket: R2Bucket, accountId: string): Promise<number> {
-  const objects = await allObjects(bucket, accountPrefix(accountId));
+  const objects = await allObjects(bucket, `files/${accountId}/`);
+  return objects.reduce((sum, object) => sum + (object.size || 0), 0);
+}
+
+export async function cloudFilesWorkspaceUsage(
+  bucket: R2Bucket,
+  accountId: string,
+  workspaceId: string,
+): Promise<number> {
+  const objects = await allObjects(bucket, workspacePrefix(accountId, workspaceId));
   return objects.reduce((sum, object) => sum + (object.size || 0), 0);
 }
 
 export async function listCloudFiles(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawPath: string,
   quotaBytes: number,
 ): Promise<CloudFilesList> {
   const path = normalizeCloudPath(rawPath);
-  const prefix = path ? `${accountPrefix(accountId)}${path}/` : accountPrefix(accountId);
+  const root = workspacePrefix(accountId, workspaceId);
+  const prefix = path ? `${root}${path}/` : root;
   const entries: CloudFileEntry[] = [];
   const folders = new Set<string>();
   let cursor: string | undefined;
@@ -239,6 +258,7 @@ export async function listCloudFiles(
 export async function putCloudFile(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawPath: string,
   bytes: ArrayBuffer,
   contentType: string | null,
@@ -258,12 +278,12 @@ export async function putCloudFile(
       413,
     );
   }
-  const path = await uniqueCloudPath(bucket, accountId, requested, false);
+  const path = await uniqueCloudPath(bucket, accountId, workspaceId, requested, false);
   const usage = await cloudFilesUsage(bucket, accountId);
   if (usage + bytes.byteLength > quotaBytes) {
     throw new CloudError("CLOUD_FILES_QUOTA_EXCEEDED", "Cloud file storage is full.", 413);
   }
-  const key = fileKey(accountId, path);
+  const key = fileKey(accountId, workspaceId, path);
   const safeType = (contentType ?? "").split(";")[0].trim().slice(0, 120) || contentTypeFor(path);
   const object = await bucket.put(key, bytes, {
     httpMetadata: { contentType: safeType },
@@ -282,13 +302,14 @@ export async function putCloudFile(
 export async function getCloudFile(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawPath: string,
 ): Promise<{ object: R2ObjectBody; path: string }> {
   const path = normalizeCloudPath(rawPath);
   if (!path) {
     throw new CloudError("CLOUD_FILES_INVALID_PATH", "A file path is required.", 400);
   }
-  const object = await bucket.get(fileKey(accountId, path));
+  const object = await bucket.get(fileKey(accountId, workspaceId, path));
   if (!object || path.endsWith("/")) {
     throw new CloudError("CLOUD_FILES_NOT_FOUND", "File not found.", 404);
   }
@@ -298,13 +319,14 @@ export async function getCloudFile(
 export async function deleteCloudPath(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawPath: string,
 ): Promise<number> {
   const path = normalizeCloudPath(rawPath);
   if (!path) {
     throw new CloudError("CLOUD_FILES_INVALID_PATH", "A file path is required.", 400);
   }
-  const key = fileKey(accountId, path);
+  const key = fileKey(accountId, workspaceId, path);
   const prefix = `${key}/`;
   const objects = (await allObjects(bucket, key)).filter(
     (object) => object.key === key || object.key.startsWith(prefix),
@@ -321,14 +343,15 @@ export async function deleteCloudPath(
 export async function createCloudFolder(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawPath: string,
 ): Promise<CloudFileEntry> {
   const requested = normalizeCloudPath(rawPath);
   if (!requested) {
     throw new CloudError("CLOUD_FILES_INVALID_PATH", "A folder path is required.", 400);
   }
-  const path = await uniqueCloudPath(bucket, accountId, requested, true);
-  await bucket.put(folderKey(accountId, path), new Uint8Array(), {
+  const path = await uniqueCloudPath(bucket, accountId, workspaceId, requested, true);
+  await bucket.put(folderKey(accountId, workspaceId, path), new Uint8Array(), {
     customMetadata: { folder: "1" },
   });
   return {
@@ -344,6 +367,7 @@ export async function createCloudFolder(
 export async function copyCloudPath(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawFrom: string,
   rawTo: string,
 ): Promise<string> {
@@ -355,7 +379,7 @@ export async function copyCloudPath(
   if (to.startsWith(`${from}/`)) {
     throw new CloudError("CLOUD_FILES_INVALID_PATH", "A folder cannot copy into itself.", 400);
   }
-  const sourceKey = fileKey(accountId, from);
+  const sourceKey = fileKey(accountId, workspaceId, from);
   const sourcePrefix = `${sourceKey}/`;
   const objects = (await allObjects(bucket, sourceKey)).filter(
     (object) => object.key === sourceKey || object.key.startsWith(sourcePrefix),
@@ -364,8 +388,8 @@ export async function copyCloudPath(
     throw new CloudError("CLOUD_FILES_NOT_FOUND", "File or folder not found.", 404);
   }
   const sourceIsDir = !(await bucket.head(sourceKey));
-  const destination = await uniqueCloudPath(bucket, accountId, to, sourceIsDir);
-  const destinationKey = fileKey(accountId, destination);
+  const destination = await uniqueCloudPath(bucket, accountId, workspaceId, to, sourceIsDir);
+  const destinationKey = fileKey(accountId, workspaceId, destination);
   const destinationPrefix = `${destinationKey}/`;
   for (const object of objects) {
     const suffix = object.key === sourceKey ? "" : object.key.slice(sourcePrefix.length);
@@ -383,6 +407,7 @@ export async function copyCloudPath(
 export async function moveCloudPath(
   bucket: R2Bucket,
   accountId: string,
+  workspaceId: string,
   rawFrom: string,
   rawTo: string,
 ): Promise<string> {
@@ -394,7 +419,7 @@ export async function moveCloudPath(
   if (to.startsWith(`${from}/`)) {
     throw new CloudError("CLOUD_FILES_INVALID_PATH", "A folder cannot move into itself.", 400);
   }
-  const sourceKey = fileKey(accountId, from);
+  const sourceKey = fileKey(accountId, workspaceId, from);
   const sourcePrefix = `${sourceKey}/`;
   const objects = (await allObjects(bucket, sourceKey)).filter(
     (object) => object.key === sourceKey || object.key.startsWith(sourcePrefix),
@@ -403,8 +428,8 @@ export async function moveCloudPath(
     throw new CloudError("CLOUD_FILES_NOT_FOUND", "File or folder not found.", 404);
   }
   const sourceIsDir = !(await bucket.head(sourceKey));
-  const destination = await uniqueCloudPath(bucket, accountId, to, sourceIsDir);
-  const destinationKey = fileKey(accountId, destination);
+  const destination = await uniqueCloudPath(bucket, accountId, workspaceId, to, sourceIsDir);
+  const destinationKey = fileKey(accountId, workspaceId, destination);
   const destinationPrefix = `${destinationKey}/`;
   for (const object of objects) {
     const suffix = object.key === sourceKey ? "" : object.key.slice(sourcePrefix.length);

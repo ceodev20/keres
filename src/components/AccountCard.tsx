@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleUserRound } from "lucide-react";
 
+import { useSettingsRefresh } from "../lib/settingsRefresh";
 import { useAuthStore } from "../stores/authStore";
 import { Badge, Button, Card, CardBody, CardHeader, Field, Input, StatusDot } from "./ui";
-import { PricingTable } from "./PricingTable";
-import type { DisconnectAllReport } from "../types";
 
 /**
  * Settings card for the Keres account (Stage 26).
@@ -29,7 +28,6 @@ export function AccountCard() {
     pollOnce,
     cancelSignIn,
     signOut,
-    disconnectAll,
     loadDevices,
     refreshDevices,
     revokeDevice,
@@ -45,32 +43,10 @@ export function AccountCard() {
   } = useAuthStore();
 
   const [confirmSignOut, setConfirmSignOut] = useState(false);
-  const [confirmWipe, setConfirmWipe] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [showDevices, setShowDevices] = useState(false);
   const [email, setEmail] = useState("");
   const [checkingOut, setCheckingOut] = useState(false);
-  // Wipe report kept across the post-wipe reload (sessionStorage is the
-  // only thing that survives it) so the user sees what was actually erased.
-  // Read-once: consumed on mount, never set again afterwards.
-  const [wipeReport] = useState<DisconnectAllReport | null>(() => {
-    try {
-      const raw = sessionStorage.getItem("keres.disconnectAllReport");
-      if (!raw) return null;
-      sessionStorage.removeItem("keres.disconnectAllReport");
-      const parsed = JSON.parse(raw) as Partial<DisconnectAllReport>;
-      if (!Array.isArray(parsed.cleared)) return null;
-      return {
-        cleared: parsed.cleared.filter((item): item is string => typeof item === "string"),
-        failed: Array.isArray(parsed.failed)
-          ? parsed.failed.filter((item): item is string => typeof item === "string")
-          : [],
-      };
-    } catch {
-      return null;
-    }
-  });
-
   useEffect(() => {
     void load();
   }, [load]);
@@ -86,6 +62,13 @@ export function AccountCard() {
       void loadDevices();
     }
   }, [status?.signedIn, devices.length, loadDevices]);
+
+  const reloadSettings = useCallback(() => {
+    void load();
+    void loadBackend();
+    if (useAuthStore.getState().status?.signedIn) void refreshEntitlements();
+  }, [load, loadBackend, refreshEntitlements]);
+  useSettingsRefresh(reloadSettings);
 
   // Poll while a sign-in is pending. The cap covers the link's whole
   // lifetime (~10 min) so slow inboxes still complete by themselves; "I'm
@@ -166,26 +149,6 @@ export function AccountCard() {
     await signOut();
   }
 
-  // Disconnect everything: the account session plus every integration
-  // credential on this machine. The reload is the point — every card
-  // (integrations, providers) re-reads fresh state, so nothing shows
-  // a stale "connected" afterwards.
-  async function handleDisconnectAll() {
-    if (!confirmWipe) {
-      setConfirmWipe(true);
-      return;
-    }
-    setConfirmWipe(false);
-    const report = await disconnectAll();
-    if (!report) return;
-    try {
-      sessionStorage.setItem("keres.disconnectAllReport", JSON.stringify(report));
-    } catch {
-      /* the reload still refreshes every card; only the summary is lost */
-    }
-    window.location.reload();
-  }
-
   return (
     <Card data-testid="account-card">
       <CardHeader
@@ -218,10 +181,10 @@ export function AccountCard() {
 
         {!signedIn && !pendingLink ? (
           <>
-            <p className="text-sm text-muted">
-              Optional — browsing, profiles, automation, and agents work without one. Sign in with
-              your email to unlock Pro: unlimited profiles, app integrations, Cloud backups, and the
-              Camoufox hardened browser.
+            <p className="text-sm font-medium text-text">Create a free account or sign in</p>
+            <p className="text-xs text-muted">
+              Browsing, profiles, automation, and agents work without one. An account unlocks cloud
+              runs, app integrations, and Pro features.
             </p>
             <div className="flex items-center gap-2 text-xs text-faint">
               <Badge tone="neutral">Free includes 3 profiles · unlimited automation</Badge>
@@ -249,7 +212,7 @@ export function AccountCard() {
                 disabled={busy || loading || email.trim() === ""}
                 data-testid="account-signin"
               >
-                {busy ? "Sending…" : "Email me a sign-in link"}
+                {busy ? "Sending…" : "Continue with email"}
               </Button>
             </form>
             <p className="text-xs text-faint">
@@ -386,8 +349,8 @@ export function AccountCard() {
             </div>
             <p className="text-xs text-faint">
               Signing out ends this device&apos;s account session and drops it to Free. Your
-              profiles, website logins, connected integrations, and saved keys stay on this machine
-              — Disconnect everything below removes those too.
+              profiles, website logins, connected integrations, and saved keys stay on this machine.
+              Manage saved keys under AI and Integrations.
               {plan !== "pro"
                 ? " After paying, Pro unlocks here by itself within a minute — or press Refresh."
                 : null}
@@ -471,70 +434,8 @@ export function AccountCard() {
           </div>
         ) : null}
 
-        <BackendSection signedIn={signedIn} />
-
         <PrivacySection />
 
-        {!pendingLink ? (
-          <div className="border-t border-line pt-3" data-testid="disconnect-all-section">
-            {wipeReport ? (
-              <div
-                className="mb-2 space-y-1 rounded-lg border border-line bg-surface2 p-3"
-                data-testid="disconnect-all-report"
-                role="status"
-              >
-                <p className="text-xs font-medium text-text">
-                  Disconnected
-                  {wipeReport.cleared.length > 0 ? `: ${wipeReport.cleared.join(", ")}` : "."}
-                </p>
-                {wipeReport.failed.length > 0 ? (
-                  <p className="text-xs text-danger-strong dark:text-danger">
-                    Couldn&apos;t clear: {wipeReport.failed.join("; ")}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-            {!confirmWipe ? (
-              <Button size="sm" variant="ghost" onClick={() => void handleDisconnectAll()}>
-                Disconnect everything…
-              </Button>
-            ) : (
-              <div
-                className="space-y-2 rounded-lg border border-danger/30 bg-danger/10 p-3"
-                data-testid="disconnect-all-confirm"
-              >
-                <p className="text-xs font-medium text-text">
-                  Forget the account session and every integration credential on this machine?
-                </p>
-                <p className="text-xs text-muted">
-                  Clears: the Keres account session, the Composio key, and all saved AI provider
-                  keys. Keeps: profiles, tasks, recordings, and backups — delete those where they
-                  live.
-                </p>
-                <p className="text-xs text-muted">
-                  Server-side grants stay valid at their providers until revoked there: remove this
-                  device&apos;s connections in Composio for the full effect.
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="danger"
-                    disabled={busy}
-                    onClick={() => void handleDisconnectAll()}
-                    data-testid="disconnect-all-confirm-button"
-                  >
-                    {busy ? "Disconnecting…" : "Erase credentials & sign out"}
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmWipe(false)}>
-                    Keep everything
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : null}
-
-        <PricingTable />
       </CardBody>
     </Card>
   );
@@ -566,131 +467,6 @@ function PrivacySection() {
         <p className="break-all text-xs text-faint" data-testid="privacy-install-id">
           This machine: <code>{telemetry.installId}</code>
         </p>
-      ) : null}
-    </div>
-  );
-}
-
-/**
- * Advanced account-server picker (Stage 27, ADR-033).
- * Progressive disclosure: hidden behind one toggle. Most users never touch
- * it — the default server works out of the box, and switching takes effect
- * immediately with no restart. Blank means local-only (sign-in disabled).
- * Switching keeps the local sign-in state; Pro status is re-checked against
- * the new server on the next explicit Refresh.
- */
-function BackendSection({ signedIn }: { signedIn: boolean }) {
-  const { backend, busy, loadBackend, setBackend } = useAuthStore();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [savedNote, setSavedNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) void loadBackend();
-  }, [open, loadBackend]);
-
-  useEffect(() => {
-    setDraft(null);
-    setSavedNote(null);
-  }, [backend?.url, backend?.mode]);
-
-  const current = backend?.url ?? "";
-  const value = draft ?? current;
-  const isDefault = backend != null && backend.url === backend.defaultUrl;
-
-  async function save(next: string | null) {
-    setSavedNote(null);
-    const ok = await setBackend(next);
-    if (ok) setSavedNote("Saved — takes effect immediately.");
-  }
-
-  return (
-    <div className="border-t border-line pt-3">
-      <button
-        type="button"
-        className="text-xs text-muted underline"
-        onClick={() => setOpen((shown) => !shown)}
-        data-testid="backend-advanced-toggle"
-      >
-        {open ? "Hide advanced" : "Advanced"}
-      </button>
-      {open ? (
-        <div className="space-y-2 pt-2" data-testid="backend-section">
-          <p className="text-xs text-muted">
-            Account server — where sign-in and Pro status are verified. You shouldn&apos;t need to
-            change this.
-          </p>
-          <p className="text-xs text-muted" data-testid="backend-status">
-            {backend == null ? (
-              "Loading…"
-            ) : backend.envOverride ? (
-              <>Managed by your environment — the stored setting is dormant.</>
-            ) : backend.mode === "connected" ? (
-              <>
-                Using {backend.url} {isDefault ? <Badge tone="neutral">Default</Badge> : null}
-              </>
-            ) : (
-              "Local only — sign-in is disabled."
-            )}
-          </p>
-          {backend != null && !backend.envOverride ? (
-            <>
-              <Field label="Account server address" htmlFor="backend-url">
-                <Input
-                  id="backend-url"
-                  value={value}
-                  onChange={(event) => {
-                    setDraft(event.target.value);
-                    setSavedNote(null);
-                  }}
-                  placeholder={backend.defaultUrl}
-                  inputMode="url"
-                  data-testid="backend-url-input"
-                />
-              </Field>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => void save(value.trim() === "" ? null : value)}
-                  data-testid="backend-save"
-                >
-                  Save
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void save(backend.defaultUrl)}
-                  data-testid="backend-reset-default"
-                >
-                  Reset to default
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => void save(null)}
-                  data-testid="backend-local-only"
-                >
-                  Use local only
-                </Button>
-              </div>
-              {savedNote ? (
-                <p className="text-xs text-success-strong dark:text-success" role="status">
-                  {savedNote}
-                </p>
-              ) : null}
-              {signedIn ? (
-                <p className="text-xs text-faint">
-                  Switching servers keeps you signed in here — press Refresh above to re-check Pro
-                  status against the new server.
-                </p>
-              ) : null}
-            </>
-          ) : null}
-        </div>
       ) : null}
     </div>
   );

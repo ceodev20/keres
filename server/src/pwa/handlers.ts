@@ -1,4 +1,4 @@
-﻿// Keres Remote HTTP boundary. The PWA is a first-class remote surface, not a
+// Keres Remote HTTP boundary. The PWA is a first-class remote surface, not a
 // second runtime: every operation resolves to an account and uses the same
 // cloud, files, and schedule services as the Desktop and CLI.
 
@@ -27,7 +27,7 @@ import {
   sessionCookie,
   validPasskey,
 } from "./auth.js";
-import { pushConfigured, validPushEndpoint } from "./push.js";
+import { notifyAccount, pushConfigured, validPushEndpoint } from "./push.js";
 import {
   accountDisplayLabel,
   createDevicePasskey,
@@ -45,6 +45,7 @@ import {
   revokeAllSessions,
   revokeDevicePasskey,
   revokePasskeyById,
+  pushSubscriptionStatus,
   revokePushByEndpoint,
   revokePushForSession,
   revokeSession,
@@ -65,6 +66,8 @@ export interface PwaDeps {
   broadcasts: (env: Env) => BroadcastStore;
   verifyCaller: (env: Env, token: string) => Promise<string | null>;
   entitlement: (env: Env, accountId: string) => Promise<BackendEntitlement | null>;
+  /** Organization billing SKU, when billing is configured. */
+  planSku?: (env: Env, accountId: string) => Promise<string>;
 }
 
 interface AccountContext {
@@ -616,13 +619,17 @@ export function createPwaGateway(deps: PwaDeps) {
     if (req.method === "GET" && path === "/v1/pwa/session") {
       const ctx = await sessionContext(req, env, deps);
       if (!ctx?.session) return fail("AUTH_REQUIRED", "Sign in to Keres Remote.", 401);
-      const entitlement = await deps.entitlement(env, ctx.accountId);
-      const displayLabel = await accountDisplayLabel(env, ctx.accountId);
+      const [entitlement, displayLabel, planSku] = await Promise.all([
+        deps.entitlement(env, ctx.accountId),
+        accountDisplayLabel(env, ctx.accountId),
+        deps.planSku ? deps.planSku(env, ctx.accountId).catch(() => "") : Promise.resolve(""),
+      ]);
       return json({
         accountId: ctx.accountId,
         deviceId: ctx.session.deviceId,
         displayLabel,
         entitlement,
+        planSku,
         passkeyConfigured: Boolean(ctx.session.passkeyId),
         session: publicSession(ctx.session, ctx.session.sessionId),
       });
@@ -740,6 +747,42 @@ export function createPwaGateway(deps: PwaDeps) {
       return json({ publicKey: env.VAPID_PUBLIC_KEY ?? "", configured: pushConfigured(env) });
     }
 
+    if (req.method === "GET" && path === "/v1/pwa/push/status") {
+      const ctx = await sessionContext(req, env, deps);
+      if (!ctx?.session) return fail("AUTH_REQUIRED", "Sign in to check notifications.", 401);
+      const status = await pushSubscriptionStatus(env, ctx.accountId);
+      return json({
+        configured: pushConfigured(env),
+        active: status.active,
+        lastSeenAt: status.lastSeenAt,
+      });
+    }
+
+    if (req.method === "POST" && path === "/v1/pwa/push/test") {
+      const ctx = await sessionContext(req, env, deps);
+      if (!ctx?.session) return fail("AUTH_REQUIRED", "Sign in to test notifications.", 401);
+      if (!pushConfigured(env)) {
+        return fail("PUSH_NOT_CONFIGURED", "Push is not configured on this deployment.", 503);
+      }
+      const result = await notifyAccount(env, ctx.accountId, {
+        data: {
+          type: "test",
+          title: "Keres Remote notifications are working",
+          body: "This is a test alert from Keres Remote.",
+          url: "/mobile/alerts",
+        },
+        options: { ttl: 120, urgency: "normal", topic: "keres-test" },
+      });
+      if (result.delivered === 0) {
+        return fail(
+          "PUSH_NOT_DELIVERED",
+          "No browser subscription accepted the test alert. Re-enable background alerts on this device.",
+          502,
+        );
+      }
+      return json({ ok: true, ...result });
+    }
+
     if (req.method === "POST" && path === "/v1/pwa/push/subscribe") {
       const ctx = await sessionContext(req, env, deps);
       if (!ctx?.session) return fail("AUTH_REQUIRED", "Sign in to enable notifications.", 401);
@@ -789,8 +832,9 @@ export function createPwaGateway(deps: PwaDeps) {
       const ctx = await sessionContext(req, env, deps);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to view alerts.", 401);
       const view = url.searchParams.get("view") === "past" ? "past" : "current";
+      const workspaceId = url.searchParams.get("workspaceId") ?? "";
       const [alerts, broadcasts, reads, entitlement] = await Promise.all([
-        listAlerts(env, ctx.accountId, view),
+        listAlerts(env, ctx.accountId, workspaceId, view),
         deps.broadcasts(env).list(deps.now()),
         readBroadcasts(env, ctx.accountId),
         deps.entitlement(env, ctx.accountId),
@@ -819,11 +863,13 @@ export function createPwaGateway(deps: PwaDeps) {
         if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
         const alertId = decodeURIComponent(match[1]);
         const action = match[2];
-        const current = await getAlert(env, ctx.accountId, alertId);
+        const workspaceId = url.searchParams.get("workspaceId") ?? "";
+        const current = await getAlert(env, ctx.accountId, workspaceId, alertId);
         if (!current) return fail("AUTH_INVALID_REQUEST", "Unknown alert.", 404);
         const updated = await setAlertState(
           env,
           ctx.accountId,
+          workspaceId,
           alertId,
           action === "resolve" ? "resolved" : "acknowledged",
         );
@@ -844,7 +890,11 @@ export function createPwaGateway(deps: PwaDeps) {
     if (req.method === "POST" && path === "/v1/pwa/alerts/clear-past") {
       const ctx = await sessionContext(req, env, deps);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
-      await clearPastAlerts(env, ctx.accountId);
+      await clearPastAlerts(
+        env,
+        ctx.accountId,
+        url.searchParams.get("workspaceId") ?? "",
+      );
       return json({ ok: true });
     }
     {

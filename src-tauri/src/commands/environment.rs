@@ -29,7 +29,11 @@ pub fn environment_get(
     profile_id: String,
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
-    state.environments.get(&profile_id).map_err(Into::into)
+    state
+        .workspace()
+        .environments
+        .get(&profile_id)
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -40,6 +44,7 @@ pub fn environment_regenerate(
     validate_id(&profile_id)?;
     // Identity regeneration is a profile mutation (enterprise Stage 18).
     state
+        .workspace()
         .enterprise
         .guarded(
             "environment.regenerate",
@@ -49,8 +54,9 @@ pub fn environment_regenerate(
             || {
                 // The regenerated identity keeps the profile's engine preference so the
                 // declared browser family stays coherent with the profile.
-                let descriptor = state.profiles.get(&profile_id)?;
+                let descriptor = state.workspace().profiles.get(&profile_id)?;
                 state
+                    .workspace()
                     .environments
                     .regenerate(&profile_id, descriptor.engine)
             },
@@ -66,13 +72,14 @@ pub fn environment_update(
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "environment.update",
             crate::enterprise::Permission::ProfileUpdate,
             Some(crate::enterprise::ResourceKind::Profile),
             Some(&profile_id),
-            || state.environments.update(&profile_id, &request),
+            || state.workspace().environments.update(&profile_id, &request),
         )
         .map_err(Into::into)
 }
@@ -82,7 +89,7 @@ pub fn environment_validate(
     state: State<AppState>,
     environment: EnvironmentModel,
 ) -> Result<ValidationReport, KeresErrorDto> {
-    Ok(state.environments.validate_model(&environment))
+    Ok(state.workspace().environments.validate_model(&environment))
 }
 
 #[tauri::command]
@@ -98,6 +105,7 @@ pub fn environment_audit(
         .find_active_runtime_for_profile(&profile_id)
         .map(|runtime| runtime.engine);
     state
+        .workspace()
         .environments
         .audit(&profile_id, resolved)
         .map_err(Into::into)
@@ -116,6 +124,7 @@ pub fn environment_set_appearance(
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "environment.appearance",
@@ -126,10 +135,12 @@ pub fn environment_set_appearance(
                 // The profile's real engine (not the stored family) drives
                 // regeneration so the Camoufox mobile refusal applies here
                 // exactly as at creation.
-                let descriptor = state.profiles.get(&profile_id)?;
-                state
-                    .environments
-                    .set_appearance(&profile_id, &target_os, descriptor.engine)
+                let descriptor = state.workspace().profiles.get(&profile_id)?;
+                state.workspace().environments.set_appearance(
+                    &profile_id,
+                    &target_os,
+                    descriptor.engine,
+                )
             },
         )
         .map_err(Into::into)
@@ -147,6 +158,7 @@ pub fn environment_set_device(
 ) -> Result<EnvironmentDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "environment.device",
@@ -154,8 +166,9 @@ pub fn environment_set_device(
             Some(crate::enterprise::ResourceKind::Profile),
             Some(&profile_id),
             || {
-                let descriptor = state.profiles.get(&profile_id)?;
+                let descriptor = state.workspace().profiles.get(&profile_id)?;
                 state
+                    .workspace()
                     .environments
                     .set_device(&profile_id, &device, descriptor.engine)
             },

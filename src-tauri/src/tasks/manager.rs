@@ -89,6 +89,7 @@ pub struct TaskManager {
     deliveries: super::delivery::DeliveryStore,
     inner: Mutex<Inner>,
     shutdown: AtomicBool,
+    scheduler_enabled: AtomicBool,
     dispatcher: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Suspension enforcement (ADR-041 D2g): `queue` (manual runs, CLI
     /// included) and `tick_at` (schedule scans, retries, dispatch) refuse
@@ -114,6 +115,7 @@ impl TaskManager {
             deliveries: super::delivery::DeliveryStore::new(tasks_dir),
             inner: Mutex::new(Inner::default()),
             shutdown: AtomicBool::new(false),
+            scheduler_enabled: AtomicBool::new(true),
             dispatcher: Mutex::new(None),
             auth_gate: RwLock::new(None),
         })
@@ -125,6 +127,18 @@ impl TaskManager {
         if let Ok(mut gate) = self.auth_gate.write() {
             *gate = Some(auth);
         }
+    }
+
+    /// New scheduled work, retries, and queue dispatch only run while this
+    /// workspace is active. Live attempts continue polling either way.
+    pub fn set_scheduler_enabled(&self, enabled: bool) {
+        self.scheduler_enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn scheduler_enabled(&self) -> bool {
+        self.scheduler_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn deny_if_suspended(&self) -> Result<(), KeresError> {
@@ -1014,73 +1028,75 @@ impl TaskManager {
         // dispatch. Live-attempt polling also pauses (statuses refresh on
         // restore); the dispatcher thread keeps ticking cheaply until then.
         self.deny_if_suspended()?;
-        // 0. Scheduler scan (Stage 24): due schedules become queue entries
-        // through the same queue the manual "run now" uses. Throttled to the
-        // scan cadence — ordinary ticks skip it cheaply.
-        let due_scan = {
-            let mut inner = self.lock();
-            if now.saturating_sub(inner.last_scan_ms) >= SCHEDULE_SCAN_INTERVAL_MS {
-                inner.last_scan_ms = now;
-                true
-            } else {
-                false
-            }
-        };
-        if due_scan {
-            if let Err(error) = self.scan_schedules(now) {
-                log::warn!("schedule scan failed: {error}");
-            }
-        }
-
-        // 1. Retrying → Queued when the backoff elapsed.
-        let due: Vec<String> = {
-            let inner = self.lock();
-            inner
-                .retry_at
-                .iter()
-                .filter(|(_, at)| **at <= now)
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for task_id in due {
-            let mut definition = self.store.load(&task_id)?;
-            if definition.status != TaskStatus::Retrying {
+        if self.scheduler_enabled() {
+            // 0. Scheduler scan (Stage 24): due schedules become queue entries
+            // through the same queue the manual "run now" uses. Throttled to
+            // the scan cadence — ordinary ticks skip it cheaply.
+            let due_scan = {
                 let mut inner = self.lock();
-                inner.retry_at.remove(&task_id);
-                continue;
-            }
-            {
-                let mut inner = self.lock();
-                inner.retry_at.remove(&task_id);
-                Self::enqueue(
-                    &mut inner,
-                    QueuedEntry {
-                        task_id: task_id.clone(),
-                        attempt_number: self.next_attempt_number(&task_id),
-                        priority: definition.priority,
-                        queued_at_ms: now,
-                        // Retries belong to the original queue request: the
-                        // scheduled occurrence (if any) travels from the
-                        // failed attempt's trigger stamp.
-                        trigger: retry_trigger_for(&task_id, &self.store),
-                    },
-                );
-            }
-            self.set_status(&mut definition, TaskStatus::Queued)?;
-        }
-
-        // 2. Dispatch while capacity allows (priority order, FIFO ties).
-        while self.running_count() < MAX_RUNNING_TASKS {
-            let next = {
-                let mut inner = self.lock();
-                if inner.queue.is_empty() {
-                    None
+                if now.saturating_sub(inner.last_scan_ms) >= SCHEDULE_SCAN_INTERVAL_MS {
+                    inner.last_scan_ms = now;
+                    true
                 } else {
-                    Some(inner.queue.remove(0))
+                    false
                 }
             };
-            let Some(entry) = next else { break };
-            self.dispatch(entry)?;
+            if due_scan {
+                if let Err(error) = self.scan_schedules(now) {
+                    log::warn!("schedule scan failed: {error}");
+                }
+            }
+
+            // 1. Retrying → Queued when the backoff elapsed.
+            let due: Vec<String> = {
+                let inner = self.lock();
+                inner
+                    .retry_at
+                    .iter()
+                    .filter(|(_, at)| **at <= now)
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            };
+            for task_id in due {
+                let mut definition = self.store.load(&task_id)?;
+                if definition.status != TaskStatus::Retrying {
+                    let mut inner = self.lock();
+                    inner.retry_at.remove(&task_id);
+                    continue;
+                }
+                {
+                    let mut inner = self.lock();
+                    inner.retry_at.remove(&task_id);
+                    Self::enqueue(
+                        &mut inner,
+                        QueuedEntry {
+                            task_id: task_id.clone(),
+                            attempt_number: self.next_attempt_number(&task_id),
+                            priority: definition.priority,
+                            queued_at_ms: now,
+                            // Retries belong to the original queue request: the
+                            // scheduled occurrence (if any) travels from the
+                            // failed attempt's trigger stamp.
+                            trigger: retry_trigger_for(&task_id, &self.store),
+                        },
+                    );
+                }
+                self.set_status(&mut definition, TaskStatus::Queued)?;
+            }
+
+            // 2. Dispatch while capacity allows (priority order, FIFO ties).
+            while self.running_count() < MAX_RUNNING_TASKS {
+                let next = {
+                    let mut inner = self.lock();
+                    if inner.queue.is_empty() {
+                        None
+                    } else {
+                        Some(inner.queue.remove(0))
+                    }
+                };
+                let Some(entry) = next else { break };
+                self.dispatch(entry)?;
+            }
         }
 
         // 3. Poll live attempts.

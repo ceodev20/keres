@@ -6,5 +6,5 @@ use crate::storage::PathInfoDto;
 
 #[tauri::command]
 pub fn paths_list(state: State<AppState>) -> Result<Vec<PathInfoDto>, KeresErrorDto> {
-    Ok(state.storage.to_dto())
+    Ok(state.workspace().storage.to_dto())
 }

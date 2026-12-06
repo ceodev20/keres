@@ -1,4 +1,4 @@
-﻿export function BrandMark({ size = 32 }: { size?: number }) {
+export function BrandMark({ size = 32 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" role="img" aria-label="Keres">
       <defs>

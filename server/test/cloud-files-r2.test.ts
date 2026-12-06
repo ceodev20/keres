@@ -111,20 +111,20 @@ describe("cloud files R2 operations", () => {
   it("lists folders and files, creates folders, moves, and deletes", async () => {
     const bucket = new FakeBucket();
     const api = bucket as unknown as R2Bucket;
-    await putCloudFile(api, "acct", "docs/a.txt", bytes("hello"), "text/plain", 1024);
-    await putCloudFile(api, "acct", "docs/b.txt", bytes("world"), "text/plain", 1024);
-    await createCloudFolder(api, "acct", "docs/empty");
-    expect((await listCloudFiles(api, "acct", "", 1024)).entries[0]).toMatchObject({
+    await putCloudFile(api, "acct", "ws_personal_test", "docs/a.txt", bytes("hello"), "text/plain", 1024);
+    await putCloudFile(api, "acct", "ws_personal_test", "docs/b.txt", bytes("world"), "text/plain", 1024);
+    await createCloudFolder(api, "acct", "ws_personal_test", "docs/empty");
+    expect((await listCloudFiles(api, "acct", "ws_personal_test", "", 1024)).entries[0]).toMatchObject({
       name: "docs",
       isDir: true,
     });
-    const docs = await listCloudFiles(api, "acct", "docs", 1024);
+    const docs = await listCloudFiles(api, "acct", "ws_personal_test", "docs", 1024);
     expect(docs.entries.map((entry) => entry.name)).toEqual(["empty", "a.txt", "b.txt"]);
-    await moveCloudPath(api, "acct", "docs/a.txt", "docs/renamed.txt");
+    await moveCloudPath(api, "acct", "ws_personal_test", "docs/a.txt", "docs/renamed.txt");
     expect(bucket.objects.has("files/acct/docs/a.txt")).toBe(false);
     expect(bucket.objects.has("files/acct/docs/renamed.txt")).toBe(true);
-    expect(await deleteCloudPath(api, "acct", "docs")).toBeGreaterThan(0);
-    expect((await listCloudFiles(api, "acct", "docs", 1024)).entries).toEqual([]);
+    expect(await deleteCloudPath(api, "acct", "ws_personal_test", "docs")).toBeGreaterThan(0);
+    expect((await listCloudFiles(api, "acct", "ws_personal_test", "docs", 1024)).entries).toEqual([]);
   });
 
   it("auto-versions colliding uploads, folders, copies, and moves", async () => {
@@ -133,6 +133,7 @@ describe("cloud files R2 operations", () => {
     const first = await putCloudFile(
       api,
       "acct",
+      "ws_personal_test",
       "docs/report.txt",
       bytes("one"),
       "text/plain",
@@ -142,6 +143,7 @@ describe("cloud files R2 operations", () => {
     const second = await putCloudFile(
       api,
       "acct",
+      "ws_personal_test",
       "docs/report.txt",
       bytes("two"),
       "text/plain",
@@ -152,19 +154,19 @@ describe("cloud files R2 operations", () => {
       "one",
     );
 
-    const folder = await createCloudFolder(api, "acct", "docs");
+    const folder = await createCloudFolder(api, "acct", "ws_personal_test", "docs");
     expect(folder.path).toBe("docs (1)");
-    const copy = await copyCloudPath(api, "acct", "docs/report.txt", "docs/report (1).txt");
+    const copy = await copyCloudPath(api, "acct", "ws_personal_test", "docs/report.txt", "docs/report (1).txt");
     expect(copy).toBe("docs/report (2).txt");
-    const moved = await moveCloudPath(api, "acct", "docs/report (1).txt", "docs/report (2).txt");
+    const moved = await moveCloudPath(api, "acct", "ws_personal_test", "docs/report (1).txt", "docs/report (2).txt");
     expect(moved).toBe("docs/report (3).txt");
   });
 
   it("enforces the account quota", async () => {
     const bucket = new FakeBucket();
     const api = bucket as unknown as R2Bucket;
-    await putCloudFile(api, "acct", "one.bin", bytes("1234"), null, 4);
-    await expect(putCloudFile(api, "acct", "two.bin", bytes("1"), null, 4)).rejects.toMatchObject({
+    await putCloudFile(api, "acct", "ws_personal_test", "one.bin", bytes("1234"), null, 4);
+    await expect(putCloudFile(api, "acct", "ws_personal_test", "two.bin", bytes("1"), null, 4)).rejects.toMatchObject({
       code: "CLOUD_FILES_QUOTA_EXCEEDED",
     });
   });
@@ -172,7 +174,16 @@ describe("cloud files R2 operations", () => {
   it("does not expose another account's objects", async () => {
     const bucket = new FakeBucket();
     const api = bucket as unknown as R2Bucket;
-    await putCloudFile(api, "account-a", "secret.txt", bytes("a"), "text/plain", 1024);
-    expect((await listCloudFiles(api, "account-b", "", 1024)).entries).toEqual([]);
+    await putCloudFile(api, "account-a", "ws_personal_test", "secret.txt", bytes("a"), "text/plain", 1024);
+    expect((await listCloudFiles(api, "account-b", "ws_personal_test", "", 1024)).entries).toEqual([]);
+  });
+
+  it("isolates non-personal workspaces inside the same account", async () => {
+    const bucket = new FakeBucket();
+    const api = bucket as unknown as R2Bucket;
+    await putCloudFile(api, "acct", "ws_client_a", "secret.txt", bytes("a"), "text/plain", 1024);
+    expect((await listCloudFiles(api, "acct", "ws_client_b", "", 1024)).entries).toEqual([]);
+    expect((await listCloudFiles(api, "acct", "ws_client_a", "", 1024)).entries).toHaveLength(1);
+    expect(bucket.objects.has("files/acct/workspaces/ws_client_a/secret.txt")).toBe(true);
   });
 });

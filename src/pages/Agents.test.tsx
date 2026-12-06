@@ -161,7 +161,7 @@ describe("Agents", () => {
     expect(screen.getByTestId("workflows-tabs")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /^Tasks/ })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tab", { name: /^Schedules/ })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /^Captured/ })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: /^Captured/ })).not.toBeInTheDocument();
     await waitFor(() => expect(mock.state.load).toHaveBeenCalled());
   });
 

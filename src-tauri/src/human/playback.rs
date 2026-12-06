@@ -2831,7 +2831,7 @@ pub(crate) fn recorder_storage_summary(
 /// Directory every AI-step file tool is sandboxed to: reads, writes, lists,
 /// and deletes all stay inside it. Created on first write.
 fn ai_files_dir(storage: &crate::storage::StoragePaths) -> std::path::PathBuf {
-    storage.data_dir.join("ai_files")
+    storage.ai_files_dir.clone()
 }
 
 fn safe_screenshot_name(raw: &str) -> String {
@@ -7476,7 +7476,7 @@ pub fn execute_step(
                     Duration::from_millis(AUTO_WAIT_TIMEOUT_MS),
                 );
                 // Attribute "html" reads the document source instead of the
-                // visible text �?" the page-source-to-variable bridge that
+                // visible text —?" the page-source-to-variable bridge that
                 // Script parse_html/extract_* consume.
                 let script = page_read_script(step.attribute.as_deref() == Some("html"));
                 let res = automation.execute(crate::automation::model::AutomationRequest {
@@ -8838,7 +8838,7 @@ pub fn execute_step(
             if raw.trim().is_empty() {
                 return Err(KeresError::invalid_argument("delete step has no file"));
             }
-            let workspace = storage.map(|s| s.data_dir.join("ai_files"));
+            let workspace = storage.map(|s| s.ai_files_dir.clone());
             let extracts = std::env::temp_dir().join("keres-extracts");
             let target = resolve_delete_target(&raw, workspace.as_deref(), &extracts);
             let canonical = target.canonicalize().map_err(|_| {

@@ -19,7 +19,8 @@ fn lock_poisoned() -> KeresError {
 
 #[tauri::command]
 pub fn gateway_status(state: State<'_, AppState>) -> Result<GatewayStatusDto, KeresErrorDto> {
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let workspace = state.workspace();
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.gateway.status(&config))
 }
 
@@ -39,10 +40,11 @@ pub async fn gateway_configure(
     // cannot run inside the synchronous `guarded` wrapper, so enforcement
     // and audit are applied explicitly (same pattern as mcp_configure).
     if let Err(error) = state
+        .workspace()
         .enterprise
         .enforce_local(crate::enterprise::Permission::SecurityManage, None)
     {
-        state.enterprise.record_event(
+        state.workspace().enterprise.record_event(
             "security.gateway_configure",
             None,
             None,
@@ -64,10 +66,11 @@ async fn apply_gateway_updates(
     state: &AppState,
     updates: &GatewayUpdates,
 ) -> Result<GatewayStatusDto, KeresError> {
-    let before = serde_json::to_value(&*state.config.read().map_err(|_| lock_poisoned())?)
+    let workspace = state.workspace();
+    let before = serde_json::to_value(&*workspace.config.read().map_err(|_| lock_poisoned())?)
         .map_err(|error| KeresError::internal(error.to_string()))?;
     let settings = {
-        let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+        let mut config = workspace.config.write().map_err(|_| lock_poisoned())?;
         if let Some(enabled) = updates.enabled {
             config.gateway.enabled = enabled;
         }
@@ -77,8 +80,8 @@ async fn apply_gateway_updates(
         config.gateway.validate()?;
         let after = serde_json::to_value(&*config)
             .map_err(|error| KeresError::internal(error.to_string()))?;
-        state.enterprise.check_config_change(&before, &after)?;
-        state.config_manager.save(&config)?;
+        workspace.enterprise.check_config_change(&before, &after)?;
+        workspace.config_manager.save(&config)?;
         log::info!(
             "gateway configuration updated (enabled={}, port={})",
             config.gateway.enabled,
@@ -97,7 +100,8 @@ async fn apply_gateway_updates(
     .await
     .map_err(|error| KeresError::internal(format!("gateway apply task panicked: {error}")))??;
 
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let workspace = state.workspace();
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     Ok(state.gateway.status(&config))
 }
 
@@ -155,16 +159,17 @@ pub async fn dev_access_configure(
     developer_mode: Option<bool>,
 ) -> Result<(), KeresErrorDto> {
     guard_security_action(state.inner(), "security.dev_access").map_err(KeresErrorDto::from)?;
+    let workspace = state.workspace();
     let result = (|| {
         {
-            let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+            let mut config = workspace.config.write().map_err(|_| lock_poisoned())?;
             if let Some(show_endpoints) = show_endpoints {
                 config.developer_access.show_endpoints = show_endpoints;
             }
             if let Some(developer_mode) = developer_mode {
                 config.developer_access.developer_mode = developer_mode;
             }
-            state
+            workspace
                 .config_manager
                 .save(&config)
                 .map_err(|error| error.to_dto())?;
@@ -183,12 +188,13 @@ pub async fn dev_access_configure(
 /// Enterprise enforcement for security-manage actions (fail closed).
 fn guard_security_action(state: &AppState, action: &'static str) -> Result<(), KeresError> {
     match state
+        .workspace()
         .enterprise
         .enforce_local(crate::enterprise::Permission::SecurityManage, None)
     {
         Ok(()) => Ok(()),
         Err(error) => {
-            state.enterprise.record_event(
+            state.workspace().enterprise.record_event(
                 action,
                 None,
                 None,
@@ -211,6 +217,7 @@ fn audit_outcome<T>(state: &AppState, action: &'static str, result: &Result<T, K
         ),
     };
     state
+        .workspace()
         .enterprise
         .record_event(action, None, None, audit_result, detail);
 }

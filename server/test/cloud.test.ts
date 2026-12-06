@@ -49,14 +49,19 @@ function auth(): Record<string, string> {
   return { authorization: "Bearer session", "content-type": "application/json" };
 }
 
-async function enable(h: ReturnType<typeof harness>) {
+async function enable(
+  h: ReturnType<typeof harness>,
+  profileGroupId = "pg_main",
+  workspaceId = "",
+) {
   const res = await h.call(
     new Request("https://backend/v1/cloud/enable", {
       method: "POST",
       headers: auth(),
       body: JSON.stringify({
         mode: "managed",
-        profileGroupId: "pg_main",
+        profileGroupId,
+        workspaceId,
         region: "fra",
         size: "standard",
         keyMode: "device",
@@ -64,7 +69,7 @@ async function enable(h: ReturnType<typeof harness>) {
     }),
   );
   expect(res.status).toBe(200);
-  return (await res.json()) as { machineId: string };
+  return (await res.json()) as { machineId: string; workspaceId: string; profileGroupId: string };
 }
 
 async function syncSchedule(h: ReturnType<typeof harness>, runAtMs: number, taskId = "task_1") {
@@ -108,12 +113,252 @@ describe("cloud enable + status", () => {
     expect(body.usageMinutes).toBe(0);
   });
 
+  it("allocates a fixed IP in a per-workspace app", async () => {
+    const h = harness();
+    const machine = await h.service.enable("acct_1", {
+      mode: "managed",
+      orgId: "org_1",
+      workspaceId: "ws_fixed",
+      profileGroupId: "pg_main",
+      region: "fra",
+      size: "standard",
+      keyMode: "device",
+      execution: "ephemeral",
+      connectionMode: "fixed",
+    });
+    expect(machine.connectionMode).toBe("fixed");
+    expect(machine.fixedIp).toBe("203.0.113.10");
+    expect(machine.workspaceAppName).toMatch(/^keres-ws-/);
+    expect(h.provider.calls.map((call) => call.op)).toContain("ensure-app");
+    expect(h.provider.calls.map((call) => call.op)).toContain("allocate-ingress");
+    expect(h.provider.calls.map((call) => call.op)).toContain("allocate-egress");
+  });
+
+  it("reconfigures an ephemeral template without changing its id", async () => {
+    const h = harness();
+    const base = {
+      mode: "managed" as const,
+      orgId: "org_1",
+      workspaceId: "ws_switch",
+      profileGroupId: "pg_main",
+      region: "fra",
+      size: "standard",
+      keyMode: "device" as const,
+      execution: "ephemeral" as const,
+    };
+    const automatic = await h.service.enable("acct_1", {
+      ...base,
+      connectionMode: "automatic",
+    });
+    const fixed = await h.service.enable("acct_1", {
+      ...base,
+      connectionMode: "fixed",
+    });
+    expect(fixed.machineId).toBe(automatic.machineId);
+    expect(fixed.connectionMode).toBe("fixed");
+    expect(fixed.fixedIp).toBe("203.0.113.10");
+    expect(fixed.workspaceAppName).toMatch(/^keres-ws-/);
+  });
+
+  it("bills fixed IP hours through the credit hook", async () => {
+    const h = harness();
+    const charged: Array<{ runId: string; providerCostUsd: number }> = [];
+    h.service.setCreditHooks({
+      reserve: async () => undefined,
+      settle: async () => undefined,
+      release: async () => undefined,
+      chargeNetwork: async (_orgId, _workspaceId, runId, providerCostUsd) => {
+        charged.push({ runId, providerCostUsd });
+        return 100;
+      },
+    });
+    await h.service.enable("acct_1", {
+      mode: "managed",
+      orgId: "org_1",
+      workspaceId: "ws_fixed",
+      profileGroupId: "pg_main",
+      region: "fra",
+      size: "standard",
+      keyMode: "device",
+      execution: "ephemeral",
+      connectionMode: "fixed",
+    });
+    h.advance(2 * 60 * 60 * 1000);
+    await h.service.collectNetworkUsage();
+    expect(charged).toHaveLength(1);
+    expect(charged[0].providerCostUsd).toBeCloseTo(0.01, 6);
+    expect(charged[0].runId).toContain("fixed_ip");
+    const usage = await h.store.listNetworkUsage("acct_1", "ws_fixed", 10);
+    expect(usage).toHaveLength(1);
+    expect(usage[0].hours).toBe(2);
+    const summary = await h.service.networkUsage("acct_1", "ws_fixed");
+    expect(summary.totalHours).toBe(2);
+    expect(summary.totalCredits).toBe(100);
+  });
+
+  it("lists locations with their data rate group", async () => {
+    const h = harness();
+    const res = await h.call(
+      new Request("https://backend/v1/cloud/locations", { headers: auth() }),
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      locations: Array<{ code: string; dataRateGroup: string }>;
+    };
+    expect(body.locations.find((entry) => entry.code === "fra")?.dataRateGroup).toBe(
+      "standard",
+    );
+    expect(body.locations.find((entry) => entry.code === "jnb")?.dataRateGroup).toBe(
+      "premium",
+    );
+  });
+
   it("re-enabling the same profile group is idempotent", async () => {
     const h = harness();
     await enable(h);
     await enable(h);
     expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
   });
+  it("ignores and removes stale transient run records", async () => {
+    const h = harness();
+    await h.store.ensureMachine({
+      machineId: "cm_stale_run",
+      accountId: "acct_1",
+      orgId: "org_1",
+      workspaceId: "",
+      provider: "fly",
+      providerMachineId: "provider_stale",
+      volumeId: "",
+      profileGroupId: "profile_a#run#stale",
+      region: "fra",
+      size: "standard",
+      volumeGb: 0,
+      keyMode: "device",
+      executionMode: "ephemeral",
+      state: "error",
+      imageVersion: "0.1.3",
+      runnerVersion: "",
+      taskSchemaVersion: 0,
+      readyAtMs: 0,
+      tokenHash: "",
+      tokenExpiresAtMs: 0,
+      lastWakeAtMs: 0,
+      lastSleepAtMs: 0,
+      createdAtMs: h.now() - 10 * 60_000,
+      updatedAtMs: h.now() - 10 * 60_000,
+    });
+
+    const machine = await h.service.enable("acct_1", {
+      mode: "managed",
+      orgId: "org_1",
+      workspaceId: "",
+      profileGroupId: "profile_a",
+      region: "fra",
+      size: "standard",
+      volumeGb: 0,
+      keyMode: "device",
+      execution: "ephemeral",
+    });
+
+    expect(machine.profileGroupId.includes("#run#")).toBe(false);
+    expect(machine.providerMachineId).toBe("");
+    expect(await h.store.getMachine("acct_1", "cm_stale_run")).toBeNull();
+    expect(
+      h.provider.calls.some(
+        (call) => call.op === "destroy" && call.machineId === "cm_stale_run",
+      ),
+    ).toBe(true);
+  });
+
+  it("versions cloud profile state and rejects stale writers from either side", async () => {
+    const h = harness();
+    const base = await h.service.syncBundle("acct_1", {
+      orgId: "org_1",
+      workspaceId: "ws_main",
+      profileGroupId: "profile_a",
+      revision: 1,
+      sha256: "a",
+      bytes: 1,
+      keyMode: "device",
+      objectKey: "",
+      source: "desktop",
+    });
+    await h.service.completeBundleUpload("acct_1", base.bundleId, "object-a", 1);
+    const initial = await h.service.latestBundle("acct_1", "profile_a", "ws_main");
+    expect(initial?.bundleId).toBe(base.bundleId);
+
+    await expect(
+      h.service.syncBundle("acct_1", {
+        orgId: "org_1",
+        workspaceId: "ws_main",
+        profileGroupId: "profile_a",
+        revision: 1,
+        sha256: "b",
+        bytes: 1,
+        keyMode: "device",
+        objectKey: "",
+        source: "cloud",
+        baseBundleId: "cb_stale",
+      }),
+    ).rejects.toMatchObject({ code: "CLOUD_PROFILE_CONFLICT" });
+
+    await expect(
+      h.service.syncBundle("acct_1", {
+        orgId: "org_1",
+        workspaceId: "ws_main",
+        profileGroupId: "profile_a",
+        revision: 1,
+        sha256: "b",
+        bytes: 1,
+        keyMode: "device",
+        objectKey: "",
+        source: "desktop",
+        baseBundleId: "cb_stale",
+      }),
+    ).rejects.toMatchObject({ code: "CLOUD_PROFILE_CONFLICT" });
+
+    h.advance(1000);
+    const cloud = await h.service.syncBundle("acct_1", {
+      orgId: "org_1",
+      workspaceId: "ws_main",
+      profileGroupId: "profile_a",
+      revision: 1,
+      sha256: "c",
+      bytes: 1,
+      keyMode: "device",
+      objectKey: "",
+      source: "cloud",
+      baseBundleId: base.bundleId,
+    });
+    await h.service.completeBundleUpload("acct_1", cloud.bundleId, "object-cloud", 1);
+    const latest = await h.service.latestBundle("acct_1", "profile_a", "ws_main");
+    expect(latest?.bundleId).toBe(cloud.bundleId);
+    expect(latest?.source).toBe("cloud");
+  });
+
+  it("uses one workspace runner for multiple profiles", async () => {
+    const h = harness();
+    const base = {
+      accountId: "acct_1",
+      orgId: "org_1",
+      workspaceId: "ws_shared",
+      mode: "managed" as const,
+      region: "fra",
+      size: "standard",
+      keyMode: "device" as const,
+      execution: "persistent" as const,
+    };
+    const runner = await h.service.enable("acct_1", { ...base, profileGroupId: "profile_a" });
+    const sameRunner = await h.service.enable("acct_1", { ...base, profileGroupId: "profile_b" });
+    expect(sameRunner.machineId).toBe(runner.machineId);
+    expect(runner.profileGroupId).toBe("");
+    expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
+
+    const job = await h.service.runNow("acct_1", "task_second_profile", "profile_b", "", "ws_shared");
+    expect(job.machineId).toBe(runner.machineId);
+    expect(job.workspaceId).toBe("ws_shared");
+  });
+
   it("keeps bundle sync and profile catalog sync on separate routes", async () => {
     const h = harness();
     await enable(h);
@@ -254,6 +499,8 @@ describe("runner lifecycle", () => {
     await h.service.recordUsageForTests({
       id: "cu_interactive_overlap_a",
       accountId: "acct_1",
+      orgId: "org_personal_acct_1",
+      workspaceId: "ws_personal_acct_1",
       machineId: "cm_1",
       jobId: "session_a",
       startedAtMs: base,
@@ -264,6 +511,8 @@ describe("runner lifecycle", () => {
     await h.service.recordUsageForTests({
       id: "cu_interactive_overlap_b",
       accountId: "acct_1",
+      orgId: "org_personal_acct_1",
+      workspaceId: "ws_personal_acct_1",
       machineId: "cm_1",
       jobId: "session_b",
       startedAtMs: base + 30_000,
@@ -523,6 +772,44 @@ describe("remote login profile selection", () => {
     ).rejects.toMatchObject({ code: "CLOUD_BUSY" });
   });
 });
+describe("remote login session lifetime", () => {
+  it("extends a connected session with heartbeats and closes it on request", async () => {
+    const h = harness();
+    const machine = await enable(h);
+    const { session, token } = await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    await h.service.markSessionConnected(session.sessionId, token);
+
+    h.advance(4 * 60_000);
+    const beat = await h.call(
+      new Request(`https://backend/v1/cloud/remote-login/${session.sessionId}/heartbeat`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ token }),
+      }),
+    );
+    expect(beat.status).toBe(200);
+    h.advance(4 * 60_000);
+    const alive = await h.store.getSession(session.sessionId);
+    expect(alive?.state).toBe("active");
+    expect(alive?.expiresAtMs).toBeGreaterThan(h.now());
+
+    const closed = await h.call(
+      new Request(`https://backend/v1/cloud/remote-login/${session.sessionId}/close`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ token }),
+      }),
+    );
+    expect(closed.status).toBe(200);
+    expect((await h.store.getSession(session.sessionId))?.state).toBe("closed");
+  });
+});
+
 describe("cloud bundle selection", () => {
   it("prefers a newer usable escrow bundle over a device-key bundle", async () => {
     const h = harness();
@@ -537,6 +824,8 @@ describe("cloud bundle selection", () => {
     await h.store.saveBundle({
       bundleId: "cb_escrow",
       accountId: "acct_1",
+      orgId: "org_personal_acct_1",
+      workspaceId: "ws_personal_acct_1",
       profileGroupId: "pg_main",
       revision: 1,
       sha256: "a",
@@ -549,6 +838,8 @@ describe("cloud bundle selection", () => {
     await h.store.saveBundle({
       bundleId: "cb_device",
       accountId: "acct_1",
+      orgId: "org_personal_acct_1",
+      workspaceId: "ws_personal_acct_1",
       profileGroupId: "pg_main",
       revision: 2,
       sha256: "b",
@@ -715,5 +1006,306 @@ describe("cloud schedule start", () => {
         (item) => item.scheduleId === schedule!.scheduleId,
       ),
     ).toBe(true);
+  });
+});
+
+describe("workspace-scoped cloud resources", () => {
+  async function twoWorkspaces(h: ReturnType<typeof harness>) {
+    const created = await h.call(
+      new Request("https://backend/v1/orgs", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ name: "Agency" }),
+      }),
+    );
+    const org = (await created.json()) as {
+      org: { orgId: string };
+      workspaces: Array<{ workspaceId: string }>;
+    };
+    const a = org.workspaces[0].workspaceId;
+    const second = await h.call(
+      new Request(`https://backend/v1/orgs/${org.org.orgId}/workspaces`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ name: "Client B" }),
+      }),
+    );
+    const b = ((await second.json()) as { workspaceId: string }).workspaceId;
+    return { orgId: org.org.orgId, a, b };
+  }
+
+  async function enableIn(h: ReturnType<typeof harness>, workspaceId: string) {
+    const res = await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          workspaceId,
+          profileGroupId: "pg_main",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    return (await res.json()) as { machineId: string; workspaceId: string };
+  }
+
+  it("creates one machine per workspace for the same profile group", async () => {
+    const h = harness();
+    const ids = await twoWorkspaces(h);
+    const machineA = await enableIn(h, ids.a);
+    const machineB = await enableIn(h, ids.b);
+    expect(machineA.machineId).not.toBe(machineB.machineId);
+    expect(machineA.workspaceId).toBe(ids.a);
+    expect(machineB.workspaceId).toBe(ids.b);
+
+    const statusA = await h.call(
+      new Request(`https://backend/v1/cloud/status?workspaceId=${ids.a}`, {
+        headers: auth(),
+      }),
+    );
+    const bodyA = (await statusA.json()) as { machines: Array<{ machineId: string }> };
+    expect(bodyA.machines.map((machine) => machine.machineId)).toEqual([machineA.machineId]);
+
+    const statusB = await h.call(
+      new Request(`https://backend/v1/cloud/status?workspaceId=${ids.b}`, {
+        headers: auth(),
+      }),
+    );
+    const bodyB = (await statusB.json()) as { machines: Array<{ machineId: string }> };
+    expect(bodyB.machines.map((machine) => machine.machineId)).toEqual([machineB.machineId]);
+  });
+
+  it("refuses a machine operation from another workspace", async () => {
+    const h = harness();
+    const ids = await twoWorkspaces(h);
+    const machineA = await enableIn(h, ids.a);
+    const denied = await h.call(
+      new Request("https://backend/v1/cloud/disable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ workspaceId: ids.b, machineId: machineA.machineId }),
+      }),
+    );
+    expect(denied.status).toBe(404);
+  });
+
+  it("keeps runs in the workspace that requested them", async () => {
+    const h = harness();
+    const ids = await twoWorkspaces(h);
+    await enableIn(h, ids.b);
+    const run = await h.call(
+      new Request("https://backend/v1/cloud/run-now", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          workspaceId: ids.b,
+          taskId: "task_1",
+          profileGroupId: "pg_main",
+        }),
+      }),
+    );
+    expect(run.status).toBe(200);
+    const job = (await run.json()) as { workspaceId: string };
+    expect(job.workspaceId).toBe(ids.b);
+  });
+});
+
+describe("workspace execution pause", () => {
+  it("skips scheduled runs and marks them missed without waking the machine", async () => {
+    const h = harness();
+    const created = await h.call(
+      new Request("https://backend/v1/orgs", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ name: "Agency" }),
+      }),
+    );
+    const org = (await created.json()) as {
+      org: { orgId: string };
+      workspaces: Array<{ workspaceId: string }>;
+    };
+    const workspaceId = org.workspaces[0].workspaceId;
+    await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          workspaceId,
+          profileGroupId: "pg_main",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    await h.call(
+      new Request("https://backend/v1/cloud/schedules/sync", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          workspaceId,
+          taskId: "task_pause",
+          profileGroupId: "pg_main",
+          recurrence: "daily",
+          periodMs: 86_400_000,
+          runAtMs: h.now() + 1_000,
+          timezone: "UTC",
+          missedPolicy: "skip",
+        }),
+      }),
+    );
+    await h.call(
+      new Request(`https://backend/v1/orgs/${org.org.orgId}/workspaces/${workspaceId}/availability`, {
+        method: "PUT",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "paused",
+          pauseClientAccess: false,
+          pauseExecution: true,
+          reason: "off hours",
+        }),
+      }),
+    );
+    await h.service.tick();
+    const jobs = await h.store.listJobs("acct_1", 20);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].state).toBe("missed");
+    expect(jobs[0].errorCode).toBe("CLOUD_WORKSPACE_PAUSED");
+    expect(h.provider.calls.filter((call) => call.op === "start")).toHaveLength(0);
+  });
+});
+
+describe("ephemeral per-run execution", () => {
+  it("creates a fresh machine per run, then destroys it", async () => {
+    const h = harness();
+    const created = await h.call(
+      new Request("https://backend/v1/orgs", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ name: "Agency" }),
+      }),
+    );
+    const org = (await created.json()) as {
+      org: { orgId: string };
+      workspaces: Array<{ workspaceId: string }>;
+    };
+    const workspaceId = org.workspaces[0].workspaceId;
+    const enabled = await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          execution: "ephemeral",
+          workspaceId,
+          profileGroupId: "pg_ephemeral",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    expect(enabled.status).toBe(200);
+    expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(0);
+    expect((await h.store.listMachines("acct_1"))[0].executionMode).toBe("ephemeral");
+
+    const run = await h.call(
+      new Request("https://backend/v1/cloud/run-now", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          workspaceId,
+          taskId: "task_eph",
+          profileGroupId: "pg_ephemeral",
+        }),
+      }),
+    );
+    expect(run.status).toBe(200);
+    const job = (await run.json()) as { jobId: string; machineId: string; workspaceId: string };
+    expect(job.workspaceId).toBe(workspaceId);
+    expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
+    expect(h.provider.calls.filter((call) => call.op === "start")).toHaveLength(0);
+    const runMachine = await h.store.getMachine("acct_1", job.machineId);
+    expect(runMachine?.executionMode).toBe("ephemeral");
+    expect(runMachine?.volumeId).toBe("");
+
+    const status = await h.call(
+      new Request(`https://backend/v1/cloud/status?workspaceId=${workspaceId}`, {
+        headers: auth(),
+      }),
+    );
+    const statusBody = (await status.json()) as { machines: Array<{ machineId: string }> };
+    expect(statusBody.machines).toHaveLength(1);
+    expect(statusBody.machines[0].machineId).not.toBe(job.machineId);
+
+    await h.service.reportResult(runMachine!, job.jobId, {
+      status: "completed",
+      startedAtMs: h.now(),
+      finishedAtMs: h.now() + 30_000,
+      summary: "done",
+      errorCode: null,
+    });
+    expect(h.provider.calls.some((call) => call.op === "destroy" && call.machineId === job.machineId)).toBe(
+      true,
+    );
+    expect(await h.store.getMachine("acct_1", job.machineId)).toBeNull();
+    expect(await h.store.listMachines("acct_1")).toHaveLength(1);
+  });
+});
+
+describe("ephemeral interactive live view", () => {
+  it("provisions a run machine for the session and destroys it on close", async () => {
+    const h = harness();
+    const created = await h.call(
+      new Request("https://backend/v1/orgs", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ name: "Agency" }),
+      }),
+    );
+    const org = (await created.json()) as {
+      org: { orgId: string };
+      workspaces: Array<{ workspaceId: string }>;
+    };
+    const workspaceId = org.workspaces[0].workspaceId;
+    const enabled = await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          execution: "ephemeral",
+          workspaceId,
+          profileGroupId: "pg_live",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    const template = (await enabled.json()) as { machineId: string };
+    const login = await h.call(
+      new Request("https://backend/v1/cloud/remote-login", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          workspaceId,
+          machineId: template.machineId,
+          loginUrl: "about:blank",
+        }),
+      }),
+    );
+    expect(login.status).toBe(200);
+    const session = (await login.json()) as { sessionId: string };
+    expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
+    expect(h.provider.calls.filter((call) => call.op === "start")).toHaveLength(0);
+    await h.service.closeRemoteLogin("acct_1", session.sessionId);
+    expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
+    expect(await h.store.listMachines("acct_1")).toHaveLength(1);
   });
 });

@@ -41,7 +41,11 @@ fn lock_poisoned() -> KeresError {
 
 #[tauri::command]
 pub fn config_get(state: State<AppState>) -> Result<AppConfig, KeresErrorDto> {
-    let config = state.config.read().map_err(|_| lock_poisoned().to_dto())?;
+    let workspace = state.workspace();
+    let config = workspace
+        .config
+        .read()
+        .map_err(|_| lock_poisoned().to_dto())?;
     Ok(config.clone())
 }
 
@@ -54,8 +58,8 @@ pub fn config_update(
     // settings-manage permission and must respect managed-settings pins.
     // The pin check compares the serialized before/after configs, so a pin
     // on `update` also blocks nested fields like `update.feedUrl`.
-    state
-        .enterprise
+    let workspace = state.workspace();
+    workspace.enterprise
         .guarded(
             "settings.update",
             crate::enterprise::Permission::SettingsManage,
@@ -66,9 +70,9 @@ pub fn config_update(
                 // see exact leaf-path changes. The read happens BEFORE the
                 // write guard is taken (same-lock re-entry would deadlock).
                 let before =
-                    serde_json::to_value(&*state.config.read().map_err(|_| lock_poisoned())?)
+                    serde_json::to_value(&*workspace.config.read().map_err(|_| lock_poisoned())?)
                         .map_err(|error| KeresError::internal(error.to_string()))?;
-                let mut config = state.config.write().map_err(|_| lock_poisoned())?;
+                let mut config = workspace.config.write().map_err(|_| lock_poisoned())?;
 
                 if let Some(theme) = updates.theme {
                     config.application.theme = theme;
@@ -109,15 +113,15 @@ pub fn config_update(
 
                 let after = serde_json::to_value(&*config)
                     .map_err(|error| KeresError::internal(error.to_string()))?;
-                state.enterprise.check_config_change(&before, &after)?;
+                workspace.enterprise.check_config_change(&before, &after)?;
 
-                state.config_manager.save(&config)?;
+                workspace.config_manager.save(&config)?;
 
                 // Live-apply the autonomy settings to the agent runtime so
                 // the next ASK decision honors them without a restart
                 // (ADR-037 D6). Best-effort: a poisoned lock skips the
                 // live-apply but never fails the settings save itself.
-                state
+                workspace
                     .agents
                     .runtime
                     .apply_autonomy_settings(&config.autonomy);

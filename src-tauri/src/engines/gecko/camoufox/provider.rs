@@ -148,8 +148,12 @@ impl RuntimeProvider for CamoufoxProvider {
         // running browser. Readiness means the BiDi debug port answers, with
         // adaptive pacing (Stage 15) that tolerates the variant's slower
         // RemoteAgent cold start without adding flat delay to warm starts.
-        let deadline =
-            Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let startup_timeout = std::env::var("KERES_CAMOUFOX_STARTUP_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(config.resource_limits.startup_timeout_ms);
+        let deadline = Instant::now() + Duration::from_millis(startup_timeout);
         let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {

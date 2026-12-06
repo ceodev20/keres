@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   Download,
@@ -16,12 +16,16 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { ago } from "../../lib/format";
 import { canInstall, isStandalone, promptInstall } from "../../lib/install";
-import { disablePush, enablePush, pushState } from "../../lib/push";
+import { disablePush, enablePush, ensurePushRegistration, pushState } from "../../lib/push";
 import { useSession } from "../../lib/session";
+import { useWorkspace } from "../../lib/workspace";
 import type { RemoteSession } from "../../lib/types";
 
 export function MobileSettings() {
-  const { session, clear } = useSession();
+  const { session, clear, refresh: refreshSession } = useSession();
+  const { current, refresh: refreshWorkspace } = useWorkspace();
+  const [catalog, setCatalog] = useState<Array<{ sku: string; kind: string; name: string; priceCents: number; credits: number; bonusPercent: number }>>([]);
+  const [buying, setBuying] = useState("");
   const navigate = useNavigate();
   const [devices, setDevices] = useState<RemoteSession[]>([]);
   const [count, setCount] = useState(0);
@@ -29,6 +33,11 @@ export function MobileSettings() {
   const [error, setError] = useState("");
   const [push, setPush] = useState<"unsupported" | "off" | "on" | "denied">("off");
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushTestBusy, setPushTestBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
+  const [serverPush, setServerPush] = useState<{ active: number; lastSeenAt: string | null } | null>(
+    null,
+  );
   const [installable, setInstallable] = useState(canInstall());
   const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
     const stored = localStorage.getItem("keres.pwa.theme");
@@ -57,10 +66,48 @@ export function MobileSettings() {
   };
 
   useEffect(() => {
+    void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => {
+      void refreshSession();
+      void refreshWorkspace();
+      void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
+    };
+    const visible = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [refreshSession, refreshWorkspace]);
+
+  const planSku = session.planSku ?? (session.entitlement?.plan === "pro" ? "plan_pro" : "plan_free");
+  const planName =
+    planSku === "plan_agency" ? "Agency" : planSku === "plan_pro" ? "Pro" : "Free";
+  const planUpgrades = catalog
+    .filter((item) => item.kind === "plan" && item.priceCents > 0)
+    .filter((item) => {
+      if (planSku === "plan_agency") return false;
+      if (planSku === "plan_pro") return item.sku === "plan_agency";
+      return item.sku === "plan_pro" || item.sku === "plan_agency";
+    });
+
+  useEffect(() => {
     void loadDevices();
     void pushState()
       .then(setPush)
       .catch(() => setPush("unsupported"));
+    void api
+      .pushStatus()
+      .then((status) => setServerPush({ active: status.active, lastSeenAt: status.lastSeenAt }))
+      .catch(() => setServerPush(null));
     const timer = window.setInterval(() => setInstallable(canInstall()), 1000);
     return () => window.clearInterval(timer);
   }, []);
@@ -100,10 +147,49 @@ export function MobileSettings() {
         );
         if (result !== "on") setError("Notifications are not enabled on this device.");
       }
+      const status = await api.pushStatus().catch(() => null);
+      if (status) setServerPush({ active: status.active, lastSeenAt: status.lastSeenAt });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not update notifications.");
     } finally {
       setPushBusy(false);
+    }
+  };
+
+  const testPush = async () => {
+    setPushTestBusy(true);
+    setPushMessage("");
+    try {
+      const repaired = await ensurePushRegistration();
+      if (repaired !== "on") {
+        setPush(repaired === "denied" ? "denied" : "off");
+        setPushMessage("Could not repair this device's notification registration.");
+        return;
+      }
+      const result = await api.testPush();
+      setPushMessage(
+        result.delivered > 0
+          ? "Test notification sent. Check your notification shade."
+          : "No active subscription accepted the test.",
+      );
+      const status = await api.pushStatus();
+      setServerPush({ active: status.active, lastSeenAt: status.lastSeenAt });
+    } catch (err) {
+      setPushMessage(err instanceof Error ? err.message : "Could not send a test notification.");
+    } finally {
+      setPushTestBusy(false);
+    }
+  };
+
+  const buy = async (sku: string) => {
+    setBuying(sku);
+    try {
+      const result = await api.billingCheckout(sku, 1, current?.orgId);
+      window.open(result.url, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start checkout.");
+    } finally {
+      setBuying("");
     }
   };
 
@@ -123,6 +209,35 @@ export function MobileSettings() {
       </div>
 
       {error ? <p style={{ color: "var(--red)", fontSize: 12, marginTop: 12 }}>{error}</p> : null}
+
+      <section className="mobile-section">
+        <div className="mobile-card">
+          <p className="label">Plan & credits</p>
+          <p style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
+            {current?.name ?? "Default workspace"} · {planName} plan
+          </p>
+          <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
+            {planSku === "plan_agency" ? (
+              <p style={{ color: "var(--muted)", fontSize: 12 }}>
+                Agency is your current plan. There is no higher plan to upgrade to.
+              </p>
+            ) : (
+              planUpgrades.map((item) => (
+                <button key={item.sku} className="btn secondary sm" disabled={buying === item.sku} onClick={() => void buy(item.sku)} style={{ justifyContent: "space-between" }}>
+                  <span>{planSku === "plan_pro" && item.sku === "plan_agency" ? "Upgrade to Agency" : item.name}</span>
+                  <span>{buying === item.sku ? "Opening…" : `$${(item.priceCents / 100).toFixed(0)}/mo`}</span>
+                </button>
+              ))
+            )}
+            {catalog.filter((item) => item.kind === "pack").map((item) => (
+              <button key={item.sku} className="btn ghost sm" disabled={buying === item.sku} onClick={() => void buy(item.sku)} style={{ justifyContent: "space-between" }}>
+                <span>{item.credits.toLocaleString()} credits{item.bonusPercent ? ` · +${item.bonusPercent}%` : ""}</span>
+                <span>{buying === item.sku ? "Opening…" : `$${(item.priceCents / 100).toFixed(0)}`}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
 
       <section className="mobile-section">
         <div className="mobile-card">
@@ -182,7 +297,7 @@ export function MobileSettings() {
           <div className="notice" style={{ marginTop: 12 }}>
             <div>
               To reveal, hide, or generate another passkey, open{" "}
-              <strong>Desktop → Settings → Cloud account → Remote access</strong>.
+              <strong>Desktop → Settings → Keres Remote</strong>.
             </div>
           </div>
           <button
@@ -262,6 +377,29 @@ export function MobileSettings() {
               Notifications are blocked in your browser settings. Enable them for Keres Remote, then
               try again.
             </div>
+          ) : null}
+          {push === "on" && serverPush?.active === 0 ? (
+            <div className="notice warn" style={{ marginTop: 10 }}>
+              This device has browser permission, but the server has no active registration.
+              Send a test to repair it.
+            </div>
+          ) : null}
+          <div className="inline" style={{ marginTop: 10, gap: 8, flexWrap: "wrap" }}>
+            <button
+              className="btn ghost sm"
+              disabled={pushBusy || pushTestBusy || push === "unsupported"}
+              onClick={() => void testPush()}
+            >
+              <Bell size={13} /> {pushTestBusy ? "Sending test…" : "Send test notification"}
+            </button>
+            <span style={{ color: "var(--faint)", fontSize: 11 }}>
+              {serverPush
+                ? `${serverPush.active} registered${serverPush.lastSeenAt ? ` · last seen ${ago(serverPush.lastSeenAt)}` : ""}`
+                : "Registration status unavailable"}
+            </span>
+          </div>
+          {pushMessage ? (
+            <p style={{ marginTop: 8, color: "var(--muted)", fontSize: 11.5 }}>{pushMessage}</p>
           ) : null}
           {isStandalone() ? (
             <p style={{ marginTop: 8, color: "var(--faint)", fontSize: 11 }}>

@@ -31,7 +31,12 @@ pub const GECKO_PROFILE_PREFS: &[(&str, &str)] = &[
     ("startup.homepage_welcome_url.additional", "\"\""),
     ("toolkit.telemetry.enabled", "false"),
     ("datareporting.policy.dataSubmissionEnabled", "false"),
-    ("browser.sessionstore.resume_from_crash", "false"),
+    // Restore the previous tab set on the next launch. Cloud profiles sync
+    // their browser-data directory between runs, so this makes tabs survive
+    // the ephemeral machine lifecycle.
+    ("browser.startup.page", "3"),
+    ("browser.sessionstore.resume_from_crash", "true"),
+    ("browser.sessionstore.restore_on_demand", "false"),
     // Enables chrome/userChrome.css so the remote-control robot indicator and
     // its red URL bar styling can be suppressed by user styles.
     (
@@ -262,7 +267,9 @@ mod tests {
 
         let user_js = std::fs::read_to_string(profile_dir.join("user.js")).unwrap();
         assert!(user_js.contains("user_pref(\"app.update.enabled\", false);"));
-        assert!(user_js.contains("user_pref(\"browser.sessionstore.resume_from_crash\", false);"));
+        assert!(user_js.contains("user_pref(\"browser.startup.page\", 3);"));
+        assert!(user_js.contains("user_pref(\"browser.sessionstore.resume_from_crash\", true);"));
+        assert!(user_js.contains("user_pref(\"browser.sessionstore.restore_on_demand\", false);"));
         assert!(user_js.contains("user_pref(\"startup.homepage_welcome_url\", \"about:blank\");"));
         for (name, _) in GECKO_PROFILE_PREFS {
             assert!(user_js.contains(name), "missing pref {name}");

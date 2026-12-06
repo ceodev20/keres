@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
   Check,
@@ -15,6 +15,7 @@ import { useParams } from "react-router-dom";
 import { api } from "../../lib/api";
 import { countdown, dateTime, dayName } from "../../lib/format";
 import { useLiveRefresh } from "../../lib/live";
+import { useWorkspace } from "../../lib/workspace";
 import type { CloudJob, CloudSchedule, CloudStatus, CloudTask } from "../../lib/types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -435,6 +436,7 @@ function ScheduleForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { current } = useWorkspace();
   const [taskId, setTaskId] = useState(initial?.taskId ?? tasks[0]?.taskId ?? "");
   const [recurrence, setRecurrence] = useState(
     initial?.recurrence === "weekly" ? "weekly" : "daily",
@@ -508,6 +510,7 @@ function ScheduleForm({
               : { kind: "daily", timezone, hour, minute };
     try {
       await api.syncSchedule({
+        workspaceId: current?.workspaceId ?? "",
         taskId: task.taskId,
         taskName: task.taskName,
         scheduleLabel: scheduleLabel(recurrence, time, days, intervalHours, dayOfMonth),

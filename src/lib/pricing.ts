@@ -4,8 +4,6 @@
  * from here so they cannot drift. Mirrors `opencode_input.txt`.
  */
 export const PRO_PRICE = "$29/mo";
-export const CLOUD_COMPUTE_ADDON_PRICE = "$9.99/mo";
-export const CLOUD_STORAGE_ADDON_PRICE = "$4.99/mo";
 
 export interface PricingRow {
   feature: string;

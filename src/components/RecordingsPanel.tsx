@@ -291,8 +291,8 @@ function RecordingRow({
                     toast(
                       "success",
                       conversion.skipped > 0
-                        ? `Opened as a workflow — ${conversion.steps.length} steps converted, ${conversion.skipped} planning steps skipped.`
-                        : "Opened as a workflow — review and save it in the recorder.",
+                        ? `Opened as a workflow â€” ${conversion.steps.length} steps converted, ${conversion.skipped} planning steps skipped.`
+                        : "Opened as a workflow â€” review and save it in the recorder.",
                     );
                   } catch (cause) {
                     toast("error", cause instanceof Error ? cause.message : "Could not convert.");

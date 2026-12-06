@@ -1,11 +1,12 @@
 // Cloud control-plane persistence (Stage 31A).
 // Memory implementation for hermetic tests; Supabase implementation for
-// deployed environments. Service data only (ADR-060 Â§5).
+// deployed environments. Service data only (ADR-060 §5).
 
 import type {
   CloudBundle,
   CloudJob,
   CloudMachine,
+  CloudNetworkUsage,
   CloudSchedule,
   CloudSession,
   CloudUsageEntry,
@@ -15,6 +16,7 @@ export interface CloudStore {
   ensureMachine(machine: CloudMachine): Promise<CloudMachine>;
   getMachine(accountId: string, machineId: string): Promise<CloudMachine | null>;
   listMachines(accountId: string): Promise<CloudMachine[]>;
+  listNetworkBillingMachines(): Promise<CloudMachine[]>;
   updateMachine(machine: CloudMachine): Promise<void>;
   deleteMachine(accountId: string, machineId: string): Promise<void>;
   findMachineByToken(tokenHash: string): Promise<CloudMachine | null>;
@@ -48,13 +50,21 @@ export interface CloudStore {
   getBundle(accountId: string, bundleId: string): Promise<CloudBundle | null>;
   updateBundle(bundle: CloudBundle): Promise<void>;
   deleteBundle(accountId: string, bundleId: string): Promise<void>;
-  latestBundle(accountId: string, profileGroupId: string): Promise<CloudBundle | null>;
+  latestBundle(
+    accountId: string,
+    profileGroupId: string,
+    workspaceId?: string,
+  ): Promise<CloudBundle | null>;
 
   saveSession(session: CloudSession): Promise<void>;
   getSession(sessionId: string): Promise<CloudSession | null>;
   activeSessionsForMachine(machineId: string, nowMs: number): Promise<CloudSession[]>;
   updateSession(session: CloudSession): Promise<void>;
   expiredSessions(nowMs: number): Promise<CloudSession[]>;
+
+  saveNetworkUsage(entry: CloudNetworkUsage): Promise<void>;
+  latestNetworkUsage(accountId: string, appName: string, kind: CloudNetworkUsage["kind"]): Promise<CloudNetworkUsage | null>;
+  listNetworkUsage(accountId: string, workspaceId: string, limit: number): Promise<CloudNetworkUsage[]>;
 }
 
 function clone<T>(value: T): T {
@@ -68,6 +78,7 @@ export class MemoryCloudStore implements CloudStore {
   private usage: CloudUsageEntry[] = [];
   private bundles = new Map<string, CloudBundle>();
   private sessions = new Map<string, CloudSession>();
+  private networkUsage: CloudNetworkUsage[] = [];
 
   private static machineKey(accountId: string, machineId: string): string {
     return `${accountId}/${machineId}`;
@@ -89,6 +100,12 @@ export class MemoryCloudStore implements CloudStore {
   async listMachines(accountId: string): Promise<CloudMachine[]> {
     return [...this.machines.values()]
       .filter((machine) => machine.accountId === accountId)
+      .map(clone);
+  }
+
+  async listNetworkBillingMachines(): Promise<CloudMachine[]> {
+    return [...this.machines.values()]
+      .filter((machine) => (machine.connectionMode ?? "automatic") === "fixed")
       .map(clone);
   }
 
@@ -292,12 +309,17 @@ export class MemoryCloudStore implements CloudStore {
     this.bundles.set(bundle.bundleId, clone(bundle));
   }
 
-  async latestBundle(accountId: string, profileGroupId: string): Promise<CloudBundle | null> {
+  async latestBundle(
+    accountId: string,
+    profileGroupId: string,
+    workspaceId?: string,
+  ): Promise<CloudBundle | null> {
     const found = [...this.bundles.values()]
       .filter(
         (bundle) =>
           bundle.accountId === accountId &&
           bundle.profileGroupId === profileGroupId &&
+          (workspaceId ? bundle.workspaceId === workspaceId : true) &&
           bundle.revokedAtMs === null &&
           bundle.objectKey.length > 0,
       )
@@ -341,6 +363,36 @@ export class MemoryCloudStore implements CloudStore {
       )
       .map(clone);
   }
+
+  async saveNetworkUsage(entry: CloudNetworkUsage): Promise<void> {
+    if (this.networkUsage.some((item) => item.id === entry.id)) return;
+    this.networkUsage.push(clone(entry));
+  }
+
+  async latestNetworkUsage(
+    accountId: string,
+    appName: string,
+    kind: CloudNetworkUsage["kind"],
+  ): Promise<CloudNetworkUsage | null> {
+    const found = this.networkUsage
+      .filter(
+        (item) => item.accountId === accountId && item.appName === appName && item.kind === kind,
+      )
+      .sort((a, b) => b.periodEndMs - a.periodEndMs)[0];
+    return found ? clone(found) : null;
+  }
+
+  async listNetworkUsage(
+    accountId: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<CloudNetworkUsage[]> {
+    return this.networkUsage
+      .filter((item) => item.accountId === accountId && item.workspaceId === workspaceId)
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)
+      .slice(0, Math.max(1, Math.min(limit, 200)))
+      .map(clone);
+  }
 }
 
 // --- Supabase implementation ------------------------------------------------
@@ -378,6 +430,8 @@ function machineFromRow(row: Row): CloudMachine {
   return {
     machineId: String(row.machine_id),
     accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     provider: String(row.provider),
     providerMachineId: String(row.provider_machine_id),
     volumeId: String(row.volume_id),
@@ -386,8 +440,16 @@ function machineFromRow(row: Row): CloudMachine {
     size: String(row.size),
     volumeGb: Number(row.volume_gb) || 10,
     keyMode: row.key_mode === "escrow" ? "escrow" : "device",
+    executionMode: row.execution_mode === "ephemeral" ? "ephemeral" : "persistent",
+    connectionMode: row.connection_mode === "fixed" ? "fixed" : "automatic",
+    fixedIp: String(row.fixed_ip ?? ""),
+    workspaceAppName: String(row.workspace_app_name ?? ""),
+    networkBilledAtMs: Number(row.network_billed_at_ms) || 0,
     state: String(row.state) as CloudMachine["state"],
     imageVersion: String(row.image_version),
+    runnerVersion: String(row.runner_version ?? ""),
+    taskSchemaVersion: Number(row.task_schema_version) || 0,
+    readyAtMs: ms(row.ready_at),
     tokenHash: String(row.token_hash ?? ""),
     tokenExpiresAtMs: ms(row.token_expires_at),
     lastWakeAtMs: ms(row.last_wake_at),
@@ -397,10 +459,50 @@ function machineFromRow(row: Row): CloudMachine {
   };
 }
 
+function networkUsageFromRow(row: Row): CloudNetworkUsage {
+  return {
+    id: String(row.id),
+    accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
+    appName: String(row.app_name),
+    region: String(row.region),
+    kind: row.kind === "data" ? "data" : "fixed_ip",
+    bytes: Number(row.bytes) || 0,
+    hours: Number(row.hours) || 0,
+    providerCostMicros: Number(row.provider_cost_micros) || 0,
+    credits: Number(row.credits) || 0,
+    periodStartMs: ms(row.period_start),
+    periodEndMs: ms(row.period_end),
+    createdAtMs: ms(row.created_at),
+  };
+}
+
+function networkUsageRow(entry: CloudNetworkUsage): Row {
+  return {
+    id: entry.id,
+    account_id: entry.accountId,
+    org_id: entry.orgId,
+    workspace_id: entry.workspaceId,
+    app_name: entry.appName,
+    region: entry.region,
+    kind: entry.kind,
+    bytes: entry.bytes,
+    hours: entry.hours,
+    provider_cost_micros: entry.providerCostMicros,
+    credits: entry.credits,
+    period_start: iso(entry.periodStartMs),
+    period_end: iso(entry.periodEndMs),
+    created_at: iso(entry.createdAtMs),
+  };
+}
+
 function machineRow(machine: CloudMachine): Row {
   return {
     machine_id: machine.machineId,
     account_id: machine.accountId,
+    org_id: machine.orgId,
+    workspace_id: machine.workspaceId,
     provider: machine.provider,
     provider_machine_id: machine.providerMachineId,
     volume_id: machine.volumeId,
@@ -409,8 +511,16 @@ function machineRow(machine: CloudMachine): Row {
     size: machine.size,
     volume_gb: machine.volumeGb,
     key_mode: machine.keyMode,
+    execution_mode: machine.executionMode,
+    connection_mode: machine.connectionMode ?? "automatic",
+    fixed_ip: machine.fixedIp ?? "",
+    workspace_app_name: machine.workspaceAppName ?? "",
+    network_billed_at_ms: machine.networkBilledAtMs ?? 0,
     state: machine.state,
     image_version: machine.imageVersion,
+    runner_version: machine.runnerVersion,
+    task_schema_version: machine.taskSchemaVersion,
+    ready_at: iso(machine.readyAtMs),
     token_hash: machine.tokenHash,
     token_expires_at: iso(machine.tokenExpiresAtMs),
     last_wake_at: iso(machine.lastWakeAtMs),
@@ -424,6 +534,8 @@ function scheduleFromRow(row: Row): CloudSchedule {
   return {
     scheduleId: String(row.schedule_id),
     accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     machineId: String(row.machine_id),
     taskId: String(row.task_id),
     taskName: String(row.task_name ?? ""),
@@ -457,6 +569,8 @@ function scheduleRow(schedule: CloudSchedule): Row {
   return {
     schedule_id: schedule.scheduleId,
     account_id: schedule.accountId,
+    org_id: schedule.orgId,
+    workspace_id: schedule.workspaceId,
     machine_id: schedule.machineId,
     task_id: schedule.taskId,
     task_name: schedule.taskName,
@@ -484,6 +598,8 @@ function jobFromRow(row: Row): CloudJob {
   return {
     jobId: String(row.job_id),
     accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     machineId: String(row.machine_id),
     taskId: String(row.task_id),
     taskName: String(row.task_name ?? ""),
@@ -508,6 +624,8 @@ function jobRow(job: CloudJob): Row {
   return {
     job_id: job.jobId,
     account_id: job.accountId,
+    org_id: job.orgId,
+    workspace_id: job.workspaceId,
     machine_id: job.machineId,
     task_id: job.taskId,
     task_name: job.taskName,
@@ -532,12 +650,16 @@ function bundleFromRow(row: Row): CloudBundle {
   return {
     bundleId: String(row.bundle_id),
     accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     profileGroupId: String(row.profile_group_id),
     revision: Number(row.revision) || 0,
     sha256: String(row.sha256),
     bytes: Number(row.bytes) || 0,
     objectKey: String(row.object_key),
     keyEnvelope: row.key_envelope as CloudBundle["keyEnvelope"],
+    source: row.source === "cloud" ? "cloud" : "desktop",
+    baseBundleId: String(row.base_bundle_id ?? ""),
     createdAtMs: ms(row.created_at),
     revokedAtMs: row.revoked_at ? ms(row.revoked_at) : null,
   };
@@ -547,12 +669,16 @@ function bundleRow(bundle: CloudBundle): Row {
   return {
     bundle_id: bundle.bundleId,
     account_id: bundle.accountId,
+    org_id: bundle.orgId,
+    workspace_id: bundle.workspaceId,
     profile_group_id: bundle.profileGroupId,
     revision: bundle.revision,
     sha256: bundle.sha256,
     bytes: bundle.bytes,
     object_key: bundle.objectKey,
     key_envelope: bundle.keyEnvelope,
+    source: bundle.source ?? "desktop",
+    base_bundle_id: bundle.baseBundleId ?? "",
     created_at: iso(bundle.createdAtMs),
     revoked_at: bundle.revokedAtMs ? iso(bundle.revokedAtMs) : null,
   };
@@ -562,11 +688,17 @@ function sessionFromRow(row: Row): CloudSession {
   return {
     sessionId: String(row.session_id),
     accountId: String(row.account_id),
+    orgId: String(row.org_id ?? ""),
+    workspaceId: String(row.workspace_id ?? ""),
     machineId: String(row.machine_id),
     tokenHash: String(row.token_hash),
     purpose: "remote_login",
     state: String(row.state) as CloudSession["state"],
+    connectedAtMs: ms(row.connected_at),
+    lastSeenAtMs: ms(row.last_seen_at),
     expiresAtMs: ms(row.expires_at),
+    stateBundleId: String(row.state_bundle_id ?? ""),
+    stateSyncedAtMs: row.state_synced_at ? ms(row.state_synced_at) : 0,
     createdAtMs: ms(row.created_at),
   };
 }
@@ -575,11 +707,17 @@ function sessionRow(session: CloudSession): Row {
   return {
     session_id: session.sessionId,
     account_id: session.accountId,
+    org_id: session.orgId,
+    workspace_id: session.workspaceId,
     machine_id: session.machineId,
     token_hash: session.tokenHash,
     purpose: session.purpose,
     state: session.state,
+    connected_at: iso(session.connectedAtMs),
+    last_seen_at: iso(session.lastSeenAtMs),
     expires_at: iso(session.expiresAtMs),
+    state_bundle_id: session.stateBundleId ?? "",
+    state_synced_at: session.stateSyncedAtMs ? iso(session.stateSyncedAtMs) : null,
     created_at: iso(session.createdAtMs),
   };
 }
@@ -644,6 +782,13 @@ export class SupabaseCloudStore implements CloudStore {
   async listMachines(accountId: string): Promise<CloudMachine[]> {
     const rows = await this.rows(
       `/keres_cloud_machines?account_id=eq.${encodeURIComponent(accountId)}&select=*`,
+    );
+    return rows.map(machineFromRow);
+  }
+
+  async listNetworkBillingMachines(): Promise<CloudMachine[]> {
+    const rows = await this.rows(
+      "/keres_cloud_machines?connection_mode=eq.fixed&select=*&limit=1000",
     );
     return rows.map(machineFromRow);
   }
@@ -817,6 +962,8 @@ export class SupabaseCloudStore implements CloudStore {
       {
         id: entry.id,
         account_id: entry.accountId,
+        org_id: entry.orgId,
+        workspace_id: entry.workspaceId,
         machine_id: entry.machineId,
         job_id: entry.jobId,
         started_at: iso(entry.startedAtMs),
@@ -844,6 +991,8 @@ export class SupabaseCloudStore implements CloudStore {
       return {
         id,
         accountId: String(row.account_id),
+        orgId: String(row.org_id ?? ""),
+        workspaceId: String(row.workspace_id ?? ""),
         machineId: String(row.machine_id),
         jobId: String(row.job_id),
         startedAtMs: ms(row.started_at),
@@ -871,6 +1020,8 @@ export class SupabaseCloudStore implements CloudStore {
     return {
       id: String(row.id),
       accountId: String(row.account_id),
+      orgId: String(row.org_id ?? ""),
+      workspaceId: String(row.workspace_id ?? ""),
       machineId: String(row.machine_id),
       jobId: String(row.job_id),
       startedAtMs: ms(row.started_at),
@@ -912,9 +1063,13 @@ export class SupabaseCloudStore implements CloudStore {
     );
   }
 
-  async latestBundle(accountId: string, profileGroupId: string): Promise<CloudBundle | null> {
+  async latestBundle(
+    accountId: string,
+    profileGroupId: string,
+    workspaceId?: string,
+  ): Promise<CloudBundle | null> {
     const rows = await this.rows(
-      `/keres_cloud_bundles?account_id=eq.${encodeURIComponent(accountId)}&profile_group_id=eq.${encodeURIComponent(profileGroupId)}&revoked_at=is.null&order=created_at.desc&limit=10`,
+      `/keres_cloud_bundles?account_id=eq.${encodeURIComponent(accountId)}&profile_group_id=eq.${encodeURIComponent(profileGroupId)}${workspaceId ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}` : ""}&revoked_at=is.null&order=created_at.desc&limit=10`,
     );
     const uploaded = rows.filter((row) => String(row.object_key ?? "").length > 0);
     const escrow = uploaded.find((row) => {
@@ -957,4 +1112,35 @@ export class SupabaseCloudStore implements CloudStore {
     );
     return rows.map(sessionFromRow);
   }
+
+  async saveNetworkUsage(entry: CloudNetworkUsage): Promise<void> {
+    await this.insert("keres_cloud_network_usage", networkUsageRow(entry), "id");
+  }
+
+  async latestNetworkUsage(
+    accountId: string,
+    appName: string,
+    kind: CloudNetworkUsage["kind"],
+  ): Promise<CloudNetworkUsage | null> {
+    const rows = await this.rows(
+      `/keres_cloud_network_usage?account_id=eq.${encodeURIComponent(accountId)}` +
+        `&app_name=eq.${encodeURIComponent(appName)}&kind=eq.${encodeURIComponent(kind)}` +
+        `&order=period_end.desc&limit=1`,
+    );
+    return rows[0] ? networkUsageFromRow(rows[0]) : null;
+  }
+
+  async listNetworkUsage(
+    accountId: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<CloudNetworkUsage[]> {
+    const rows = await this.rows(
+      `/keres_cloud_network_usage?account_id=eq.${encodeURIComponent(accountId)}` +
+        `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+        `&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 200))}`,
+    );
+    return rows.map(networkUsageFromRow);
+  }
 }
+

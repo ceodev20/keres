@@ -1,0 +1,1414 @@
+// Cost-anchored credit ledger (Stage 32E, ADR-081).
+//
+// Raw cost is measured in USD; credits are a display transform:
+//   1 credit = $0.001 retail, credits = ceil(raw_usd * markup * 1000).
+// Wallets belong to organizations. Holds reserve before a run and settle
+// into an append-only ledger. Balances never go negative.
+
+import type { Env } from "../types.js";
+
+export type UsageKind = "compute" | "llm_input" | "llm_cached" | "llm_output" | "tool";
+export type LedgerKind = "topup" | "hold" | "release" | "debit" | "adjust";
+export type HoldStatus = "active" | "settled" | "released" | "expired";
+
+export const CREDIT_USD = 0.001;
+export const DEFAULT_MARKUP = 3;
+export const MINIMUM_RUN_CREDITS = 50;
+export const DEFAULT_HOLD_CREDITS = 200;
+export const BOOT_ALLOWANCE_SECONDS = 120;
+
+/** Approved COGS rates (USD per unit) from ADR-081. */
+export const UNIT_COSTS: Record<UsageKind, number> = {
+  compute: 0.00025, // per second
+  llm_input: 0.3 / 1_000_000,
+  llm_cached: 0.006 / 1_000_000,
+  llm_output: 1.2 / 1_000_000,
+  tool: 0.0015,
+};
+
+export interface UsageEvent {
+  kind: UsageKind;
+  quantity: number;
+  /**
+   * Multiplier for units whose price depends on the machine (compute only):
+   * 0.5 = Efficient, 1 = Balanced, 2 = Power. Defaults to 1.
+   */
+  weight?: number;
+}
+
+export interface Wallet {
+  orgId: string;
+  balanceCredits: number;
+  reservedCredits: number;
+  updatedAtMs: number;
+}
+
+export type LotSource = "plan" | "pack" | "trial" | "admin" | "refund" | "legacy";
+
+export interface CreditLot {
+  lotId: string;
+  orgId: string;
+  sourceKind: LotSource;
+  sourceRef: string;
+  creditsTotal: number;
+  creditsRemaining: number;
+  expiresAtMs: number;
+  createdAtMs: number;
+  revokedAtMs: number;
+}
+
+export interface CreditHold {
+  holdId: string;
+  orgId: string;
+  workspaceId: string;
+  runId: string;
+  credits: number;
+  status: HoldStatus;
+  createdAtMs: number;
+  expiresAtMs: number;
+  closedAtMs: number;
+}
+
+export interface LedgerEntry {
+  entryId: string;
+  orgId: string;
+  workspaceId: string;
+  runId: string;
+  kind: LedgerKind;
+  credits: number;
+  breakdown: Record<string, unknown>;
+  idempotencyKey: string;
+  createdAtMs: number;
+  lotId?: string;
+  providerRef?: string;
+  balanceAfter?: number;
+  actorType?: string;
+  actorId?: string;
+  reason?: string;
+  holdId?: string;
+  jobId?: string;
+  sessionId?: string;
+  provider?: string;
+  providerModel?: string;
+  providerCostMicros?: number;
+  retailCostMicros?: number;
+  pricingVersion?: string;
+  requestId?: string;
+}
+
+export interface PlanLotReconciliation {
+  orgId: string;
+  walletBefore: Wallet;
+  walletAfter: Wallet;
+  keepLotId: string | null;
+  keepSourceRef: string | null;
+  revoke: Array<{
+    lotId: string;
+    sourceRef: string;
+    creditsTotal: number;
+    creditsRemaining: number;
+    createdAtMs: number;
+    expiresAtMs: number;
+  }>;
+  applied: boolean;
+}
+
+export interface CreditStore {
+  getWallet(orgId: string): Promise<Wallet | null>;
+  saveWallet(wallet: Wallet): Promise<void>;
+  getHold(holdId: string): Promise<CreditHold | null>;
+  findHoldByRun(orgId: string, runId: string): Promise<CreditHold | null>;
+  saveHold(hold: CreditHold): Promise<void>;
+  listHolds(orgId: string, status: HoldStatus): Promise<CreditHold[]>;
+  appendLedger(entry: LedgerEntry): Promise<boolean>;
+  ledgerByKey(key: string): Promise<LedgerEntry | null>;
+  listLedger(orgId: string, limit: number): Promise<LedgerEntry[]>;
+  listLedgerForWorkspace(orgId: string, workspaceId: string, limit: number): Promise<LedgerEntry[]>;
+  listOrgIds(): Promise<string[]>;
+
+  getLot(lotId: string): Promise<CreditLot | null>;
+  findLotBySource(sourceKind: string, sourceRef: string): Promise<CreditLot | null>;
+  saveLot(lot: CreditLot): Promise<void>;
+  listLots(orgId: string): Promise<CreditLot[]>;
+}
+
+export class CreditError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export interface CostResult {
+  rawUsd: number;
+  retailUsd: number;
+  credits: number;
+  breakdown: Record<
+    string,
+    { quantity: number; weight?: number; rawUsd: number; retailUsd: number; credits: number }
+  >;
+}
+
+export function costOf(events: UsageEvent[], markup = DEFAULT_MARKUP): CostResult {
+  const safeMarkup = Number.isFinite(markup) && markup > 0 ? markup : DEFAULT_MARKUP;
+  const breakdown: CostResult["breakdown"] = {};
+  let rawUsd = 0;
+  for (const event of events) {
+    const quantity = Number.isFinite(event.quantity) && event.quantity > 0 ? event.quantity : 0;
+    if (quantity === 0) continue;
+    const weight =
+      Number.isFinite(event.weight) && (event.weight ?? 0) > 0 ? (event.weight as number) : 1;
+    const raw = quantity * UNIT_COSTS[event.kind] * weight;
+    const retail = raw * safeMarkup;
+    rawUsd += raw;
+    const current = breakdown[event.kind] ?? {
+      quantity: 0,
+      weight,
+      rawUsd: 0,
+      retailUsd: 0,
+      credits: 0,
+    };
+    current.quantity += quantity;
+    current.rawUsd += raw;
+    current.retailUsd += retail;
+    current.credits = Math.ceil(current.retailUsd / CREDIT_USD);
+    breakdown[event.kind] = current;
+  }
+  const retailUsd = rawUsd * safeMarkup;
+  return {
+    rawUsd,
+    retailUsd,
+    credits: rawUsd > 0 ? Math.max(1, Math.ceil(retailUsd / CREDIT_USD)) : 0,
+    breakdown,
+  };
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function newId(prefix: string, nowMs: number): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return (
+    `${prefix}_${nowMs.toString(36)}_` +
+    Array.from(bytes, (byte) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".charAt(byte % 62)).join("")
+  );
+}
+
+export class MemoryCreditStore implements CreditStore {
+  private wallets = new Map<string, Wallet>();
+  private holds = new Map<string, CreditHold>();
+  private ledger: LedgerEntry[] = [];
+  private keys = new Map<string, LedgerEntry>();
+  private lots = new Map<string, CreditLot>();
+
+  async getWallet(orgId: string): Promise<Wallet | null> {
+    const found = this.wallets.get(orgId);
+    return found ? clone(found) : null;
+  }
+  async saveWallet(wallet: Wallet): Promise<void> {
+    this.wallets.set(wallet.orgId, clone(wallet));
+  }
+  async getHold(holdId: string): Promise<CreditHold | null> {
+    const found = this.holds.get(holdId);
+    return found ? clone(found) : null;
+  }
+  async findHoldByRun(orgId: string, runId: string): Promise<CreditHold | null> {
+    for (const hold of this.holds.values()) {
+      if (hold.orgId === orgId && hold.runId === runId) return clone(hold);
+    }
+    return null;
+  }
+  async saveHold(hold: CreditHold): Promise<void> {
+    this.holds.set(hold.holdId, clone(hold));
+  }
+  async listHolds(orgId: string, status: HoldStatus): Promise<CreditHold[]> {
+    return [...this.holds.values()]
+      .filter((hold) => hold.orgId === orgId && hold.status === status)
+      .map(clone);
+  }
+  async appendLedger(entry: LedgerEntry): Promise<boolean> {
+    if (this.keys.has(entry.idempotencyKey)) return false;
+    this.keys.set(entry.idempotencyKey, clone(entry));
+    this.ledger.unshift(clone(entry));
+    return true;
+  }
+  async ledgerByKey(key: string): Promise<LedgerEntry | null> {
+    const found = this.keys.get(key);
+    return found ? clone(found) : null;
+  }
+  async listLedger(orgId: string, limit: number): Promise<LedgerEntry[]> {
+    return this.ledger
+      .filter((entry) => entry.orgId === orgId)
+      .slice(0, Math.max(1, Math.min(limit, 200)))
+      .map(clone);
+  }
+  async listLedgerForWorkspace(
+    orgId: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<LedgerEntry[]> {
+    return this.ledger
+      .filter((entry) => entry.orgId === orgId && entry.workspaceId === workspaceId)
+      .slice(0, Math.max(1, Math.min(limit, 200)))
+      .map(clone);
+  }
+  async listOrgIds(): Promise<string[]> {
+    return [...this.wallets.keys()];
+  }
+  async getLot(lotId: string): Promise<CreditLot | null> {
+    const found = this.lots.get(lotId);
+    return found ? clone(found) : null;
+  }
+  async findLotBySource(sourceKind: string, sourceRef: string): Promise<CreditLot | null> {
+    for (const lot of this.lots.values()) {
+      if (lot.sourceKind === sourceKind && lot.sourceRef === sourceRef) return clone(lot);
+    }
+    return null;
+  }
+  async saveLot(lot: CreditLot): Promise<void> {
+    this.lots.set(lot.lotId, clone(lot));
+  }
+  async listLots(orgId: string): Promise<CreditLot[]> {
+    return [...this.lots.values()]
+      .filter((lot) => lot.orgId === orgId)
+      .sort((a, b) => a.createdAtMs - b.createdAtMs)
+      .map(clone);
+  }
+}
+
+// --- Supabase (service role) -------------------------------------------------
+
+interface WalletRow {
+  org_id: string;
+  balance_credits: number;
+  reserved_credits: number;
+  updated_at: string;
+}
+interface HoldRow {
+  hold_id: string;
+  org_id: string;
+  workspace_id: string;
+  run_id: string;
+  credits: number;
+  status: string;
+  created_at: string;
+  expires_at: string;
+  closed_at: string | null;
+}
+interface LotRow {
+  lot_id: string;
+  org_id: string;
+  source_kind: string;
+  source_ref: string;
+  credits_total: number;
+  credits_remaining: number;
+  expires_at_ms: number;
+  created_at_ms: number;
+  revoked_at_ms: number;
+}
+interface LedgerRow {
+  entry_id: string;
+  org_id: string;
+  workspace_id: string;
+  run_id: string;
+  kind: string;
+  credits: number;
+  breakdown: Record<string, unknown>;
+  idempotency_key: string;
+  created_at: string;
+  lot_id?: string | null;
+  provider_ref?: string | null;
+  balance_after?: number | null;
+  actor_type?: string | null;
+  actor_id?: string | null;
+  reason?: string | null;
+  hold_id?: string | null;
+  job_id?: string | null;
+  session_id?: string | null;
+  provider?: string | null;
+  provider_model?: string | null;
+  provider_cost_micros?: number | null;
+  retail_cost_micros?: number | null;
+  pricing_version?: string | null;
+  request_id?: string | null;
+}
+
+function headers(env: Env): Record<string, string> {
+  return {
+    apikey: env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+    Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY ?? ""}`,
+    "Content-Type": "application/json",
+    Prefer: "return=minimal",
+  };
+}
+function base(env: Env): string {
+  return `${env.SUPABASE_URL ?? ""}/rest/v1`;
+}
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
+function ms(value: string | null): number {
+  return value ? Date.parse(value) || 0 : 0;
+}
+
+export class SupabaseCreditStore implements CreditStore {
+  constructor(private env: Env) {}
+  private async request(path: string, init: RequestInit = {}): Promise<Response> {
+    return fetch(`${base(this.env)}${path}`, {
+      ...init,
+      headers: { ...headers(this.env), ...(init.headers ?? {}) },
+    });
+  }
+  private async rows<T>(path: string): Promise<T[]> {
+    const res = await this.request(path);
+    if (!res.ok) {
+      await res.text();
+      throw new CreditError("CREDIT_STORE_READ_FAILED", `Credit store read failed (${res.status}).`, 503);
+    }
+    return (await res.json()) as T[];
+  }
+  private async upsert(table: string, row: Record<string, unknown>, conflict: string): Promise<void> {
+    const res = await this.request(`/${table}?on_conflict=${conflict}`, {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify(row),
+    });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 240);
+      throw new CreditError(
+        "CREDIT_STORE_WRITE_FAILED",
+        `Credit store write failed (${res.status}): ${detail}`,
+        503,
+      );
+    }
+  }
+
+  async getWallet(orgId: string): Promise<Wallet | null> {
+    const rows = await this.rows<WalletRow>(
+      `/keres_credit_wallets?org_id=eq.${encodeURIComponent(orgId)}&select=*&limit=1`,
+    );
+    const row = rows[0];
+    return row
+      ? {
+          orgId: row.org_id,
+          balanceCredits: Number(row.balance_credits) || 0,
+          reservedCredits: Number(row.reserved_credits) || 0,
+          updatedAtMs: ms(row.updated_at),
+        }
+      : null;
+  }
+  async saveWallet(wallet: Wallet): Promise<void> {
+    await this.upsert(
+      "keres_credit_wallets",
+      {
+        org_id: wallet.orgId,
+        balance_credits: wallet.balanceCredits,
+        reserved_credits: wallet.reservedCredits,
+        updated_at: iso(wallet.updatedAtMs),
+      },
+      "org_id",
+    );
+  }
+  async getHold(holdId: string): Promise<CreditHold | null> {
+    const rows = await this.rows<HoldRow>(
+      `/keres_credit_holds?hold_id=eq.${encodeURIComponent(holdId)}&select=*&limit=1`,
+    );
+    return rows[0] ? holdFromRow(rows[0]) : null;
+  }
+  async findHoldByRun(orgId: string, runId: string): Promise<CreditHold | null> {
+    const rows = await this.rows<HoldRow>(
+      `/keres_credit_holds?org_id=eq.${encodeURIComponent(orgId)}` +
+        `&run_id=eq.${encodeURIComponent(runId)}&select=*&order=created_at.desc&limit=1`,
+    );
+    return rows[0] ? holdFromRow(rows[0]) : null;
+  }
+  async saveHold(hold: CreditHold): Promise<void> {
+    await this.upsert(
+      "keres_credit_holds",
+      {
+        hold_id: hold.holdId,
+        org_id: hold.orgId,
+        workspace_id: hold.workspaceId,
+        run_id: hold.runId,
+        credits: hold.credits,
+        status: hold.status,
+        created_at: iso(hold.createdAtMs),
+        expires_at: iso(hold.expiresAtMs),
+        closed_at: hold.closedAtMs ? iso(hold.closedAtMs) : null,
+      },
+      "hold_id",
+    );
+  }
+  async listHolds(orgId: string, status: HoldStatus): Promise<CreditHold[]> {
+    const rows = await this.rows<HoldRow>(
+      `/keres_credit_holds?org_id=eq.${encodeURIComponent(orgId)}` +
+        `&status=eq.${status}&select=*&order=created_at.desc`,
+    );
+    return rows.map(holdFromRow);
+  }
+  async appendLedger(entry: LedgerEntry): Promise<boolean> {
+    const res = await this.request("/keres_credit_ledger", {
+      method: "POST",
+      headers: { Prefer: "return=minimal" },
+      body: JSON.stringify(ledgerRow(entry)),
+    });
+    if (res.status === 409) return false;
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 240);
+      throw new CreditError(
+        "CREDIT_LEDGER_WRITE_FAILED",
+        `Ledger write failed (${res.status}): ${detail}`,
+        503,
+      );
+    }
+    return true;
+  }
+  async ledgerByKey(key: string): Promise<LedgerEntry | null> {
+    const rows = await this.rows<LedgerRow>(
+      `/keres_credit_ledger?idempotency_key=eq.${encodeURIComponent(key)}&select=*&limit=1`,
+    );
+    return rows[0] ? ledgerFromRow(rows[0]) : null;
+  }
+  async listLedger(orgId: string, limit: number): Promise<LedgerEntry[]> {
+    const rows = await this.rows<LedgerRow>(
+      `/keres_credit_ledger?org_id=eq.${encodeURIComponent(orgId)}` +
+        `&select=*&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 200))}`,
+    );
+    return rows.map(ledgerFromRow);
+  }
+  async listLedgerForWorkspace(
+    orgId: string,
+    workspaceId: string,
+    limit: number,
+  ): Promise<LedgerEntry[]> {
+    const rows = await this.rows<LedgerRow>(
+      `/keres_credit_ledger?org_id=eq.${encodeURIComponent(orgId)}` +
+        `&workspace_id=eq.${encodeURIComponent(workspaceId)}` +
+        `&select=*&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 200))}`,
+    );
+    return rows.map(ledgerFromRow);
+  }
+  async listOrgIds(): Promise<string[]> {
+    const rows = await this.rows<{ org_id: string }>(
+      "/keres_credit_wallets?select=org_id&limit=10000",
+    );
+    return rows.map((row) => row.org_id);
+  }
+  async getLot(lotId: string): Promise<CreditLot | null> {
+    const rows = await this.rows<LotRow>(
+      `/keres_credit_lots?lot_id=eq.${encodeURIComponent(lotId)}&select=*&limit=1`,
+    );
+    return rows[0] ? lotFromRow(rows[0]) : null;
+  }
+  async findLotBySource(sourceKind: string, sourceRef: string): Promise<CreditLot | null> {
+    const rows = await this.rows<LotRow>(
+      `/keres_credit_lots?source_kind=eq.${encodeURIComponent(sourceKind)}` +
+        `&source_ref=eq.${encodeURIComponent(sourceRef)}&select=*&limit=1`,
+    );
+    return rows[0] ? lotFromRow(rows[0]) : null;
+  }
+  async saveLot(lot: CreditLot): Promise<void> {
+    await this.upsert(
+      "keres_credit_lots",
+      {
+        lot_id: lot.lotId,
+        org_id: lot.orgId,
+        source_kind: lot.sourceKind,
+        source_ref: lot.sourceRef,
+        credits_total: lot.creditsTotal,
+        credits_remaining: lot.creditsRemaining,
+        expires_at_ms: lot.expiresAtMs,
+        created_at_ms: lot.createdAtMs,
+        revoked_at_ms: lot.revokedAtMs,
+      },
+      "lot_id",
+    );
+  }
+  async listLots(orgId: string): Promise<CreditLot[]> {
+    const rows = await this.rows<LotRow>(
+      `/keres_credit_lots?org_id=eq.${encodeURIComponent(orgId)}&select=*&order=created_at_ms.asc`,
+    );
+    return rows.map(lotFromRow);
+  }
+}
+
+function lotFromRow(row: LotRow): CreditLot {
+  return {
+    lotId: row.lot_id,
+    orgId: row.org_id,
+    sourceKind:
+      row.source_kind === "plan" ||
+      row.source_kind === "pack" ||
+      row.source_kind === "trial" ||
+      row.source_kind === "admin" ||
+      row.source_kind === "refund"
+        ? row.source_kind
+        : "legacy",
+    sourceRef: row.source_ref,
+    creditsTotal: Number(row.credits_total) || 0,
+    creditsRemaining: Number(row.credits_remaining) || 0,
+    expiresAtMs: Number(row.expires_at_ms) || 0,
+    createdAtMs: Number(row.created_at_ms) || 0,
+    revokedAtMs: Number(row.revoked_at_ms) || 0,
+  };
+}
+
+function holdFromRow(row: HoldRow): CreditHold {
+  return {
+    holdId: row.hold_id,
+    orgId: row.org_id,
+    workspaceId: row.workspace_id,
+    runId: row.run_id,
+    credits: Number(row.credits) || 0,
+    status:
+      row.status === "settled" || row.status === "released" || row.status === "expired"
+        ? row.status
+        : "active",
+    createdAtMs: ms(row.created_at),
+    expiresAtMs: ms(row.expires_at),
+    closedAtMs: ms(row.closed_at),
+  };
+}
+function ledgerFromRow(row: LedgerRow): LedgerEntry {
+  return {
+    entryId: row.entry_id,
+    orgId: row.org_id,
+    workspaceId: row.workspace_id,
+    runId: row.run_id,
+    kind:
+      row.kind === "topup" ||
+      row.kind === "hold" ||
+      row.kind === "release" ||
+      row.kind === "debit"
+        ? row.kind
+        : "adjust",
+    credits: Number(row.credits) || 0,
+    breakdown: row.breakdown ?? {},
+    idempotencyKey: row.idempotency_key,
+    createdAtMs: ms(row.created_at),
+    lotId: row.lot_id ?? "",
+    providerRef: row.provider_ref ?? "",
+    balanceAfter: Number(row.balance_after) || 0,
+    actorType: row.actor_type ?? "system",
+    actorId: row.actor_id ?? "",
+    reason: row.reason ?? "",
+    holdId: row.hold_id ?? "",
+    jobId: row.job_id ?? "",
+    sessionId: row.session_id ?? "",
+    provider: row.provider ?? "",
+    providerModel: row.provider_model ?? "",
+    providerCostMicros: Number(row.provider_cost_micros) || 0,
+    retailCostMicros: Number(row.retail_cost_micros) || 0,
+    pricingVersion: row.pricing_version ?? "",
+    requestId: row.request_id ?? "",
+  };
+}
+function ledgerRow(entry: LedgerEntry): Record<string, unknown> {
+  return {
+    entry_id: entry.entryId,
+    org_id: entry.orgId,
+    workspace_id: entry.workspaceId,
+    run_id: entry.runId,
+    kind: entry.kind,
+    credits: entry.credits,
+    breakdown: entry.breakdown,
+    idempotency_key: entry.idempotencyKey,
+    created_at: iso(entry.createdAtMs),
+    lot_id: entry.lotId ?? "",
+    provider_ref: entry.providerRef ?? "",
+    balance_after: entry.balanceAfter ?? 0,
+    actor_type: entry.actorType ?? "system",
+    actor_id: entry.actorId ?? "",
+    reason: entry.reason ?? "",
+    hold_id: entry.holdId ?? "",
+    job_id: entry.jobId ?? "",
+    session_id: entry.sessionId ?? "",
+    provider: entry.provider ?? "",
+    provider_model: entry.providerModel ?? "",
+    provider_cost_micros: entry.providerCostMicros ?? 0,
+    retail_cost_micros: entry.retailCostMicros ?? 0,
+    pricing_version: entry.pricingVersion ?? "",
+    request_id: entry.requestId ?? "",
+  };
+}
+
+export class CreditService {
+  constructor(
+    private readonly store: CreditStore,
+    private readonly now: () => number = Date.now,
+    private readonly markup: number = DEFAULT_MARKUP,
+  ) {}
+
+  async wallet(orgId: string): Promise<Wallet> {
+    return (
+      (await this.store.getWallet(orgId)) ?? {
+        orgId,
+        balanceCredits: 0,
+        reservedCredits: 0,
+        updatedAtMs: this.now(),
+      }
+    );
+  }
+
+  async grant(input: {
+    orgId: string;
+    credits: number;
+    sourceKind: LotSource;
+    sourceRef: string;
+    expiresAtMs?: number;
+    idempotencyKey: string;
+    workspaceId?: string;
+    runId?: string;
+  }): Promise<Wallet> {
+    const amount = Math.max(0, Math.floor(input.credits));
+    if (amount === 0) throw new CreditError("CREDIT_INVALID", "Credits must be positive.", 400);
+    const existing = await this.store.ledgerByKey(input.idempotencyKey);
+    if (existing) return this.wallet(input.orgId);
+    const existingLot = await this.store.findLotBySource(input.sourceKind, input.sourceRef);
+    if (existingLot) return this.wallet(input.orgId);
+    const now = this.now();
+    const lot: CreditLot = {
+      lotId: newId("lot", now),
+      orgId: input.orgId,
+      sourceKind: input.sourceKind,
+      sourceRef: input.sourceRef,
+      creditsTotal: amount,
+      creditsRemaining: amount,
+      expiresAtMs: Math.max(0, Math.floor(input.expiresAtMs ?? 0)),
+      createdAtMs: now,
+      revokedAtMs: 0,
+    };
+    await this.store.saveLot(lot);
+    const wallet = await this.wallet(input.orgId);
+    const next: Wallet = {
+      ...wallet,
+      balanceCredits: wallet.balanceCredits + amount,
+      updatedAtMs: now,
+    };
+    await this.store.saveWallet(next);
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId: input.orgId,
+      workspaceId: input.workspaceId ?? "",
+      runId: input.runId ?? "",
+      kind: "topup",
+      credits: amount,
+      breakdown: {
+        source: input.sourceKind,
+        sourceRef: input.sourceRef,
+        lotId: lot.lotId,
+        expiresAtMs: lot.expiresAtMs,
+      },
+      idempotencyKey: input.idempotencyKey,
+      createdAtMs: now,
+      lotId: lot.lotId,
+      providerRef: input.sourceRef,
+      balanceAfter: next.balanceCredits,
+      actorType: input.sourceKind === "admin" ? "operator" : "system",
+      reason: input.sourceKind,
+    });
+    return next;
+  }
+
+  private async consumeLots(orgId: string, credits: number): Promise<Record<string, number>> {
+    if (credits <= 0) return {};
+    const nowMs = this.now();
+    const lots = (await this.store.listLots(orgId))
+      .filter(
+        (lot) =>
+          !lot.revokedAtMs &&
+          lot.creditsRemaining > 0 &&
+          (lot.expiresAtMs === 0 || lot.expiresAtMs > nowMs),
+      )
+      .sort((a, b) => {
+        const aExpires = a.expiresAtMs > 0 ? a.expiresAtMs : Number.MAX_SAFE_INTEGER;
+        const bExpires = b.expiresAtMs > 0 ? b.expiresAtMs : Number.MAX_SAFE_INTEGER;
+        return aExpires - bExpires || a.createdAtMs - b.createdAtMs;
+      });
+    let left = credits;
+    const allocation: Record<string, number> = {};
+    for (const lot of lots) {
+      if (left <= 0) break;
+      const take = Math.min(lot.creditsRemaining, left);
+      if (take <= 0) continue;
+      await this.store.saveLot({ ...lot, creditsRemaining: lot.creditsRemaining - take });
+      allocation[lot.lotId] = take;
+      left -= take;
+    }
+    return allocation;
+  }
+
+  async expireLots(orgId: string, nowMs = this.now()): Promise<number> {
+    let wallet = await this.wallet(orgId);
+    let expired = 0;
+    for (const lot of await this.store.listLots(orgId)) {
+      if (lot.revokedAtMs || lot.creditsRemaining <= 0) continue;
+      if (lot.expiresAtMs > 0 && lot.expiresAtMs <= nowMs) {
+        const remaining = Math.max(0, lot.creditsRemaining);
+        const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
+        await this.store.saveLot({ ...lot, creditsRemaining: 0, revokedAtMs: nowMs });
+        wallet = {
+          ...wallet,
+          balanceCredits: nextBalance,
+          updatedAtMs: nowMs,
+        };
+        await this.store.saveWallet(wallet);
+        await this.store.appendLedger({
+          entryId: newId("cle", nowMs),
+          orgId,
+          workspaceId: "",
+          runId: "",
+          kind: "adjust",
+          credits: -remaining,
+          breakdown: { expiredLot: lot.lotId, sourceKind: lot.sourceKind },
+          idempotencyKey: `expire:${orgId}:${lot.lotId}`,
+          createdAtMs: nowMs,
+          lotId: lot.lotId,
+          providerRef: lot.sourceRef,
+          balanceAfter: nextBalance,
+          reason: "lot expired",
+        });
+        expired += 1;
+      }
+    }
+    return expired;
+  }
+
+  async topUp(
+    orgId: string,
+    credits: number,
+    idempotencyKey: string,
+    workspaceId = "",
+    runId = "",
+  ): Promise<Wallet> {
+    return this.grant({
+      orgId,
+      credits,
+      sourceKind: "admin",
+      sourceRef: idempotencyKey,
+      idempotencyKey,
+      workspaceId,
+      runId,
+    });
+  }
+
+  /**
+   * Replace the organization's plan allowance instead of stacking another
+   * monthly grant on top of the previous one. Packs, admin bonuses, trial
+   * credits, and all historical usage stay untouched.
+   */
+  async replacePlan(input: {
+    orgId: string;
+    credits: number;
+    sourceRef: string;
+    idempotencyKey: string;
+    expiresAtMs?: number;
+  }): Promise<{ wallet: Wallet; reconciliation: PlanLotReconciliation }> {
+    const amount = Math.max(0, Math.floor(input.credits));
+    if (amount <= 0) throw new CreditError("CREDIT_INVALID", "Credits must be positive.", 400);
+    if (!(await this.store.ledgerByKey(input.idempotencyKey))) {
+      await this.grant({
+        orgId: input.orgId,
+        credits: amount,
+        sourceKind: "plan",
+        sourceRef: input.sourceRef,
+        idempotencyKey: input.idempotencyKey,
+        expiresAtMs: input.expiresAtMs,
+      });
+    }
+    // The new lot is the newest plan lot, so reconciliation keeps it and
+    // revokes every older plan lot. Retrying the same grant is safe.
+    const reconciliation = await this.reconcilePlanLots(input.orgId, true, input.sourceRef);
+    return { wallet: reconciliation.walletAfter, reconciliation };
+  }
+
+  /**
+   * Collapse duplicate plan lots to the newest one. This is intentionally
+   * plan-only: purchased packs and manual bonuses are never revoked by a plan
+   * reconciliation.
+   */
+  async reconcilePlanLots(
+    orgId: string,
+    apply = false,
+    keepSourceRef = "",
+  ): Promise<PlanLotReconciliation> {
+    const walletBefore = await this.wallet(orgId);
+    const planLots = (await this.store.listLots(orgId))
+      .filter((lot) => lot.sourceKind === "plan" && !lot.revokedAtMs)
+      .sort((a, b) => {
+        return (
+          b.createdAtMs - a.createdAtMs ||
+          b.expiresAtMs - a.expiresAtMs ||
+          b.sourceRef.localeCompare(a.sourceRef)
+        );
+      });
+    const keep =
+      (keepSourceRef ? planLots.find((lot) => lot.sourceRef === keepSourceRef) : undefined) ??
+      planLots[0];
+    const revoke = keep
+      ? planLots
+          .filter((lot) => lot.lotId !== keep.lotId)
+          .map((lot) => ({
+            lotId: lot.lotId,
+            sourceRef: lot.sourceRef,
+            creditsTotal: lot.creditsTotal,
+            creditsRemaining: lot.creditsRemaining,
+            createdAtMs: lot.createdAtMs,
+            expiresAtMs: lot.expiresAtMs,
+          }))
+      : [];
+    const revokedRemaining = revoke.reduce(
+      (sum, lot) => sum + Math.max(0, lot.creditsRemaining),
+      0,
+    );
+    const walletAfter: Wallet = {
+      ...walletBefore,
+      balanceCredits: Math.max(0, walletBefore.balanceCredits - revokedRemaining),
+    };
+    if (apply) {
+      for (const lot of revoke) {
+        await this.revokeLot(orgId, "plan", lot.sourceRef);
+      }
+      return {
+        orgId,
+        walletBefore,
+        walletAfter: await this.wallet(orgId),
+        keepLotId: keep?.lotId ?? null,
+        keepSourceRef: keep?.sourceRef ?? null,
+        revoke,
+        applied: true,
+      };
+    }
+    return {
+      orgId,
+      walletBefore,
+      walletAfter,
+      keepLotId: keep?.lotId ?? null,
+      keepSourceRef: keep?.sourceRef ?? null,
+      revoke,
+      applied: false,
+    };
+  }
+
+  /** Refund a failed run without turning it into a generic admin top-up. */
+  async refundRun(
+    orgId: string,
+    runId: string,
+    credits: number,
+    reason: string,
+  ): Promise<{ wallet: Wallet; refundedCredits: number; alreadyRefunded: boolean }> {
+    const amount = Math.floor(credits);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new CreditError("CREDIT_INVALID", "Refund credits must be positive.", 400);
+    }
+    const key = `refund:${orgId}:${runId}`;
+    const existingEntry = await this.store.ledgerByKey(key);
+    if (existingEntry) {
+      return {
+        wallet: await this.wallet(orgId),
+        refundedCredits: existingEntry.credits,
+        alreadyRefunded: true,
+      };
+    }
+    const sourceRef = `org:${orgId}:run:${runId}`;
+    const existingLot = await this.store.findLotBySource("refund", sourceRef);
+    if (existingLot) {
+      return {
+        wallet: await this.wallet(orgId),
+        refundedCredits: existingLot.creditsTotal,
+        alreadyRefunded: true,
+      };
+    }
+    const now = this.now();
+    const lot: CreditLot = {
+      lotId: newId("lot", now),
+      orgId,
+      sourceKind: "refund",
+      sourceRef,
+      creditsTotal: amount,
+      creditsRemaining: amount,
+      expiresAtMs: 0,
+      createdAtMs: now,
+      revokedAtMs: 0,
+    };
+    await this.store.saveLot(lot);
+    const wallet = await this.wallet(orgId);
+    const next: Wallet = {
+      ...wallet,
+      balanceCredits: wallet.balanceCredits + amount,
+      updatedAtMs: now,
+    };
+    await this.store.saveWallet(next);
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId,
+      workspaceId: "",
+      runId,
+      kind: "adjust",
+      credits: amount,
+      breakdown: { reason, lotId: lot.lotId, source: "refund" },
+      idempotencyKey: key,
+      createdAtMs: now,
+    });
+    return { wallet: next, refundedCredits: amount, alreadyRefunded: false };
+  }
+
+  async workspaceSpent(orgId: string, workspaceId: string): Promise<number> {
+    const entries = await this.store.listLedgerForWorkspace(orgId, workspaceId, 200);
+    return entries
+      .filter((entry) => entry.kind === "debit")
+      .reduce((sum, entry) => sum + entry.credits, 0);
+  }
+
+  async workspaceReserved(orgId: string, workspaceId: string): Promise<number> {
+    const holds = await this.store.listHolds(orgId, "active");
+    return holds
+      .filter((hold) => hold.workspaceId === workspaceId)
+      .reduce((sum, hold) => sum + hold.credits, 0);
+  }
+
+  private async assertBudget(
+    orgId: string,
+    workspaceId: string,
+    budget: number,
+    requested: number,
+    includeReserved: boolean,
+  ): Promise<void> {
+    if (!Number.isFinite(budget) || budget <= 0) return;
+    const spent = await this.workspaceSpent(orgId, workspaceId);
+    const reserved = includeReserved ? await this.workspaceReserved(orgId, workspaceId) : 0;
+    const exceeded =
+      requested > 0
+        ? spent + reserved + requested > budget
+        : spent + reserved >= budget;
+    if (exceeded) {
+      throw new CreditError(
+        "CLOUD_CREDITS_EXHAUSTED",
+        "This workspace has reached its credit budget.",
+        402,
+      );
+    }
+  }
+
+  async ensureWorkspaceBudget(
+    orgId: string,
+    workspaceId: string,
+    budget: number,
+    requested = 0,
+  ): Promise<void> {
+    await this.assertBudget(orgId, workspaceId, budget, requested, false);
+  }
+
+  async reserve(input: {
+    orgId: string;
+    workspaceId: string;
+    runId: string;
+    credits?: number;
+    ttlMs?: number;
+    workspaceBudgetCredits?: number;
+  }): Promise<CreditHold> {
+    const credits = Math.max(
+      MINIMUM_RUN_CREDITS,
+      Math.floor(input.credits ?? DEFAULT_HOLD_CREDITS),
+    );
+    const existing = await this.store.findHoldByRun(input.orgId, input.runId);
+    if (existing && existing.status === "active") return existing;
+    await this.assertBudget(
+      input.orgId,
+      input.workspaceId,
+      input.workspaceBudgetCredits ?? 0,
+      credits,
+      true,
+    );
+    const wallet = await this.wallet(input.orgId);
+    const available = wallet.balanceCredits - wallet.reservedCredits;
+    if (available < credits) {
+      throw new CreditError(
+        "CLOUD_CREDITS_EXHAUSTED",
+        `At least ${credits} credits are required to start this run.`,
+        402,
+      );
+    }
+    const now = this.now();
+    const hold: CreditHold = {
+      holdId: newId("ch", now),
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+      runId: input.runId,
+      credits,
+      status: "active",
+      createdAtMs: now,
+      expiresAtMs: now + (input.ttlMs ?? 20 * 60_000),
+      closedAtMs: 0,
+    };
+    await this.store.saveHold(hold);
+    await this.store.saveWallet({
+      ...wallet,
+      reservedCredits: wallet.reservedCredits + credits,
+      updatedAtMs: now,
+    });
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId: hold.orgId,
+      workspaceId: hold.workspaceId,
+      runId: hold.runId,
+      kind: "hold",
+      credits,
+      breakdown: { holdId: hold.holdId },
+      idempotencyKey: `hold:${hold.orgId}:${hold.holdId}`,
+      createdAtMs: now,
+      holdId: hold.holdId,
+      balanceAfter: wallet.balanceCredits,
+      reason: "reserve run",
+    });
+    return hold;
+  }
+
+  async release(holdId: string, reason = "released"): Promise<Wallet> {
+    const hold = await this.store.getHold(holdId);
+    if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
+    const wallet = await this.wallet(hold.orgId);
+    if (hold.status === "active") {
+      await this.store.saveWallet({
+        ...wallet,
+        reservedCredits: Math.max(0, wallet.reservedCredits - hold.credits),
+        updatedAtMs: this.now(),
+      });
+      await this.store.saveHold({
+        ...hold,
+        status: reason === "expired" ? "expired" : "released",
+        closedAtMs: this.now(),
+      });
+      await this.store.appendLedger({
+        entryId: newId("cle", this.now()),
+        orgId: hold.orgId,
+        workspaceId: hold.workspaceId,
+        runId: hold.runId,
+        kind: "release",
+        credits: 0,
+        breakdown: { holdId: hold.holdId, reason },
+        idempotencyKey: `release:${hold.orgId}:${hold.holdId}`,
+        createdAtMs: this.now(),
+        holdId: hold.holdId,
+        balanceAfter: wallet.balanceCredits,
+        reason,
+      });
+    }
+    return this.wallet(hold.orgId);
+  }
+
+  /** Settle a run's measured usage. Idempotent by run id. */
+  async settle(holdId: string, events: UsageEvent[], meta: Record<string, unknown> = {}): Promise<{
+    wallet: Wallet;
+    cost: CostResult;
+    chargedCredits: number;
+    alreadySettled: boolean;
+  }> {
+    const hold = await this.store.getHold(holdId);
+    if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
+    const key = `settle:${hold.orgId}:${hold.runId}`;
+    const existing =
+      (await this.store.ledgerByKey(key)) ??
+      (hold.status === "active" ? null : await this.store.ledgerByKey(`settle:${hold.runId}`));
+    if (existing) {
+      return {
+        wallet: await this.wallet(hold.orgId),
+        cost: costOf(events, this.markup),
+        chargedCredits: existing.credits,
+        alreadySettled: true,
+      };
+    }
+    if (hold.status !== "active") {
+      return {
+        wallet: await this.wallet(hold.orgId),
+        cost: costOf(events, this.markup),
+        chargedCredits: 0,
+        alreadySettled: true,
+      };
+    }
+    const cost = costOf(events, this.markup);
+    const wallet = await this.wallet(hold.orgId);
+    const available = Math.max(0, wallet.balanceCredits - (wallet.reservedCredits - hold.credits));
+    const charged = Math.min(cost.credits, available);
+    const allocation = await this.consumeLots(hold.orgId, charged);
+    const now = this.now();
+    const nextBalance = Math.max(0, wallet.balanceCredits - charged);
+    await this.store.saveWallet({
+      ...wallet,
+      balanceCredits: nextBalance,
+      reservedCredits: Math.max(0, wallet.reservedCredits - hold.credits),
+      updatedAtMs: now,
+    });
+    await this.store.saveHold({
+      ...hold,
+      status: "settled",
+      closedAtMs: now,
+    });
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId: hold.orgId,
+      workspaceId: hold.workspaceId,
+      runId: hold.runId,
+      kind: "debit",
+      credits: charged,
+      breakdown: {
+        holdId: hold.holdId,
+        rawUsd: cost.rawUsd,
+        retailUsd: cost.retailUsd,
+        requestedCredits: cost.credits,
+        breakdown: cost.breakdown,
+        lots: allocation,
+        ...meta,
+      },
+      idempotencyKey: key,
+      createdAtMs: now,
+      holdId: hold.holdId,
+      balanceAfter: nextBalance,
+      providerCostMicros: Math.round(cost.rawUsd * 1_000_000),
+      retailCostMicros: Math.round(cost.retailUsd * 1_000_000),
+      pricingVersion: "adr-081-v1",
+      reason: "run settlement",
+    });
+    return {
+      wallet: await this.wallet(hold.orgId),
+      cost,
+      chargedCredits: charged,
+      alreadySettled: false,
+    };
+  }
+
+  async expire(orgId: string, nowMs = this.now()): Promise<number> {
+    let expired = 0;
+    for (const hold of await this.store.listHolds(orgId, "active")) {
+      if (hold.expiresAtMs <= nowMs) {
+        await this.release(hold.holdId, "expired");
+        expired += 1;
+      }
+    }
+    return expired;
+  }
+
+  async expireAll(nowMs = this.now()): Promise<{ holds: number; lots: number }> {
+    let holds = 0;
+    let lots = 0;
+    for (const orgId of await this.store.listOrgIds()) {
+      holds += await this.expire(orgId, nowMs);
+      lots += await this.expireLots(orgId, nowMs);
+    }
+    return { holds, lots };
+  }
+
+  async settleRun(
+    orgId: string,
+    runId: string,
+    events: UsageEvent[],
+    meta: Record<string, unknown> = {},
+  ): Promise<{
+    wallet: Wallet;
+    cost: CostResult;
+    chargedCredits: number;
+    alreadySettled: boolean;
+  } | null> {
+    const hold = await this.store.findHoldByRun(orgId, runId);
+    if (!hold) return null;
+    return this.settle(hold.holdId, events, meta);
+  }
+
+  async releaseRun(orgId: string, runId: string, reason = "cancelled"): Promise<boolean> {
+    const hold = await this.store.findHoldByRun(orgId, runId);
+    if (!hold || hold.status !== "active") return false;
+    await this.release(hold.holdId, reason);
+    return true;
+  }
+
+  /** Charge a metered usage interval that has no pre-run hold (e.g. LLM proxy). */
+  async chargeUsage(
+    orgId: string,
+    workspaceId: string,
+    runId: string,
+    events: UsageEvent[],
+    workspaceBudgetCredits = 0,
+  ): Promise<{
+    wallet: Wallet;
+    cost: CostResult;
+    chargedCredits: number;
+    alreadyCharged: boolean;
+  }> {
+    const key = `usage:${orgId}:${runId}`;
+    const existing = await this.store.ledgerByKey(key);
+    const cost = costOf(events, this.markup);
+    await this.assertBudget(orgId, workspaceId, workspaceBudgetCredits, cost.credits, false);
+    if (existing) {
+      return {
+        wallet: await this.wallet(orgId),
+        cost,
+        chargedCredits: existing.credits,
+        alreadyCharged: true,
+      };
+    }
+    const wallet = await this.wallet(orgId);
+    const charged = Math.min(cost.credits, Math.max(0, wallet.balanceCredits));
+    const allocation = await this.consumeLots(orgId, charged);
+    const now = this.now();
+    await this.store.saveWallet({
+      ...wallet,
+      balanceCredits: Math.max(0, wallet.balanceCredits - charged),
+      updatedAtMs: now,
+    });
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId,
+      workspaceId,
+      runId,
+      kind: "debit",
+      credits: charged,
+      breakdown: {
+        source: "usage",
+        rawUsd: cost.rawUsd,
+        retailUsd: cost.retailUsd,
+        requestedCredits: cost.credits,
+        breakdown: cost.breakdown,
+        lots: allocation,
+      },
+      idempotencyKey: key,
+      createdAtMs: now,
+    });
+    return {
+      wallet: await this.wallet(orgId),
+      cost,
+      chargedCredits: charged,
+      alreadyCharged: false,
+    };
+  }
+
+  /** Charges a provider cost that is already measured in USD (network/IP). */
+  async chargeRawCost(input: {
+    orgId: string;
+    workspaceId: string;
+    runId: string;
+    idempotencyKey: string;
+    providerCostUsd: number;
+    breakdown?: Record<string, unknown>;
+  }): Promise<{ wallet: Wallet; chargedCredits: number; requestedCredits: number; alreadyCharged: boolean }> {
+    const existing = await this.store.ledgerByKey(input.idempotencyKey);
+    const requestedCredits = Math.max(
+      0,
+      Math.ceil(Math.max(0, input.providerCostUsd) * this.markup * 1000),
+    );
+    if (existing) {
+      return {
+        wallet: await this.wallet(input.orgId),
+        chargedCredits: existing.credits,
+        requestedCredits,
+        alreadyCharged: true,
+      };
+    }
+    const wallet = await this.wallet(input.orgId);
+    const charged = Math.min(requestedCredits, Math.max(0, wallet.balanceCredits));
+    if (requestedCredits > 0 && charged < requestedCredits) {
+      // Network charges are all-or-nothing: a partial debit would lose the
+      // unpaid remainder and make the next retry look already settled.
+      return {
+        wallet,
+        chargedCredits: 0,
+        requestedCredits,
+        alreadyCharged: false,
+      };
+    }
+    const allocation = await this.consumeLots(input.orgId, charged);
+    const now = this.now();
+    await this.store.saveWallet({
+      ...wallet,
+      balanceCredits: Math.max(0, wallet.balanceCredits - charged),
+      updatedAtMs: now,
+    });
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId: input.orgId,
+      workspaceId: input.workspaceId,
+      runId: input.runId,
+      kind: "debit",
+      credits: charged,
+      breakdown: {
+        source: "network",
+        rawUsd: Math.max(0, input.providerCostUsd),
+        requestedCredits,
+        lots: allocation,
+        ...(input.breakdown ?? {}),
+      },
+      idempotencyKey: input.idempotencyKey,
+      createdAtMs: now,
+      providerCostMicros: Math.round(Math.max(0, input.providerCostUsd) * 1_000_000),
+      retailCostMicros: Math.round(Math.max(0, input.providerCostUsd) * this.markup * 1_000_000),
+      pricingVersion: "network-v1",
+    });
+    return {
+      wallet: await this.wallet(input.orgId),
+      chargedCredits: charged,
+      requestedCredits,
+      alreadyCharged: false,
+    };
+  }
+
+  async revokeLot(orgId: string, sourceKind: string, sourceRef: string): Promise<boolean> {
+    const lot = await this.store.findLotBySource(sourceKind, sourceRef);
+    if (!lot || lot.revokedAtMs) return false;
+    const wallet = await this.wallet(orgId);
+    const now = this.now();
+    const remaining = Math.max(0, lot.creditsRemaining);
+    const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
+    await this.store.saveLot({ ...lot, creditsRemaining: 0, revokedAtMs: now });
+    await this.store.saveWallet({
+      ...wallet,
+      balanceCredits: nextBalance,
+      updatedAtMs: now,
+    });
+    await this.store.appendLedger({
+      entryId: newId("cle", now),
+      orgId,
+      workspaceId: "",
+      runId: "",
+      kind: "adjust",
+      credits: -remaining,
+      breakdown: { revokedLot: lot.lotId, sourceKind, sourceRef },
+      idempotencyKey: `revoke:${orgId}:${lot.lotId}`,
+      createdAtMs: now,
+      lotId: lot.lotId,
+      providerRef: sourceRef,
+      balanceAfter: nextBalance,
+      reason: "revoke lot",
+    });
+    return true;
+  }
+
+  async summary(orgId: string, workspaceId = "", limit = 50): Promise<{
+    wallet: Wallet;
+    ledger: LedgerEntry[];
+    lots: CreditLot[];
+  }> {
+    return {
+      wallet: await this.wallet(orgId),
+      lots: await this.store.listLots(orgId),
+      ledger: workspaceId
+        ? await this.store.listLedgerForWorkspace(orgId, workspaceId, limit)
+        : await this.store.listLedger(orgId, limit),
+    };
+  }
+}
+
+
+
+
+
+
+
+
+
+
+
+

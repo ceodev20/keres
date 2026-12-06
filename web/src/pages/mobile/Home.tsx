@@ -13,25 +13,33 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { ProfilePicker } from "../../components/ProfilePicker";
-import { ago, countdown, dateTime, minutes } from "../../lib/format";
+import { ago, countdown, creditMoney, dateTime } from "../../lib/format";
 import type { AlertItem, CloudStatus } from "../../lib/types";
 import { useSession } from "../../lib/session";
 import { useLiveRefresh } from "../../lib/live";
+import { useWorkspace } from "../../lib/workspace";
 
 export function MobileHome() {
   const navigate = useNavigate();
   const { session } = useSession();
+  const { current } = useWorkspace();
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [credits, setCredits] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [picker, setPicker] = useState(false);
   const [profileId, setProfileId] = useState("");
 
   const load = async (quiet = false) => {
     if (!quiet) setLoading(true);
-    const [cloud, feed] = await Promise.allSettled([api.cloudStatus(), api.alerts("current")]);
+    const [cloud, feed, wallet] = await Promise.allSettled([
+      api.cloudStatus(current?.workspaceId),
+      api.alerts("current"),
+      current?.orgId ? api.orgCredits(current.orgId) : Promise.resolve(null),
+    ]);
     if (cloud.status === "fulfilled") setStatus(cloud.value);
     if (feed.status === "fulfilled") setAlerts(feed.value.alerts.slice(0, 3));
+    if (wallet.status === "fulfilled") setCredits(wallet.value?.wallet.balanceCredits ?? null);
     if (cloud.status === "fulfilled") {
       setProfileId(
         (current) =>
@@ -46,7 +54,7 @@ export function MobileHome() {
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [current?.workspaceId]);
   useLiveRefresh(() => load(true));
 
   const machine = status?.machines[0];
@@ -91,10 +99,11 @@ export function MobileHome() {
               {machine.state === "running" ? "Ready to connect" : "Your browser is ready"}
             </p>
             <p className="detail">
-              {machine.region.toUpperCase()} - {machine.size} machine -{" "}
-              {status.usage?.remainingMinutes
-                ? `${minutes(status.usage.remainingMinutes)} compute left`
-                : "Pro cloud"}
+              {machine.region.toUpperCase()} -{" "}
+              {machine.specs
+                ? `${machine.specs.cpu} · ${machine.specs.memoryMb} MB RAM`
+                : "Cloud machine"}{" "}
+              - {credits !== null ? `${creditMoney(credits)} usage` : "Pro cloud"}
             </p>
             <div className="actions">
               <button className="btn light" onClick={() => setPicker(true)}>
@@ -132,7 +141,7 @@ export function MobileHome() {
             <p className="value">{next ? countdown(next.runAtMs) : "Nothing queued"}</p>
             <p className="detail">
               {next
-                ? `${next.taskName || "Scheduled task"}   -   ${dateTime(next.runAtMs)}`
+                ? `${next.taskName || "Scheduled task"} · ${dateTime(next.runAtMs)}`
                 : "Create a schedule to get started"}
             </p>
           </div>
@@ -151,13 +160,9 @@ export function MobileHome() {
             <p className="detail">{machine ? `Machine ${machine.state}` : "No cloud machine"}</p>
           </div>
           <div className="stat-tile">
-            <p className="label">Cloud Files</p>
-            <p className="value">
-              {status?.addons
-                ? `${Math.round((status.addons.cloudFilesUsageBytes / Math.max(1, status.addons.cloudFilesQuotaBytes)) * 100)}%`
-                : "  -  "}
-            </p>
-            <p className="detail">of your storage quota</p>
+            <p className="label">Usage balance</p>
+            <p className="value">{credits !== null ? creditMoney(credits) : "—"}</p>
+            <p className="detail">{credits !== null ? `${credits.toLocaleString()} credits` : "for cloud runs and managed AI"}</p>
           </div>
         </div>
       </section>
@@ -264,3 +269,6 @@ export function MobileHome() {
     </>
   );
 }
+
+
+

@@ -37,7 +37,8 @@ fn lock_poisoned() -> KeresError {
 /// built-in default when none is configured. Errors only when automatic
 /// updates are disabled — a user choice surfaced honestly, not a malfunction.
 fn effective_feed_url(state: &AppState) -> Result<String, KeresError> {
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let workspace = state.workspace();
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     if !config.update.enabled {
         return Err(KeresError::update_not_configured());
     }
@@ -51,7 +52,8 @@ fn effective_feed_url(state: &AppState) -> Result<String, KeresError> {
 pub fn update_status(
     state: State<'_, AppState>,
 ) -> Result<UpdatesStatus, crate::errors::KeresErrorDto> {
-    let config = state.config.read().map_err(|_| lock_poisoned())?;
+    let workspace = state.workspace();
+    let config = workspace.config.read().map_err(|_| lock_poisoned())?;
     let update = &config.update;
     let last_check = state.updates.last_check.read().unwrap().clone();
     Ok(UpdatesStatus {

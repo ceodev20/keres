@@ -21,8 +21,8 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src https://api.keresruntime.com https://staging-api.keresruntime.com; object-src 'none'; base-uri 'self'",
-      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420; frame-src https://api.keresruntime.com https://staging-api.keresruntime.com; object-src 'none'; base-uri 'self'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://api.keresruntime.com wss://api.keresruntime.com https://staging-api.keresruntime.com wss://staging-api.keresruntime.com; frame-src https://api.keresruntime.com https://staging-api.keresruntime.com; object-src 'none'; base-uri 'self'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 https://api.keresruntime.com wss://api.keresruntime.com https://staging-api.keresruntime.com wss://staging-api.keresruntime.com; frame-src https://api.keresruntime.com https://staging-api.keresruntime.com; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

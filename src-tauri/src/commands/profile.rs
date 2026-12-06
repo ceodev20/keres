@@ -24,22 +24,24 @@ pub fn profile_create(
     // upgrade message is about the plan, not a permission denial.
     state
         .auth
-        .check_profile_create(state.profiles.list().len())
+        .check_profile_create(state.workspace().profiles.list().len())
         .map_err(KeresErrorDto::from)?;
     let descriptor = state
+        .workspace()
         .enterprise
         .guarded(
             "profile.create",
             Permission::ProfileCreate,
             None,
             None,
-            || state.profiles.create(&request),
+            || state.workspace().profiles.create(&request),
         )
         .map_err(KeresErrorDto::from)?;
     // Ownership registration follows creation. A failure here must not
     // undo the profile: adoption sweeps re-register missing entries at
     // startup, so the resource can never be orphaned silently.
     if let Err(error) = state
+        .workspace()
         .enterprise
         .register_resource(ResourceKind::Profile, &descriptor.id)
     {
@@ -57,12 +59,16 @@ pub fn profile_get(
     profile_id: String,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
-    state.profiles.get(&profile_id).map_err(Into::into)
+    state
+        .workspace()
+        .profiles
+        .get(&profile_id)
+        .map_err(Into::into)
 }
 
 #[tauri::command]
 pub fn profile_list(state: State<AppState>) -> Result<Vec<ProfileDescriptor>, KeresErrorDto> {
-    Ok(state.profiles.list())
+    Ok(state.workspace().profiles.list())
 }
 
 #[tauri::command]
@@ -73,13 +79,14 @@ pub fn profile_update(
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "profile.update",
             Permission::ProfileUpdate,
             Some(ResourceKind::Profile),
             Some(&profile_id),
-            || state.profiles.update(&profile_id, &request),
+            || state.workspace().profiles.update(&profile_id, &request),
         )
         .map_err(Into::into)
 }
@@ -92,17 +99,24 @@ pub fn profile_delete(
 ) -> Result<(), KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "profile.delete",
             Permission::ProfileDelete,
             Some(ResourceKind::Profile),
             Some(&profile_id),
-            || state.profiles.delete(&profile_id, force.unwrap_or(false)),
+            || {
+                state
+                    .workspace()
+                    .profiles
+                    .delete(&profile_id, force.unwrap_or(false))
+            },
         )
         .map_err(KeresErrorDto::from)?;
     state.network.delete_profile(&profile_id);
     let _ = state
+        .workspace()
         .enterprise
         .remove_resource(ResourceKind::Profile, &profile_id);
     Ok(())
@@ -114,8 +128,8 @@ pub async fn profile_launch(
     profile_id: String,
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
-    let enterprise = state.enterprise.clone();
-    let profiles = state.profiles.clone();
+    let enterprise = state.workspace().enterprise.clone();
+    let profiles = state.workspace().profiles.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "profile.launch",
@@ -141,13 +155,14 @@ pub fn profile_stop(
 ) -> Result<ProfileDescriptor, KeresErrorDto> {
     validate_id(&profile_id)?;
     state
+        .workspace()
         .enterprise
         .guarded(
             "profile.stop",
             Permission::ProfileLaunch,
             Some(ResourceKind::Profile),
             Some(&profile_id),
-            || state.profiles.stop(&profile_id),
+            || state.workspace().profiles.stop(&profile_id),
         )
         .map_err(Into::into)
 }
@@ -160,8 +175,8 @@ pub fn profile_stop(
 pub async fn profiles_housekeeping_sweep(
     state: State<'_, AppState>,
 ) -> Result<crate::profile::housekeeping::HousekeepingReport, KeresErrorDto> {
-    let enterprise = state.enterprise.clone();
-    let profiles = state.profiles.clone();
+    let enterprise = state.workspace().enterprise.clone();
+    let profiles = state.workspace().profiles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "profiles.housekeeping_sweep",

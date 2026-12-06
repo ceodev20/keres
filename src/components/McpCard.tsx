@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { rotateMcpToken } from "../services/mcp";
 import { useMcpStore } from "../stores/mcpStore";
@@ -96,6 +96,15 @@ export function McpCard() {
 }`;
   }, [serverUrl, revealedToken]);
 
+  const copiedTimer = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    },
+    [],
+  );
+
   if (loading && !status) {
     return (
       <div className="rounded-lg border border-line bg-surface p-5 shadow-sm">
@@ -108,7 +117,8 @@ export function McpCard() {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(what);
-      window.setTimeout(() => setCopied(null), 2000);
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => setCopied(null), 2000);
     } catch {
       setCopied(null);
     }

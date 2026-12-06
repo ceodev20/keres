@@ -22,18 +22,39 @@ export class ApiError extends Error {
   }
 }
 
-const CACHE_PREFIX = "keres.cache.v1.";
+const CACHE_PREFIX = "keres.cache.v2.";
+let activeWorkspace = "";
 
-function cacheKey(path: string): string {
-  return `${CACHE_PREFIX}${path}`;
+/** The workspace used to namespace scoped PWA caches and requests. */
+export function setApiWorkspace(workspaceId: string): void {
+  activeWorkspace = workspaceId;
 }
 
-export function readCache<T>(path: string): T | null {
+export function currentApiWorkspace(): string {
+  return activeWorkspace;
+}
+
+function cacheKey(scope: string, path: string): string {
+  return `${CACHE_PREFIX}${scope || "global"}.${path}`;
+}
+
+function readCacheFor<T>(scope: string, path: string): T | null {
   try {
-    const raw = localStorage.getItem(cacheKey(path));
+    const raw = localStorage.getItem(cacheKey(scope, path));
     return raw ? (JSON.parse(raw) as T) : null;
   } catch {
     return null;
+  }
+}
+
+export function readCache<T>(path: string): T | null {
+  return readCacheFor<T>("global", path);
+}
+
+export function clearWorkspaceCache(workspaceId: string): void {
+  const prefix = `${CACHE_PREFIX}${workspaceId || "global"}.`;
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith(prefix)) localStorage.removeItem(key);
   }
 }
 
@@ -43,7 +64,12 @@ export function clearApiCache(): void {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  scopedWorkspace = "",
+): Promise<T> {
+  const scope = scopedWorkspace;
   const headers = new Headers(options.headers);
   headers.set("x-keres-pwa", "1");
   if (options.body && !(options.body instanceof Blob) && !headers.has("content-type")) {
@@ -59,7 +85,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     });
   } catch (error) {
     if (method === "GET") {
-      const cached = readCache<T>(path);
+      const cached = readCacheFor<T>(scope, path);
       if (cached !== null) return cached;
     }
     throw error;
@@ -82,7 +108,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   }
   if (method === "GET" && text.length < 1_500_000) {
     try {
-      localStorage.setItem(cacheKey(path), text);
+      localStorage.setItem(cacheKey(scope, path), text);
     } catch {
       // Storage pressure must not break live responses.
     }
@@ -188,6 +214,17 @@ export const api = {
   pushKey() {
     return request<{ publicKey: string; configured: boolean }>("/v1/pwa/push/public-key");
   },
+  pushStatus() {
+    return request<{ configured: boolean; active: number; lastSeenAt: string | null }>(
+      "/v1/pwa/push/status",
+    );
+  },
+  testPush() {
+    return request<{ ok: true; delivered: number; failed: number }>("/v1/pwa/push/test", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+  },
   subscribePush(subscription: PushSubscriptionJSON) {
     return request<{ ok: true }>("/v1/pwa/push/subscribe", {
       method: "POST",
@@ -200,26 +237,36 @@ export const api = {
       body: JSON.stringify({ endpoint }),
     });
   },
-  alerts(view: "current" | "past" = "current") {
+  alerts(view: "current" | "past" = "current", workspaceId = activeWorkspace) {
     return request<{ alerts: AlertItem[]; broadcasts: BroadcastItem[] }>(
-      `/v1/pwa/alerts?view=${view}`,
+      `/v1/pwa/alerts?view=${view}&workspaceId=${encodeURIComponent(workspaceId)}`,
+      {},
+      workspaceId,
     );
   },
-  clearPastAlerts() {
-    return request<{ ok: true }>("/v1/pwa/alerts/clear-past", { method: "POST" });
+  clearPastAlerts(workspaceId = activeWorkspace) {
+    return request<{ ok: true }>(
+      `/v1/pwa/alerts/clear-past?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "POST" },
+      workspaceId,
+    );
   },
   clearJobs() {
     return request<{ cleared: number }>("/v1/cloud/jobs/clear", { method: "POST" });
   },
-  acknowledgeAlert(id: string) {
-    return request<{ alert: AlertItem }>(`/v1/pwa/alerts/${encodeURIComponent(id)}/acknowledge`, {
-      method: "POST",
-    });
+  acknowledgeAlert(id: string, workspaceId = activeWorkspace) {
+    return request<{ alert: AlertItem }>(
+      `/v1/pwa/alerts/${encodeURIComponent(id)}/acknowledge?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "POST" },
+      workspaceId,
+    );
   },
-  resolveAlert(id: string) {
-    return request<{ alert: AlertItem }>(`/v1/pwa/alerts/${encodeURIComponent(id)}/resolve`, {
-      method: "POST",
-    });
+  resolveAlert(id: string, workspaceId = activeWorkspace) {
+    return request<{ alert: AlertItem }>(
+      `/v1/pwa/alerts/${encodeURIComponent(id)}/resolve?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "POST" },
+      workspaceId,
+    );
   },
   readBroadcast(id: string) {
     return request<{ ok: true }>(`/v1/pwa/alerts/${encodeURIComponent(id)}/read`, {
@@ -232,13 +279,64 @@ export const api = {
       { method: "POST" },
     );
   },
-  cloudStatus() {
-    return request<CloudStatus>("/v1/cloud/status");
+  orgs() {
+    return request<{
+      organizations: Array<{
+        org: { orgId: string; name: string; plan: string };
+        role: string;
+        workspaces: Array<{
+          workspaceId: string;
+          orgId: string;
+          name: string;
+          status: string;
+          personal: boolean;
+          role: string;
+        }>;
+      }>;
+    }>("/v1/orgs");
   },
-  tasks() {
-    return request<{ tasks: CloudTask[] }>("/v1/cloud/tasks");
+  orgCredits(orgId: string) {
+    return request<{
+      wallet: { balanceCredits: number; reservedCredits: number };
+      ledger: Array<{ kind: string; credits: number }>;
+    }>(`/v1/orgs/${encodeURIComponent(orgId)}/credits`);
+  },
+  billingCatalog() {
+    return request<{
+      provider: string;
+      configured: boolean;
+      products: Array<{
+        sku: string;
+        kind: "plan" | "pack";
+        name: string;
+        priceCents: number;
+        credits: number;
+        bonusPercent: number;
+      }>;
+    }>("/v1/billing/catalog");
+  },
+  billingCheckout(sku: string, quantity: number, orgId?: string) {
+    return request<{ url: string }>("/v1/billing/checkout", {
+      method: "POST",
+      body: JSON.stringify({ sku, quantity, orgId }),
+    });
+  },
+  cloudStatus(workspaceId = activeWorkspace) {
+    return request<CloudStatus>(
+      `/v1/cloud/status?workspaceId=${encodeURIComponent(workspaceId)}`,
+      {},
+      workspaceId,
+    );
+  },
+  tasks(workspaceId = activeWorkspace) {
+    return request<{ tasks: CloudTask[] }>(
+      `/v1/cloud/tasks?workspaceId=${encodeURIComponent(workspaceId)}`,
+      {},
+      workspaceId,
+    );
   },
   syncSchedule(input: {
+    workspaceId: string;
     taskId: string;
     taskName: string;
     scheduleLabel: string;
@@ -251,10 +349,14 @@ export const api = {
     definition: unknown;
     alertPolicy: AlertPolicy;
   }) {
-    return request<CloudSchedule>("/v1/cloud/schedules/sync", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
+    return request<CloudSchedule>(
+      "/v1/cloud/schedules/sync",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+      input.workspaceId,
+    );
   },
   scheduleAction(scheduleId: string, action: "pause" | "resume") {
     return request<CloudSchedule>(
@@ -267,11 +369,15 @@ export const api = {
       method: "DELETE",
     });
   },
-  runNow(taskId: string, taskName: string, profileGroupId: string) {
-    return request<CloudJob>("/v1/cloud/run-now", {
-      method: "POST",
-      body: JSON.stringify({ taskId, taskName, profileGroupId }),
-    });
+  runNow(taskId: string, taskName: string, profileGroupId: string, workspaceId = activeWorkspace) {
+    return request<CloudJob>(
+      "/v1/cloud/run-now",
+      {
+        method: "POST",
+        body: JSON.stringify({ taskId, taskName, profileGroupId, workspaceId }),
+      },
+      workspaceId,
+    );
   },
   remoteLogin(
     machineId: string,
@@ -292,50 +398,77 @@ export const api = {
       }),
     });
   },
+  heartbeatRemoteLogin(sessionId: string, token: string) {
+    return request<{ sessionId: string; expiresAtMs: number }>(
+      `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/heartbeat`,
+      { method: "POST", body: JSON.stringify({ token }) },
+    );
+  },
   closeRemoteLogin(sessionId: string) {
     return request<{ sessionId: string }>(
       `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/close`,
       { method: "POST" },
     );
   },
-  files(path: string) {
-    return request<CloudFilesList>(`/v1/cloud/files?path=${encodeURIComponent(path)}`);
-  },
-  mkdir(path: string) {
-    return request<CloudFileEntry>("/v1/cloud/files/folder", {
-      method: "POST",
-      body: JSON.stringify({ path }),
-    });
-  },
-  deleteFile(path: string) {
-    return request<{ ok: true; deleted: number }>(
-      `/v1/cloud/files?path=${encodeURIComponent(path)}`,
-      { method: "DELETE" },
+  files(path: string, workspaceId = activeWorkspace) {
+    return request<CloudFilesList>(
+      `/v1/cloud/files?path=${encodeURIComponent(path)}&workspaceId=${encodeURIComponent(workspaceId)}`,
+      {},
+      workspaceId,
     );
   },
-  copyFile(from: string, to: string) {
-    return request<{ ok: true; path: string }>("/v1/cloud/files/copy", {
-      method: "POST",
-      body: JSON.stringify({ from, to }),
-    });
-  },
-  moveFile(from: string, to: string) {
-    return request<{ ok: true; path: string }>("/v1/cloud/files/move", {
-      method: "POST",
-      body: JSON.stringify({ from, to }),
-    });
-  },
-  upload(path: string, file: File) {
-    return request<CloudFileEntry>(`/v1/cloud/files/upload?path=${encodeURIComponent(path)}`, {
-      method: "POST",
-      body: file,
-      headers: {
-        "content-type": file.type || "application/octet-stream",
+  mkdir(path: string, workspaceId = activeWorkspace) {
+    return request<CloudFileEntry>(
+      "/v1/cloud/files/folder",
+      {
+        method: "POST",
+        body: JSON.stringify({ path, workspaceId }),
       },
-    });
+      workspaceId,
+    );
   },
-  downloadUrl(path: string): string {
-    return `/api/v1/cloud/files/download?path=${encodeURIComponent(path)}`;
+  deleteFile(path: string, workspaceId = activeWorkspace) {
+    return request<{ ok: true; deleted: number }>(
+      `/v1/cloud/files?path=${encodeURIComponent(path)}&workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "DELETE" },
+      workspaceId,
+    );
+  },
+  copyFile(from: string, to: string, workspaceId = activeWorkspace) {
+    return request<{ ok: true; path: string }>(
+      "/v1/cloud/files/copy",
+      {
+        method: "POST",
+        body: JSON.stringify({ from, to, workspaceId }),
+      },
+      workspaceId,
+    );
+  },
+  moveFile(from: string, to: string, workspaceId = activeWorkspace) {
+    return request<{ ok: true; path: string }>(
+      "/v1/cloud/files/move",
+      {
+        method: "POST",
+        body: JSON.stringify({ from, to, workspaceId }),
+      },
+      workspaceId,
+    );
+  },
+  upload(path: string, file: File, workspaceId = activeWorkspace) {
+    return request<CloudFileEntry>(
+      `/v1/cloud/files/upload?path=${encodeURIComponent(path)}&workspaceId=${encodeURIComponent(workspaceId)}`,
+      {
+        method: "POST",
+        body: file,
+        headers: {
+          "content-type": file.type || "application/octet-stream",
+        },
+      },
+      workspaceId,
+    );
+  },
+  downloadUrl(path: string, workspaceId = activeWorkspace): string {
+    return `/api/v1/cloud/files/download?path=${encodeURIComponent(path)}&workspaceId=${encodeURIComponent(workspaceId)}`;
   },
   checkout(productKey: string) {
     return request<{ url: string }>("/v1/billing/checkout", {

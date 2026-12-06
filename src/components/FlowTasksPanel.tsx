@@ -1,19 +1,17 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, CloudUpload, Loader2, Play, Trash2, Video } from "lucide-react";
+import { ListPlus, Loader2, Play, Trash2, Video } from "lucide-react";
 
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useProfileStore } from "../stores/profileStore";
 import { useTaskStore } from "../stores/taskStore";
-import { copyRecordingToCloud } from "../services/recordingTask";
 import type { HumanRecording } from "../types";
 import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { NewTaskDialog } from "./NewTaskDialog";
 
 /**
- * Recordings are tasks: a saved browser flow is a runnable task even before
- * someone adds a schedule. This section lists flows that do not yet have a
- * TaskDefinition, with the same two actions every task has: run now or
- * schedule. Creating a schedule promotes the flow into the normal task list.
+ * Captured flows are drafts, not a third kind of task. They stay visible at
+ * the top of Tasks so a recording is never stranded, but the primary action
+ * is to review it and save a real task.
  */
 export function FlowTasksPanel() {
   const recordings = useHumanRecordingStore((state) => state.recordings);
@@ -22,9 +20,9 @@ export function FlowTasksPanel() {
   const tasks = useTaskStore((state) => state.tasks);
   const profiles = useProfileStore((state) => state.profiles);
   const loadProfiles = useProfileStore((state) => state.load);
-  const [scheduling, setScheduling] = useState<HumanRecording | null>(null);
+  const [saving, setSaving] = useState<HumanRecording | null>(null);
   const [deleting, setDeleting] = useState<HumanRecording | null>(null);
-  const [movingId, setMovingId] = useState<string | null>(null);
+  const [runningId, setRunningId] = useState<string | null>(null);
 
   useEffect(() => {
     void loadRecordings();
@@ -45,34 +43,27 @@ export function FlowTasksPanel() {
     setDeleting(null);
     const ok = await useHumanRecordingStore.getState().remove(recording.recordingId);
     if (!ok)
-      toast("error", useHumanRecordingStore.getState().error ?? "Could not delete the task.");
-  };
-
-  const copyToCloud = async (recording: HumanRecording) => {
-    setMovingId(recording.recordingId);
-    try {
-      await copyRecordingToCloud(recording);
-      toast("success", `"${recording.name}" copied to the cloud.`);
-    } catch (cause) {
-      toast("error", cause instanceof Error ? cause.message : "Could not copy to cloud.");
-    } finally {
-      setMovingId(null);
-    }
+      toast("error", useHumanRecordingStore.getState().error ?? "Could not delete the capture.");
   };
 
   const runNow = async (recording: HumanRecording) => {
+    setRunningId(recording.recordingId);
     try {
       await useHumanRecordingStore.getState().replay(recording.recordingId);
     } catch (cause) {
       toast("error", String((cause as Error)?.message ?? cause).slice(0, 160));
+    } finally {
+      setRunningId(null);
     }
   };
 
   return (
     <section className="space-y-2" data-testid="flow-tasks">
-      <div className="flex items-center justify-between gap-2 px-1">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Captured tasks</h3>
-        <span className="text-xs text-muted">{ready.length} ready to schedule</span>
+      <div className="px-1">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Captured flows</h3>
+        <p className="mt-1 text-xs text-muted">
+          Saved recordings that are not tasks yet. Review one to name it and save it as a task.
+        </p>
       </div>
       <ul className="space-y-2">
         {ready.map((recording) => (
@@ -85,49 +76,40 @@ export function FlowTasksPanel() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate text-sm font-medium text-text">{recording.name}</p>
-                    <Badge tone="warning">Ready</Badge>
+                    <Badge tone="warning">Draft capture</Badge>
                   </div>
                   <p className="mt-0.5 truncate text-xs text-muted">
-                    {profileName(recording.profileId)} · {recording.steps.length} steps · not
-                    scheduled
+                    {profileName(recording.profileId)} · {recording.steps.length} steps · not a task yet
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <Button
                     size="sm"
-                    variant="secondary"
-                    onClick={() => void runNow(recording)}
-                    title="Run this browser flow now"
+                    onClick={() => setSaving(recording)}
+                    data-testid={`capture-save-${recording.recordingId}`}
                   >
-                    <Play size={12} aria-hidden="true" /> Run now
+                    <ListPlus size={12} aria-hidden="true" />
+                    Review &amp; save
                   </Button>
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={movingId === recording.recordingId}
-                    onClick={() => void copyToCloud(recording)}
-                    title="Copy this recorded task to the cloud"
+                    disabled={runningId === recording.recordingId}
+                    onClick={() => void runNow(recording)}
+                    title="Run this recording now without saving a task"
                   >
-                    {movingId === recording.recordingId ? (
+                    {runningId === recording.recordingId ? (
                       <Loader2 size={12} className="animate-spin" aria-hidden="true" />
                     ) : (
-                      <CloudUpload size={12} aria-hidden="true" />
+                      <Play size={12} aria-hidden="true" />
                     )}
-                    Copy to cloud
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => setScheduling(recording)}
-                    title="Add a schedule to this task"
-                  >
-                    <CalendarClock size={12} aria-hidden="true" /> Schedule
+                    Run now
                   </Button>
                   <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => setDeleting(recording)}
-                    title="Delete this recorded task"
+                    title="Delete this captured flow"
                     aria-label={`Delete ${recording.name}`}
                   >
                     <Trash2 size={13} aria-hidden="true" />
@@ -138,14 +120,14 @@ export function FlowTasksPanel() {
           </li>
         ))}
       </ul>
-      {scheduling ? (
+      {saving ? (
         <NewTaskDialog
           open
-          startScheduled
-          initialRecordingId={scheduling.recordingId}
-          onClose={() => setScheduling(null)}
-          onCreated={() => setScheduling(null)}
-          onRecordNew={() => setScheduling(null)}
+          allowSchedule={false}
+          initialRecordingId={saving.recordingId}
+          onClose={() => setSaving(null)}
+          onCreated={() => setSaving(null)}
+          onRecordNew={() => setSaving(null)}
         />
       ) : null}
       <ConfirmDialog
@@ -154,11 +136,9 @@ export function FlowTasksPanel() {
         onConfirm={() => {
           if (deleting) void removeRecording(deleting);
         }}
-        title={`Delete "${deleting?.name ?? "task"}"?`}
-        confirmLabel="Delete task"
-        message={
-          <>The recorded task and its saved steps will be removed. Scheduled copies are separate.</>
-        }
+        title={`Delete "${deleting?.name ?? "capture"}"?`}
+        confirmLabel="Delete capture"
+        message={<>The recorded flow and its saved steps will be removed.</>}
       />
     </section>
   );

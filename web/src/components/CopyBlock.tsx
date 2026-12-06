@@ -1,4 +1,4 @@
-﻿import { useState } from "react";
+import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 
 export function CopyBlock({ code, label = "Code" }: { code: string; label?: string }) {

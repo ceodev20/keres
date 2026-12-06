@@ -24,7 +24,8 @@ pub struct HealthDto {
 #[tauri::command]
 pub fn app_info(app: AppHandle, state: State<AppState>) -> Result<AppInfoDto, KeresErrorDto> {
     let package = app.package_info();
-    let platform = PlatformInfoDto::new(state.storage.runtime_dir.display().to_string());
+    let platform =
+        PlatformInfoDto::new(state.workspace().storage.runtime_dir.display().to_string());
     Ok(AppInfoDto {
         name: package.name.to_string(),
         version: package.version.to_string(),

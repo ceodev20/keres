@@ -64,8 +64,7 @@ export function CaptureSetupDialog({
     <Modal open={open} onClose={onClose} title="Start capture">
       <div className="space-y-4" data-testid="capture-setup">
         <p className="text-xs text-muted">
-          Choose the browser Keres should watch. Capture is optional — you can also describe the
-          task or build it manually.
+          Choose the browser Keres should record. You will review the steps before saving a task.
         </p>
         {profiles.length === 0 ? (
           <div className="rounded-xl border border-warning/40 bg-warning/10 p-3">

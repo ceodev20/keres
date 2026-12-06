@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, KeyRound, Loader2, MonitorSmartphone } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { BrandMark } from "../components/Brand";
 import { canInstall, isStandalone, promptInstall, subscribeInstall } from "../lib/install";
 import { ApiError, api } from "../lib/api";
@@ -37,7 +37,7 @@ export function SignInPage() {
     } catch (err) {
       setError(
         err instanceof ApiError && err.code === "PASSKEY_ALREADY_BOUND"
-          ? "This passkey is already connected to another phone. Generate a new one in Desktop → Settings → Remote access."
+          ? "This passkey is already connected to another phone. Generate a new one in Desktop → Settings → Keres Remote."
           : err instanceof Error
             ? err.message
             : "That passkey did not work.",
@@ -105,9 +105,9 @@ export function SignInPage() {
         <div className="notice" style={{ marginTop: 16 }}>
           <MonitorSmartphone size={16} style={{ flex: "none", marginTop: 2 }} />
           <span>
-            In Desktop, go to <strong>Settings → Cloud account → Remote access</strong>, choose{" "}
-            <strong>Generate device passkey</strong>, then copy it here. You can hide or reveal it
-            again from that same card.
+            In Desktop, go to <strong>Settings → Keres Remote</strong>, choose{" "}
+            <strong>Generate</strong>, then copy the device passkey here. You can hide, reveal, or
+            revoke it again from that same card.
           </span>
         </div>
 
@@ -115,6 +115,9 @@ export function SignInPage() {
           Lost the passkey? Generate a new one on Desktop. Existing devices can be revoked there at
           any time.
           <ArrowRight size={12} style={{ display: "inline", marginLeft: 4 }} />
+        </p>
+        <p style={{ marginTop: 10, textAlign: "center", fontSize: 12 }}>
+          <Link to="/client">Client of an agency? Use your access key</Link>
         </p>
       </div>
     </div>

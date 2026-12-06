@@ -204,6 +204,13 @@ pub trait AuthProvider: Send + Sync {
         None
     }
 
+    /// The provider's current refresh handle after any rotation. The manager
+    /// persists it back to the OS keyring; it is never logged or sent over
+    /// IPC. Default `None` keeps mock/local providers stateless.
+    fn rotated_refresh_token(&self) -> Option<String> {
+        None
+    }
+
     /// Base URL for the anonymous telemetry heartbeat, if this provider
     /// speaks to a real backend. Default None (mock and local-only stay
     /// silent — no network, no reports).
@@ -717,6 +724,13 @@ impl AuthProvider for SwitchableAuthProvider {
             .lock()
             .expect("backend lock poisoned")
             .session_token(now_ms)
+    }
+
+    fn rotated_refresh_token(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .expect("backend lock poisoned")
+            .rotated_refresh_token()
     }
 
     fn note_sign_in(&self, access: Option<&str>, refresh: &str, access_expires_at_ms: u64) {
@@ -1323,6 +1337,15 @@ impl AuthProvider for SupabaseAuthProvider {
         self.bearer_token(now_ms).ok()
     }
 
+    fn rotated_refresh_token(&self) -> Option<String> {
+        let tokens = self.tokens.lock().expect("auth token lock poisoned");
+        if tokens.refresh_token.is_empty() {
+            None
+        } else {
+            Some(tokens.refresh_token.clone())
+        }
+    }
+
     fn begin_sign_in(
         &self,
         device_id: &str,
@@ -1482,6 +1505,7 @@ impl AuthProvider for SupabaseAuthProvider {
             .set("Authorization", &format!("Bearer {token}"))
             .send_json(serde_json::json!({
                 "accountId": account_id,
+                "sku": "plan_pro",
                 "deviceId": device_id,
                 "installId": install_id,
             }))

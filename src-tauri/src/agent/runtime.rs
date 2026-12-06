@@ -444,11 +444,14 @@ impl AgentRuntime {
         &self,
         recording: &TaskRecording,
     ) -> Result<bool, KeresError> {
-        Ok(self.compiled.compile_or_load(recording)?.requires_ai_handoff())
+        Ok(self
+            .compiled
+            .compile_or_load(recording)?
+            .requires_ai_handoff())
     }
 
     /// Replays a completed task recording without any model: same tool
-    /// dispatch, same permission engine, same step/result pipeline �?" only the
+    /// dispatch, same permission engine, same step/result pipeline —?" only the
     /// "brain" is replaced by the recorded step stream. LLM-free by design.
     pub fn playback(
         &self,
@@ -3770,8 +3773,7 @@ fn is_element_not_found(result: &Result<String, KeresError>) -> bool {
 fn is_transient_navigation_failure(result: &Result<String, KeresError>) -> bool {
     result.as_ref().is_err_and(|error| {
         error.code == "NAVIGATION_TIMEOUT"
-            || (error.code == "NAVIGATION_FAILED"
-                && error.message.contains("ERR_ABORTED"))
+            || (error.code == "NAVIGATION_FAILED" && error.message.contains("ERR_ABORTED"))
     })
 }
 

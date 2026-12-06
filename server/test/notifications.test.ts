@@ -170,7 +170,7 @@ describe("operator broadcasts", () => {
     expect(await titles("")).toEqual(["Everyone", "FreeAnon", "Mix", "Pros"]);
   });
 
-  it("guards the operator list with the key and still serves the console", async () => {
+  it("guards the admin list and redirects the legacy console", async () => {
     const { call } = testWorld();
     // The operator list route exists now: no key = 403, key = 200 (empty).
     const nope = await call(new Request("https://test/v1/admin/notifications"));
@@ -181,7 +181,7 @@ describe("operator broadcasts", () => {
     expect(listed.status).toBe(200);
     expect(await listed.json()).toEqual({ notifications: [] });
     const page = await call(new Request("https://test/admin"));
-    expect(page.status).toBe(200);
-    expect(await page.text()).toContain("Broadcasts");
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe("https://app.keresruntime.com/admin");
   });
 });

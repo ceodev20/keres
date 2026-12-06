@@ -1,4 +1,4 @@
-﻿//! MCP workflow capture — external-agent runs become replayable recordings.
+//! MCP workflow capture — external-agent runs become replayable recordings.
 //!
 //! Agent-owned sessions already record through the agent runtime and
 //! user-owned sessions record through the injected capture script, but

@@ -231,7 +231,7 @@ impl KeresError {
     }
 
     /// The bound profile is locked by another session/runtime. Never adopted
-    /// silently â€” profile concurrency rules stay authoritative.
+    /// silently — profile concurrency rules stay authoritative.
     pub fn profile_busy(profile_id: impl std::fmt::Display) -> Self {
         Self::new(
             "PROFILE_BUSY",
@@ -293,7 +293,7 @@ impl KeresError {
     }
 
     /// The selected model cannot fulfill a required capability (e.g. tool
-    /// calling). Never silently downgraded (AI_PROVIDER_ARCHITECTURE Â§100).
+    /// calling). Never silently downgraded (AI_PROVIDER_ARCHITECTURE §100).
     pub fn model_capability_unsupported(model: impl std::fmt::Display, capability: &str) -> Self {
         Self::new(
             "MODEL_CAPABILITY_UNSUPPORTED",
@@ -361,7 +361,7 @@ impl KeresError {
     }
 
     /// An approval id was referenced but is not pending (unknown or already
-    /// resolved â€” first decision wins, replays are structured errors).
+    /// resolved — first decision wins, replays are structured errors).
     pub fn approval_not_found(id: impl std::fmt::Display) -> Self {
         Self::new(
             "APPROVAL_NOT_FOUND",
@@ -405,7 +405,7 @@ impl KeresError {
     }
 
     /// Pre-activation validation failed. The message lists the human-readable
-    /// issues (TASK_ARCHITECTURE Â§138); it never contains page content.
+    /// issues (TASK_ARCHITECTURE §138); it never contains page content.
     pub fn task_validation_failed(issues: &[String]) -> Self {
         Self::new(
             "TASK_VALIDATION_FAILED",
@@ -443,6 +443,15 @@ impl KeresError {
             "task data could not be read",
         )
         .with_context(context.to_string())
+    }
+
+    /// A task was written by a newer Keres build than this runner supports.
+    pub fn task_schema_unsupported(found: u32, supported: u32) -> Self {
+        Self::new(
+            "TASK_SCHEMA_UNSUPPORTED",
+            ErrorCategory::Task,
+            format!("this task uses schema {found}, but this build supports up to {supported}"),
+        )
     }
 
     /// Schedules arrive with the Stage 24 scheduler; a supplied schedule
@@ -549,7 +558,7 @@ impl KeresError {
 
     // --- Stage 25: external connectors (Composio integration boundary) -----
     // Connector errors use normalized Keres codes (CONNECTOR_ARCHITECTURE
-    // Â§75) under the Enterprise category: connectors are governed by the
+    // §75) under the Enterprise category: connectors are governed by the
     // enterprise permission/resource model, and no new error category is
     // introduced for one integration. Messages never contain key material,
     // tokens, or provider credentials.
@@ -559,7 +568,7 @@ impl KeresError {
         Self::new(
             "CONNECTOR_NOT_CONFIGURED",
             ErrorCategory::Enterprise,
-            "external integrations are not connected yet; add a Composio API key in Settings â†’ Integrations",
+            "external integrations are not connected yet; add a Composio API key in Settings → Integrations",
         )
     }
 
@@ -660,14 +669,14 @@ impl KeresError {
     ///
     /// Copy matters here: this is the message a long-time user sees, and
     /// "sign in again to continue" reads as "the app stopped working". It
-    /// did not â€” local browsing, automation, and every free feature keep
+    /// did not — local browsing, automation, and every free feature keep
     /// running; only the account-backed extras (Pro, sync) need a fresh
     /// sign-in.
     pub fn auth_session_invalid() -> Self {
         Self::new(
             "AUTH_SESSION_INVALID",
             ErrorCategory::Security,
-            "your Keres sign-in expired â€” everything local keeps working; sign in again when you want Pro features",
+            "your Keres sign-in expired — everything local keeps working; sign in again when you want Pro features",
         )
     }
 
@@ -678,7 +687,7 @@ impl KeresError {
         Self::new(
             "AUTH_LINK_EXPIRED",
             ErrorCategory::Security,
-            "that sign-in link expired â€” ask for a new one",
+            "that sign-in link expired — ask for a new one",
         )
     }
 
@@ -699,7 +708,7 @@ impl KeresError {
         Self::new(
             "AUTH_APPROVAL_REQUIRED",
             ErrorCategory::Security,
-            "this device is waiting for owner approval; Pro unlocks after an approved device on this account approves it â€” free features keep working",
+            "this device is waiting for owner approval; Pro unlocks after an approved device on this account approves it — free features keep working",
         )
     }
 
@@ -710,7 +719,7 @@ impl KeresError {
         Self::new(
             "AUTH_DEVICE_REVOKED",
             ErrorCategory::Security,
-            "this device was revoked by the account owner; Pro on this machine is disabled â€” free features keep working",
+            "this device was revoked by the account owner; Pro on this machine is disabled — free features keep working",
         )
     }
 
@@ -721,7 +730,7 @@ impl KeresError {
         Self::new(
             "ACCOUNT_SUSPENDED",
             ErrorCategory::Security,
-            "this account has been suspended; Pro is disabled on all of its devices â€” your local data stays on your machines",
+            "this account has been suspended; Pro is disabled on all of its devices — your local data stays on your machines",
         )
     }
 
@@ -742,7 +751,7 @@ impl KeresError {
         Self::new(
             "ENTITLEMENT_EXPIRED",
             ErrorCategory::Security,
-            "we couldn't verify your Pro status right now â€” check your connection and try again; free features keep working",
+            "we couldn't verify your Pro status right now — check your connection and try again; free features keep working",
         )
     }
 

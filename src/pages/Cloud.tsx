@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Cloud,
   CloudCog,
+  Loader2,
   LogIn,
   Pause,
   Play,
@@ -11,8 +12,15 @@ import {
   UploadCloud,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { CLOUD_PACKS, COMPUTE_ADDON_HOURS, STORAGE_ADDON_GB } from "../lib/cloudPacks";
-import { tryOpenExternalUrl } from "../services/opener";
+import {
+  CLOUD_PACKS,
+  PLAN_CLOUD_FILES_GB,
+  PLAN_CREDITS,
+  creditMoney,
+  hoursForCredits,
+  creditsPerHourForSize,
+  packForSize,
+} from "../lib/cloudPacks";
 
 import { CloudRemoteLoginModal } from "../components/CloudRemoteLogin";
 import { EmptyState } from "../components/EmptyState";
@@ -30,29 +38,38 @@ import { toKeresError } from "../lib/errors";
 import {
   disableCloud,
   enableCloud,
+  getCloudLocations,
+  getCloudNetworkUsage,
   getCloudStatus,
   startCloudScheduleOnServer,
   runCloudTaskNow,
   pauseCloudSchedule,
   resumeCloudSchedule,
-  syncCloudProfile,
+  syncCloudProfiles,
   syncCloudProfileCatalog,
   enrollCloudServer,
   openCloudRemoteLogin,
+  pullCloudProfile,
   removeCloud,
   clearCloudJobs,
   cancelCloudJob,
   deleteCloudJob,
-  cloudCheckout,
   deleteCloudSchedule,
   deleteCloudCopy,
 } from "../services/cloud";
 import { listHumanRecordings } from "../services/humanRecording";
 import { listTasks } from "../services/task";
+import { getCredits, type CreditSummary } from "../services/tenancy";
+import { getBillingSummary, type BillingSummary } from "../services/billing";
 import { useAuthStore } from "../stores/authStore";
 import { useProfileStore } from "../stores/profileStore";
+import { useWorkspaceStore } from "../stores/workspaceStore";
 import type {
+  CloudConnectionMode,
   CloudEnrollResult,
+  CloudLocation,
+  CloudNetworkUsageSummary,
+  CloudProfilePullResult,
   CloudRemoteLogin,
   CloudStatus,
   HumanRecording,
@@ -72,6 +89,10 @@ function formatMinutes(minutes: number): string {
   const hours = Math.floor(safe / 60);
   const rest = safe % 60;
   return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+function formatCredits(credits: number): string {
+  return Math.max(0, Math.round(credits)).toLocaleString();
 }
 
 function formatBytes(bytes: number): string {
@@ -125,31 +146,47 @@ function StatCard({
   );
 }
 
-function CloudOverview({ status }: { status: CloudStatus | null }) {
+function CloudOverview({
+  status,
+  credits,
+  planCredits,
+}: {
+  status: CloudStatus | null;
+  credits: CreditSummary | null;
+  planCredits: number;
+}) {
   if (!status) {
     return (
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Compute left" value="—" detail="Loading cloud usage…" />
-        <StatCard label="Cloud Files" value="—" detail="Loading cloud usage…" />
+        <StatCard label="Credits available" value="—" detail="Loading cloud usage…" />
+        <StatCard label="Cloud storage" value="—" detail="Loading cloud usage…" />
         <StatCard label="Next cloud run" value="—" detail="Loading schedule…" />
         <StatCard label="Active work" value="—" detail="Checking machine state…" />
       </div>
     );
   }
   const addons = status?.addons;
-  const usage = status?.usage;
   const caps = status?.caps;
-  const totalMinutes = caps?.monthlyMinutes ?? 0;
-  const usedMinutes = status?.usageMinutes ?? 0;
-  const remainingMinutes = usage?.remainingMinutes ?? Math.max(0, totalMinutes - usedMinutes);
+  const balance = credits?.wallet.balanceCredits ?? 0;
+  const reserved = credits?.wallet.reservedCredits ?? 0;
+  const planRemaining = (credits?.lots ?? [])
+    .filter((lot) => lot.sourceKind === "plan" && !lot.revokedAtMs)
+    .reduce((sum, lot) => sum + Math.max(0, lot.creditsRemaining), 0);
+  const bonusRemaining = (credits?.lots ?? [])
+    .filter((lot) => lot.sourceKind !== "plan" && !lot.revokedAtMs)
+    .reduce((sum, lot) => sum + Math.max(0, lot.creditsRemaining), 0);
+  const spent = (credits?.ledger ?? [])
+    .filter((entry) => entry.kind === "debit")
+    .reduce((sum, entry) => sum + Math.max(0, entry.credits), 0);
   const percent =
-    totalMinutes > 0 ? Math.min(100, Math.round((usedMinutes / totalMinutes) * 100)) : 0;
+    planCredits > 0 ? Math.min(100, Math.round((Math.max(0, spent) / planCredits) * 100)) : 0;
   const storageUsed = addons?.cloudFilesUsageBytes ?? 0;
-  const storageQuota = addons?.cloudFilesQuotaBytes ?? caps?.cloudFilesQuotaBytes ?? 0;
+  const storageQuota =
+    addons?.cloudFilesQuotaBytes ??
+    caps?.cloudFilesQuotaBytes ??
+    PLAN_CLOUD_FILES_GB * 1024 * 1024 * 1024;
   const storagePercent =
     storageQuota > 0 ? Math.min(100, Math.round((storageUsed / storageQuota) * 100)) : 0;
-  const packLabel =
-    CLOUD_PACKS.find((pack) => pack.key === (addons?.pack ?? "balanced"))?.label ?? "Balanced";
   const next = [...(status?.schedules ?? [])]
     .filter((schedule) => schedule.state === "queued")
     .sort((a, b) => a.runAtMs - b.runAtMs)[0];
@@ -162,16 +199,19 @@ function CloudOverview({ status }: { status: CloudStatus | null }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
       <StatCard
-        label="Compute left"
-        value={formatMinutes(remainingMinutes)}
+        label="Usage balance"
+        value={creditMoney(balance)}
         percent={percent}
-        detail={`${formatMinutes(usedMinutes)} used of ${formatMinutes(totalMinutes)} · ${packLabel}`}
+        detail={
+          `${formatCredits(planRemaining)} plan + ${formatCredits(bonusRemaining)} bonus` +
+          (reserved > 0 ? ` · ${formatCredits(reserved)} reserved` : "")
+        }
       />
       <StatCard
-        label="Cloud Files"
+        label="Cloud storage"
         value={formatBytes(storageUsed)}
         percent={storagePercent}
-        detail={`${storagePercent}% of ${formatBytes(storageQuota)} used`}
+        detail={`${storagePercent}% of ${formatBytes(storageQuota)} · persistent R2`}
       />
       <StatCard
         label="Next cloud run"
@@ -191,133 +231,46 @@ function CloudOverview({ status }: { status: CloudStatus | null }) {
   );
 }
 
-function CloudAddonsCard({
-  status,
-  busy,
-  onBuyAddon,
-}: {
-  status: CloudStatus | null;
-  busy: boolean;
-  onBuyAddon: (product: "compute" | "storage" | "compute_once" | "storage_once") => Promise<void>;
-}) {
-  const addons = status?.addons;
-  const oneTime = addons?.oneTimeComputeMinutes ?? 0;
-  const monthlyCompute = addons?.monthlyComputeQuantity ?? 0;
-  const monthlyStorage = addons?.monthlyStorageQuantity ?? 0;
-
-  return (
-    <Card>
-      <CardHeader
-        title="Add-ons"
-        description="Top up compute or Cloud Files storage without changing your pack."
-      />
-      <CardBody className="space-y-4 text-sm">
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-text">Compute</p>
-            <p className="text-xs text-muted">
-              {monthlyCompute > 0
-                ? `${monthlyCompute} × ${COMPUTE_ADDON_HOURS} h monthly`
-                : "None monthly"}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void onBuyAddon("compute")}
-              disabled={busy}
-            >
-              +{COMPUTE_ADDON_HOURS} h every month · $9.99
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void onBuyAddon("compute_once")}
-              disabled={busy}
-            >
-              +{COMPUTE_ADDON_HOURS} h one-time · $9.99
-            </Button>
-          </div>
-          {oneTime > 0 && addons?.oneTimeExpiresAtMs ? (
-            <p className="text-xs text-muted">
-              {formatMinutes(oneTime)} one-time compute until{" "}
-              {new Date(addons.oneTimeExpiresAtMs).toLocaleDateString()}.
-            </p>
-          ) : null}
-        </div>
-
-        <div className="h-px bg-line" />
-
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-text">Storage</p>
-            <p className="text-xs text-muted">
-              {monthlyStorage > 0
-                ? `${monthlyStorage} × ${STORAGE_ADDON_GB} GB monthly`
-                : "None monthly"}
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void onBuyAddon("storage")}
-              disabled={busy}
-            >
-              +{STORAGE_ADDON_GB} GB every month · $4.99
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => void onBuyAddon("storage_once")}
-              disabled={busy}
-            >
-              +{STORAGE_ADDON_GB} GB one-time · $4.99
-            </Button>
-          </div>
-          {addons?.oneTimeStorageUntilMs ? (
-            <p className="text-xs text-muted">
-              One-time storage boost until{" "}
-              {new Date(addons.oneTimeStorageUntilMs).toLocaleDateString()}.
-            </p>
-          ) : null}
-        </div>
-
-        <p className="rounded-lg bg-surface2 px-3 py-2 text-[11px] leading-relaxed text-muted">
-          One-time add-ons last until the current billing period ends and never extend your renewal
-          date.
-          {addons?.periodEndMs
-            ? ` Current period ends ${new Date(addons.periodEndMs).toLocaleDateString()}.`
-            : ""}
-        </p>
-      </CardBody>
-    </Card>
-  );
-}
-
 export function CloudPage() {
   const profiles = useProfileStore((store) => store.profiles);
   const loadProfiles = useProfileStore((store) => store.load);
   const authStatus = useAuthStore((store) => store.status);
+  const selectedWorkspaceId = useWorkspaceStore((store) => store.selectedWorkspaceId);
+  const orgs = useWorkspaceStore((store) => store.orgs);
+  const loadWorkspaces = useWorkspaceStore((store) => store.load);
   const loadAuth = useAuthStore((store) => store.load);
-  const refreshEntitlements = useAuthStore((store) => store.refreshEntitlements);
   const [authReady, setAuthReady] = useState(false);
   const [status, setStatus] = useState<CloudStatus | null>(null);
+  const [credits, setCredits] = useState<CreditSummary | null>(null);
+  const [billing, setBilling] = useState<BillingSummary | null>(null);
+  const [networkUsage, setNetworkUsage] = useState<CloudNetworkUsageSummary | null>(null);
   const [tasks, setTasks] = useState<TaskDefinition[]>([]);
   const [recordings, setRecordings] = useState<HumanRecording[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [syncProgress, setSyncProgress] = useState<{
+    done: number;
+    total: number;
+    label: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [enroll, setEnroll] = useState<CloudEnrollResult | null>(null);
   const [remoteLogin, setRemoteLogin] = useState<CloudRemoteLogin | null>(null);
+  const [cloudConflict, setCloudConflict] = useState<{
+    profileId: string;
+    login: CloudRemoteLogin;
+    result: CloudProfilePullResult;
+  } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [deletingCloudTask, setDeletingCloudTask] = useState<TaskDefinition | null>(null);
   const [jobBusyId, setJobBusyId] = useState<string | null>(null);
   const [browserProfileId, setBrowserProfileId] = useState("");
   const [clearingRuns, setClearingRuns] = useState(false);
   const [cloudPack, setCloudPack] = useState<"efficient" | "balanced" | "power">("balanced");
+  const [cloudLocation, setCloudLocation] = useState("fra");
+  const [cloudLocations, setCloudLocations] = useState<CloudLocation[]>([]);
+  const [connectionMode, setConnectionMode] = useState<CloudConnectionMode>("automatic");
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
   const [scheduleBusyId, setScheduleBusyId] = useState<string | null>(null);
   const [deletingSchedule, setDeletingSchedule] = useState<{
@@ -325,27 +278,68 @@ export function CloudPage() {
     taskId: string;
     name: string;
   } | null>(null);
+  const refreshSeq = useRef(0);
+
+  const orgId = useMemo(
+    () =>
+      orgs.find((org) =>
+        org.workspaces.some((workspace) => workspace.workspaceId === selectedWorkspaceId),
+      )?.org.orgId ?? orgs[0]?.org.orgId,
+    [orgs, selectedWorkspaceId],
+  );
+  const planCredits = billing
+    ? (PLAN_CREDITS[billing.plan.sku] ?? 0)
+    : authStatus?.plan === "pro"
+      ? PLAN_CREDITS.plan_pro
+      : 0;
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     setLoading(true);
     setError(null);
     try {
       const signedIn = useAuthStore.getState().status?.signedIn === true;
       const pro = useAuthStore.getState().status?.plan === "pro";
-      const [next, taskList, recordingList] = await Promise.all([
+      const [next, taskList, recordingList, creditSummary, billingSummary, networkSummary] = await Promise.all([
         signedIn && pro ? getCloudStatus() : Promise.resolve(null),
         listTasks(),
         listHumanRecordings(),
+        signedIn && orgId ? getCredits(orgId).catch(() => null) : Promise.resolve(null),
+        signedIn && orgId ? getBillingSummary(orgId).catch(() => null) : Promise.resolve(null),
+        signedIn && pro ? getCloudNetworkUsage().catch(() => null) : Promise.resolve(null),
       ]);
+      if (seq !== refreshSeq.current) return;
       setStatus(next);
       setTasks(taskList);
       setRecordings(recordingList);
+      setCredits(creditSummary);
+      setBilling(billingSummary);
+      setNetworkUsage(networkSummary);
     } catch (cause) {
-      setError(toKeresError(cause).message);
+      if (seq === refreshSeq.current) setError(toKeresError(cause).message);
     } finally {
-      setLoading(false);
+      if (seq === refreshSeq.current) setLoading(false);
     }
-  }, []);
+  }, [orgId]);
+
+  useEffect(() => {
+    refreshSeq.current += 1;
+    setStatus(null);
+    setCredits(null);
+    setBilling(null);
+    setNotice(null);
+    setError(null);
+    setBrowserProfileId("");
+    void loadProfiles();
+  }, [selectedWorkspaceId, loadProfiles]);
+
+  useEffect(() => {
+    void loadWorkspaces();
+  }, [loadWorkspaces]);
+
+  useEffect(() => {
+    if (selectedWorkspaceId) void refresh();
+  }, [selectedWorkspaceId, refresh]);
 
   useEffect(() => {
     let cancelled = false;
@@ -392,15 +386,6 @@ export function CloudPage() {
     return () => window.clearInterval(handle);
   }, [hasLiveRun]);
 
-  const autoProfileSync = useRef(false);
-  useEffect(() => {
-    if (!machine || authStatus?.plan !== "pro" || autoProfileSync.current) return;
-    autoProfileSync.current = true;
-    // Refresh once per app session so an already-created schedule picks up
-    // delivery credentials and task changes without a manual sync click.
-    void syncCloudProfile(machine.profileGroupId, "escrow").catch(() => undefined);
-  }, [machine, authStatus?.plan]);
-
   useEffect(() => {
     if (browserProfileId) return;
     const cloudTask = tasks.find((task) => task.executionTarget === "cloud" && task.recordingId);
@@ -411,20 +396,47 @@ export function CloudPage() {
     if (preferred) setBrowserProfileId(preferred);
   }, [browserProfileId, tasks, recordings, machine, profiles]);
 
+  useEffect(() => {
+    if (!authReady || !authStatus?.signedIn) return;
+    void getCloudLocations()
+      .then((locations) => {
+        setCloudLocations(locations);
+        if (locations.length > 0) {
+          setCloudLocation((current) =>
+            locations.some((entry) => entry.code === current) ? current : locations[0].code,
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [authReady, authStatus?.signedIn]);
+
+  const selectedLocation = cloudLocations.find((entry) => entry.code === cloudLocation);
+  const locationLabel = selectedLocation
+    ? `${selectedLocation.country ? `${selectedLocation.country} — ` : ""}${selectedLocation.name}`
+    : cloudLocation.toUpperCase();
+
   const enable = async () => {
     const profile = profiles[0];
-    if (!profile) return;
-    setBusy(true);
+    if (!profile) {
+      setError("This workspace has no profiles yet. Create a profile in this workspace first.");
+      return;
+    }
+    setPendingAction("enable");
     setError(null);
+    setNotice(null);
     try {
-      await enableCloud(profile.id, { pack: cloudPack });
+      await enableCloud(profile.id, {
+        pack: cloudPack,
+        region: cloudLocation,
+        connectionMode,
+      });
       await refresh();
-      await syncCloudProfile(profile.id, "escrow");
-      setNotice("Cloud is ready and your profile data is synced. It wakes when a task runs.");
+      setNotice("Cloud is ready. Syncing profiles in the background.");
+      void syncAllProfiles(true);
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -434,7 +446,7 @@ export function CloudPage() {
       setNotice("Cloud is already asleep. It wakes automatically when a scheduled task is due.");
       return;
     }
-    setBusy(true);
+    setPendingAction("disable");
     setError(null);
     try {
       await disableCloud(machine.machineId);
@@ -447,13 +459,13 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
     }
   };
 
   const removeSetup = async () => {
     if (!machine) return;
-    setBusy(true);
+    setPendingAction("remove");
     setError(null);
     try {
       await removeCloud(machine.machineId);
@@ -463,24 +475,38 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
+    }
+  };
+
+  async function syncAllProfiles(background: boolean) {
+    if (!background) setPendingAction("sync");
+    setError(null);
+    try {
+      const ids = profiles.map((entry) => entry.id);
+      const count = await syncCloudProfiles(ids, "escrow", (done, total, profileId) => {
+        setSyncProgress({
+          done,
+          total,
+          label: profiles.find((entry) => entry.id === profileId)?.name ?? profileId,
+        });
+      });
+      setNotice(
+        count > 0
+          ? `${count} profile${count === 1 ? "" : "s"} synced to this workspace runner.`
+          : "All profiles are already up to date.",
+      );
+    } catch (cause) {
+      setError(toKeresError(cause).message);
+    } finally {
+      setSyncProgress(null);
+      if (!background) setPendingAction(null);
     }
   };
 
   const syncProfile = async () => {
     if (!machine) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await syncCloudProfile(machine.profileGroupId, "escrow");
-      setNotice(
-        `Profile data synced (${Math.max(1, Math.round(result.bytes / 1024))} KB, ${result.keyMode} key).`,
-      );
-    } catch (cause) {
-      setError(toKeresError(cause).message);
-    } finally {
-      setBusy(false);
-    }
+    await syncAllProfiles(false);
   };
 
   const clearRuns = async () => {
@@ -528,32 +554,10 @@ export function CloudPage() {
     }
   };
 
-  const buyAddon = async (product: "compute" | "storage" | "compute_once" | "storage_once") => {
-    setBusy(true);
-    setError(null);
-    try {
-      const url = await cloudCheckout(product, 1);
-      const opened = await tryOpenExternalUrl(url);
-      setNotice(
-        opened.ok
-          ? `${product === "compute" ? "Compute" : "Storage"} checkout opened. Complete it, then press Refresh.`
-          : "Checkout link is ready but could not open automatically.",
-      );
-    } catch (cause) {
-      setError(toKeresError(cause).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const refreshAll = async () => {
-    await Promise.all([refreshEntitlements(), refresh()]);
-  };
-
   const enrollServer = async () => {
     const profile = profiles[0];
     if (!profile) return;
-    setBusy(true);
+    setPendingAction("enroll");
     setError(null);
     try {
       setEnroll(await enrollCloudServer(profile.id));
@@ -561,7 +565,7 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -569,7 +573,7 @@ export function CloudPage() {
     if (!machine) return;
     const profile = profiles.find((item) => item.id === profileId) ?? profiles[0];
     const loginUrl = profile?.startupUrl?.trim() || "about:blank";
-    setBusy(true);
+    setPendingAction("open");
     setError(null);
     try {
       setRemoteLogin(await openCloudRemoteLogin(machine.machineId, profileId, loginUrl));
@@ -580,13 +584,60 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
+    }
+  };
+
+  const applyCloudBrowserState = async (login: CloudRemoteLogin) => {
+    const profileId = login.profileId || browserProfileId;
+    if (!profileId) return;
+    setNotice("Saving the cloud browser session to this profile.");
+    try {
+      const pulled = await pullCloudProfile(profileId);
+      if (pulled.state === "conflict" || pulled.state === "localNewer") {
+        setCloudConflict({ profileId, login, result: pulled });
+        return;
+      }
+      await Promise.all([loadProfiles(), refresh()]);
+      setNotice(
+        pulled.state === "upToDate"
+          ? "Cloud browser state is already up to date."
+          : pulled.source === "cloud"
+            ? "Cloud browser changes saved. This profile's cookies and logins are up to date."
+            : "Profile state refreshed from the cloud.",
+      );
+    } catch (cause) {
+      setError(toKeresError(cause).message);
+    }
+  };
+
+  const resolveCloudConflict = async (useCloud: boolean) => {
+    const conflict = cloudConflict;
+    if (!conflict) return;
+    setCloudConflict(null);
+    if (!useCloud) {
+      setNotice("Kept this computer's profile state. The cloud copy was not applied.");
+      return;
+    }
+    setPendingAction("pull");
+    try {
+      const pulled = await pullCloudProfile(conflict.profileId, true);
+      await Promise.all([loadProfiles(), refresh()]);
+      setNotice(
+        pulled.source === "cloud"
+          ? "Cloud browser changes applied. This profile is up to date."
+          : "Profile state refreshed from the cloud.",
+      );
+    } catch (cause) {
+      setError(toKeresError(cause).message);
+    } finally {
+      setPendingAction(null);
     }
   };
 
   /** Start an unstarted cloud schedule exactly like the PWA: resume + queue. */
   const startSchedule = async (schedule: NonNullable<CloudStatus["schedules"]>[number]) => {
-    setBusy(true);
+    setScheduleBusyId(schedule.scheduleId);
     setError(null);
     try {
       await startCloudScheduleOnServer(schedule.scheduleId, schedule.taskId);
@@ -595,7 +646,7 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setScheduleBusyId(null);
     }
   };
 
@@ -644,7 +695,7 @@ export function CloudPage() {
   /** Delete the cloud copy only; the desktop original is never touched. */
   const deleteCloudTaskNow = async () => {
     if (!deletingCloudTask) return;
-    setBusy(true);
+    setPendingAction("delete-task");
     setError(null);
     try {
       const name = deletingCloudTask.name;
@@ -659,7 +710,7 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      setPendingAction(null);
     }
   };
 
@@ -694,11 +745,30 @@ export function CloudPage() {
         title="Cloud"
         description="Run scheduled Keres tasks on a machine that sleeps when the work is done."
         actions={
-          <Button variant="secondary" onClick={() => void refreshAll()} disabled={loading}>
+          <Button variant="secondary" onClick={() => void refresh()} disabled={loading}>
             <RefreshCw className="h-4 w-4" /> Refresh
           </Button>
         }
       />
+
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-500/25 bg-gradient-to-r from-brand-500/10 via-surface to-surface px-4 py-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-brand-500">
+            {authStatus?.plan === "pro" ? "Cloud included" : "Cloud runs on Pro"}
+          </p>
+          <p className="mt-1 text-sm text-text">
+            {authStatus?.plan === "pro"
+              ? "Your plan includes Cloud minutes and AI credits. Add credits whenever a busy week needs more."
+              : "Keep tasks running while this computer sleeps. Choose a plan once and Cloud handles the rest."}
+          </p>
+        </div>
+        <Link
+          to="/settings#billing"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-brand-gradient px-3 py-2 text-xs font-semibold text-white shadow-glow-sm"
+        >
+          {authStatus?.plan === "pro" ? "Manage plan & credits" : "See plans"}
+        </Link>
+      </div>
 
       {error ? (
         <div className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-3 text-sm text-danger">
@@ -712,7 +782,9 @@ export function CloudPage() {
         </div>
       ) : null}
 
-      {authStatus?.signedIn && authStatus.plan === "pro" ? <CloudOverview status={status} /> : null}
+      {authStatus?.signedIn && authStatus.plan === "pro" ? (
+        <CloudOverview status={status} credits={credits} planCredits={planCredits} />
+      ) : null}
 
       {authReady && !authStatus?.signedIn ? (
         <EmptyState
@@ -721,44 +793,135 @@ export function CloudPage() {
           description="Cloud execution is part of Pro. Sign in from Settings, then come back here."
         />
       ) : !machine ? (
-        <div className="grid items-start gap-4 xl:grid-cols-3">
-          <div className="xl:col-span-2">
+        <div className="w-full">
+          <div className="w-full">
             <EmptyState
               icon={<Cloud className="h-5 w-5" />}
               title="Turn on Keres Cloud"
-              description="Keres creates a private machine, syncs the profile you choose, and wakes it only when a task is due."
+              description="Keres creates an on-demand workspace runner, syncs your profiles, and starts a fresh machine only when work or the cloud browser needs it."
               action={
                 <div className="flex flex-col items-center gap-3">
-                  <div className="grid gap-2 text-left sm:grid-cols-3">
-                    {CLOUD_PACKS.map((pack) => (
-                      <button
-                        key={pack.key}
-                        type="button"
-                        onClick={() => setCloudPack(pack.key)}
-                        className={`w-56 rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
-                          cloudPack === pack.key
-                            ? "border-brand-500 bg-brand-500/10"
-                            : "border-line bg-surface hover:bg-surface2"
-                        }`}
-                      >
-                        <span className="font-semibold text-text">{pack.label}</span>
-                        <span className="mt-0.5 block text-muted">{pack.machine}</span>
-                        <span className="mt-1 block text-muted">
-                          {pack.computeHours} h · {pack.volumeGb} GB workspace · {pack.cloudFilesGb}{" "}
-                          GB Cloud Files
-                        </span>
-                      </button>
-                    ))}
+                  <div className="w-full max-w-xl space-y-3 text-left">
+                    <label className="block text-xs font-medium text-muted" htmlFor="cloud-location">
+                      Location
+                    </label>
+                    <select
+                      id="cloud-location"
+                      value={cloudLocation}
+                      onChange={(event) => setCloudLocation(event.target.value)}
+                      className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm text-text focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    >
+                      {cloudLocations.length === 0 ? (
+                        <option value="fra">Germany — Frankfurt</option>
+                      ) : null}
+                      {cloudLocations.map((entry) => (
+                        <option key={entry.code} value={entry.code}>
+                          {entry.country ? `${entry.country} — ` : ""}
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div>
+                      <p className="mb-1 text-xs font-medium text-muted">Connection</p>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <button
+                          type="button"
+                          onClick={() => setConnectionMode("automatic")}
+                          className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                            connectionMode === "automatic"
+                              ? "border-brand-500 bg-brand-500/10"
+                              : "border-line bg-surface hover:bg-surface2"
+                          }`}
+                        >
+                          <span className="font-semibold text-text">Automatic</span>
+                          <span className="mt-0.5 block text-muted">Free. Your IP may change.</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConnectionMode("fixed")}
+                          className={`rounded-xl border px-3 py-2 text-left text-xs transition-colors ${
+                            connectionMode === "fixed"
+                              ? "border-brand-500 bg-brand-500/10"
+                              : "border-line bg-surface hover:bg-surface2"
+                          }`}
+                        >
+                          <span className="font-semibold text-text">Fixed IP</span>
+                          <span className="mt-0.5 block text-muted">
+                            Keep the same IP. Uses credits.
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-faint">
+                      {locationLabel}. Fixed IP is private to this workspace and can take a moment to
+                      allocate.
+                    </p>
                   </div>
+                  <div className="grid gap-2 text-left sm:grid-cols-3">
+                    {CLOUD_PACKS.map((pack) => {
+                      const hours =
+                        planCredits > 0
+                          ? hoursForCredits(planCredits, pack.creditsPerHour).toFixed(1)
+                          : null;
+                      return (
+                        <button
+                          key={pack.key}
+                          type="button"
+                          onClick={() => setCloudPack(pack.key)}
+                          className={`w-56 rounded-xl border px-3 py-2.5 text-left text-xs transition-colors ${
+                            cloudPack === pack.key
+                              ? "border-brand-500 bg-brand-500/10"
+                              : "border-line bg-surface hover:bg-surface2"
+                          }`}
+                        >
+                          <span className="font-semibold text-text">{pack.label}</span>
+                          <span className="mt-0.5 block text-muted">{pack.machine}</span>
+                          <span className="mt-0.5 block text-faint">{pack.bestFor}</span>
+                          <span className="mt-1.5 block font-medium text-text">
+                            ~{creditMoney(pack.creditsPerHour)}/hour
+                          </span>
+                          <span className="mt-0.5 block text-muted">
+                            {hours
+                              ? `~${hours} h on ${creditMoney(planCredits)}`
+                              : "Uses your plan credits"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="max-w-xl text-center text-[11px] leading-relaxed text-muted">
+                    Cloud storage is persistent in R2: {PLAN_CLOUD_FILES_GB} GB included and
+                    unchanged by machine size. Faster machines finish sooner but use credits faster.
+                  </p>
+                  {profiles.length === 0 ? (
+                    <p className="max-w-md text-center text-xs text-warning-strong dark:text-warning">
+                      This workspace has no profiles yet.{" "}
+                      <Link className="underline" to="/profiles">
+                        Create a profile
+                      </Link>{" "}
+                      before enabling Cloud.
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap justify-center gap-2">
-                    <Button onClick={() => void enable()} disabled={busy || profiles.length === 0}>
-                      <CloudCog className="h-4 w-4" /> Enable Cloud
+                    <Button
+                      onClick={() => void enable()}
+                      disabled={pendingAction === "enable"}
+                    >
+                      {pendingAction === "enable" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <CloudCog className="h-4 w-4" />
+                      )}
+                      {pendingAction === "enable" ? "Enabling Cloud…" : "Enable Cloud"}
                     </Button>
                     <Button
                       variant="secondary"
                       onClick={() => void enrollServer()}
-                      disabled={busy || profiles.length === 0}
+                      disabled={pendingAction === "enroll" || pendingAction === "enable"}
                     >
+                      {pendingAction === "enroll" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : null}
                       Use my own server
                     </Button>
                   </div>
@@ -766,33 +929,46 @@ export function CloudPage() {
               }
             />
           </div>
-          {authStatus?.plan === "pro" ? (
-            <CloudAddonsCard status={status} busy={busy} onBuyAddon={buyAddon} />
-          ) : null}
         </div>
       ) : (
-        <div className="grid items-start gap-4 xl:grid-cols-3">
-          <div className="xl:col-span-2">
+        <div className="w-full">
+          <div className="w-full">
             <Card>
               <CardHeader
-                title="Cloud machine"
+                title="Workspace runner"
                 description={
-                  machine.provider === "byo" ? "Your always-on runner" : "Private to this account"
+                  machine.provider === "byo" ? "Your workspace runner" : "Private workspace runner"
                 }
                 actions={<Badge tone={stateTone(machine.state)}>{machine.state}</Badge>}
               />
               <CardBody className="space-y-4 text-sm">
-                <dl className="grid grid-cols-2 gap-3">
+                <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
-                    <dt className="text-xs text-muted">Region</dt>
-                    <dd className="font-medium text-text">{machine.region}</dd>
+                    <dt className="text-xs text-muted">Machine size</dt>
+                    <dd className="font-medium text-text">
+                      {machine.provider === "byo" ? "Your hardware" : packForSize(machine.size).label}
+                    </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Size</dt>
-                    <dd className="font-medium text-text">{machine.size}</dd>
+                    <dt className="text-xs text-muted">Location</dt>
+                    <dd className="font-medium text-text">
+                      {(() => {
+                        const location = cloudLocations.find((entry) => entry.code === machine.region);
+                        if (!location) return machine.region.toUpperCase();
+                        return `${location.country ? `${location.country} — ` : ""}${location.name}`;
+                      })()}
+                    </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Machine</dt>
+                    <dt className="text-xs text-muted">Connection</dt>
+                    <dd className="font-medium text-text">
+                      {(machine.connectionMode ?? "automatic") === "fixed"
+                        ? `Fixed IP${machine.fixedIp ? ` · ${machine.fixedIp}` : ""}`
+                        : "Automatic"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-xs text-muted">Hardware</dt>
                     <dd className="font-medium text-text">
                       {machine.specs
                         ? `${machine.specs.cpu} · ${machine.specs.memoryMb} MB RAM`
@@ -802,36 +978,103 @@ export function CloudPage() {
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Storage</dt>
+                    <dt className="text-xs text-muted">Cloud storage</dt>
                     <dd className="font-medium text-text">
-                      {machine.specs && machine.specs.storageGb > 0
-                        ? `${machine.specs.storageGb} GB`
-                        : machine.provider === "byo"
-                          ? "Your disk"
-                          : "—"}
+                      {machine.provider === "byo"
+                        ? "Cloud Files in R2"
+                        : `${formatBytes(
+                            status?.addons?.cloudFilesQuotaBytes ??
+                              status?.caps?.cloudFilesQuotaBytes ??
+                              PLAN_CLOUD_FILES_GB * 1024 * 1024 * 1024,
+                          )} · persistent`}
                     </dd>
                   </div>
-
+                  <div>
+                    <dt className="text-xs text-muted">Credit rate</dt>
+                    <dd className="font-medium text-text">
+                      {machine.provider === "byo"
+                        ? "No managed compute credits"
+                        : `~${creditMoney(creditsPerHourForSize(machine.size))} / hour`}
+                    </dd>
+                  </div>
                   <div>
                     <dt className="text-xs text-muted">Key mode</dt>
                     <dd className="font-medium text-text">
                       {machine.keyMode === "escrow" ? "Cloud escrow" : "This device"}
                     </dd>
                   </div>
+                  <div>
+                    <dt className="text-xs text-muted">Profiles</dt>
+                    <dd className="font-medium text-text">{profiles.length} available</dd>
+                  </div>
                 </dl>
+                <div className="rounded-xl border border-line bg-surface2/40 px-3 py-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-xs font-semibold text-text">Network</p>
+                    <span className="text-xs font-medium text-text">
+                      {networkUsage && networkUsage.totalCredits > 0
+                        ? `${creditMoney(networkUsage.totalCredits)} total`
+                        : "No charges yet"}
+                    </span>
+                  </div>
+                  <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+                    <div>
+                      <dt className="text-muted">Fixed IP</dt>
+                      <dd className="font-medium text-text">
+                        {networkUsage && networkUsage.totalHours > 0
+                          ? `${networkUsage.totalHours} h`
+                          : "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Data used</dt>
+                      <dd className="font-medium text-text">
+                        {networkUsage && networkUsage.totalBytes > 0
+                          ? formatBytes(networkUsage.totalBytes)
+                          : "0 B"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-muted">Total cost</dt>
+                      <dd className="font-medium text-text">
+                        {networkUsage ? creditMoney(networkUsage.totalCredits) : "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="mt-2 text-[11px] text-faint">
+                    Fixed IP and data are billed through your Cloud credits. Automatic connection
+                    has no fixed-IP charge.
+                  </p>
+                </div>
                 <p className="text-xs text-muted">
                   Opening the cloud browser lets you choose the profile for this session.
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" onClick={() => void syncProfile()} disabled={busy}>
-                    <UploadCloud className="h-4 w-4" /> Sync profile data
+                  <Button
+                    variant="secondary"
+                    onClick={() => void syncProfile()}
+                    disabled={pendingAction === "sync"}
+                  >
+                    {pendingAction === "sync" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <UploadCloud className="h-4 w-4" />
+                    )}
+                    {syncProgress
+                      ? `Syncing ${syncProgress.done}/${syncProgress.total}…`
+                      : "Sync all profiles"}
                   </Button>
                   <Button
                     variant="secondary"
                     onClick={() => setProfilePickerOpen(true)}
-                    disabled={busy}
+                    disabled={pendingAction === "open"}
                   >
-                    <Cloud className="h-4 w-4" /> Open cloud browser
+                    {pendingAction === "open" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Cloud className="h-4 w-4" />
+                    )}
+                    {pendingAction === "open" ? "Opening…" : "Open cloud browser"}
                   </Button>
                   <Link
                     to="/files?tab=cloud"
@@ -839,16 +1082,48 @@ export function CloudPage() {
                   >
                     <UploadCloud className="h-4 w-4" /> Cloud files
                   </Link>
-                  <Button variant="secondary" onClick={() => void disable()} disabled={busy}>
-                    <Power className="h-4 w-4" />{" "}
+                  <Button
+                    variant="secondary"
+                    onClick={() => void disable()}
+                    disabled={pendingAction === "disable" || pendingAction === "open"}
+                  >
+                    {pendingAction === "disable" ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Power className="h-4 w-4" />
+                    )}
                     {machine.provider === "byo" ? "Remove server" : "Turn off"}
                   </Button>
                   {machine.provider !== "byo" ? (
-                    <Button variant="ghost" onClick={() => setConfirmRemove(true)} disabled={busy}>
-                      <Trash2 className="h-4 w-4" /> Remove setup
+                    <Button
+                      variant="ghost"
+                      onClick={() => setConfirmRemove(true)}
+                      disabled={pendingAction === "remove" || pendingAction === "open"}
+                    >
+                      {pendingAction === "remove" ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="h-4 w-4" />
+                      )}
+                      Remove setup
                     </Button>
                   ) : null}
                 </div>
+                {syncProgress ? (
+                  <div className="rounded-lg border border-brand-500/20 bg-brand-500/5 px-3 py-2">
+                    <p className="text-xs font-medium text-text">
+                      Syncing {syncProgress.label} ({syncProgress.done}/{syncProgress.total})
+                    </p>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface2">
+                      <div
+                        className="h-full rounded-full bg-brand-gradient transition-all"
+                        style={{
+                          width: `${Math.round((syncProgress.done / Math.max(1, syncProgress.total)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : null}
                 {machine.state === "stopped" ? (
                   <p className="rounded-lg bg-surface2 px-3 py-2 text-xs text-muted">
                     Cloud is asleep. It wakes automatically when a scheduled task is due, or when
@@ -856,15 +1131,12 @@ export function CloudPage() {
                   </p>
                 ) : null}
                 <p className="text-xs text-muted">
-                  Sync uploads an encrypted copy of profiles, tasks, and workflows. Cloud escrow
+                  Sync uploads encrypted copies of every local profile, its tasks, and workflows. Cloud escrow
                   lets a scheduled run unlock it while this device is asleep.
                 </p>
               </CardBody>
             </Card>
           </div>
-          {authStatus?.plan === "pro" ? (
-            <CloudAddonsCard status={status} busy={busy} onBuyAddon={buyAddon} />
-          ) : null}
         </div>
       )}
 
@@ -929,7 +1201,7 @@ export function CloudPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={busy || busyRow}
+                          disabled={busyRow}
                           onClick={() => void startSchedule(schedule)}
                         >
                           <Play className="h-3.5 w-3.5" /> Start
@@ -938,7 +1210,7 @@ export function CloudPage() {
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={busy || busyRow}
+                          disabled={busyRow}
                           onClick={() => void pauseScheduleNow(schedule)}
                         >
                           <Pause className="h-3.5 w-3.5" /> Pause
@@ -947,7 +1219,7 @@ export function CloudPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={busy || busyRow}
+                        disabled={busyRow}
                         onClick={() => void runScheduleNow(schedule)}
                       >
                         <Play className="h-3.5 w-3.5" /> Run now
@@ -987,7 +1259,7 @@ export function CloudPage() {
                   size="sm"
                   variant="ghost"
                   onClick={() => void clearRuns()}
-                  disabled={busy || clearingRuns}
+                  disabled={clearingRuns}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {clearingRuns ? "Clearing…" : "Clear finished"}
@@ -1112,7 +1384,7 @@ export function CloudPage() {
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={busy}
+                        disabled={pendingAction === "delete-task"}
                         onClick={() => setDeletingCloudTask(task)}
                         title={
                           task.cloudCopyOf
@@ -1158,7 +1430,7 @@ export function CloudPage() {
                   setProfilePickerOpen(false);
                   void openCloudBrowser(profileId);
                 }}
-                disabled={busy}
+                disabled={pendingAction === "open"}
               >
                 Open browser
               </Button>
@@ -1168,7 +1440,11 @@ export function CloudPage() {
       ) : null}
 
       {remoteLogin ? (
-        <CloudRemoteLoginModal login={remoteLogin} onClose={() => setRemoteLogin(null)} />
+        <CloudRemoteLoginModal
+          login={remoteLogin}
+          onClose={() => setRemoteLogin(null)}
+          onClosed={(login) => void applyCloudBrowserState(login)}
+        />
       ) : null}
 
       <ConfirmDialog
@@ -1182,7 +1458,7 @@ export function CloudPage() {
             : `Remove "${deletingCloudTask?.name ?? "this task"}" from the cloud? It has no desktop copy, so one will be kept on this computer first.`
         }
         confirmLabel="Delete cloud task"
-        busy={busy}
+        busy={pendingAction === "delete-task"}
       />
 
       <ConfirmDialog
@@ -1200,10 +1476,47 @@ export function CloudPage() {
         onClose={() => setConfirmRemove(false)}
         onConfirm={() => void removeSetup()}
         title="Remove cloud setup?"
-        message="This deletes the cloud machine, its volume, and its schedules. Your local profiles, tasks, and recordings stay on this device. You can set cloud up again afterward."
+        message="This deletes the cloud machine and its schedules. Your persistent Cloud Files, local profiles, tasks, and recordings stay. You can set cloud up again afterward."
         confirmLabel="Remove setup"
-        busy={busy}
+        busy={pendingAction === "remove"}
       />
-    </div>
+    
+
+      <Modal
+        open={Boolean(cloudConflict)}
+        onClose={() => setCloudConflict(null)}
+        title="Cloud state conflict"
+      >
+        <div className="space-y-4 text-sm">
+          <p className="text-muted">
+            The cloud browser saved changes, but this computer's profile has newer local
+            changes. Choose which version to keep.
+          </p>
+          <p className="rounded-lg bg-surface2 px-3 py-2 text-xs text-muted">
+            Cloud copy: {new Date(cloudConflict?.result.createdAtMs ?? 0).toLocaleString()}
+            <br />
+            This computer: {new Date(cloudConflict?.result.localUpdatedAtMs ?? 0).toLocaleString()}
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => void resolveCloudConflict(false)}>
+              Keep desktop
+            </Button>
+            <Button
+              onClick={() => void resolveCloudConflict(true)}
+              disabled={pendingAction === "pull"}
+            >
+              Use cloud
+            </Button>
+          </div>
+        </div>
+      </Modal>
+</div>
   );
 }
+
+
+
+
+
+
+

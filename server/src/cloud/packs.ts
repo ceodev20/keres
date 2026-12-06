@@ -1,9 +1,10 @@
 // Cloud machine packs and add-on math. This is the single source of truth for
 // the server; the desktop mirrors the same values for display only.
 //
-// Every pack spends the same nominal compute budget (memory GB x hours), so a
-// smaller machine buys more wall-clock time and more storage, while a larger
-// machine buys fewer hours and less workspace. Add-ons are independent.
+// Machine size changes speed and credit burn, not the plan's credit balance.
+// Weights preserve the original 1x / 2x / 4x memory balance: a larger machine
+// finishes faster but consumes credits faster. Persistent user storage lives
+// in R2 Cloud Files and is independent of the machine.
 
 export type CloudPack = "efficient" | "balanced" | "power";
 
@@ -17,7 +18,8 @@ export interface CloudPackSpec {
   memoryMb: number;
   computeMinutes: number;
   volumeGb: number;
-  cloudFilesBytes: number;
+  /** Multiplier applied to the base compute credit rate (1x = balanced). */
+  creditWeight: number;
 }
 
 const GB = 1024 * 1024 * 1024;
@@ -31,7 +33,7 @@ export const CLOUD_PACKS: Record<CloudPack, CloudPackSpec> = {
     memoryMb: 1024,
     computeMinutes: 300 * 60,
     volumeGb: 10,
-    cloudFilesBytes: 10 * GB,
+    creditWeight: 0.5,
   },
   balanced: {
     key: "balanced",
@@ -41,7 +43,7 @@ export const CLOUD_PACKS: Record<CloudPack, CloudPackSpec> = {
     memoryMb: 2048,
     computeMinutes: 150 * 60,
     volumeGb: 7,
-    cloudFilesBytes: 7 * GB,
+    creditWeight: 1,
   },
   power: {
     key: "power",
@@ -51,13 +53,16 @@ export const CLOUD_PACKS: Record<CloudPack, CloudPackSpec> = {
     memoryMb: 4096,
     computeMinutes: 75 * 60,
     volumeGb: 5,
-    cloudFilesBytes: 5 * GB,
+    creditWeight: 2,
   },
 };
 
 export const COMPUTE_ADDON_MINUTES = 100 * 60;
 export const STORAGE_ADDON_GB = 10;
 export const STORAGE_ADDON_BYTES = STORAGE_ADDON_GB * GB;
+
+/** Persistent R2 Cloud Files included with every paid account. */
+export const PLAN_CLOUD_FILES_BYTES = 10 * GB;
 
 export function isCloudPack(value: unknown): value is CloudPack {
   return value === "efficient" || value === "balanced" || value === "power";
@@ -85,6 +90,6 @@ export function limitsFor(
       quantity * COMPUTE_ADDON_MINUTES +
       Math.max(0, Math.floor(oneTimeComputeMinutes)),
     volumeGb: pack.volumeGb + storageUnits * STORAGE_ADDON_GB,
-    cloudFilesBytes: pack.cloudFilesBytes + storageUnits * STORAGE_ADDON_BYTES,
+    cloudFilesBytes: PLAN_CLOUD_FILES_BYTES + storageUnits * STORAGE_ADDON_BYTES,
   };
 }

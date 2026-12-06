@@ -86,35 +86,55 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
   /** Single operator key for /v1/admin/*. Absent = admin disabled. */
   ADMIN_API_KEY?: string;
+  /** Base64 32-byte AES-GCM key for the operator secret vault. */
+  KERES_VAULT_KEY?: string;
+  /** Deployment label shown by the operator console. */
+  KERES_ENVIRONMENT?: string;
   /** Workers KV binding for pending sign-in links (global across isolates). */
   LINKS?: KVNamespace;
   KERES_API_VERSION?: string;
   /** Canonical public origin used in emailed links and cloud view URLs. */
   PUBLIC_ORIGIN?: string;
-  LEMON_SQUEEZY_API_KEY?: string;
-  LEMON_SQUEEZY_STORE_ID?: string;
-  LEMON_SQUEEZY_VARIANT_ID?: string;
-  LEMON_SQUEEZY_BASE_VARIANT_ID?: string;
-  LEMON_SQUEEZY_COMPUTE_VARIANT_ID?: string;
-  LEMON_SQUEEZY_STORAGE_VARIANT_ID?: string;
-  LEMON_SQUEEZY_COMPUTE_ONCE_VARIANT_ID?: string;
-  LEMON_SQUEEZY_STORAGE_ONCE_VARIANT_ID?: string;
-  /** "false" for live payments; anything else (incl. unset) = test mode. */
-  LEMON_SQUEEZY_TEST_MODE?: string;
-  LEMON_SQUEEZY_WEBHOOK_SECRET?: string;
+  /** Provider-neutral billing (Stage 33). Freemius IDs are product metadata. */
+  FREEMIUS_PRODUCT_ID?: string;
+  FREEMIUS_PLAN_PRO_ID?: string;
+  FREEMIUS_PLAN_AGENCY_ID?: string;
+  FREEMIUS_PACK_10K_ID?: string;
+  FREEMIUS_PACK_60K_ID?: string;
+  FREEMIUS_PACK_150K_ID?: string;
+  FREEMIUS_SECRET_KEY?: string;
+  FREEMIUS_DEVELOPER_ID?: string;
+  FREEMIUS_PUBLIC_KEY?: string;
+  /** "false" switches checkout to production; anything else is sandbox. */
+  FREEMIUS_SANDBOX?: string;
   /** R2 bucket for encrypted profile bundles (ADR-060/061). */
   CLOUD_BUNDLES?: R2Bucket;
   /** Managed cloud provider secrets (server-side only). */
   FLY_API_TOKEN?: string;
   /** Platform Composio project key (ADR-072). Server-only secret. */
   COMPOSIO_API_KEY?: string;
+  /** Managed LLM providers (Stage 32F). Server-only secrets. */
+  DEEPSEEK_API_KEY?: string;
+  DEEPSEEK_BASE_URL?: string;
+  DEEPSEEK_MODEL?: string;
+  OPENROUTER_API_KEY?: string;
+  OPENROUTER_BASE_URL?: string;
+  KERES_LLM_MODEL?: string;
+  KERES_PUBLIC_SITE?: string;
   FLY_APP_NAME?: string;
+  FLY_ORG_SLUG?: string;
   KERES_CLOUD_IMAGE?: string;
   KERES_CLOUD_CONTROL_URL?: string;
   CLOUD_ESCROW_KEY?: string;
   KERES_CLOUD_VOLUME_GB?: string;
   CLOUD_MONTHLY_MINUTES?: string;
   CLOUD_MAX_JOB_MINUTES?: string;
+  /** "1" enables managed credit enforcement for org workspaces. */
+  CLOUD_CREDITS_ENFORCED?: string;
+  /** "1" forces managed Cloud to ephemeral per-run machines (no volumes). */
+  CLOUD_EPHEMERAL_ONLY?: string;
+  /** Retail markup over raw COGS (default 3). */
+  CLOUD_CREDIT_MARKUP?: string;
   /** Cloud Files quota per account; defaults to 10 GiB. */
   CLOUD_FILES_QUOTA_BYTES?: string;
   /** Canonical PWA origin used for cookie/origin checks. */
@@ -126,3 +146,4 @@ export interface Env {
   VAPID_PRIVATE_KEY?: string;
   VAPID_SUBJECT?: string;
 }
+

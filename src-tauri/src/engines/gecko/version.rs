@@ -58,6 +58,9 @@ pub fn parse_version(output: &str) -> Option<String> {
 pub fn detect_version(executable: &Path) -> Result<String, KeresError> {
     let mut command = Command::new(executable);
     command.arg("--version");
+    // Firefox refuses to answer even --version without a display in some
+    // server images. Headless probing is version-only and starts no browser.
+    command.env("MOZ_HEADLESS", "1");
     run_version_probe(&mut command, VERSION_PROBE_TIMEOUT, parse_version)
 }
 

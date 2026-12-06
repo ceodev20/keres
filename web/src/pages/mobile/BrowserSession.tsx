@@ -40,6 +40,7 @@ type PendingControl = {
 };
 
 const MAX_CLIPBOARD = 64_000;
+const SESSION_KEY = "keres.cloud.remote.session";
 const IS_IOS =
   /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -111,6 +112,8 @@ export function BrowserSession() {
   const lastKeyAtRef = useRef(0);
   const chromeTextRef = useRef("");
   const [login, setLogin] = useState<RemoteLogin | null>(null);
+  const [closing, setClosing] = useState(false);
+  const staleCloseRef = useRef<Promise<void>>(Promise.resolve());
   const [state, setState] = useState<State>("starting");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -201,20 +204,57 @@ export function BrowserSession() {
   }, []);
 
   useEffect(() => {
+    const stale = localStorage.getItem(SESSION_KEY);
+    if (stale) {
+      staleCloseRef.current = api
+        .closeRemoteLogin(stale)
+        .then(() => undefined)
+        .catch(() => undefined);
+      localStorage.removeItem(SESSION_KEY);
+    }
     const closeOnPageHide = () => {
       const current = loginRef.current;
       if (!current) return;
-      loginRef.current = null;
-      void fetch(`/api/v1/cloud/remote-login/${encodeURIComponent(current.sessionId)}/close`, {
-        method: "POST",
-        credentials: "same-origin",
-        keepalive: true,
-        headers: { "x-keres-pwa": "1" },
-      }).catch(() => undefined);
+      // Keep the id: if this best-effort beacon is lost, the next app open
+      // closes the stale session before creating a new run.
+      const body = new Blob([JSON.stringify({ token: current.token })], {
+        type: "application/json",
+      });
+      const url = `/api/v1/cloud/remote-login/${encodeURIComponent(current.sessionId)}/close`;
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(url, body);
+      } else {
+        void fetch(url, { method: "POST", credentials: "same-origin", keepalive: true });
+      }
     };
     window.addEventListener("pagehide", closeOnPageHide);
-    return () => window.removeEventListener("pagehide", closeOnPageHide);
+    window.addEventListener("beforeunload", closeOnPageHide);
+    return () => {
+      window.removeEventListener("pagehide", closeOnPageHide);
+      window.removeEventListener("beforeunload", closeOnPageHide);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!login) return;
+    localStorage.setItem(SESSION_KEY, login.sessionId);
+    const beat = () => {
+      void api.heartbeatRemoteLogin(login.sessionId, login.token).catch(() => undefined);
+    };
+    beat();
+    const timer = window.setInterval(beat, 25_000);
+    const visibility = () => {
+      if (document.visibilityState === "visible") beat();
+    };
+    const online = () => beat();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("online", online);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("online", online);
+    };
+  }, [login]);
 
   useEffect(() => {
     return () => window.clearTimeout(toastTimerRef.current);
@@ -654,6 +694,10 @@ export function BrowserSession() {
       refreshing = true;
       const previous = loginRef.current;
       try {
+        if (previous) {
+          loginRef.current = null;
+          await api.closeRemoteLogin(previous.sessionId).catch(() => undefined);
+        }
         const created = await api.remoteLogin(machine, profile, "about:blank", true, viewport());
         if (cancelled) {
           await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
@@ -668,9 +712,6 @@ export function BrowserSession() {
         needsRefresh = false;
         failedConnects = 0;
         offlineSince = 0;
-        if (previous && previous.sessionId !== created.sessionId) {
-          void api.closeRemoteLogin(previous.sessionId).catch(() => undefined);
-        }
         connect(mode);
       } catch {
         if (!cancelled) scheduleReconnect();
@@ -702,6 +743,7 @@ export function BrowserSession() {
       setRemoteClipboard("");
       try {
         if (!machine || !profile) throw new Error("Choose a cloud browser first.");
+        await staleCloseRef.current;
         const created = await api.remoteLogin(machine, profile, "about:blank", true, viewport());
         if (cancelled) {
           await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
@@ -744,7 +786,12 @@ export function BrowserSession() {
       modifierRef.current = { ...EMPTY_MODIFIERS };
       const current = loginRef.current;
       loginRef.current = null;
-      if (current) void api.closeRemoteLogin(current.sessionId).catch(() => undefined);
+      if (current) {
+        void api
+          .closeRemoteLogin(current.sessionId)
+          .then(() => localStorage.removeItem(SESSION_KEY))
+          .catch(() => undefined);
+      }
     };
   }, [machine, profile, attempt, applyDesktopScale, releaseModifiers, closeKeyboardInput]);
 
@@ -1482,10 +1529,21 @@ export function BrowserSession() {
   };
 
   const close = async () => {
+    if (closing) return;
+    setClosing(true);
     const current = loginRef.current;
-    loginRef.current = null;
-    if (current) await api.closeRemoteLogin(current.sessionId).catch(() => undefined);
-    navigate("/mobile/cloud");
+    try {
+      if (current) {
+        await api.closeRemoteLogin(current.sessionId);
+        loginRef.current = null;
+      }
+      localStorage.removeItem(SESSION_KEY);
+      navigate("/mobile/cloud");
+    } catch {
+      showToast("Could not save the cloud browser yet. Try closing again.");
+    } finally {
+      setClosing(false);
+    }
   };
 
   const screenStyle = { "--keyboard-inset": `${keyboardInset}px` } as CSSProperties;

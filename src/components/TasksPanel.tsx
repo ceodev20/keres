@@ -6,7 +6,6 @@ import {
   CircleX,
   Cloud,
   Plus,
-  CloudUpload,
   Copy,
   ListChecks,
   Loader2,
@@ -20,7 +19,8 @@ import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
 import { RunCost } from "./RunCost";
 import { useTaskStore } from "../stores/taskStore";
-import { cloudCopyFor, copyTaskToCloud, runTaskInCloudNow } from "../services/cloud";
+import { CloudRunSheet } from "./cloud/CloudRunSheet";
+import { ScheduleEditor } from "./ScheduleEditor";
 import { LOCAL_REPLAY_AGENT_ID } from "../services/recordingTask";
 import type { AgentSummary, TaskDefinition, TaskStatus } from "../types";
 
@@ -90,6 +90,7 @@ export function TasksPanel({
   const { tasks, loaded, load, initTaskEvents } = useTaskStore();
   const [deleteTarget, setDeleteTarget] = useState<TaskDefinition | null>(null);
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
+  const [cloudTask, setCloudTask] = useState<TaskDefinition | null>(null);
 
   useEffect(() => {
     void initTaskEvents();
@@ -138,7 +139,7 @@ export function TasksPanel({
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
           {scope === "all"
-            ? "Every local task. Run it now, stop it, or open Schedules for schedule controls."
+            ? "Every local task. Run it now, stop it, or adjust its schedule inline. Schedules is the focused view."
             : "Your tasks and their latest run. Scheduled work lives in Schedules."}
         </p>
       )}
@@ -170,6 +171,7 @@ export function TasksPanel({
                     : (agentFor(task.agentId)?.name ?? "agent")
                 }
                 onDelete={() => setDeleteTarget(task)}
+                onCloud={() => setCloudTask(task)}
                 compact={compact}
                 historyOnly={scope !== "all"}
               />
@@ -185,7 +187,7 @@ export function TasksPanel({
           description={
             filterAgentId
               ? "Schedule this task — Keres keeps every run and its history here."
-              : "Create a task with Ask Keres or Capture. Schedules live in the Schedules tab."
+              : "Describe a task, capture your own steps, or use a saved capture. Schedules live in the Schedules tab."
           }
           action={
             !filterAgentId && onCreate ? (
@@ -247,6 +249,12 @@ export function TasksPanel({
         confirmLabel="Delete task"
         message={<>The task and its run history will be removed. Other tasks are not touched.</>}
       />
+      <CloudRunSheet
+        task={cloudTask}
+        open={cloudTask !== null}
+        onClose={() => setCloudTask(null)}
+        onComplete={() => void useTaskStore.getState().load()}
+      />
     </div>
   );
 }
@@ -255,12 +263,14 @@ function TaskRow({
   task,
   agentName,
   onDelete,
+  onCloud,
   compact = false,
   historyOnly = false,
 }: {
   task: TaskDefinition;
   agentName: string;
   onDelete: () => void;
+  onCloud: () => void;
   compact?: boolean;
   historyOnly?: boolean;
 }) {
@@ -268,29 +278,6 @@ function TaskRow({
   const attempts = useTaskStore((state) => state.attemptsByTask[task.id]);
   const loadAttempts = useTaskStore((state) => state.loadAttempts);
   const [expanded, setExpanded] = useState(false);
-  const [cloudBusy, setCloudBusy] = useState(false);
-  const [copyBusy, setCopyBusy] = useState(false);
-  const allTasks = useTaskStore((state) => state.tasks);
-  const isCloudTask = task.executionTarget === "cloud";
-  const existingCopy = cloudCopyFor(allTasks, task.id, "task");
-  const copyCloud = async () => {
-    setCopyBusy(true);
-    try {
-      await copyTaskToCloud(task, "task");
-      await useTaskStore.getState().load();
-      toast(
-        "success",
-        task.schedule
-          ? `"${task.name}" copied to the cloud. Start it from Cloud → Schedules.`
-          : `"${task.name}" copied to the cloud.`,
-      );
-    } catch (cause) {
-      toast("error", cause instanceof Error ? cause.message : "Could not copy to cloud.");
-    } finally {
-      setCopyBusy(false);
-    }
-  };
-
   useEffect(() => {
     if (expanded) void loadAttempts(task.id, true);
   }, [expanded, task.id, loadAttempts]);
@@ -303,18 +290,6 @@ function TaskRow({
 
   const isReplay = task.executionTarget === "recording" || task.executionTarget === "workflow";
   const runningNow = ["queued", "running", "retrying", "cancelling"].includes(task.status);
-  const runCloud = async () => {
-    setCloudBusy(true);
-    try {
-      await runTaskInCloudNow(task.id);
-      toast("success", `"${task.name}" is running in the cloud.`);
-    } catch (cause) {
-      toast("error", cause instanceof Error ? cause.message : "Could not run in the cloud.");
-    } finally {
-      setCloudBusy(false);
-    }
-  };
-
   return (
     <li>
       <Card data-testid={`task-row-${task.id}`}>
@@ -429,22 +404,9 @@ function TaskRow({
                     </IconAction>
                   ) : null}
                   <IconAction
-                    label={
-                      isCloudTask
-                        ? "Cloud task"
-                        : existingCopy
-                          ? "Already in cloud"
-                          : "Copy to cloud"
-                    }
-                    onClick={() => void copyCloud()}
-                    disabled={busy || copyBusy || isCloudTask || Boolean(existingCopy)}
-                  >
-                    <CloudUpload size={14} aria-hidden="true" />
-                  </IconAction>
-                  <IconAction
-                    label="Run in cloud"
-                    onClick={() => void runCloud()}
-                    disabled={busy || cloudBusy}
+                    label={task.schedule ? "Move schedule to Cloud" : "Run in Cloud"}
+                    onClick={onCloud}
+                    disabled={busy}
                   >
                     <Cloud size={14} aria-hidden="true" />
                   </IconAction>
@@ -487,6 +449,8 @@ function TaskRow({
               </IconAction>
             </div>
           </div>
+
+          {!compact && !historyOnly ? <ScheduleEditor task={task} /> : null}
 
           {expanded ? (
             <div
@@ -595,3 +559,4 @@ function IconAction({
     </button>
   );
 }
+

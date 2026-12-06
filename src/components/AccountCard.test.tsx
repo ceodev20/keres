@@ -80,9 +80,7 @@ describe("AccountCard", () => {
     expect(screen.getByText(/3 profiles/i)).toBeInTheDocument();
     expect(screen.getByText(/without one/i)).toBeInTheDocument();
     expect(screen.getByText(/no password/i)).toBeInTheDocument();
-    // The pricing contract renders from the shared table.
-    expect(screen.getByTestId("pricing-table")).toHaveTextContent(/Camoufox \(hardened browser\)/);
-    expect(screen.getByTestId("pricing-table")).toHaveTextContent(/\$29\/mo/);
+    expect(screen.queryByTestId("pricing-table")).not.toBeInTheDocument();
   });
 
   async function startEmailSignIn() {
@@ -194,7 +192,7 @@ describe("AccountCard", () => {
     );
   });
 
-  it("shows Upgrade disabled (not hidden) when local-only", async () => {
+  it("shows Upgrade disabled (not hidden) when the account server is unavailable", async () => {
     mock.authStatus.mockResolvedValue(SIGNED_IN_FREE);
     mock.authBackend.mockResolvedValue({
       mode: "local",
@@ -225,52 +223,13 @@ describe("AccountCard", () => {
     await waitFor(() => expect(mock.authSignOut).toHaveBeenCalled());
   });
 
-  it("disconnect-everything explains scope, then wipes and reloads", async () => {
-    sessionStorage.clear();
-    const reload = vi.fn();
-    const originalLocation = window.location;
-    Object.defineProperty(window, "location", {
-      configurable: true,
-      value: { reload },
-    });
-    try {
-      mock.authDisconnectAll.mockResolvedValue({
-        cleared: ["Keres account session", "Composio key"],
-        failed: [],
-      });
-      render(<AccountCard />);
-      await screen.findByTestId("disconnect-all-section");
-      // First click only arms the confirm — nothing erased yet.
-      fireEvent.click(screen.getByRole("button", { name: /disconnect everything/i }));
-      expect(await screen.findByTestId("disconnect-all-confirm")).toHaveTextContent(/keeps/i);
-      expect(mock.authDisconnectAll).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByTestId("disconnect-all-confirm-button"));
-      await waitFor(() => expect(mock.authDisconnectAll).toHaveBeenCalled());
-      // Report staged for the post-reload render, then a full reload so no
-      // card shows a stale "connected".
-      const staged = sessionStorage.getItem("keres.disconnectAllReport");
-      expect(staged).toContain("Composio key");
-      expect(reload).toHaveBeenCalled();
-    } finally {
-      Object.defineProperty(window, "location", {
-        configurable: true,
-        value: originalLocation,
-      });
-      sessionStorage.clear();
-    }
-  });
-
-  it("shows the wipe report once after reload, then forgets it", async () => {
-    sessionStorage.setItem(
-      "keres.disconnectAllReport",
-      JSON.stringify({ cleared: ["Composio key"], failed: ["AI key: locked"] }),
-    );
+  it("has no account-server editor, local-only switch, or disconnect-all action", async () => {
     render(<AccountCard />);
-    const report = await screen.findByTestId("disconnect-all-report");
-    expect(report).toHaveTextContent("Composio key");
-    expect(report).toHaveTextContent(/couldn't clear/i);
-    // Consumed: a second render has nothing to repeat.
-    expect(sessionStorage.getItem("keres.disconnectAllReport")).toBeNull();
+    await screen.findByTestId("account-card");
+    expect(screen.queryByTestId("backend-advanced-toggle")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backend-url-input")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("backend-local-only")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("disconnect-all-section")).not.toBeInTheDocument();
   });
 
   it("surfaces backend errors with a dismiss action", async () => {
@@ -279,63 +238,6 @@ describe("AccountCard", () => {
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-  });
-
-  it("hides the account server picker until Advanced is opened", async () => {
-    render(<AccountCard />);
-    await screen.findByTestId("account-card");
-    expect(screen.queryByTestId("backend-section")).not.toBeInTheDocument();
-    // Backend status loads on mount (Upgrade button needs it); the picker
-    // itself stays hidden until Advanced is opened.
-    await waitFor(() => expect(mock.authBackend).toHaveBeenCalled());
-    fireEvent.click(screen.getByTestId("backend-advanced-toggle"));
-    expect(await screen.findByTestId("backend-section")).toBeInTheDocument();
-  });
-
-  it("shows the default server and saves a custom one", async () => {
-    mock.authBackend.mockResolvedValue(BACKEND_CONNECTED_DEFAULT);
-    mock.authSetBackend.mockImplementation(async (url: string | null) => ({
-      ...BACKEND_CONNECTED_DEFAULT,
-      url,
-      mode: url ? "connected" : "local",
-    }));
-    render(<AccountCard />);
-    fireEvent.click(await screen.findByTestId("backend-advanced-toggle"));
-    expect(await screen.findByTestId("backend-section")).toBeInTheDocument();
-    expect(screen.getByTestId("backend-status")).toHaveTextContent("Default");
-    const input = screen.getByTestId("backend-url-input") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "https://staging.example.test" } });
-    fireEvent.click(screen.getByTestId("backend-save"));
-    await waitFor(() =>
-      expect(mock.authSetBackend).toHaveBeenCalledWith("https://staging.example.test"),
-    );
-    expect(await screen.findByText(/takes effect immediately/i)).toBeInTheDocument();
-  });
-
-  it("sends null for local-only and surfaces rejection errors", async () => {
-    mock.authBackend.mockResolvedValue(BACKEND_CONNECTED_DEFAULT);
-    mock.authSetBackend.mockResolvedValue({
-      ...BACKEND_CONNECTED_DEFAULT,
-      mode: "local",
-      url: null,
-    });
-    render(<AccountCard />);
-    fireEvent.click(await screen.findByTestId("backend-advanced-toggle"));
-    await screen.findByTestId("backend-section");
-    fireEvent.click(screen.getByTestId("backend-local-only"));
-    await waitFor(() => expect(mock.authSetBackend).toHaveBeenCalledWith(null));
-
-    mock.authSetBackend.mockRejectedValueOnce({ code: "IPC_INVALID_ARGUMENT", message: "nope" });
-    fireEvent.click(screen.getByTestId("backend-save"));
-    expect(await screen.findByRole("alert")).toHaveTextContent("nope");
-  });
-
-  it("reports an environment-managed server as read-only", async () => {
-    mock.authBackend.mockResolvedValue({ ...BACKEND_CONNECTED_DEFAULT, envOverride: true });
-    render(<AccountCard />);
-    fireEvent.click(await screen.findByTestId("backend-advanced-toggle"));
-    expect(await screen.findByText(/managed by your environment/i)).toBeInTheDocument();
-    expect(screen.queryByTestId("backend-url-input")).not.toBeInTheDocument();
   });
 
   it("never banners approval — email proof activates every device", async () => {

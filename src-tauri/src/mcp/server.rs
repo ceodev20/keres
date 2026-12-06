@@ -1,4 +1,4 @@
-﻿//! MCP server core (Stage 11).
+//! MCP server core (Stage 11).
 //!
 //! Transport-independent dispatcher: JSON-RPC parsing, lifecycle, connection
 //! registry, access-preset enforcement, concurrency guarding, cancellation,

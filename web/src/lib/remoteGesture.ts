@@ -1,4 +1,4 @@
-﻿export const TOUCH_SLOP = 8;
+export const TOUCH_SLOP = 8;
 export const TAP_MAX_MS = 500;
 export const WHEEL_STEP = 50;
 

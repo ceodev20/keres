@@ -5,7 +5,7 @@ import { PlugZap } from "lucide-react";
 import { useIntegrationStore } from "../stores/integrationStore";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { useIsKnownFree } from "../lib/entitlement";
-import { COMPOSIO_KEY_PAGE_URL, listAuthConfigs } from "../services/integrations";
+import { COMPOSIO_KEY_PAGE_URL, listAuthConfigs, setIntegrationMode } from "../services/integrations";
 import { copyText, tryOpenExternalUrl } from "../services/opener";
 import type {
   AuthConfig,
@@ -119,6 +119,7 @@ export function IntegrationsCard() {
   const [connectedNotice, setConnectedNotice] = useState<string | null>(null);
   /** Services already configured on the Keres platform account (ADR-072). */
   const [readyServices, setReadyServices] = useState<Array<{ slug: string; label: string }>>([]);
+  const [switchingMode, setSwitchingMode] = useState(false);
 
   useEffect(() => {
     void load();
@@ -151,6 +152,16 @@ export function IntegrationsCard() {
   // pre-managed build/status and behaves exactly as before (BYO key).
   const managed = status?.mode === "managed";
   const health: ConnectorHealth = status?.health ?? "disconnected";
+
+  async function chooseMode(next: "managed" | "byo") {
+    setSwitchingMode(true);
+    try {
+      await setIntegrationMode(next);
+      await load();
+    } finally {
+      setSwitchingMode(false);
+    }
+  }
 
   // Managed mode: every auth config the platform account already has becomes
   // a one-click service (Gmail, Slack, ...). No catalog search, no keys.
@@ -338,6 +349,44 @@ export function IntegrationsCard() {
         }
       />
       <CardBody className="space-y-4">
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Integration mode">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={managed}
+            disabled={switchingMode}
+            onClick={() => void chooseMode("managed")}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              managed
+                ? "border-brand-500 bg-brand-500/5"
+                : "border-line bg-surface hover:border-brand-500/40"
+            }`}
+            data-testid="integration-mode-managed"
+          >
+            <span className="block text-sm font-medium text-text">Keres-managed</span>
+            <span className="mt-1 block text-xs text-muted">
+              One-click services. No key or Composio account.
+            </span>
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!managed}
+            disabled={switchingMode}
+            onClick={() => void chooseMode("byo")}
+            className={`rounded-xl border p-3 text-left transition-colors ${
+              !managed
+                ? "border-brand-500 bg-brand-500/5"
+                : "border-line bg-surface hover:border-brand-500/40"
+            }`}
+            data-testid="integration-mode-byo"
+          >
+            <span className="block text-sm font-medium text-text">My own Composio key</span>
+            <span className="mt-1 block text-xs text-muted">
+              Your project and quota. Key stays in this device&apos;s keyring.
+            </span>
+          </button>
+        </div>
         {isFree && grandfathered ? (
           <p
             className="rounded-lg border border-line bg-surface2 p-3 text-xs text-muted"
@@ -425,6 +474,9 @@ export function IntegrationsCard() {
             </div>
           ) : (
             <div className="space-y-3">
+              <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
+                External integrations are not configured yet. Add your Composio API key below.
+              </p>
               <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">
                 Step 1 — get a Composio key (one time, about a minute)
               </h3>

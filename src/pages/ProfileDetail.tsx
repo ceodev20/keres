@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Fingerprint, Globe2, Play, Square, TerminalSquare, Wifi } from "lucide-react";
 
+import { CloudSyncCard } from "../components/CloudSyncCard";
 import { EnvironmentCard } from "../components/EnvironmentCard";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { NetworkCard } from "../components/NetworkCard";
@@ -294,6 +295,12 @@ function OverviewTab({ profile }: { profile: ProfileDescriptor }) {
           </p>
         </CardBody>
       </Card>
+      <div className="sm:col-span-2">
+        <CloudSyncCard
+          profileId={profile.id}
+          running={profile.status === "RUNNING" || profile.status === "STARTING"}
+        />
+      </div>
     </div>
   );
 }

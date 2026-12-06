@@ -9,7 +9,7 @@ import {
   Globe,
   Home,
   LayoutGrid,
-  MousePointer2,
+  ListPlus,
   PanelRight,
   Search,
   Settings2,
@@ -23,6 +23,7 @@ import { useAppStore } from "../stores/appStore";
 import { initActivityFeed } from "../stores/activityStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
 import { ActivityRail } from "./ActivityRail";
+import { CloudProfileConflictDialog } from "./CloudProfileConflictDialog";
 import { CommandBar } from "./CommandBar";
 import { FloatingHumanRecorder } from "./FloatingHumanRecorder";
 import { HighPriorityNotice } from "./HighPriorityNotice";
@@ -31,9 +32,11 @@ import { SuspendedOverlay } from "./SuspendedOverlay";
 import { TourOverlay } from "./TourOverlay";
 import { ThemeSwitcher } from "./ThemeSwitcher";
 import { UpgradeModal } from "./UpgradeModal";
+import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 import { VersionBadge } from "./VersionBadge";
 import { Toaster } from "./ui";
 import { initNotificationPolling } from "../stores/notificationStore";
+import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { syncCloudProfileCatalog } from "../services/cloud";
 
 const PRIMARY_NAV = [
@@ -47,7 +50,7 @@ const PRIMARY_NAV = [
   { to: "/guide", label: "Guide", icon: BookOpen, end: false },
 ];
 
-/** Developer Mode only (ADR-070) â€” never rendered on the default surface. */
+/** Developer Mode only (ADR-070) — never rendered on the default surface. */
 const DEVELOPER_NAV = [
   { to: "/diagnostics", label: "Diagnostics", icon: TerminalSquare, end: false },
 ];
@@ -58,6 +61,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const developerMode = useDeveloperMode();
   const error = useAppStore((state) => state.error);
+  const flushPendingCloudUploads = useProfileStore((state) => state.flushPendingCloudUploads);
   const runningCount = useRuntimeStore(
     (state) => state.runtimes.filter((runtime) => runtime.state === "RUNNING").length,
   );
@@ -72,6 +76,7 @@ export function AppShell() {
 
   useEffect(() => {
     initRuntimeEvents();
+    initProfileEvents();
     initActivityFeed();
     initNotificationPolling();
   }, []);
@@ -81,6 +86,7 @@ export function AppShell() {
     const sync = async (attempt = 0) => {
       try {
         await syncCloudProfileCatalog();
+        void flushPendingCloudUploads();
       } catch {
         if (!cancelled && attempt < 4) {
           timer = window.setTimeout(() => void sync(attempt + 1), 5_000);
@@ -92,7 +98,7 @@ export function AppShell() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [flushPendingCloudUploads]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -247,9 +253,9 @@ export function AppShell() {
               onClick={() => navigate("/create")}
               data-testid="global-create-task-button"
               className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-500/15 dark:text-brand-300"
-              title="Capture steps or create a task by describing the outcome"
+              title="Create a task: describe it, capture it, or use a saved capture"
             >
-              <MousePointer2 size={12} /> Capture
+              <ListPlus size={12} /> New task
             </button>
             {runningCount > 0 ? (
               <button
@@ -265,6 +271,7 @@ export function AppShell() {
                 {runningCount} live
               </button>
             ) : null}
+            <WorkspaceSwitcher />
             <ThemeSwitcher />
             <NotificationBell />
           </div>
@@ -296,6 +303,7 @@ export function AppShell() {
       <HighPriorityNotice />
       <UpgradeModal />
       <TourOverlay />
+      <CloudProfileConflictDialog />
       <Toaster />
     </div>
   );

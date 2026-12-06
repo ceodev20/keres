@@ -37,6 +37,7 @@ const mock = vi.hoisted(() => ({
   setAccountEnabled: vi.fn(),
   executeIntegrationTool: vi.fn(),
   COMPOSIO_KEY_PAGE_URL: "https://dashboard.composio.dev/login",
+  setIntegrationMode: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../services/integrations", () => mock);
@@ -175,6 +176,29 @@ describe("IntegrationsCard", () => {
 
     expect(screen.queryByTestId("integrations-advanced")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/project api key/i)).not.toBeInTheDocument();
+  });
+
+  it("switches between managed and own Composio key in one place", async () => {
+    mock.integrationsStatus.mockResolvedValue({
+      configured: false,
+      health: "disconnected",
+      accountCount: 0,
+      mode: "managed",
+    });
+    mock.listAccounts.mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <IntegrationsCard />
+      </MemoryRouter>,
+    );
+
+    const managed = await screen.findByTestId("integration-mode-managed");
+    const byo = screen.getByTestId("integration-mode-byo");
+    expect(managed).toHaveAttribute("aria-checked", "true");
+    expect(byo).toHaveAttribute("aria-checked", "false");
+
+    fireEvent.click(byo);
+    await waitFor(() => expect(mock.setIntegrationMode).toHaveBeenCalledWith("byo"));
   });
 
   it("guides key setup in three steps with a key-page shortcut", async () => {

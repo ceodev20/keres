@@ -135,7 +135,8 @@ fn interactive_mode(
     }
 
     let profile_id = std::env::var("KERES_PROFILE_ID").unwrap_or_else(|_| "default".to_string());
-    let _login_url = std::env::var("KERES_LOGIN_URL").unwrap_or_else(|_| "about:blank".to_string());
+    #[cfg(target_os = "linux")]
+    let login_url = std::env::var("KERES_LOGIN_URL").unwrap_or_else(|_| "about:blank".to_string());
     // Launch the selected profile through the same Core the scheduled runs
     // use. This is what makes the choice real: Chromium profiles launch
     // Chromium, Camoufox profiles launch Camoufox with their environment and
@@ -150,11 +151,19 @@ fn interactive_mode(
             }
         }
     }
+    let mut children: Vec<Child> = Vec::new();
+    // Camoufox is a normal Gecko BiDi runtime here. Its first cold start can
+    // be slower than stock Firefox while the variant initializes, so give the
+    // Core launch a larger readiness window instead of bypassing automation.
+    std::env::set_var("KERES_CAMOUFOX_STARTUP_TIMEOUT_MS", "90000");
     core.profiles.launch(&profile_id)?;
     #[cfg(target_os = "linux")]
-    fit_browser_window();
+    {
+        fit_browser_window();
+        let login_url = login_url.clone();
+        std::thread::spawn(move || open_login_url(&login_url));
+    }
 
-    let mut children: Vec<Child> = Vec::new();
     if !vnc_ready {
         children.push(spawn_tool(
             "x11vnc",
@@ -227,6 +236,32 @@ fn interactive_mode(
         let _ = core.sessions.close_session(session_id);
     }
     let _ = core.profiles.stop(&profile_id);
+    let workspace_id = std::env::var("KERES_WORKSPACE_ID").unwrap_or_default();
+    let base_bundle_id = std::env::var("KERES_BUNDLE_ID").unwrap_or_default();
+    let session_id = std::env::var("KERES_SESSION_ID").unwrap_or_default();
+    if !workspace_id.is_empty() && !session_id.is_empty() {
+        match upload_profile_state(
+            client,
+            &profile_id,
+            &workspace_id,
+            &base_bundle_id,
+            &provider_keys,
+            bundle_key.as_ref(),
+        ) {
+            Ok(Some(bundle_id)) => {
+                let _ = client.mark_session_state(&session_id, &bundle_id);
+            }
+            Ok(None) => {
+                // Device-key bundles cannot be re-encrypted by the runner.
+                // Acknowledge so close does not wait for a state that cannot exist.
+                let _ = client.mark_session_state(&session_id, "");
+            }
+            Err(error) => {
+                eprintln!("cloud_profile_state_upload_failed {}", error.message);
+                let _ = client.mark_session_state(&session_id, "");
+            }
+        }
+    }
     core.shutdown();
     let _ = client.sleep();
     result
@@ -550,10 +585,53 @@ fn execute_job_inner(
     // cloud ai_files workspace. Cloud Files is R2, so upload new/changed
     // artifacts before the machine stops. Upload failure must not turn a
     // completed task into a failed job, but it is visible in the runner log.
-    if let Err(error) = upload_changed_artifacts(client, &paths.ai_files_dir, &artifacts_before) {
+    if let Err(error) = upload_changed_artifacts(
+        client,
+        &job.workspace_id,
+        &paths.ai_files_dir,
+        &artifacts_before,
+    ) {
         eprintln!("cloud_artifact_upload_failed {}", error.message);
     }
     result
+}
+
+fn upload_profile_state(
+    client: &CloudClient,
+    profile_id: &str,
+    workspace_id: &str,
+    base_bundle_id: &str,
+    provider_keys: &[(String, String)],
+    bundle_key: Option<&Zeroizing<String>>,
+) -> Result<Option<String>, KeresError> {
+    let Some(passphrase) = bundle_key else {
+        log::info!("cloud_profile_state_skipped reason=device_key");
+        return Ok(None);
+    };
+    let paths = StoragePaths::resolve_headless()?;
+    let output = std::env::temp_dir().join(format!(
+        "keres-cloud-state-{}-{}.json",
+        profile_id,
+        now_ms()
+    ));
+    let created =
+        sync::create_profile_bundle(&paths, passphrase, provider_keys, profile_id, &output);
+    let result = created.and_then(|created| {
+        let bytes = std::fs::read(&output)
+            .map_err(|error| KeresError::io("unable to read cloud state bundle", error))?;
+        let bundle_id = client.sync_profile_bundle(
+            workspace_id,
+            profile_id,
+            base_bundle_id,
+            &created.sha256,
+            created.bytes,
+            passphrase.as_str(),
+            &bytes,
+        )?;
+        Ok(bundle_id)
+    });
+    let _ = std::fs::remove_file(&output);
+    result.map(Some)
 }
 
 const MAX_ARTIFACT_BYTES: u64 = 50 * 1024 * 1024;
@@ -608,6 +686,7 @@ fn hash_file(path: &Path) -> Option<String> {
 
 fn upload_changed_artifacts(
     client: &CloudClient,
+    workspace_id: &str,
     root: &Path,
     before: &HashMap<String, String>,
 ) -> Result<usize, KeresError> {
@@ -623,7 +702,7 @@ fn upload_changed_artifacts(
         if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
             continue;
         }
-        client.upload_artifact(&relative, &bytes)?;
+        client.upload_artifact(workspace_id, &relative, &bytes)?;
         uploaded += 1;
     }
     Ok(uploaded)
@@ -845,38 +924,42 @@ fn wait_for_display(display: &str) -> bool {
 /// launch-time window-size flag; X11 is the only cross-engine way to make the
 /// window fill the interactive frame.
 #[cfg(target_os = "linux")]
+fn browser_window_ids() -> Option<Vec<String>> {
+    let search = |kind: &str, pattern: &str| -> Option<Vec<String>> {
+        let output = Command::new("xdotool")
+            .args(["search", "--onlyvisible", kind, pattern])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        Some(
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    let mut windows = search("--class", "[Cc]hromium|[Ff]irefox|[Cc]amoufox|[Nn]avigator")?;
+    if windows.is_empty() {
+        windows = search("--name", "Chromium|Firefox|Camoufox|Mozilla|Google Chrome")
+            .unwrap_or_default();
+    }
+    Some(windows)
+}
+
+#[cfg(target_os = "linux")]
 fn fit_browser_window() {
     let (width, height) = interactive_screen_size();
     let width = width.to_string();
     let height = height.to_string();
     for _ in 0..24 {
-        let search = |kind: &str, pattern: &str| -> Option<Vec<String>> {
-            let output = Command::new("xdotool")
-                .args(["search", "--onlyvisible", kind, pattern])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .output()
-                .ok()?;
-            Some(
-                String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-            )
-        };
-        let Some(mut windows) =
-            search("--class", "[Cc]hromium|[Ff]irefox|[Cc]amoufox|[Nn]avigator")
-        else {
+        let Some(windows) = browser_window_ids() else {
             log::warn!("cloud_runner_xdotool_unavailable");
             return;
         };
-        if windows.is_empty() {
-            windows = search("--name", "Chromium|Firefox|Camoufox|Mozilla|Google Chrome")
-                .unwrap_or_default();
-        }
         if windows.is_empty() {
             std::thread::sleep(Duration::from_millis(250));
             continue;
@@ -903,6 +986,42 @@ fn fit_browser_window() {
     }
     log::warn!("cloud_runner_browser_fit_skipped: no visible browser window");
 }
+#[cfg(target_os = "linux")]
+fn open_login_url(url: &str) {
+    let url = url.trim();
+    if url.is_empty() || url == "about:blank" {
+        return;
+    }
+    for _ in 0..120 {
+        let Some(windows) = browser_window_ids() else {
+            log::warn!("cloud_runner_login_url_no_xdotool");
+            return;
+        };
+        let Some(id) = windows.first() else {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        };
+        let run = |args: &[&str]| {
+            let _ = Command::new("xdotool")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        };
+        run(&["windowmap", id]);
+        run(&["windowfocus", "--sync", id]);
+        run(&["windowraise", id]);
+        std::thread::sleep(Duration::from_millis(800));
+        run(&["key", "--window", id, "--clearmodifiers", "ctrl+l"]);
+        run(&["type", "--window", id, "--clearmodifiers", "--delay", "20", url]);
+        run(&["key", "--window", id, "Return"]);
+        log::info!("cloud_runner_login_url_opened");
+        return;
+    }
+    log::warn!("cloud_runner_login_url_skipped: no browser window");
+}
+
 fn cloud_error(code: &'static str, message: &str) -> KeresError {
     KeresError::new(code, ErrorCategory::Cloud, message.to_string())
 }

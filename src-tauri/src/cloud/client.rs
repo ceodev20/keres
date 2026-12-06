@@ -81,6 +81,7 @@ impl CloudClient {
         let body = serde_json::json!({
             "runnerVersion": runner_version,
             "imageVersion": image_version,
+            "taskSchemaVersion": crate::tasks::model::TASK_SCHEMA_VERSION,
         });
         let response = self
             .request("POST", "/v1/cloud/runner/ready")
@@ -161,12 +162,136 @@ impl CloudClient {
         Ok(())
     }
 
-    /// Uploads a task artifact into the account's Cloud Files namespace.
-    /// The machine token authorizes the same account as the desktop session.
-    pub fn upload_artifact(&self, path: &str, bytes: &[u8]) -> Result<(), KeresError> {
+    /// Registers and uploads a cloud-origin profile bundle. The machine token
+    /// authenticates the same account as the desktop. The base bundle id lets
+    /// the control plane reject a stale writer.
+    pub fn sync_profile_bundle(
+        &self,
+        workspace_id: &str,
+        profile_group_id: &str,
+        base_bundle_id: &str,
+        sha256: &str,
+        bytes: u64,
+        data_key_b64: &str,
+        bundle_bytes: &[u8],
+    ) -> Result<String, KeresError> {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Synced {
+            bundle_id: String,
+            upload_path: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Started {
+            upload_id: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Part {
+            part_number: u32,
+            etag: String,
+        }
+        let synced: Synced = self
+            .request("POST", "/v1/cloud/profiles/sync")
+            .send_json(serde_json::json!({
+                "workspaceId": workspace_id,
+                "profileGroupId": profile_group_id,
+                "baseBundleId": base_bundle_id,
+                "revision": 1,
+                "sha256": sha256,
+                "bytes": bytes,
+                "keyMode": "escrow",
+                "dataKeyB64": data_key_b64,
+                "source": "cloud",
+            }))
+            .map_err(transport_error)?
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        if bundle_bytes.len() > 10_000_000 {
+            let started: Started = self
+                .request(
+                    "POST",
+                    &format!("{}/start", synced.upload_path.trim_end_matches('/')),
+                )
+                .send_json(serde_json::json!({}))
+                .map_err(transport_error)?
+                .into_json()
+                .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+            let mut parts = Vec::new();
+            for (index, chunk) in bundle_bytes.chunks(20_000_000).enumerate() {
+                let part_number = (index + 1) as u32;
+                let part: Part = self
+                    .request(
+                        "PUT",
+                        &format!(
+                            "{}/part?uploadId={}&partNumber={}",
+                            synced.upload_path.trim_end_matches('/'),
+                            encode_query(&started.upload_id),
+                            part_number
+                        ),
+                    )
+                    .timeout(Duration::from_secs(300))
+                    .set("content-type", "application/octet-stream")
+                    .send_bytes(chunk)
+                    .map_err(transport_error)?
+                    .into_json()
+                    .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+                parts.push(serde_json::json!({
+                    "partNumber": part.part_number,
+                    "etag": part.etag,
+                }));
+            }
+            self.request(
+                "POST",
+                &format!("{}/complete", synced.upload_path.trim_end_matches('/')),
+            )
+            .timeout(Duration::from_secs(120))
+            .send_json(serde_json::json!({
+                "uploadId": started.upload_id,
+                "parts": parts,
+            }))
+            .map_err(transport_error)?;
+        } else {
+            self.request("POST", &synced.upload_path)
+                .timeout(Duration::from_secs(300))
+                .set("content-type", "application/octet-stream")
+                .send_bytes(bundle_bytes)
+                .map_err(transport_error)?;
+        }
+        Ok(synced.bundle_id)
+    }
+
+    /// Acknowledges that an interactive session exported its profile state.
+    pub fn mark_session_state(&self, session_id: &str, bundle_id: &str) -> Result<(), KeresError> {
         self.request(
             "POST",
-            &format!("/v1/cloud/files/upload?path={}", encode_query(path)),
+            &format!(
+                "/v1/cloud/runner/sessions/{}/state",
+                encode_query(session_id)
+            ),
+        )
+        .timeout(Duration::from_secs(30))
+        .send_json(serde_json::json!({ "bundleId": bundle_id }))
+        .map_err(transport_error)?;
+        Ok(())
+    }
+
+    /// Uploads a task artifact into the account's Cloud Files namespace.
+    /// The machine token authorizes the same account as the desktop session.
+    pub fn upload_artifact(
+        &self,
+        workspace_id: &str,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<(), KeresError> {
+        self.request(
+            "POST",
+            &format!(
+                "/v1/cloud/files/upload?path={}&workspaceId={}",
+                encode_query(path),
+                encode_query(workspace_id)
+            ),
         )
         .timeout(Duration::from_secs(300))
         .set("content-type", "application/octet-stream")

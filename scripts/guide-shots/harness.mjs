@@ -372,7 +372,46 @@ export function fixtures(variant = "default") {
       : CONFIG,
     notif_refresh: [],
     cloud_sync_profile_catalog: 0,
-    // --- account --------------------------------------------------------
+    tenancy_list: {
+      organizations: [
+        {
+          org: { orgId: "org_demo", name: "Acme Agency", plan: "pro" },
+          role: "owner",
+          workspaces: [
+            {
+              workspaceId: "ws_client_a",
+              orgId: "org_demo",
+              name: "Client A",
+              status: "active",
+              personal: false,
+              availability: null,
+              llmRoutingMode: "managed",
+              creditBudget: 0,
+              role: "owner",
+              createdAtMs: 1790000000000,
+              updatedAtMs: 1790000000000,
+            },
+          ],
+        },
+      ],
+    },
+    tenancy_credits: {
+      wallet: { orgId: "org_demo", balanceCredits: 42000, reservedCredits: 0, updatedAtMs: 1790000000000 },
+      ledger: [],
+      lots: [],
+    },
+    billing_catalog: {
+      provider: "freemius",
+      configured: true,
+      products: [
+        { sku: "plan_pro", kind: "plan", name: "Pro", priceCents: 2900, currency: "usd", credits: 10000, period: "month", workspaceLimit: 5, bonusPercent: 0 },
+        { sku: "plan_agency", kind: "plan", name: "Agency", priceCents: 14900, currency: "usd", credits: 50000, period: "month", workspaceLimit: 20, bonusPercent: 0 },
+        { sku: "pack_10k", kind: "pack", name: "10,000 credits", priceCents: 1000, currency: "usd", credits: 10000, period: "none", workspaceLimit: 1, bonusPercent: 0 },
+        { sku: "pack_60k", kind: "pack", name: "60,000 credits", priceCents: 5000, currency: "usd", credits: 60000, period: "none", workspaceLimit: 1, bonusPercent: 20 },
+        { sku: "pack_150k", kind: "pack", name: "150,000 credits", priceCents: 10000, currency: "usd", credits: 150000, period: "none", workspaceLimit: 1, bonusPercent: 50 },
+      ],
+    },
+    billing_checkout: { url: "https://checkout.freemius.com/product/46929/plan/82661/" },    // --- account --------------------------------------------------------
     auth_status: {
       signedIn: false,
       displayLabel: null,
@@ -671,6 +710,7 @@ try {
   const callbacks = new Map();
   let nextCallbackId = 1;
   async function invoke(cmd, args) {
+    if (cmd === "plugin:opener|open_url" || cmd === "plugin:shell|open") return null;
     if (cmd === "plugin:event|listen") return 1;
     if (cmd === "plugin:event|unlisten") return null;
     if (typeof cmd === "string" && cmd.startsWith("plugin:log|")) return null;

@@ -86,7 +86,8 @@ pub fn human_recording_cancel_replay(
             "run_id must not be empty",
         )));
     }
-    let flags = state.replay_cancels.lock().map_err(|_| {
+    let workspace = state.workspace();
+    let flags = workspace.replay_cancels.lock().map_err(|_| {
         KeresErrorDto::from(KeresError::internal("replay stop registry unavailable"))
     })?;
     match flags.get(&run_id) {
@@ -105,7 +106,11 @@ pub fn human_recording_cancel_replay(
 pub fn human_recording_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<HumanRecording>, KeresErrorDto> {
-    state.human_recordings.list().map_err(Into::into)
+    state
+        .workspace()
+        .human_recordings
+        .list()
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -114,6 +119,7 @@ pub fn human_recording_get(
     recording_id: String,
 ) -> Result<HumanRecording, KeresErrorDto> {
     state
+        .workspace()
         .human_recordings
         .load(&recording_id)
         .map_err(Into::into)
@@ -129,6 +135,7 @@ pub fn human_recording_compiled(
     recording_id: String,
 ) -> Result<CompiledTask, KeresErrorDto> {
     let recording = state
+        .workspace()
         .human_recordings
         .load(&recording_id)
         .map_err(KeresErrorDto::from)?;
@@ -148,6 +155,7 @@ pub fn human_recording_save(
     }
     // Validate profile exists
     state
+        .workspace()
         .profiles
         .get(&recording.profile_id)
         .map_err(|_| KeresError::invalid_argument("profile not found"))?;
@@ -169,6 +177,7 @@ pub fn human_recording_save(
         step.seq = (i + 1) as u32;
     }
     state
+        .workspace()
         .human_recordings
         .save(&to_save)
         .map_err(KeresErrorDto::from)?;
@@ -181,6 +190,7 @@ pub fn human_recording_delete(
     recording_id: String,
 ) -> Result<bool, KeresErrorDto> {
     state
+        .workspace()
         .human_recordings
         .delete(&recording_id)
         .map_err(Into::into)
@@ -288,7 +298,7 @@ pub async fn human_script_verify(
     page_id: Option<String>,
 ) -> Result<ScriptVerifyDto, KeresErrorDto> {
     use std::collections::BTreeMap;
-    let storage = state.storage.clone();
+    let storage = state.workspace().storage.clone();
     let composio = Arc::clone(&state.composio);
     let sessions = Arc::clone(&state.sessions);
     let automation = Arc::clone(&state.automation);
@@ -572,7 +582,7 @@ pub async fn human_script_generate(
     if request.prompt.trim().is_empty() {
         return Err(KeresError::invalid_argument("describe what the script should do").into());
     }
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     let provider_status = providers.status();
     let prompt = request.prompt.trim().to_string();
     let current_source = request
@@ -620,7 +630,7 @@ pub async fn human_script_generate(
         .filter(|error| !error.is_empty())
         .map(|error| error.chars().take(2_000).collect::<String>())
         .unwrap_or_default();
-    let storage = state.storage.clone();
+    let storage = state.workspace().storage.clone();
     let composio = Arc::clone(&state.composio);
     let sessions = Arc::clone(&state.sessions);
     let automation = Arc::clone(&state.automation);
@@ -1153,7 +1163,7 @@ pub async fn human_script_generate(
                     user = script_repair_message(&prompt, &vars_json, &repair_catalog, &source, &last_failure);
                     continue;
                 }
-                // Parsed �?" now prove it against the live run variables, the
+                // Parsed —?" now prove it against the live run variables, the
                 // same execution the Verify button performs. A draft that
                 // runs here is verified on arrival.
                 let sender = script_composio_sender(&composio);
@@ -1415,7 +1425,7 @@ pub fn human_ai_clean(
     };
 
     // Find first configured provider (AI is optional — fallback to raw if none)
-    let status = state.agents.providers().status();
+    let status = state.workspace().agents.providers().status();
     let configured = status.iter().find(|s| s.configured);
     let Some(cfg) = configured else {
         // No AI configured — return a heuristic formatted fallback so manual flow still works
@@ -1446,11 +1456,13 @@ pub fn human_ai_clean(
         .map(|m| m.id.clone())
         .unwrap_or_else(|| "gpt-4o-mini".to_string());
     let connection = state
+        .workspace()
         .agents
         .providers()
         .connection_for_run(provider_kind, &model)
         .map_err(KeresErrorDto::from)?;
     let adapter = state
+        .workspace()
         .agents
         .providers()
         .adapter(provider_kind)
@@ -1554,7 +1566,7 @@ pub fn human_save_extract_file(
     } else {
         safe_base.chars().take(48).collect()
     };
-    let dir = state.storage.data_dir.join("extracts");
+    let dir = state.workspace().storage.data_dir.join("extracts");
     std::fs::create_dir_all(&dir).map_err(|e| {
         KeresError::storage("unable to create extracts dir").with_context(e.to_string())
     })?;
@@ -1838,9 +1850,9 @@ pub async fn human_ai_run(
     if request.prompt.trim().is_empty() {
         return Err(KeresError::invalid_argument("prompt is required").into());
     }
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     let composio = state.composio.clone();
-    let storage = state.storage.clone();
+    let storage = state.workspace().storage.clone();
     let automation = state.automation.clone();
     let sessions = state.sessions.clone();
     let runtimes = state.runtime.clone();
@@ -2411,7 +2423,7 @@ pub fn human_stage_upload_file(
         .into());
     }
     let (safe_stem, safe_ext) = sanitize_staged_name(&src);
-    let dir = state.storage.data_dir.join("ai_files");
+    let dir = state.workspace().storage.ai_files_dir.clone();
     std::fs::create_dir_all(&dir).map_err(|e| {
         KeresError::storage("unable to create AI workspace").with_context(e.to_string())
     })?;
@@ -2562,6 +2574,7 @@ async fn prepare_live_replay_target(
 > {
     let label = label.to_string();
     let profile = state
+        .workspace()
         .profiles
         .get(profile_id)
         .map_err(KeresErrorDto::from)?;
@@ -2570,7 +2583,7 @@ async fn prepare_live_replay_target(
         rid
     } else {
         log::info!("{label}: launching profile {profile_id} ...");
-        let profiles = state.profiles.clone();
+        let profiles = state.workspace().profiles.clone();
         let pid = profile_id.to_string();
         tauri::async_runtime::spawn_blocking(move || profiles.launch(&pid))
             .await
@@ -2579,6 +2592,7 @@ async fn prepare_live_replay_target(
             })?
             .map_err(KeresErrorDto::from)?;
         state
+            .workspace()
             .profiles
             .get(profile_id)
             .map_err(KeresErrorDto::from)?
@@ -2657,6 +2671,7 @@ pub async fn human_recording_replay(
 ) -> Result<HumanPlaybackResultDto, KeresErrorDto> {
     log::info!("human replay: loading recording {recording_id}");
     let recording = state
+        .workspace()
         .human_recordings
         .load(&recording_id)
         .map_err(KeresErrorDto::from)?;
@@ -2678,7 +2693,7 @@ pub async fn human_recording_replay(
     // file-only and page-blind AI flows run locally without launching or
     // creating a session.
     let needs_browser = crate::human::recording::recording_requires_live_page(&recording, &|id| {
-        state.human_recordings.load(id).ok()
+        state.workspace().human_recordings.load(id).ok()
     });
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
@@ -2696,16 +2711,16 @@ pub async fn human_recording_replay(
     let sessions_clone = sessions.clone();
     let session_id_clone = session_id.clone();
     let page_id_clone = page_id.clone();
-    let ai_manager = state.agents.providers();
+    let ai_manager = state.workspace().agents.providers();
     // "AI decides" steps can reach connected external services (Composio):
     // replay is user-started, so the step's calls are user-authorized.
     let composio = state.composio.clone();
-    let storage = state.storage.clone();
+    let storage = state.workspace().storage.clone();
     // Live progress + user stop: the run id arrives from the frontend (which
     // subscribes to progress first), so the user watches each step and can
     // cancel mid-run instead of staring at a spinner.
-    let (run_id, options) = replay_run_options(&app, &state.replay_cancels, runId);
-    let cancels = state.replay_cancels.clone();
+    let (run_id, options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    let cancels = state.workspace().replay_cancels.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
             &recording_clone,
@@ -2727,7 +2742,7 @@ pub async fn human_recording_replay(
     // Stash this run's promotion verdicts for "Save actions as steps".
     // Memory-only (actions die with the session); a failed run carries none.
     if !result.promotables.is_empty() {
-        if let Ok(mut stash) = state.promote_stash.lock() {
+        if let Ok(mut stash) = state.workspace().promote_stash.lock() {
             stash.insert(recording_id.clone(), result.promotables.clone());
         }
     }
@@ -2776,7 +2791,8 @@ pub async fn human_recording_promote_preview(
     state: State<'_, AppState>,
     recording_id: String,
 ) -> Result<Vec<crate::human::promote::PromotedCandidate>, KeresErrorDto> {
-    let stash = state
+    let workspace = state.workspace();
+    let stash = workspace
         .promote_stash
         .lock()
         .map_err(|_| KeresErrorDto::from(KeresError::internal("promotion stash unavailable")))?;
@@ -2798,7 +2814,8 @@ pub async fn human_recording_promote_apply(
     step_seq: u32,
 ) -> Result<PromotedCopy, KeresErrorDto> {
     let candidate = {
-        let stash = state.promote_stash.lock().map_err(|_| {
+        let workspace = state.workspace();
+        let stash = workspace.promote_stash.lock().map_err(|_| {
             KeresErrorDto::from(KeresError::internal("promotion stash unavailable"))
         })?;
         stash
@@ -2822,6 +2839,7 @@ pub async fn human_recording_promote_apply(
         ))));
     }
     let recording = state
+        .workspace()
         .human_recordings
         .load(&recording_id)
         .map_err(KeresErrorDto::from)?;
@@ -2903,12 +2921,13 @@ pub async fn human_recording_promote_apply(
     cached.updated_at_ms = crate::runtime::model::now_millis();
     cached.steps = steps;
     state
+        .workspace()
         .human_recordings
         .save(&cached)
         .map_err(KeresErrorDto::from)?;
     // The stash is single-use per replay: a second apply would duplicate the
     // same splice onto a stale recording.
-    if let Ok(mut stash) = state.promote_stash.lock() {
+    if let Ok(mut stash) = state.workspace().promote_stash.lock() {
         stash.remove(&recording_id);
     }
     Ok(PromotedCopy {
@@ -3140,7 +3159,7 @@ pub async fn human_recording_replay_draft(
         step.seq = (i + 1) as u32;
     }
     let needs_browser = crate::human::recording::recording_requires_live_page(&recording, &|id| {
-        state.human_recordings.load(id).ok()
+        state.workspace().human_recordings.load(id).ok()
     });
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
@@ -3158,14 +3177,14 @@ pub async fn human_recording_replay_draft(
     let sessions_clone = sessions.clone();
     let session_id_clone = session_id.clone();
     let page_id_clone = page_id.clone();
-    let ai_manager = state.agents.providers();
+    let ai_manager = state.workspace().agents.providers();
     // Same connector access as saved-recording replay: a draft's "AI
     // decides" steps may use connected external services.
     let composio = state.composio.clone();
-    let storage = state.storage.clone();
+    let storage = state.workspace().storage.clone();
     // Same live-progress + stop wiring as saved-recording replay.
-    let (run_id, options) = replay_run_options(&app, &state.replay_cancels, runId);
-    let cancels = state.replay_cancels.clone();
+    let (run_id, options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    let cancels = state.workspace().replay_cancels.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
             &recording_clone,
@@ -3244,7 +3263,7 @@ pub fn human_resolve_upload_path(
     state: State<'_, AppState>,
     name: String,
 ) -> Result<String, KeresErrorDto> {
-    crate::human::playback::resolve_replay_upload_path(Some(&state.storage), &name)
+    crate::human::playback::resolve_replay_upload_path(Some(&state.workspace().storage), &name)
         .map_err(KeresErrorDto::from)
 }
 

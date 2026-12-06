@@ -1,8 +1,8 @@
-Worked for 11s
+﻿Worked for 11s
 
-Absolutely. Iâ€™d update it to reflect Stage 23 as the current completed stage and replace the old, overly fragmented post-Stage-23 roadmap with the simpler productization path we just agreed on.
+Absolutely. IÃ¢â‚¬â„¢d update it to reflect Stage 23 as the current completed stage and replace the old, overly fragmented post-Stage-23 roadmap with the simpler productization path we just agreed on.
 
-Keres Browser â€” Development Stages
+Keres Browser Ã¢â‚¬â€ Development Stages
 
 Version: 2.0
 Date: August 2026
@@ -16,7 +16,7 @@ Keres is a local-first browser runtime and autonomous agent platform.
 
 Keres should not attempt to rebuild infrastructure that already exists.
 
-Â«Do not rebuild what already exists. Integrate the layers we have already designed, then add the next capability.Â»
+Ã‚Â«Do not rebuild what already exists. Integrate the layers we have already designed, then add the next capability.Ã‚Â»
 
 The product should remain:
 
@@ -44,9 +44,9 @@ Users should choose understandable options rather than configure low-level syste
 Prefer:
 
 Browser Identity
-â”œâ”€â”€ Balanced
-â”œâ”€â”€ Privacy-focused
-â””â”€â”€ Custom
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Balanced
+Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Privacy-focused
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ Custom
 
 over exposing:
 
@@ -87,11 +87,11 @@ Core Keres functionality must work without cloud services.
 Cloud capabilities are optional extensions.
 
 Local Keres
-    â†“
+    Ã¢â€ â€œ
 Optional Keres Account
-    â†“
+    Ã¢â€ â€œ
 Optional Sync
-    â†“
+    Ã¢â€ â€œ
 Optional Cloud Execution
 
 5. Keres Owns the Core
@@ -129,30 +129,30 @@ Keres should not unnecessarily own:
 
 Keres is organized around four conceptual layers.
 
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚                 Keres Product                 â”‚
-â”‚                                               â”‚
-â”‚  Profiles Â· Agents Â· Tasks Â· Scheduler        â”‚
-â”‚  Memory Â· Permissions Â· Results Â· UX          â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                        â”‚
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚              Keres Browser Platform           â”‚
-â”‚                                               â”‚
-â”‚ Runtime Â· Sessions Â· Automation Â· MCP         â”‚
-â”‚ Chromium Â· Gecko Â· Network Â· Fingerprint      â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                        â”‚
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚              External Infrastructure          â”‚
-â”‚                                               â”‚
-â”‚ Composio Â· Koofr Â· Cloud Providers            â”‚
-â”‚ AI Providers Â· Payment Provider               â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
+Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+Ã¢â€â€š                 Keres Product                 Ã¢â€â€š
+Ã¢â€â€š                                               Ã¢â€â€š
+Ã¢â€â€š  Profiles Ã‚Â· Agents Ã‚Â· Tasks Ã‚Â· Scheduler        Ã¢â€â€š
+Ã¢â€â€š  Memory Ã‚Â· Permissions Ã‚Â· Results Ã‚Â· UX          Ã¢â€â€š
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+                        Ã¢â€â€š
+Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Â¼Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+Ã¢â€â€š              Keres Browser Platform           Ã¢â€â€š
+Ã¢â€â€š                                               Ã¢â€â€š
+Ã¢â€â€š Runtime Ã‚Â· Sessions Ã‚Â· Automation Ã‚Â· MCP         Ã¢â€â€š
+Ã¢â€â€š Chromium Ã‚Â· Gecko Ã‚Â· Network Ã‚Â· Fingerprint      Ã¢â€â€š
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+                        Ã¢â€â€š
+Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Â¼Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+Ã¢â€â€š              External Infrastructure          Ã¢â€â€š
+Ã¢â€â€š                                               Ã¢â€â€š
+Ã¢â€â€š Composio Ã‚Â· Koofr Ã‚Â· Cloud Providers            Ã¢â€â€š
+Ã¢â€â€š AI Providers Ã‚Â· Payment Provider               Ã¢â€â€š
+Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
 
 The principle is:
 
-Â«Keres owns orchestration. Mature external systems provide specialized capabilities.Â»
+Ã‚Â«Keres owns orchestration. Mature external systems provide specialized capabilities.Ã‚Â»
 
 ---
 
@@ -161,23 +161,23 @@ The principle is:
 All Keres execution surfaces ultimately use the same runtime contracts.
 
 Desktop
-   â”‚
+   Ã¢â€â€š
 CLI
-   â”‚
+   Ã¢â€â€š
 Server / Cloud
-   â”‚
-   â–¼
+   Ã¢â€â€š
+   Ã¢â€“Â¼
 Keres APIs
-   â”‚
-   â–¼
+   Ã¢â€â€š
+   Ã¢â€“Â¼
 Keres Runtime
-   â”‚
-   â–¼
+   Ã¢â€â€š
+   Ã¢â€“Â¼
 Engine Adapter
-   â”‚
-   â”œâ”€â”€ Chromium
-   â”‚
-   â””â”€â”€ Gecko
+   Ã¢â€â€š
+   Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Chromium
+   Ã¢â€â€š
+   Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ Gecko
 
 There must not be separate browser-control implementations for Desktop, CLI, Server, or Cloud.
 
@@ -188,21 +188,21 @@ There must not be separate browser-control implementations for Desktop, CLI, Ser
 Agents operate through Keres contracts.
 
 Agent
-  â†“
+  Ã¢â€ â€œ
 Agent Runtime
-  â†“
+  Ã¢â€ â€œ
 Permission Engine
-  â†“
+  Ã¢â€ â€œ
 Task Runtime
-  â†“
+  Ã¢â€ â€œ
 Automation API
-  â†“
+  Ã¢â€ â€œ
 Session API
-  â†“
+  Ã¢â€ â€œ
 Runtime API
-  â†“
+  Ã¢â€ â€œ
 Engine Adapter
-  â†“
+  Ã¢â€ â€œ
 Chromium / Gecko
 
 Agents must never directly depend on:
@@ -226,22 +226,22 @@ Keres should not become an integration marketplace.
 External service integrations are delegated to specialized providers.
 
 Keres
-  â”‚
-  â”œâ”€â”€ Browser
-  â”œâ”€â”€ Agent
-  â”œâ”€â”€ Task
-  â”œâ”€â”€ Scheduler
-  â””â”€â”€ Result
-          â”‚
-          â–¼
+  Ã¢â€â€š
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Browser
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Agent
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Task
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Scheduler
+  Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ Result
+          Ã¢â€â€š
+          Ã¢â€“Â¼
       Composio
-          â”‚
-          â”œâ”€â”€ Email
-          â”œâ”€â”€ Slack
-          â”œâ”€â”€ Discord
-          â”œâ”€â”€ CRM
-          â”œâ”€â”€ SaaS
-          â””â”€â”€ Other services
+          Ã¢â€â€š
+          Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Email
+          Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Slack
+          Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Discord
+          Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ CRM
+          Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ SaaS
+          Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ Other services
 
 Keres owns the task and result.
 
@@ -256,18 +256,18 @@ Keres is not a cloud provider.
 Users own their cloud-provider accounts and infrastructure billing.
 
 User
-  â”‚
-  â–¼
+  Ã¢â€â€š
+  Ã¢â€“Â¼
 Keres
-  â”‚
-  â”‚ authorized provider connection
-  â–¼
+  Ã¢â€â€š
+  Ã¢â€â€š authorized provider connection
+  Ã¢â€“Â¼
 User's Cloud Provider
-  â”‚
-  â”œâ”€â”€ Infrastructure
-  â”œâ”€â”€ Compute
-  â”œâ”€â”€ Storage
-  â””â”€â”€ Billing
+  Ã¢â€â€š
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Infrastructure
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Compute
+  Ã¢â€Å“Ã¢â€â‚¬Ã¢â€â‚¬ Storage
+  Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬ Billing
 
 Keres orchestrates deployment but does not:
 
@@ -287,7 +287,7 @@ The following stages establish the Keres Browser Platform and Agent Platform fou
 
 ---
 
-Stage 1 â€” Foundation
+Stage 1 Ã¢â‚¬â€ Foundation
 
 Status: COMPLETE
 
@@ -310,7 +310,7 @@ Delivered
 
 ---
 
-Stage 2 â€” Core Runtime
+Stage 2 Ã¢â‚¬â€ Core Runtime
 
 Status: COMPLETE
 
@@ -336,7 +336,7 @@ Delivered
 
 ---
 
-Stage 3 â€” Profile System
+Stage 3 Ã¢â‚¬â€ Profile System
 
 Status: COMPLETE
 
@@ -361,7 +361,7 @@ Delivered
 
 ---
 
-Stage 4 â€” Chromium Engine
+Stage 4 Ã¢â‚¬â€ Chromium Engine
 
 Status: COMPLETE
 
@@ -386,7 +386,7 @@ Keres does not rebuild Chromium unnecessarily.
 
 ---
 
-Stage 5 â€” Gecko Engine
+Stage 5 Ã¢â‚¬â€ Gecko Engine
 
 Status: COMPLETE
 
@@ -409,7 +409,7 @@ Delivered
 
 ---
 
-Stage 6 â€” Engine Architecture
+Stage 6 Ã¢â‚¬â€ Engine Architecture
 
 Status: COMPLETE
 
@@ -430,7 +430,7 @@ Delivered
 
 ---
 
-Stage 7 â€” Fingerprint Architecture
+Stage 7 Ã¢â‚¬â€ Fingerprint Architecture
 
 Status: COMPLETE
 
@@ -457,7 +457,7 @@ Fingerprint properties are treated as a coherent environment rather than indepen
 
 ---
 
-Stage 7A â€” Engine-Level Fingerprint Hardening
+Stage 7A Ã¢â‚¬â€ Engine-Level Fingerprint Hardening
 
 Status: COMPLETE
 
@@ -469,7 +469,7 @@ Delivered
 - Gecko hardening
 - Engine variants
 - Camoufox integration
-- Manifest â†’ engine configuration
+- Manifest Ã¢â€ â€™ engine configuration
 - Media capability consistency
 - WebDriver behavior consistency
 - Engine capability matrices
@@ -483,13 +483,13 @@ Keres makes no universal undetectability claims.
 
 It does not promise:
 
-Â«"You cannot be detected."Â»
+Ã‚Â«"You cannot be detected."Ã‚Â»
 
 It provides controlled, measurable browser-environment behavior.
 
 ---
 
-Stage 8 â€” Network Architecture
+Stage 8 Ã¢â‚¬â€ Network Architecture
 
 Status: COMPLETE
 
@@ -511,18 +511,18 @@ Delivered
 
 ---
 
-Stage 9 â€” Session System
+Stage 9 Ã¢â‚¬â€ Session System
 
 Status: COMPLETE
 
 Build browser sessions above profiles and runtimes.
 
 Profile
-   â†“
+   Ã¢â€ â€œ
 Runtime
-   â†“
+   Ã¢â€ â€œ
 Session
-   â†“
+   Ã¢â€ â€œ
 Pages / Contexts
 
 Delivered
@@ -540,7 +540,7 @@ Delivered
 
 ---
 
-Stage 10 â€” Automation API
+Stage 10 Ã¢â‚¬â€ Automation API
 
 Status: COMPLETE
 
@@ -571,7 +571,7 @@ Delivered
 
 ---
 
-Stage 11 â€” Native MCP
+Stage 11 Ã¢â‚¬â€ Native MCP
 
 Status: COMPLETE
 
@@ -599,7 +599,7 @@ Users do not need to separately install and configure Playwright MCP to use Kere
 
 ---
 
-Stage 12 â€” Playwright Compatibility
+Stage 12 Ã¢â‚¬â€ Playwright Compatibility
 
 Status: COMPLETE
 
@@ -623,7 +623,7 @@ Delivered
 
 ---
 
-Stage 13 â€” Compatibility & Detection Lab
+Stage 13 Ã¢â‚¬â€ Compatibility & Detection Lab
 
 Status: COMPLETE
 
@@ -652,7 +652,7 @@ It does not make universal invisibility claims.
 
 ---
 
-Stage 14 â€” Keres Experience System
+Stage 14 Ã¢â‚¬â€ Keres Experience System
 
 Status: COMPLETE
 
@@ -693,7 +693,7 @@ Technical complexity remains progressively disclosed.
 
 ---
 
-Stage 15 â€” Reliability & Performance
+Stage 15 Ã¢â‚¬â€ Reliability & Performance
 
 Status: COMPLETE
 
@@ -716,7 +716,7 @@ Delivered
 
 ---
 
-Stage 16 â€” Security & Privacy
+Stage 16 Ã¢â‚¬â€ Security & Privacy
 
 Status: COMPLETE
 
@@ -739,7 +739,7 @@ Delivered
 
 ---
 
-Stage 17 â€” Updates & Distribution
+Stage 17 Ã¢â‚¬â€ Updates & Distribution
 
 Status: COMPLETE
 
@@ -760,7 +760,7 @@ Delivered
 
 ---
 
-Stage 18 â€” Enterprise Foundation
+Stage 18 Ã¢â‚¬â€ Enterprise Foundation
 
 Status: COMPLETE
 
@@ -789,7 +789,7 @@ Those capabilities come later through authenticated backend/cloud architecture.
 
 ---
 
-Stage 19 â€” Agent Platform Integration
+Stage 19 Ã¢â‚¬â€ Agent Platform Integration
 
 Status: COMPLETE
 
@@ -798,29 +798,29 @@ Connect the agent architecture to the completed Browser Platform.
 Delivered
 
 User
- â†“
+ Ã¢â€ â€œ
 Agent
- â†“
+ Ã¢â€ â€œ
 Provider
- â†“
+ Ã¢â€ â€œ
 Profile
- â†“
+ Ã¢â€ â€œ
 Goal
- â†“
+ Ã¢â€ â€œ
 Runtime
- â†“
+ Ã¢â€ â€œ
 Permission
- â†“
+ Ã¢â€ â€œ
 Automation
- â†“
+ Ã¢â€ â€œ
 Browser
- â†“
+ Ã¢â€ â€œ
 Observation
- â†“
+ Ã¢â€ â€œ
 Decision
- â†“
+ Ã¢â€ â€œ
 Action
- â†“
+ Ã¢â€ â€œ
 Result
 
 The agent cannot bypass:
@@ -832,7 +832,7 @@ The agent cannot bypass:
 
 ---
 
-Stage 20 â€” Agent Execution
+Stage 20 Ã¢â‚¬â€ Agent Execution
 
 Status: COMPLETE
 
@@ -861,7 +861,7 @@ Delivered
 
 ---
 
-Stage 21 â€” Agent Memory & Context
+Stage 21 Ã¢â‚¬â€ Agent Memory & Context
 
 Status: COMPLETE
 
@@ -892,18 +892,18 @@ Memory remains:
 
 ---
 
-Stage 22 â€” Agent Permissions & Human-in-the-Loop
+Stage 22 Ã¢â‚¬â€ Agent Permissions & Human-in-the-Loop
 
 Status: COMPLETE
 
 Establish the authorization boundary for agent actions.
 
 Agent
- â†“
+ Ã¢â€ â€œ
 Requested Action
- â†“
+ Ã¢â€ â€œ
 Permission Engine
- â†“
+ Ã¢â€ â€œ
 Allow / Deny / Ask Human
 
 Delivered
@@ -922,7 +922,7 @@ Delivered
 
 ---
 
-Stage 23 â€” Task System
+Stage 23 Ã¢â‚¬â€ Task System
 
 Status: COMPLETE
 
@@ -971,7 +971,7 @@ The objective is to turn the completed platform into a complete product.
 
 ---
 
-Stage 24 â€” Scheduler
+Stage 24 Ã¢â‚¬â€ Scheduler
 
 Status: COMPLETE (ADR-029)
 
@@ -994,7 +994,7 @@ Delivered
 - Pause/resume, enable/disable, remove
 - Schedule history (attempt trigger stamps: manual vs scheduled)
 - Scheduler events (triggered / missed / skipped / expired)
-- Task â†’ Schedule relationship (one embedded schedule per task)
+- Task Ã¢â€ â€™ Schedule relationship (one embedded schedule per task)
 - Deterministic schedule engine shared by scanner and UI preview
 - No new dependencies; no permission-model change; no second runtime
 
@@ -1016,7 +1016,7 @@ Deliverables
 - Pause/resume
 - Schedule history
 - Scheduler events
-- Task â†’ Schedule relationship
+- Task Ã¢â€ â€™ Schedule relationship
 
 UX
 
@@ -1037,19 +1037,19 @@ Boundary
 
 The Scheduler owns:
 
-Â«When should this task run?Â»
+Ã‚Â«When should this task run?Ã‚Â»
 
 The Task System owns:
 
-Â«What should happen?Â»
+Ã‚Â«What should happen?Ã‚Â»
 
 The Agent System owns:
 
-Â«How should it happen?Â»
+Ã‚Â«How should it happen?Ã‚Â»
 
 ---
 
-Stage 25 â€” Composio Integration
+Stage 25 Ã¢â‚¬â€ Composio Integration
 
 Status: NEXT
 
@@ -1058,13 +1058,13 @@ Integrate Composio as Keres's external service integration layer.
 Architecture
 
 Keres Task
-    â†“
+    Ã¢â€ â€œ
 Agent
-    â†“
+    Ã¢â€ â€œ
 Task Result / Event
-    â†“
+    Ã¢â€ â€œ
 Composio
-    â†“
+    Ã¢â€ â€œ
 External Service
 
 Deliverables
@@ -1102,7 +1102,7 @@ Composio owns that integration surface.
 
 ---
 
-Stage 26 â€” Keres Authentication & Licensing
+Stage 26 Ã¢â‚¬â€ Keres Authentication & Licensing
 
 Status: PLANNED
 
@@ -1135,20 +1135,20 @@ Principle
 Authentication must not become a dependency for basic local browser functionality.
 
 Free Keres
-    â†“
+    Ã¢â€ â€œ
 Local browser + automation + agents
 
 Premium capabilities may require:
 
 Keres Account
-    â†“
+    Ã¢â€ â€œ
 Entitlement
-    â†“
+    Ã¢â€ â€œ
 Premium Feature
 
 ---
 
-Stage 27 â€” Keres Backend API
+Stage 27 Ã¢â‚¬â€ Keres Backend API
 
 Status: PLANNED
 
@@ -1183,7 +1183,7 @@ Do not move local Keres functionality into the backend unless there is a clear r
 
 ---
 
-Stage 28 â€” Keres CLI
+Stage 28 Ã¢â‚¬â€ Keres CLI
 
 Status: PLANNED
 
@@ -1230,7 +1230,7 @@ It must not implement a second runtime.
 
 ---
 
-Stage 29 â€” Cloud Sync with Koofr
+Stage 29 Ã¢â‚¬â€ Cloud Sync with Koofr
 
 Status: PLANNED
 
@@ -1256,13 +1256,13 @@ Potentially:
 Architecture
 
 Keres Desktop
-      â†“
+      Ã¢â€ â€œ
 Sync Engine
-      â†“
+      Ã¢â€ â€œ
 Koofr
-      â†‘
+      Ã¢â€ â€˜
 Sync Engine
-      â†‘
+      Ã¢â€ â€˜
 Keres Desktop
 
 Requirements
@@ -1290,7 +1290,7 @@ Local data remains usable when synchronization is unavailable.
 
 ---
 
-Stage 30 â€” Backup & Restore
+Stage 30 Ã¢â‚¬â€ Backup & Restore
 
 Status: PLANNED
 
@@ -1317,14 +1317,14 @@ Boundary
 Backup is not synchronization.
 
 Sync
-â†’ Keeps devices aligned.
+Ã¢â€ â€™ Keeps devices aligned.
 
 Backup
-â†’ Preserves recoverable historical state.
+Ã¢â€ â€™ Preserves recoverable historical state.
 
 ---
 
-Stage 31 â€” Cloud Execution
+Stage 31 Ã¢â‚¬â€ Cloud Execution
 
 Status: LATER
 
@@ -1337,17 +1337,17 @@ Allow users to run Keres remotely without manually managing servers.
 Architecture
 
 Keres Desktop
-      â†“
+      Ã¢â€ â€œ
 Keres Backend
-      â†“
+      Ã¢â€ â€œ
 Provider Authorization
-      â†“
+      Ã¢â€ â€œ
 User's Cloud Provider
-      â†“
+      Ã¢â€ â€œ
 Keres Cloud Runtime
-      â†“
+      Ã¢â€ â€œ
 Agent / Task
-      â†“
+      Ã¢â€ â€œ
 Browser Runtime
 
 Provider Model
@@ -1357,15 +1357,15 @@ Keres should support cloud providers that can provide a sufficiently seamless au
 Preferred model:
 
 User
- â†“
+ Ã¢â€ â€œ
 Select Provider
- â†“
+ Ã¢â€ â€œ
 Connect Provider Account
- â†“
+ Ã¢â€ â€œ
 Select Region
- â†“
+ Ã¢â€ â€œ
 Select Hardware
- â†“
+ Ã¢â€ â€œ
 Deploy
 
 The provider remains responsible for:
@@ -1428,42 +1428,42 @@ These should become stages only when there is a concrete requirement.
 
 The intended mature Keres architecture is:
 
-                         â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-                         â”‚   Keres Desktop   â”‚
-                         â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                                   â”‚
-                    â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-                    â”‚       Keres Product        â”‚
-                    â”‚                             â”‚
-                    â”‚ Profiles                    â”‚
-                    â”‚ Agents                      â”‚
-                    â”‚ Tasks                       â”‚
-                    â”‚ Scheduler                   â”‚
-                    â”‚ Memory                      â”‚
-                    â”‚ Permissions                 â”‚
-                    â”‚ Results                     â”‚
-                    â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                                   â”‚
-                    â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â–¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-                    â”‚     Browser Platform        â”‚
-                    â”‚                             â”‚
-                    â”‚ Runtime                     â”‚
-                    â”‚ Sessions                    â”‚
-                    â”‚ Automation                  â”‚
-                    â”‚ MCP                         â”‚
-                    â”‚ Chromium / Gecko            â”‚
-                    â”‚ Network                     â”‚
-                    â”‚ Fingerprint                 â”‚
-                    â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                                   â”‚
-              â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-              â”‚                    â”‚                    â”‚
-              â–¼                    â–¼                    â–¼
-         â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”         â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”       â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-         â”‚Composio â”‚         â”‚  Koofr   â”‚       â”‚Cloud Providerâ”‚
-         â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜         â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜       â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-              â”‚                    â”‚                    â”‚
-              â–¼                    â–¼                    â–¼
+                         Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+                         Ã¢â€â€š   Keres Desktop   Ã¢â€â€š
+                         Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+                                   Ã¢â€â€š
+                    Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Â¼Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+                    Ã¢â€â€š       Keres Product        Ã¢â€â€š
+                    Ã¢â€â€š                             Ã¢â€â€š
+                    Ã¢â€â€š Profiles                    Ã¢â€â€š
+                    Ã¢â€â€š Agents                      Ã¢â€â€š
+                    Ã¢â€â€š Tasks                       Ã¢â€â€š
+                    Ã¢â€â€š Scheduler                   Ã¢â€â€š
+                    Ã¢â€â€š Memory                      Ã¢â€â€š
+                    Ã¢â€â€š Permissions                 Ã¢â€â€š
+                    Ã¢â€â€š Results                     Ã¢â€â€š
+                    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+                                   Ã¢â€â€š
+                    Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€“Â¼Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+                    Ã¢â€â€š     Browser Platform        Ã¢â€â€š
+                    Ã¢â€â€š                             Ã¢â€â€š
+                    Ã¢â€â€š Runtime                     Ã¢â€â€š
+                    Ã¢â€â€š Sessions                    Ã¢â€â€š
+                    Ã¢â€â€š Automation                  Ã¢â€â€š
+                    Ã¢â€â€š MCP                         Ã¢â€â€š
+                    Ã¢â€â€š Chromium / Gecko            Ã¢â€â€š
+                    Ã¢â€â€š Network                     Ã¢â€â€š
+                    Ã¢â€â€š Fingerprint                 Ã¢â€â€š
+                    Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+                                   Ã¢â€â€š
+              Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â¼Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+              Ã¢â€â€š                    Ã¢â€â€š                    Ã¢â€â€š
+              Ã¢â€“Â¼                    Ã¢â€“Â¼                    Ã¢â€“Â¼
+         Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â         Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â       Ã¢â€Å’Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Â
+         Ã¢â€â€šComposio Ã¢â€â€š         Ã¢â€â€š  Koofr   Ã¢â€â€š       Ã¢â€â€šCloud ProviderÃ¢â€â€š
+         Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ         Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ       Ã¢â€â€Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€Ëœ
+              Ã¢â€â€š                    Ã¢â€â€š                    Ã¢â€â€š
+              Ã¢â€“Â¼                    Ã¢â€“Â¼                    Ã¢â€“Â¼
          Integrations            Sync             Cloud Runtime
 
 ---
@@ -1494,19 +1494,19 @@ Cloud orchestration
 External systems own
 
 Chromium / Gecko
-        â†’ Browser engines
+        Ã¢â€ â€™ Browser engines
 
 Composio
-        â†’ External service integrations
+        Ã¢â€ â€™ External service integrations
 
 Koofr
-        â†’ Cloud file storage / sync backend
+        Ã¢â€ â€™ Cloud file storage / sync backend
 
 Cloud provider
-        â†’ Infrastructure and billing
+        Ã¢â€ â€™ Infrastructure and billing
 
 Payment provider
-        â†’ Keres subscription payment processing
+        Ã¢â€ â€™ Keres subscription payment processing
 
 Keres integrates these systems rather than rebuilding them.
 
@@ -1525,43 +1525,43 @@ Before adding a new stage, ask:
 
 If an existing system solves the problem adequately:
 
-Â«Integrate it. Do not rebuild it.Â»
+Ã‚Â«Integrate it. Do not rebuild it.Ã‚Â»
 
 ---
 
 13. Current Roadmap
 
 COMPLETED
-â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
-Stage 1   Foundation                         âœ“
-Stage 2   Core Runtime                       âœ“
-Stage 3   Profile System                     âœ“
-Stage 4   Chromium Engine                    âœ“
-Stage 5   Gecko Engine                       âœ“
-Stage 6   Engine Architecture                âœ“
-Stage 7   Fingerprint Architecture           âœ“
-Stage 7A  Engine Fingerprint Hardening       âœ“
-Stage 8   Network Architecture               âœ“
-Stage 9   Session System                     âœ“
-Stage 10  Automation API                     âœ“
-Stage 11  Native MCP                         âœ“
-Stage 12  Playwright Compatibility           âœ“
-Stage 13  Compatibility & Detection Lab      âœ“
-Stage 14  Experience System                  âœ“
-Stage 15  Reliability & Performance          âœ“
-Stage 16  Security & Privacy                 âœ“
-Stage 17  Updates & Distribution              âœ“
-Stage 18  Enterprise Foundation              âœ“
-Stage 19  Agent Platform Integration          âœ“
-Stage 20  Agent Execution                    âœ“
-Stage 21  Agent Memory & Context             âœ“
-Stage 22  Agent Permissions & HITL            âœ“
-Stage 23  Task System                        âœ“
+Stage 1   Foundation                         Ã¢Å“â€œ
+Stage 2   Core Runtime                       Ã¢Å“â€œ
+Stage 3   Profile System                     Ã¢Å“â€œ
+Stage 4   Chromium Engine                    Ã¢Å“â€œ
+Stage 5   Gecko Engine                       Ã¢Å“â€œ
+Stage 6   Engine Architecture                Ã¢Å“â€œ
+Stage 7   Fingerprint Architecture           Ã¢Å“â€œ
+Stage 7A  Engine Fingerprint Hardening       Ã¢Å“â€œ
+Stage 8   Network Architecture               Ã¢Å“â€œ
+Stage 9   Session System                     Ã¢Å“â€œ
+Stage 10  Automation API                     Ã¢Å“â€œ
+Stage 11  Native MCP                         Ã¢Å“â€œ
+Stage 12  Playwright Compatibility           Ã¢Å“â€œ
+Stage 13  Compatibility & Detection Lab      Ã¢Å“â€œ
+Stage 14  Experience System                  Ã¢Å“â€œ
+Stage 15  Reliability & Performance          Ã¢Å“â€œ
+Stage 16  Security & Privacy                 Ã¢Å“â€œ
+Stage 17  Updates & Distribution              Ã¢Å“â€œ
+Stage 18  Enterprise Foundation              Ã¢Å“â€œ
+Stage 19  Agent Platform Integration          Ã¢Å“â€œ
+Stage 20  Agent Execution                    Ã¢Å“â€œ
+Stage 21  Agent Memory & Context             Ã¢Å“â€œ
+Stage 22  Agent Permissions & HITL            Ã¢Å“â€œ
+Stage 23  Task System                        Ã¢Å“â€œ
 
 
 NEXT
-â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 Stage 24  Scheduler
 Stage 25  Composio Integration
@@ -1574,7 +1574,7 @@ Stage 31  Cloud Execution
 
 
 THEN
-â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬Ã¢â€â‚¬
 
 Production-driven hardening
 Enterprise remote management
@@ -1609,19 +1609,19 @@ A stage is complete only when:
 Keres should ultimately feel simple to the user:
 
 Create Profile
-      â†“
+      Ã¢â€ â€œ
 Create Agent
-      â†“
+      Ã¢â€ â€œ
 Create Task
-      â†“
+      Ã¢â€ â€œ
 Choose Schedule
-      â†“
+      Ã¢â€ â€œ
 Run
-      â†“
+      Ã¢â€ â€œ
 Keres operates the browser
-      â†“
+      Ã¢â€ â€œ
 Result
-      â†“
+      Ã¢â€ â€œ
 Optional Composio integration
 
 Everything underneath this experience exists to make that flow reliable.
@@ -1629,164 +1629,164 @@ Everything underneath this experience exists to make that flow reliable.
 
 ---
 
-## Stage 26 memory (Sept 2026) â€” Authentication & Licensing
+## Stage 26 memory (Sept 2026) Ã¢â‚¬â€ Authentication & Licensing
 
-Implemented the desktop half of authentication against a MockAuthProvider (ADR-031): optional Keres account, browser-link sign-in + poll, 5-device registry, sealed entitlement cache with 30-day grace (stale after 7d), Free=5 profiles / Pro=unlimited, sync+CLI as Pro flags for Stages 28/29/31. Refresh tokens + seal key keyring-only; logout never touches profile website sessions. Profile-creation cap enforced in profile_create. Real backend (Workers + Supabase) is Stage 27 â€” SupabaseAuthProvider stub returns BACKEND_NOT_CONFIGURED. See api/AUTH_API.md for the handoff contract.
+Implemented the desktop half of authentication against a MockAuthProvider (ADR-031): optional Keres account, browser-link sign-in + poll, 5-device registry, sealed entitlement cache with 30-day grace (stale after 7d), Free=5 profiles / Pro=unlimited, sync+CLI as Pro flags for Stages 28/29/31. Refresh tokens + seal key keyring-only; logout never touches profile website sessions. Profile-creation cap enforced in profile_create. Real backend (Workers + Supabase) is Stage 27 Ã¢â‚¬â€ SupabaseAuthProvider stub returns BACKEND_NOT_CONFIGURED. See api/AUTH_API.md for the handoff contract.
 
-## Stage 27 memory (Sept 2026) â€” Backend Platform
+## Stage 27 memory (Sept 2026) Ã¢â‚¬â€ Backend Platform
 
-Built the minimal backend (ADR-032) as an ISOLATED `server/` project (own package.json/tsconfig/vitest/wrangler; root tsc/eslint/vite/tauri all ignore it â€” backend never compiles with the app): TypeScript Cloudflare Worker (`/v1/auth/*`, `/v1/entitlements`, `/v1/devices/*`, `/v1/auth/refresh`, `/v1/webhooks/entitlements`, `/health`, `/version`) + Supabase service-data schema with RLS and a DB-level 5-device trigger (`server/supabase/migrations/0001_service_schema.sql`). Desktop `SupabaseAuthProvider` is now a real ureq HTTPS client behind the `KERES_BACKEND_URL` opt-in ( additive `note_sign_in` token cache; mock path untouched; keyring-only refresh preserved). Contract: `server/openapi.yaml` mirrors `api/AUTH_API.md`. Verified: cargo 1459 passed, server vitest 11 passed, both tsc clean, zero warnings. Deploy is a staging-first runbook (`server/scripts/deploy.md`, tokens via env from gitignored `opencode_input.txt`, project fxjblbllhnhetqjepnli) â€” not yet executed. Note: C: drive nearly full (~1.5GB free); `cargo build` codegen fails with "no space on device" â€” use `cargo check` until space is freed.
+Built the minimal backend (ADR-032) as an ISOLATED `server/` project (own package.json/tsconfig/vitest/wrangler; root tsc/eslint/vite/tauri all ignore it Ã¢â‚¬â€ backend never compiles with the app): TypeScript Cloudflare Worker (`/v1/auth/*`, `/v1/entitlements`, `/v1/devices/*`, `/v1/auth/refresh`, `/v1/webhooks/entitlements`, `/health`, `/version`) + Supabase service-data schema with RLS and a DB-level 5-device trigger (`server/supabase/migrations/0001_service_schema.sql`). Desktop `SupabaseAuthProvider` is now a real ureq HTTPS client behind the `KERES_BACKEND_URL` opt-in ( additive `note_sign_in` token cache; mock path untouched; keyring-only refresh preserved). Contract: `server/openapi.yaml` mirrors `api/AUTH_API.md`. Verified: cargo 1459 passed, server vitest 11 passed, both tsc clean, zero warnings. Deploy is a staging-first runbook (`server/scripts/deploy.md`, tokens via env from gitignored `opencode_input.txt`, project fxjblbllhnhetqjepnli) Ã¢â‚¬â€ not yet executed. Note: C: drive nearly full (~1.5GB free); `cargo build` codegen fails with "no space on device" Ã¢â‚¬â€ use `cargo check` until space is freed.
 
-## Stage 27 deploy record (Sept 2026) â€” fully live
+## Stage 27 deploy record (Sept 2026) Ã¢â‚¬â€ fully live
 
-Deployed with the dev keys: workers.dev subdomain `keres` registered, KV `LINKS` namespaces created (staging + production â€” fixes cross-isolate poll 404), Worker live at https://keres-backend-staging.keres.workers.dev and https://keres-backend-production.keres.workers.dev, both smoke-green (`node server/scripts/smoke.mjs`). Supabase: old ref was dead, so new project `keclopuyzcfpndstejll` (eu-central-1 free) was created, migration 0001 applied via the Management API migrations endpoint, all 5 tables verified, anon+service_role secrets set on both Workers. End-to-end proof per env (throwaway pro account, then deleted): Worker returns the entitlement from Supabase. Secrets handed to owner once (DB password, webhook secrets); nothing sensitive in git. Full record in `server/scripts/deploy.md`.
+Deployed with the dev keys: workers.dev subdomain `keres` registered, KV `LINKS` namespaces created (staging + production Ã¢â‚¬â€ fixes cross-isolate poll 404), Worker live at https://keres-backend-staging.keres.workers.dev and https://keres-backend-production.keres.workers.dev, both smoke-green (`node server/scripts/smoke.mjs`). Supabase: old ref was dead, so new project `keclopuyzcfpndstejll` (eu-central-1 free) was created, migration 0001 applied via the Management API migrations endpoint, all 5 tables verified, anon+service_role secrets set on both Workers. End-to-end proof per env (throwaway pro account, then deleted): Worker returns the entitlement from Supabase. Secrets handed to owner once (DB password, webhook secrets); nothing sensitive in git. Full record in `server/scripts/deploy.md`.
 
-## ADR-033 note (Sept 2026) â€” in-app account server setting
+## ADR-033 note (Sept 2026) Ã¢â‚¬â€ in-app account server setting
 
-Env-var setup was too technical, so the account server became a Settings value (`AppConfig.account.backend_url`, default = production): Settings â†’ Keres account â†’ Advanced shows status, accepts a new https address, resets to default, or goes local-only â€” effective immediately via `SwitchableAuthProvider`, no restart. `KERES_BACKEND_URL` still overrides when valid. New IPC `auth_backend`/`auth_set_backend`. Verified: cargo 1467 passed, vitest 305 passed, both tsc clean, zero warnings.
+Env-var setup was too technical, so the account server became a Settings value (`AppConfig.account.backend_url`, default = production): Settings Ã¢â€ â€™ Keres account Ã¢â€ â€™ Advanced shows status, accepts a new https address, resets to default, or goes local-only Ã¢â‚¬â€ effective immediately via `SwitchableAuthProvider`, no restart. `KERES_BACKEND_URL` still overrides when valid. New IPC `auth_backend`/`auth_set_backend`. Verified: cargo 1467 passed, vitest 305 passed, both tsc clean, zero warnings.
 
-## ADR-034 launch record (Sept 2026) â€” magic-link + Lemon Squeezy live
+## ADR-034 launch record (Sept 2026) Ã¢â‚¬â€ magic-link + Lemon Squeezy live
 
 Sign-in: email magic links via Supabase Auth, Worker-hosted portal/callback pages, first verified sign-in provisions the service identity (check-first, never clobbers Pro). Email deliverability: built-in mailer hard-capped at 2/hour, so Supabase Auth now sends through Zoho SMTP (validated sender account) with rate limit 30; OTP send proven live. Billing: Lemon Squeezy store Keres (475284), per-env webhooks HMAC-verified flipping Pro/Free, variant 2129567 monthly, TEST_MODE=true, checkout creation verified live. Desktop: email sign-in form, Upgrade to Pro button, Refresh picks up webhook entitlements. Remaining for launch: confirm variant price/publish in dashboard, TEST_MODE=false + live variant, Resend for mail volume. Full record in `server/scripts/deploy.md`.
 
 ## Email redirect fix (Sept 2026)
 
-Confirmation emails linked to localhost (Supabase SITE_URL default): per-request redirect with dynamic `?link_id=` didn't match the allow-list, so GoTrue fell back silently. Fixed: SITE_URL â†’ production Worker; link_id moved to the callback path (`/v1/auth/callback/<id>`, query form still accepted); allow-list updated; both Workers redeployed + smoke-green. App no longer auto-opens the browser on sign-in â€” in-app "email sent" confirmation with spam/junk guidance instead.
+Confirmation emails linked to localhost (Supabase SITE_URL default): per-request redirect with dynamic `?link_id=` didn't match the allow-list, so GoTrue fell back silently. Fixed: SITE_URL Ã¢â€ â€™ production Worker; link_id moved to the callback path (`/v1/auth/callback/<id>`, query form still accepted); allow-list updated; both Workers redeployed + smoke-green. App no longer auto-opens the browser on sign-in Ã¢â‚¬â€ in-app "email sent" confirmation with spam/junk guidance instead.
 
 ## Sign-in completion redesign (Sept 2026)
 
-Live curl of a real email click proved Supabase delivers the session in the URL fragment (#access_token + refresh_token), which never reaches servers â€” the old server-side callback could never complete any link. Redesigned: callback serves a page that posts the fragment to POST /v1/auth/complete (verified via /auth/v1/user; query-token path kept via /verify). Full loop proven live on production (sign-in, click, complete, poll complete). Expired clicks show a plain expired message with a fresh-link pointer. Frontend also fixed: 10-min auto-poll, responsive check button, Upgrade visible whenever signed in.
+Live curl of a real email click proved Supabase delivers the session in the URL fragment (#access_token + refresh_token), which never reaches servers Ã¢â‚¬â€ the old server-side callback could never complete any link. Redesigned: callback serves a page that posts the fragment to POST /v1/auth/complete (verified via /auth/v1/user; query-token path kept via /verify). Full loop proven live on production (sign-in, click, complete, poll complete). Expired clicks show a plain expired message with a fresh-link pointer. Frontend also fixed: 10-min auto-poll, responsive check button, Upgrade visible whenever signed in.
 
 ## Fallback-proof completion (Sept 2026)
 
 Evil-redirect probe proved GoTrue never honors email_redirect_to (200 for a non-allow-listed host), so all redirect fixes were moot. /v1/auth/complete resolves by verified email when no live link_id exists (LinkStore.findByEmail, KV list scan); / landing page auto-completes fallback clicks the same way. Proven live on production with no link_id (poll complete, correct device). Redirect honoring no longer matters.
 
-## Stage 28 memory (Sept 2026) â€” Keres CLI
+## Stage 28 memory (Sept 2026) Ã¢â‚¬â€ Keres CLI
 
-Headless `keres-cli` binary (`src-tauri/src/bin/keres-cli.rs`, presenting as `keres`) built from the same crate with zero new deps (hand-rolled parser; clap_derive not in the offline registry). Same Core via shared `build_*(Option<AppHandle>)` constructors + `StoragePaths::resolve_headless` (mirrors Tauri dirs layout for com.keres.browser; verified live: CLI sees the Desktop's 5 profiles / 1 agent / 2 tasks). Full surface: auth, profile/session/runtime/engine/env/network, agent/task/schedule (human presets `--every weekday --at 09:00`, local-offset timezones, `days_from_civil` wall-clock math), provider, mcp/gateway token ops, composio, `.kprofile` zip backups (staging extract + zip-slip guard + rollback), server status, updates, logs/doctor, interactive menu, DWIM `open/run/stop`. Same enterprise guards + Pro `Feature::cli` gate (auth/diag/updates ungated); `server start|stop` honestly refuse until Stage 31. Contract: `api/CLI_API.md`. Proven live on Free account: status/doctor/logs/update/auth green, `profile list` â†’ exit 4 + upgrade hint, unknown â†’ exit 2. Box limits: 2GB RAM can't link the `--lib` test harness (pure unit tests + `tests/cli_integration.rs` run in CI; `cargo check --tests` + clippy clean here); `cargo clean -p keres` freed 3.7GB during the build. Follow-ups: installer bundling of keres-cli, `agent update`, backup encryption (Stage 30), background daemons (Stage 31).
+Headless `keres-cli` binary (`src-tauri/src/bin/keres-cli.rs`, presenting as `keres`) built from the same crate with zero new deps (hand-rolled parser; clap_derive not in the offline registry). Same Core via shared `build_*(Option<AppHandle>)` constructors + `StoragePaths::resolve_headless` (mirrors Tauri dirs layout for com.keres.browser; verified live: CLI sees the Desktop's 5 profiles / 1 agent / 2 tasks). Full surface: auth, profile/session/runtime/engine/env/network, agent/task/schedule (human presets `--every weekday --at 09:00`, local-offset timezones, `days_from_civil` wall-clock math), provider, mcp/gateway token ops, composio, `.kprofile` zip backups (staging extract + zip-slip guard + rollback), server status, updates, logs/doctor, interactive menu, DWIM `open/run/stop`. Same enterprise guards + Pro `Feature::cli` gate (auth/diag/updates ungated); `server start|stop` honestly refuse until Stage 31. Contract: `api/CLI_API.md`. Proven live on Free account: status/doctor/logs/update/auth green, `profile list` Ã¢â€ â€™ exit 4 + upgrade hint, unknown Ã¢â€ â€™ exit 2. Box limits: 2GB RAM can't link the `--lib` test harness (pure unit tests + `tests/cli_integration.rs` run in CI; `cargo check --tests` + clippy clean here); `cargo clean -p keres` freed 3.7GB during the build. Follow-ups: installer bundling of keres-cli, `agent update`, backup encryption (Stage 30), background daemons (Stage 31).
 
-## Stage 30 memory (Sept 2026) â€” Backup & Restore
+## Stage 30 memory (Sept 2026) Ã¢â‚¬â€ Backup & Restore
 
-Filesystem-level `src-tauri/src/backup/` engine (model, crypto, password, manager, errors) shared by new IPC (`commands/backup.rs`: create/inspect/verify/restore/history, ungated â€” recovery is core local-first, CLI stays Pro-gated) and CLI (`backup workspace/inspect/verify/history`, format-detecting `restore` with `--only/--exclude/--replace/--as`). `.kbackup` v1: plaintext manifest (even when encrypted, so inspect/verify need no password) + per-file Argon2idâ†’AES-256-GCM (vault construction, hashes cover ciphertext); skips caches/locks/logs/audit, refuses live profiles + in-workspace destinations, staging-first restore with skip-by-default conflicts (restore-point rollback on `--replace`), `--as` single-profile rename, `needsReauth` for keyring refs. `.kprofile` hardened additively (streamed `integrity.json` ledger, verified on restore, old files/builds unaffected). Two parser repairs: `--output FILE` passes through the lexer (documented export/create destinations were unusable), `backup inspect` matches before the `inspectâ†’get` alias. Contract: `api/BACKUP_API.md`, ADR-036. Verified: 13 backup unit + 3 CLI parser tests pass, full lib 1523 passed (2 pre-existing failures on untouched paths: `task rm` alias, `ENGINE_STARTUP_FAILED` exit; pre-existing clippy deny `never_loop` in human/playback.rs). Box note: FS clock runs ~6h ahead of system clock, so cargo saw new files as older than artifacts and skipped rebuilds â€” `cargo clean -p keres` (2.9GB) fixed it; subsequent edits rebuild normally.
+Filesystem-level `src-tauri/src/backup/` engine (model, crypto, password, manager, errors) shared by new IPC (`commands/backup.rs`: create/inspect/verify/restore/history, ungated Ã¢â‚¬â€ recovery is core local-first, CLI stays Pro-gated) and CLI (`backup workspace/inspect/verify/history`, format-detecting `restore` with `--only/--exclude/--replace/--as`). `.kbackup` v1: plaintext manifest (even when encrypted, so inspect/verify need no password) + per-file Argon2idÃ¢â€ â€™AES-256-GCM (vault construction, hashes cover ciphertext); skips caches/locks/logs/audit, refuses live profiles + in-workspace destinations, staging-first restore with skip-by-default conflicts (restore-point rollback on `--replace`), `--as` single-profile rename, `needsReauth` for keyring refs. `.kprofile` hardened additively (streamed `integrity.json` ledger, verified on restore, old files/builds unaffected). Two parser repairs: `--output FILE` passes through the lexer (documented export/create destinations were unusable), `backup inspect` matches before the `inspectÃ¢â€ â€™get` alias. Contract: `api/BACKUP_API.md`, ADR-036. Verified: 13 backup unit + 3 CLI parser tests pass, full lib 1523 passed (2 pre-existing failures on untouched paths: `task rm` alias, `ENGINE_STARTUP_FAILED` exit; pre-existing clippy deny `never_loop` in human/playback.rs). Box note: FS clock runs ~6h ahead of system clock, so cargo saw new files as older than artifacts and skipped rebuilds Ã¢â‚¬â€ `cargo clean -p keres` (2.9GB) fixed it; subsequent edits rebuild normally.
 
 ## Backup UI + Koofr sync UI + update-check fix (Sept 2026)
 
-No Koofr UI existed and no backup UI existed; Settings check-update always errored because the built-in feed 404s (public distribution disabled per RELEASE.md Â§3 â€” expected, but surfaced as a raw error). Shipped: (1) update fix â€” HTTP statuses preserved as UPDATE_CHECK_HTTP, default-feed HTTP errors map to friendly UPDATE_FEED_UNPUBLISHED while custom feeds keep full errors and offline stays a network error (3 new manager tests); (2) primary Backups page (`/backups` nav): create (profile picker, scope switches, encrypt, save dialog), inspect/verify/selective restore with replace-confirm, single-profile `.kprofile` restore via new shared engine `backup::single` (extracted from CLI `backup_restore_file`, CLI wrapper preserves messages/exit codes) + `backup_peek`/`backup_restore_profile` IPC; (3) optional Settings â†’ Backup sync KoofrCard with app-password explainer (koofr.net â†’ Preferences â†’ App passwords), connect/test/upload-now/list/download/disconnect over new `src-tauri/src/koofr/` WebDAV backend (keyring-only creds, 1 GiB caps, hermetic fake-transport tests, zero new deps) + 8 `koofr_*` IPC. Verified: tsc clean, eslint clean, prettier applied, full web suite 318 passed, cargo check + check --tests clean with zero warnings and no new clippy lints. Rust test execution remains CI-gated on this box (lib test link needs more free disk than available â€” TEMP cleaned of ~100 stale HeadlessChrome dirs + 250 .tmp dirs; C: still ~1â€“2GB free).
+No Koofr UI existed and no backup UI existed; Settings check-update always errored because the built-in feed 404s (public distribution disabled per RELEASE.md Ã‚Â§3 Ã¢â‚¬â€ expected, but surfaced as a raw error). Shipped: (1) update fix Ã¢â‚¬â€ HTTP statuses preserved as UPDATE_CHECK_HTTP, default-feed HTTP errors map to friendly UPDATE_FEED_UNPUBLISHED while custom feeds keep full errors and offline stays a network error (3 new manager tests); (2) primary Backups page (`/backups` nav): create (profile picker, scope switches, encrypt, save dialog), inspect/verify/selective restore with replace-confirm, single-profile `.kprofile` restore via new shared engine `backup::single` (extracted from CLI `backup_restore_file`, CLI wrapper preserves messages/exit codes) + `backup_peek`/`backup_restore_profile` IPC; (3) optional Settings Ã¢â€ â€™ Backup sync KoofrCard with app-password explainer (koofr.net Ã¢â€ â€™ Preferences Ã¢â€ â€™ App passwords), connect/test/upload-now/list/download/disconnect over new `src-tauri/src/koofr/` WebDAV backend (keyring-only creds, 1 GiB caps, hermetic fake-transport tests, zero new deps) + 8 `koofr_*` IPC. Verified: tsc clean, eslint clean, prettier applied, full web suite 318 passed, cargo check + check --tests clean with zero warnings and no new clippy lints. Rust test execution remains CI-gated on this box (lib test link needs more free disk than available Ã¢â‚¬â€ TEMP cleaned of ~100 stale HeadlessChrome dirs + 250 .tmp dirs; C: still ~1Ã¢â‚¬â€œ2GB free).
 
 ## opencode_input.txt fixes (Sept 2026)
 
-Three user-reported failures, all reproduced/evidenced on this box: (1) restore rejected healthy agent `agent_1787981058483_2` with "is invalid" â€” root cause proven by reading the live file: it starts with a UTF-8 BOM (`EF BB BF`), which the live agent store strips but backup `validate_staged` did not. Fix: BOM-tolerant parsing everywhere backup reads workspace definitions (validate, rename, keyring scan) + parse detail in restore errors; backup creation pre-validates definitions and fails fast with `BACKUP_CORRUPTED` naming the damaged item instead of writing an unrestorable archive. (2) Koofr backup-now failed with "inside the live Keres workspace" â€” self-inflicted: the scratch file stages under `storage.temp_dir`, which the user-facing destination guard rejects. Fix: `pub(crate) create_workspace_staging` bypass for engine-internal temp files; user guard unchanged. (3) app "Not responding" mid-backup â€” `create_workspace` loaded the entire finished archive into RAM just to hash it (up to 4 GiB); now streams in 1 MiB chunks, and `verify` streams entry hashes too. Verified: 54/54 across `backup::` + `koofr::` + `updates::` (incl. 3 new backup tests; 2 koofr upload tests repaired â€” they never created their temp parent and asserted an unprefixed name). Clippy: 1 pre-existing deny error (`human/playback.rs never_loop`) + 24 pre-existing warnings, none from touched files.
+Three user-reported failures, all reproduced/evidenced on this box: (1) restore rejected healthy agent `agent_1787981058483_2` with "is invalid" Ã¢â‚¬â€ root cause proven by reading the live file: it starts with a UTF-8 BOM (`EF BB BF`), which the live agent store strips but backup `validate_staged` did not. Fix: BOM-tolerant parsing everywhere backup reads workspace definitions (validate, rename, keyring scan) + parse detail in restore errors; backup creation pre-validates definitions and fails fast with `BACKUP_CORRUPTED` naming the damaged item instead of writing an unrestorable archive. (2) Koofr backup-now failed with "inside the live Keres workspace" Ã¢â‚¬â€ self-inflicted: the scratch file stages under `storage.temp_dir`, which the user-facing destination guard rejects. Fix: `pub(crate) create_workspace_staging` bypass for engine-internal temp files; user guard unchanged. (3) app "Not responding" mid-backup Ã¢â‚¬â€ `create_workspace` loaded the entire finished archive into RAM just to hash it (up to 4 GiB); now streams in 1 MiB chunks, and `verify` streams entry hashes too. Verified: 54/54 across `backup::` + `koofr::` + `updates::` (incl. 3 new backup tests; 2 koofr upload tests repaired Ã¢â‚¬â€ they never created their temp parent and asserted an unprefixed name). Clippy: 1 pre-existing deny error (`human/playback.rs never_loop`) + 24 pre-existing warnings, none from touched files.
 
 ## `keres koofr` CLI group (Sept 2026)
 
-CLI already shared the backup engine, so the BOM/validation/streaming fixes apply to `keres backup` with zero CLI changes. Koofr had no CLI surface at all â€” added `keres koofr` (Pro-gated with the rest of CLI): status, connect (email positional or --email; secret via KOOFR_APP_PASSWORD env or stdin prompt, never a flag), disconnect, test, list, upload FILE, download NAME [--output FILE], backup-now [--encrypt] (full workspace via create_workspace_staging, temp removed after upload). Same KoofrManager + keyring store as Desktop/IPC. Parser help text + topic list updated, CLI_API.md documented, 1 new parser test. Verified: cli/backup/koofr suites 43 passed; the only 2 failures are the documented pre-existing ones (ENGINE_STARTUP_FAILED exit mapping, task delete alias). No new clippy lints. Cautionary tale from this round: a "whitespace-only" edit merged a doc comment with the next line (`...total).fn read_archive_manifest`), commenting out the fn signature â€” always keep the blank line between `///` docs and the item.
+CLI already shared the backup engine, so the BOM/validation/streaming fixes apply to `keres backup` with zero CLI changes. Koofr had no CLI surface at all Ã¢â‚¬â€ added `keres koofr` (Pro-gated with the rest of CLI): status, connect (email positional or --email; secret via KOOFR_APP_PASSWORD env or stdin prompt, never a flag), disconnect, test, list, upload FILE, download NAME [--output FILE], backup-now [--encrypt] (full workspace via create_workspace_staging, temp removed after upload). Same KoofrManager + keyring store as Desktop/IPC. Parser help text + topic list updated, CLI_API.md documented, 1 new parser test. Verified: cli/backup/koofr suites 43 passed; the only 2 failures are the documented pre-existing ones (ENGINE_STARTUP_FAILED exit mapping, task delete alias). No new clippy lints. Cautionary tale from this round: a "whitespace-only" edit merged a doc comment with the next line (`...total).fn read_archive_manifest`), commenting out the fn signature Ã¢â‚¬â€ always keep the blank line between `///` docs and the item.
 
 ## CLI install fact (Sept 2026)
 
-`C:\Users\Administrator\.cargo\bin\keres.exe` is the `keres-cli` binary renamed to `keres` (NOT the Desktop app from `src/main.rs`). Reinstall after CLI changes with: `cargo build --bin keres-cli` in `src-tauri`, then copy `target/debug/keres-cli.exe` over `.cargo\bin\keres.exe`. Never copy `target/debug/keres.exe` (the Desktop GUI) there â€” it ignores CLI args and just launches the app. Also fixed the double `koofr-koofr-` remote-name prefix (IPC `backup-now` passed an already-prefixed name into `staging_file`, which prefixes again).
+`C:\Users\Administrator\.cargo\bin\keres.exe` is the `keres-cli` binary renamed to `keres` (NOT the Desktop app from `src/main.rs`). Reinstall after CLI changes with: `cargo build --bin keres-cli` in `src-tauri`, then copy `target/debug/keres-cli.exe` over `.cargo\bin\keres.exe`. Never copy `target/debug/keres.exe` (the Desktop GUI) there Ã¢â‚¬â€ it ignores CLI args and just launches the app. Also fixed the double `koofr-koofr-` remote-name prefix (IPC `backup-now` passed an already-prefixed name into `staging_file`, which prefixes again).
 
 ## Recorder reliability: stale tabs, pause, pickers, tab sync (Sept 2026)
 
-User `opencode_input.txt`: "Can't listen on 2 tabs ... is closed ... steps there won't record" + pause adds steps anyway + pickers dead except iframe copy + no instant browser<->recorder tab sync + "not responding" during record. Root causes all found in code: (1) `sync_pages` only added/updated pages, never pruned user-closed tabs, so dead targets haunted `listPages` forever â€” now prunes vanished natives on successful syncs (empty-native-id entries exempt; failed syncs keep last-known) + `list_pages_prunes_tabs_closed_in_the_browser` test with a shared-native FakeSession (`with_pages` ctor). (2) Pause only stopped the drain poll while pages kept queueing (400-cap + sessionStorage mirror) â€” pause-era clicks landed as steps on resume. Now `capture.rs push()` honors `window.__keresHumanPaused`, new `human_recording_pause/resume/clear_capture_script` IPC (registered in lib.rs), frontend `togglePause`/`startRecording`/stop-effect broadcasts + `acceptFromTsRef` timestamp filter as belt-and-braces; stop also clears attach issues and start resets a leftover paused state (pause+stop+Record previously started paused). (3) Frame-support `install()` guarded on `win.__keresPickActive`, which the top script sets BEFORE installing â€” top-document picking was always dead, only same-origin iframes installed (exactly the reported symptom). Now per-doc `__keresPickInstalled` flag + 600ms frame re-sweep timer for late-loading iframes (self-terminating via sweep) + frame-doc URL in picks; all Add-tool pickers share `pickOnPage` so one fix covers all. (4) Visible-follow required events on the new tab, so silent switches never followed â€” drain now computes `visibleNow` every cycle and silently adopts it (dropdown switches stamp `manualSwitchAtRef` 2s suppression + pre-seed streak so slow flag flips can't yank back); events path keeps follow-WITH-step via `processDrainedEvents` (unchanged signature). Stale active tab auto-adopts the visible remaining tab, no step. Working-tabs poll keeps last-known on transient failures (clears after 3). (5) "Not responding": every 700ms cycle re-injected capture into EVERY tab + fetched scripts via 2 invokes + cycles overlapped â€” now `installedRef` map (pageId->url, re-install only on new/navigated), cached scripts, `drainingRef` overlap guard (skip, don't pile), attach/drain issues only after 2 consecutive per-page failures (`failStreakRef`) and filtered to live pages. Verified: tsc/eslint/prettier clean, frontend 351 passed, `cargo check --lib --tests` clean (E0502 borrow fix: hoisted `session_id` clone out of `retain` closure). Box note: C: kept hitting 0 â€” `opencode.db` is 5.2GB (session store, untouched); `cargo clean` (5.7GB) + full `cargo test` was the proven route again.
+User `opencode_input.txt`: "Can't listen on 2 tabs ... is closed ... steps there won't record" + pause adds steps anyway + pickers dead except iframe copy + no instant browser<->recorder tab sync + "not responding" during record. Root causes all found in code: (1) `sync_pages` only added/updated pages, never pruned user-closed tabs, so dead targets haunted `listPages` forever Ã¢â‚¬â€ now prunes vanished natives on successful syncs (empty-native-id entries exempt; failed syncs keep last-known) + `list_pages_prunes_tabs_closed_in_the_browser` test with a shared-native FakeSession (`with_pages` ctor). (2) Pause only stopped the drain poll while pages kept queueing (400-cap + sessionStorage mirror) Ã¢â‚¬â€ pause-era clicks landed as steps on resume. Now `capture.rs push()` honors `window.__keresHumanPaused`, new `human_recording_pause/resume/clear_capture_script` IPC (registered in lib.rs), frontend `togglePause`/`startRecording`/stop-effect broadcasts + `acceptFromTsRef` timestamp filter as belt-and-braces; stop also clears attach issues and start resets a leftover paused state (pause+stop+Record previously started paused). (3) Frame-support `install()` guarded on `win.__keresPickActive`, which the top script sets BEFORE installing Ã¢â‚¬â€ top-document picking was always dead, only same-origin iframes installed (exactly the reported symptom). Now per-doc `__keresPickInstalled` flag + 600ms frame re-sweep timer for late-loading iframes (self-terminating via sweep) + frame-doc URL in picks; all Add-tool pickers share `pickOnPage` so one fix covers all. (4) Visible-follow required events on the new tab, so silent switches never followed Ã¢â‚¬â€ drain now computes `visibleNow` every cycle and silently adopts it (dropdown switches stamp `manualSwitchAtRef` 2s suppression + pre-seed streak so slow flag flips can't yank back); events path keeps follow-WITH-step via `processDrainedEvents` (unchanged signature). Stale active tab auto-adopts the visible remaining tab, no step. Working-tabs poll keeps last-known on transient failures (clears after 3). (5) "Not responding": every 700ms cycle re-injected capture into EVERY tab + fetched scripts via 2 invokes + cycles overlapped Ã¢â‚¬â€ now `installedRef` map (pageId->url, re-install only on new/navigated), cached scripts, `drainingRef` overlap guard (skip, don't pile), attach/drain issues only after 2 consecutive per-page failures (`failStreakRef`) and filtered to live pages. Verified: tsc/eslint/prettier clean, frontend 351 passed, `cargo check --lib --tests` clean (E0502 borrow fix: hoisted `session_id` clone out of `retain` closure). Box note: C: kept hitting 0 Ã¢â‚¬â€ `opencode.db` is 5.2GB (session store, untouched); `cargo clean` (5.7GB) + full `cargo test` was the proven route again.
 
 ## Conditions + framed copy reliability (Sept 2026)
 
-User: condition switch-tab actions don't offer the recorder's live synced tabs; If-conditions auto-false on Cloudflare pages instead of healing; nairaland_new6 step 20 (iframe copy of the verification message body) fails with "copy step needs a source". Root causes, all read in code: (1) LogicSheet `tabOptions` came from recorded names only (main Add sheet already merged live tabs) â€” LogicSheet now polls `liveTabs` while open, lists live tabs first with host suffix + URL, and `addThenAction` persists `targetUrl` so replay resolves by URL when titles shift. (2) `HumanCondition` had no frame field and `eval_condition` built bare `Locator` targets, so iframe-element checks always missed; the probe-then-wait challenge path steps have never applied to If (If arms `continue` past the healing ladder). Now: additive `frame_selector` on conditions (serde `frameSelector`, old conditions load None), `wrap_frame_locator` shared by steps + conditions, and `wait_for_condition_challenge` (Clear/Recheck/Stop enum): element-check misses probe once per If (wait-loop) / once per branch set (two-pass branch loop); a showing challenge emits healing + waits bounded (`human_wait_secs`, 0 = immediate honest stop), Cleared re-checks, TimedOut/Cancelled stops honestly â€” otherwise-actions never run on a lie (both loops break before their else dispatch when failed). Non-element sources and genuine misses behave exactly as before. (3) Step 20's real shape: `selector "body"` + frame = user clicked the message body background (faithful record); GetText(Frame) failed but `execute` resolves op failures into the result, so `.data.map` turned it into None â†’ misleading "needs a source". Copy element + selection/page paths now surface `failed_action_message` (`code: message`, keeps `is_missing_target_error` matching) so the healing ladder engages; record-time hint warns on body/html picks for copy/extract. Frontend: `HumanCondition.frameSelector`, CondBranch `frame` (pick save + edit restore + "in iframe" badge), LogicSheet live tabs. Verified: 1613 backend passed (new: frame wrap, failed-message, challenge detector incl. no-false-positive on inbox text, condition frame serde), frontend 351 passed, and NEW ignored live smoke `live_copy_condition_frame_smoke` (hermetic about:blank+document.write same-origin iframe fixture, temp headless-or-headed profile): framed GetText, execute_step copy into `verification_link`, framed condition match + fallback match + genuine miss, clean-page probe None, seeded-challenge probe Cloudflare, no-wait honest Stop, full If run stops at step 1 naming the challenge â€” ALL GREEN live on Chromium 153 headed. Live-smoke ops notes: needs BOTH `KERES_LIVE_SMOKE=1` and `KERES_TEST_TASK_LIVE=1` (test builds use a 200ms connect ceiling otherwise â€” pre-existing docs gap, every live smoke fails fast without it); `KERES_SMOKE_HEADED=1` supported (same convention as the contract test); headless-as-Administrator hit sandbox errors here, headed worked. Box note 2: `cargo clean -p keres` (3.6GB, keeps dep rlibs) is enough when only the keres link starves; full clean only when deps are stale.
+User: condition switch-tab actions don't offer the recorder's live synced tabs; If-conditions auto-false on Cloudflare pages instead of healing; nairaland_new6 step 20 (iframe copy of the verification message body) fails with "copy step needs a source". Root causes, all read in code: (1) LogicSheet `tabOptions` came from recorded names only (main Add sheet already merged live tabs) Ã¢â‚¬â€ LogicSheet now polls `liveTabs` while open, lists live tabs first with host suffix + URL, and `addThenAction` persists `targetUrl` so replay resolves by URL when titles shift. (2) `HumanCondition` had no frame field and `eval_condition` built bare `Locator` targets, so iframe-element checks always missed; the probe-then-wait challenge path steps have never applied to If (If arms `continue` past the healing ladder). Now: additive `frame_selector` on conditions (serde `frameSelector`, old conditions load None), `wrap_frame_locator` shared by steps + conditions, and `wait_for_condition_challenge` (Clear/Recheck/Stop enum): element-check misses probe once per If (wait-loop) / once per branch set (two-pass branch loop); a showing challenge emits healing + waits bounded (`human_wait_secs`, 0 = immediate honest stop), Cleared re-checks, TimedOut/Cancelled stops honestly Ã¢â‚¬â€ otherwise-actions never run on a lie (both loops break before their else dispatch when failed). Non-element sources and genuine misses behave exactly as before. (3) Step 20's real shape: `selector "body"` + frame = user clicked the message body background (faithful record); GetText(Frame) failed but `execute` resolves op failures into the result, so `.data.map` turned it into None Ã¢â€ â€™ misleading "needs a source". Copy element + selection/page paths now surface `failed_action_message` (`code: message`, keeps `is_missing_target_error` matching) so the healing ladder engages; record-time hint warns on body/html picks for copy/extract. Frontend: `HumanCondition.frameSelector`, CondBranch `frame` (pick save + edit restore + "in iframe" badge), LogicSheet live tabs. Verified: 1613 backend passed (new: frame wrap, failed-message, challenge detector incl. no-false-positive on inbox text, condition frame serde), frontend 351 passed, and NEW ignored live smoke `live_copy_condition_frame_smoke` (hermetic about:blank+document.write same-origin iframe fixture, temp headless-or-headed profile): framed GetText, execute_step copy into `verification_link`, framed condition match + fallback match + genuine miss, clean-page probe None, seeded-challenge probe Cloudflare, no-wait honest Stop, full If run stops at step 1 naming the challenge Ã¢â‚¬â€ ALL GREEN live on Chromium 153 headed. Live-smoke ops notes: needs BOTH `KERES_LIVE_SMOKE=1` and `KERES_TEST_TASK_LIVE=1` (test builds use a 200ms connect ceiling otherwise Ã¢â‚¬â€ pre-existing docs gap, every live smoke fails fast without it); `KERES_SMOKE_HEADED=1` supported (same convention as the contract test); headless-as-Administrator hit sandbox errors here, headed worked. Box note 2: `cargo clean -p keres` (3.6GB, keeps dep rlibs) is enough when only the keres link starves; full clean only when deps are stale.
 
 ## AI-repair :contains() + hang fixes + 3-engine smoke (Sept 2026)
 
-User `opencode_input.txt`: step 20 now engages healing ("AI is looking for it") but dies with `SCRIPT_ERROR: ... 'body:contains("Please' is not a valid selector`. Root cause: the model replied with jQuery `:contains()`, and `sanitize_selector` passed it (the `:` anchor check). Defense in depth: (1) `has_jquery_pseudo` in `agent/repair.rs` rejects jQuery-only pseudos (functional `:contains(/:eq(/:gt(/:lt(` + 20 bare names) with quote-stripping (attr values safe), `::` pseudo-element and `-suffix` protection (`:first-child`, `::first-line`, `:checked`, `:has()`, `[data-x="a:hidden"]` all still pass â€” tested both sides); (2) `ai_repair_selector` probes `selector_syntax_probe_script` live (top doc â€” parsing is document-independent) and skips the retry on "bad", so the run stops with "AI could not find the target" instead of burning the attempt; (3) system+user prompts forbid jQuery extensions. The user's exact `:contains()` string is now rejected at sanitize AND probes "bad" live (both asserted in the smoke, no model needed).
-"Not responding" hooks-the-app audit, all found in code: (a) CDP `ensure_target`/`add_route`/`clear_routes` held the `targets` std Mutex across up-to-60s protocol round-trips â€” one wedged tab serialized the whole session (fixed: snapshot-under-lock, I/O without it, re-check insert; BiDi was already clean); (b) protocol client `blocking_send` into the 64-deep queue + unbounded `socket.send().await` = forever-hang when the browser stopped reading without closing (fixed: `try_send` fail-fast + 10s send timeout into shutdown + non-blocking `close()`); (c) frontend `runAutomation` invokes never time out â€” one stuck evaluate held `drainingRef` forever (permanently deaf recorder) and piled dead promises (fixed: `runAutomationSoon` + module `soon` helper in humanFlow; drain/install/picker-poll/tab-lists/broadcasts/activate bounded 5â€“15s, overlap guards on tab polls, drain skips cycles while `pickerBus.active`). Watcher loops verified clean (Laggedâ†’continue, Closedâ†’break). Replay threading verified sound (async command + spawn_blocking). Worst case now: a truly wedged browser costs bounded windows with a live UI, never a hook.
-Smoke generalized to `KERES_SMOKE_ENGINE=chromium|camoufox|gecko` (+`KERES_SMOKE_HEADED`, doc comment records the `KERES_TEST_TASK_LIVE=1` 90s-ceiling requirement â€” test builds use 200ms otherwise). Proven ALL GREEN on all three: Chromium 153 headed (CDP), Camoufox 152 headless BiDi, system Firefox headed BiDi (resolves with no managed build). The 2 full-suite failures this round (`locator_click_works`, `navigate_...`) were 200ms-ceiling flakes under parallel load (same-harness siblings passed; both pass idle) â€” not regressions. Box note 3: ~18 stale `HeadlessChrome for Testing*` TEMP dirs from crashed headless launches (only 45MB); the real hog remains target/ (~5-9GB) + opencode.db 5.2GB (untouched).
+User `opencode_input.txt`: step 20 now engages healing ("AI is looking for it") but dies with `SCRIPT_ERROR: ... 'body:contains("Please' is not a valid selector`. Root cause: the model replied with jQuery `:contains()`, and `sanitize_selector` passed it (the `:` anchor check). Defense in depth: (1) `has_jquery_pseudo` in `agent/repair.rs` rejects jQuery-only pseudos (functional `:contains(/:eq(/:gt(/:lt(` + 20 bare names) with quote-stripping (attr values safe), `::` pseudo-element and `-suffix` protection (`:first-child`, `::first-line`, `:checked`, `:has()`, `[data-x="a:hidden"]` all still pass Ã¢â‚¬â€ tested both sides); (2) `ai_repair_selector` probes `selector_syntax_probe_script` live (top doc Ã¢â‚¬â€ parsing is document-independent) and skips the retry on "bad", so the run stops with "AI could not find the target" instead of burning the attempt; (3) system+user prompts forbid jQuery extensions. The user's exact `:contains()` string is now rejected at sanitize AND probes "bad" live (both asserted in the smoke, no model needed).
+"Not responding" hooks-the-app audit, all found in code: (a) CDP `ensure_target`/`add_route`/`clear_routes` held the `targets` std Mutex across up-to-60s protocol round-trips Ã¢â‚¬â€ one wedged tab serialized the whole session (fixed: snapshot-under-lock, I/O without it, re-check insert; BiDi was already clean); (b) protocol client `blocking_send` into the 64-deep queue + unbounded `socket.send().await` = forever-hang when the browser stopped reading without closing (fixed: `try_send` fail-fast + 10s send timeout into shutdown + non-blocking `close()`); (c) frontend `runAutomation` invokes never time out Ã¢â‚¬â€ one stuck evaluate held `drainingRef` forever (permanently deaf recorder) and piled dead promises (fixed: `runAutomationSoon` + module `soon` helper in humanFlow; drain/install/picker-poll/tab-lists/broadcasts/activate bounded 5Ã¢â‚¬â€œ15s, overlap guards on tab polls, drain skips cycles while `pickerBus.active`). Watcher loops verified clean (LaggedÃ¢â€ â€™continue, ClosedÃ¢â€ â€™break). Replay threading verified sound (async command + spawn_blocking). Worst case now: a truly wedged browser costs bounded windows with a live UI, never a hook.
+Smoke generalized to `KERES_SMOKE_ENGINE=chromium|camoufox|gecko` (+`KERES_SMOKE_HEADED`, doc comment records the `KERES_TEST_TASK_LIVE=1` 90s-ceiling requirement Ã¢â‚¬â€ test builds use 200ms otherwise). Proven ALL GREEN on all three: Chromium 153 headed (CDP), Camoufox 152 headless BiDi, system Firefox headed BiDi (resolves with no managed build). The 2 full-suite failures this round (`locator_click_works`, `navigate_...`) were 200ms-ceiling flakes under parallel load (same-harness siblings passed; both pass idle) Ã¢â‚¬â€ not regressions. Box note 3: ~18 stale `HeadlessChrome for Testing*` TEMP dirs from crashed headless launches (only 45MB); the real hog remains target/ (~5-9GB) + opencode.db 5.2GB (untouched).
 
 ## Undefined vars + challenge precision + unknown-tab replay (Sept 2026)
 
-User `opencode_input.txt` (nairaland_new6): steps 15/17/20 all heal correctly now (challenge wait+clear, alternate locator, AI repair success) but step 21 (AI decides) stops â€” its prompt uses `{{link}}` while the run saved `verification_link`. Fixes: backend `suggest_placeholder` (exact-case then substring, shortest wins, `None` under 2 chars) wired into the AI pre-flight error as `{{link}} (did you mean {{verification_link}})`; frontend mirror `suggestVarName` + shared `UnknownVarsHint` (warn-only, one-click fix) in AiSheet AND the main Add value field. Never auto-substitutes.
-Challenge false positives ("normal page still says Cloudflare"): `detect_challenge_page` now requires an interstitial, not a widget â€” challenge-platform URL decides alone, otherwise 2+ of {cf frame, cf title, cf body}; captcha needs body text (`verify you are human`/`select all images` alone, or `i'm not a robot` WITH its frame); bare reCAPTCHA/Turnstile frames (login-form widgets) and empty probes never fire. Old detector test updated (it encoded the widget false positive); new precision tests added.
-Unknown-tab-during-replay hook: (1) probe tri-state (`ChallengeProbe::Clear/Blocked/Unknown`) â€” unreadable pages (mid-reload CF loops) keep waiting instead of misreading as cleared; (2) `wait_for_challenge_to_clear` clears only on watched-clean AND no other tab blocked (challenge popups open untracked tabs; solving there unblocks the run); (3) `switch_replay_tab` waits bounded 10s for a still-opening tab before staying put (flows open tabs a beat after the spawning click). Per-step wall-clock budget deliberately skipped: ladder progress narrates each rung and the UI stays live via invoke timeouts, so long recoveries read as work, not hooks.
-Verified: full backend 1616+2 flakesâ†’green (the 2 were 200ms-ceiling load flakes, pass idle), both detector tests, frontend 351, live smoke ALL GREEN on Chromium 153 headed + Camoufox 152 + system Firefox with the tri-state/global-clear/tab-wait paths live.
+User `opencode_input.txt` (nairaland_new6): steps 15/17/20 all heal correctly now (challenge wait+clear, alternate locator, AI repair success) but step 21 (AI decides) stops Ã¢â‚¬â€ its prompt uses `{{link}}` while the run saved `verification_link`. Fixes: backend `suggest_placeholder` (exact-case then substring, shortest wins, `None` under 2 chars) wired into the AI pre-flight error as `{{link}} (did you mean {{verification_link}})`; frontend mirror `suggestVarName` + shared `UnknownVarsHint` (warn-only, one-click fix) in AiSheet AND the main Add value field. Never auto-substitutes.
+Challenge false positives ("normal page still says Cloudflare"): `detect_challenge_page` now requires an interstitial, not a widget Ã¢â‚¬â€ challenge-platform URL decides alone, otherwise 2+ of {cf frame, cf title, cf body}; captcha needs body text (`verify you are human`/`select all images` alone, or `i'm not a robot` WITH its frame); bare reCAPTCHA/Turnstile frames (login-form widgets) and empty probes never fire. Old detector test updated (it encoded the widget false positive); new precision tests added.
+Unknown-tab-during-replay hook: (1) probe tri-state (`ChallengeProbe::Clear/Blocked/Unknown`) Ã¢â‚¬â€ unreadable pages (mid-reload CF loops) keep waiting instead of misreading as cleared; (2) `wait_for_challenge_to_clear` clears only on watched-clean AND no other tab blocked (challenge popups open untracked tabs; solving there unblocks the run); (3) `switch_replay_tab` waits bounded 10s for a still-opening tab before staying put (flows open tabs a beat after the spawning click). Per-step wall-clock budget deliberately skipped: ladder progress narrates each rung and the UI stays live via invoke timeouts, so long recoveries read as work, not hooks.
+Verified: full backend 1616+2 flakesÃ¢â€ â€™green (the 2 were 200ms-ceiling load flakes, pass idle), both detector tests, frontend 351, live smoke ALL GREEN on Chromium 153 headed + Camoufox 152 + system Firefox with the tri-state/global-clear/tab-wait paths live.
 
 ## Camoufox/Firefox frame mapping + mid-step hooks (Sept 2026)
 
-User `opencode_input.txt` (nairaland_new6 on Camoufox): Chromium fine, but steps 10/17 froze the whole app at `target moved â€” recovered with the other locator form`, and step 20 died with `FRAME_NOT_FOUND: could not map the iframe element to a browsing context`. Two root causes, both Gecko-only:
-1. `resolve_frame_element` read `/contexts/0/children` â€” getTree lists EVERY window, so index 0 is whatever tab sorts first; on multi-tab runs the frame lookup searched a sibling tab's subtree (CDP maps via DOM.describeNode.frameId, exact â€” hence Chromium worked). Now rooted at our own context id (`find_context_node` DFS), matching exact live URL (IDL `src` + same-origin `documentURI`) â†’ origin+path â†’ basename â†’ name, with a 2s re-poll for late-attaching iframes. Same class of bug in `resolve_in_child_contexts` (old fallback swept ALL tabs' iframes â€” could click the wrong tab): now scoped to our subtree, rooted getTree with root-less fallback, still id-searched; also fixed its `.ok()?` abort (first failing child killed the whole sweep instead of skipping).
-2. Mid-step silence + dead Stop button: cancel was only checked BETWEEN steps, so 30s auto-wait + 5s alt + ladder + AI repair ran minutes with no log line and no way to stop (Windows flags the window). Now `execute_step` takes `Option<&PlaybackRunOptions>`: narrates every phase (`waiting up to 30sâ€¦`, `the target moved - trying the other locator formâ€¦`, `trying a regenerated selectorâ€¦`), slices the 30s wait into 6Ã—5s with cancel checks (status-aware: only Completed ends slices early, Timeout keeps the full budget), checks cancel before alt-wait/rung-1/regen/AI-call, and maps ACTION_CANCELLED to the standard cancelled path (incl. branch steps via `run_branch_actions`, `then_do` site fixed to `&steps_json`, `emit_run_cancelled` helper). No frontend changes â€” existing healing/cancelled sinks render the new lines.
-Verified: full backend 1621 passed (4 new `frame_pick_*` unit tests), live smoke ALL GREEN on Chromium 153 + Camoufox 152 + system Firefox (one gecko setup flake at `create_page` BIDI_RESPONSE_TIMEOUT on a hot box, green on idle re-run â€” pre-existing cold-start contention, before any changed code runs).
+User `opencode_input.txt` (nairaland_new6 on Camoufox): Chromium fine, but steps 10/17 froze the whole app at `target moved Ã¢â‚¬â€ recovered with the other locator form`, and step 20 died with `FRAME_NOT_FOUND: could not map the iframe element to a browsing context`. Two root causes, both Gecko-only:
+1. `resolve_frame_element` read `/contexts/0/children` Ã¢â‚¬â€ getTree lists EVERY window, so index 0 is whatever tab sorts first; on multi-tab runs the frame lookup searched a sibling tab's subtree (CDP maps via DOM.describeNode.frameId, exact Ã¢â‚¬â€ hence Chromium worked). Now rooted at our own context id (`find_context_node` DFS), matching exact live URL (IDL `src` + same-origin `documentURI`) Ã¢â€ â€™ origin+path Ã¢â€ â€™ basename Ã¢â€ â€™ name, with a 2s re-poll for late-attaching iframes. Same class of bug in `resolve_in_child_contexts` (old fallback swept ALL tabs' iframes Ã¢â‚¬â€ could click the wrong tab): now scoped to our subtree, rooted getTree with root-less fallback, still id-searched; also fixed its `.ok()?` abort (first failing child killed the whole sweep instead of skipping).
+2. Mid-step silence + dead Stop button: cancel was only checked BETWEEN steps, so 30s auto-wait + 5s alt + ladder + AI repair ran minutes with no log line and no way to stop (Windows flags the window). Now `execute_step` takes `Option<&PlaybackRunOptions>`: narrates every phase (`waiting up to 30sÃ¢â‚¬Â¦`, `the target moved - trying the other locator formÃ¢â‚¬Â¦`, `trying a regenerated selectorÃ¢â‚¬Â¦`), slices the 30s wait into 6Ãƒâ€”5s with cancel checks (status-aware: only Completed ends slices early, Timeout keeps the full budget), checks cancel before alt-wait/rung-1/regen/AI-call, and maps ACTION_CANCELLED to the standard cancelled path (incl. branch steps via `run_branch_actions`, `then_do` site fixed to `&steps_json`, `emit_run_cancelled` helper). No frontend changes Ã¢â‚¬â€ existing healing/cancelled sinks render the new lines.
+Verified: full backend 1621 passed (4 new `frame_pick_*` unit tests), live smoke ALL GREEN on Chromium 153 + Camoufox 152 + system Firefox (one gecko setup flake at `create_page` BIDI_RESPONSE_TIMEOUT on a hot box, green on idle re-run Ã¢â‚¬â€ pre-existing cold-start contention, before any changed code runs).
 
 ## Step-20 blind AI + Conditions hook (Sept 2026, Camoufox)
 
 User log: step 20 (copy `verification_link` in emailnator iframe) now maps the frame but AI repair fails `no element inside the frame matched`; "not responding" recurs at Conditions steps 15/19. Two causes:
-1. `ai_repair_selector` snapshotted the TOP document only, then told the model to reply with a selector "as seen from inside that iframe's document" â€” the model guessed blind. New `frame_text_excerpt` helper reads the iframe's own text through the frame target (engines evaluate inside the child context, cross-origin OK) and the prompt quotes it verbatim; empty top excerpt no longer aborts when frame text exists.
-2. The If poll loop (`eval_condition` every 700ms to timeout) was silent and uncancellable, and each miss cost TWO GetText round-trips (primary + alternate, incl. BiDi child sweeps). Now: first check runs bare (instant passes stay one log line); only real waits narrate (`checking the condition (up to Xs)â€¦`); cancel is checked per iteration and between branch passes (cancel maps to the standard cancelled path, never runs otherwise-actions); `eval_condition` tries the alternate form only on genuine miss codes (transport errors stop after primary â€” halves worst-case poll cost).
+1. `ai_repair_selector` snapshotted the TOP document only, then told the model to reply with a selector "as seen from inside that iframe's document" Ã¢â‚¬â€ the model guessed blind. New `frame_text_excerpt` helper reads the iframe's own text through the frame target (engines evaluate inside the child context, cross-origin OK) and the prompt quotes it verbatim; empty top excerpt no longer aborts when frame text exists.
+2. The If poll loop (`eval_condition` every 700ms to timeout) was silent and uncancellable, and each miss cost TWO GetText round-trips (primary + alternate, incl. BiDi child sweeps). Now: first check runs bare (instant passes stay one log line); only real waits narrate (`checking the condition (up to Xs)Ã¢â‚¬Â¦`); cancel is checked per iteration and between branch passes (cancel maps to the standard cancelled path, never runs otherwise-actions); `eval_condition` tries the alternate form only on genuine miss codes (transport errors stop after primary Ã¢â‚¬â€ halves worst-case poll cost).
 Smoke grew sections 3b (frame excerpt contains ABC123), 8 (unsatisfiable If resolves ~1-2s, failed None), 9 (preset cancel stops at 0s as `REPLAY_STOPPED_MSG`).
 Verified: backend 1621 green, ALL GREEN on Chromium 153 + Camoufox 152 + system Firefox.
-User workflow note: nairaland shows Cloudflare when the generated email was already used; ~3 manual tries bypass it â€” the honest-stop + solve-in-browser + replay loop is the intended path (Keres never solves challenges).
+User workflow note: nairaland shows Cloudflare when the generated email was already used; ~3 manual tries bypass it Ã¢â‚¬â€ the honest-stop + solve-in-browser + replay loop is the intended path (Keres never solves challenges).
 
 ## Wrong-tab auto-adopt + stoppable waits (Sept 2026, both engines)
 
-User log (22-step variant, Camoufox AND Chromium): step 19/20 copy fails `the locator did not match an element` on BOTH engines â€” a regression vs "chromium worked". Recording read (`hrec_1790167973920_317.json`): the run's tab_switch is gone/absent in the played variant, so from step 16 the run acts on the nairaland tab while its targets live on the emailnator tab; AI "recoveries" mid-run are false recoveries on the wrong page; branch otherwise-actions swallow errors silently. Fixes:
-1. `adopt_tab_with_target`: after both locator forms miss, probe every other tab (1.5s WaitForSelector each, stoppable); exactly one hit adopts the tab (narrated `the target isn't on this tab â€” moved to "â€¦"`) and retries there; zero/several hits = normal ladder. Wired into the main-loop miss path (before challenge/AI rungs, with cancel mapping) and `run_branch_actions` (which also narrates failures now instead of pure warn-swallow).
-2. `AutomationManager::execute_with_cancel` (additive) + playback `exec_automation` helper: every replay execute (auto-waits, ladder, AI snapshot/excerpt, eval_condition, adopt probes) polls against the run's Stop flag â€” no more dead-Stop windows. `eval_condition` takes run_opts; loop/branch call sites updated, smoke sites pass None.
-3. Branch narration: `Step {seq}: running N follow-up action(s)` header (fixes the confusing bare "Step 1/2/3" sub-step lines) + per-failure `didn't stick â€” carrying on` lines.
-4. REVERTED pre-adopt (adopt-before-wait for frame steps): live chromium proved it slower (126s vs 37s steady) â€” early commands on a milliseconds-old blank tab hit the fresh-tab CDP race (swallowed responses burn 60s command timeouts). Err-arm adopt stays.
-Smoke section 10 (wrong-tab framed copy from a blank tab): adopt+copy green on all engines (camoufox 3-5s, gecko 2s, chromium ~30s narrated steady; bound < 240 with comment â€” the strict assertions carry the proof).
-Verified: backend 1622 ok + 10 ignored + 0 failed; 1 load-hang (`gateway concurrency_cap_returns_server_busy` â€” passes solo in 0.21s, timing-sensitive under full parallel load, gateway untouched by this work); ALL GREEN live on Camoufox 152 + Chromium 153 + system Firefox.
+User log (22-step variant, Camoufox AND Chromium): step 19/20 copy fails `the locator did not match an element` on BOTH engines Ã¢â‚¬â€ a regression vs "chromium worked". Recording read (`hrec_1790167973920_317.json`): the run's tab_switch is gone/absent in the played variant, so from step 16 the run acts on the nairaland tab while its targets live on the emailnator tab; AI "recoveries" mid-run are false recoveries on the wrong page; branch otherwise-actions swallow errors silently. Fixes:
+1. `adopt_tab_with_target`: after both locator forms miss, probe every other tab (1.5s WaitForSelector each, stoppable); exactly one hit adopts the tab (narrated `the target isn't on this tab Ã¢â‚¬â€ moved to "Ã¢â‚¬Â¦"`) and retries there; zero/several hits = normal ladder. Wired into the main-loop miss path (before challenge/AI rungs, with cancel mapping) and `run_branch_actions` (which also narrates failures now instead of pure warn-swallow).
+2. `AutomationManager::execute_with_cancel` (additive) + playback `exec_automation` helper: every replay execute (auto-waits, ladder, AI snapshot/excerpt, eval_condition, adopt probes) polls against the run's Stop flag Ã¢â‚¬â€ no more dead-Stop windows. `eval_condition` takes run_opts; loop/branch call sites updated, smoke sites pass None.
+3. Branch narration: `Step {seq}: running N follow-up action(s)` header (fixes the confusing bare "Step 1/2/3" sub-step lines) + per-failure `didn't stick Ã¢â‚¬â€ carrying on` lines.
+4. REVERTED pre-adopt (adopt-before-wait for frame steps): live chromium proved it slower (126s vs 37s steady) Ã¢â‚¬â€ early commands on a milliseconds-old blank tab hit the fresh-tab CDP race (swallowed responses burn 60s command timeouts). Err-arm adopt stays.
+Smoke section 10 (wrong-tab framed copy from a blank tab): adopt+copy green on all engines (camoufox 3-5s, gecko 2s, chromium ~30s narrated steady; bound < 240 with comment Ã¢â‚¬â€ the strict assertions carry the proof).
+Verified: backend 1622 ok + 10 ignored + 0 failed; 1 load-hang (`gateway concurrency_cap_returns_server_busy` Ã¢â‚¬â€ passes solo in 0.21s, timing-sensitive under full parallel load, gateway untouched by this work); ALL GREEN live on Camoufox 152 + Chromium 153 + system Firefox.
 Residual known risks (not fixed): single in-flight engine commands can still block Stop up to the 60s command timeout (waits poll cancellably between commands, not mid-command); fresh-CDP-tab races occasionally burn one 60s timeout (observed 1 in ~4 chromium runs).
-No committed live test drives real emailnator/nairaland: external sites + Cloudflare + email-delivery timing cannot pass deterministically ("100%" unachievable by any code here). The fixture smoke covers the task's mechanics (two tabs, iframe copy, conditions, adopt); the remaining variance is the user's solve-in-browser + replay loop. Advice for the real task: raise step-19 condition timeout (email delivery) and keep the Switch-tabs step â€” with adopt, even a missing switch now self-heals.
+No committed live test drives real emailnator/nairaland: external sites + Cloudflare + email-delivery timing cannot pass deterministically ("100%" unachievable by any code here). The fixture smoke covers the task's mechanics (two tabs, iframe copy, conditions, adopt); the remaining variance is the user's solve-in-browser + replay loop. Advice for the real task: raise step-19 condition timeout (email delivery) and keep the Switch-tabs step Ã¢â‚¬â€ with adopt, even a missing switch now self-heals.
 
 ## Build mode: 3-column layout + autonomy + compiled workflows (Sept 2026)
 
 Implemented all four plans from the design discussion:
 
-1. **3-column layout** â€” new `ActivityRail.tsx` (Live now / Needs you approvals with Approve-Reject / Recent feed with filters + Clear), open by default, persisted (`keres.railOpen`), auto-collapses below `lg`. `/activity` page + nav + command entry removed (store kept). Tests: 5 rail + shell collapse test.
-2. **ADR-037** (`decisions/ADR-037-unified-compiled-workflows.md`) â€” unified CompiledTask v6, provenance, intelligence steps, Composio replay rules, global autonomy, notification routing. No generated-Rust (JSON IR interpreted, permission model intact).
-3. **Autonomy + notifications** â€” backend `autonomy` config section (preset/notify toggles/report channels, validated, max 8); `AgentRuntime::apply_autonomy_settings` live-applied on save + startup sync; single `apply_execution_mode` funnel (pure `adjust_decision`, 4 unit tests); `agent/notify.rs` schema-driven Composio send (5 tests); run-report fan-out on agent + replay finish; Settings â†’ Automation card (preset radios, Keres toggles, per-account channel + destination with send-slug auto-detect); 4 card tests.
-4. **Compiler v6** â€” `ValueProvenance`/`StepMode`/`CompiledSource` on `CompiledTask`; goal-vs-query-vs-invented classification; invented links stay deterministic; `composio_list_tools` skipped; `regenerate_value` (password/code fresh, else None); `HumanRecording::to_compiled` (explicit {{var}} flow); replay hook (substitute regenerated, `REPLAY_INTELLIGENCE_REQUIRED` otherwise, secret-free message) + discovery skip + audit event. Tests: 5 compiler + 2 human lowering.
-- Verified: `cargo check` clean; targeted suites green (autonomy 4, notify 5, compiler 27, human::recording 7, config 39, agent::runtime 67); clippy shows only pre-existing warnings (playback.rs loop error + others pre-date this work, tree had uncommitted changes already); frontend 364 passed (358 âˆ’ 4 Activity + 10 new), tsc/eslint/prettier clean.
+1. **3-column layout** Ã¢â‚¬â€ new `ActivityRail.tsx` (Live now / Needs you approvals with Approve-Reject / Recent feed with filters + Clear), open by default, persisted (`keres.railOpen`), auto-collapses below `lg`. `/activity` page + nav + command entry removed (store kept). Tests: 5 rail + shell collapse test.
+2. **ADR-037** (`decisions/ADR-037-unified-compiled-workflows.md`) Ã¢â‚¬â€ unified CompiledTask v6, provenance, intelligence steps, Composio replay rules, global autonomy, notification routing. No generated-Rust (JSON IR interpreted, permission model intact).
+3. **Autonomy + notifications** Ã¢â‚¬â€ backend `autonomy` config section (preset/notify toggles/report channels, validated, max 8); `AgentRuntime::apply_autonomy_settings` live-applied on save + startup sync; single `apply_execution_mode` funnel (pure `adjust_decision`, 4 unit tests); `agent/notify.rs` schema-driven Composio send (5 tests); run-report fan-out on agent + replay finish; Settings Ã¢â€ â€™ Automation card (preset radios, Keres toggles, per-account channel + destination with send-slug auto-detect); 4 card tests.
+4. **Compiler v6** Ã¢â‚¬â€ `ValueProvenance`/`StepMode`/`CompiledSource` on `CompiledTask`; goal-vs-query-vs-invented classification; invented links stay deterministic; `composio_list_tools` skipped; `regenerate_value` (password/code fresh, else None); `HumanRecording::to_compiled` (explicit {{var}} flow); replay hook (substitute regenerated, `REPLAY_INTELLIGENCE_REQUIRED` otherwise, secret-free message) + discovery skip + audit event. Tests: 5 compiler + 2 human lowering.
+- Verified: `cargo check` clean; targeted suites green (autonomy 4, notify 5, compiler 27, human::recording 7, config 39, agent::runtime 67); clippy shows only pre-existing warnings (playback.rs loop error + others pre-date this work, tree had uncommitted changes already); frontend 364 passed (358 Ã¢Ë†â€™ 4 Activity + 10 new), tsc/eslint/prettier clean.
 - Disk pattern again: link/test failed with os error 112 at ~1.1GB free; removing `target/debug/incremental` (+`.fingerprint`) recovered to ~2-3GB. No `cargo clean` needed.
-- Follow-ups (documented, not built): seamless mid-replayâ†’agent handoff (today: structured error for AI continuation), `Ai`-step scoped-replay in unified runner, per-task autonomy overrides (decided: global-only).
+- Follow-ups (documented, not built): seamless mid-replayÃ¢â€ â€™agent handoff (today: structured error for AI continuation), `Ai`-step scoped-replay in unified runner, per-task autonomy overrides (decided: global-only).
 
-## Replay-path UI (Sept 2026) â€” task5 report
+## Replay-path UI (Sept 2026) Ã¢â‚¬â€ task5 report
 
 User ran a task successfully but saw nothing about deterministic/intelligence: the compiled IR had no IPC or UI surface. Added `recording_compiled` command (compile-or-load, read-gated like `recording_get`), frontend `CompiledTask` types + `getCompiledRecording` + store cache, and a `ReplayPathBreakdown` in RecordingsPanel: row badges (`Free replay` / `Uses AI for N`), per-step mode chips (Runs free / Re-reads live / Needs AI / Skipped) with regeneration notes, plan summary line (free vs AI count, live flows, your-values count). Lazy-loads on expand. Tests: 4 new (badges, breakdown, lazy fetch). devbuild 12:58 PM. Disk: build needed clearing `target/debug/build` (760MB) after os-112 at 1.36GB; post-build cleanup (incremental/fingerprint/pdb) back to ~1.5GB free.
 
-## Replay-path UI on Workflows (Sept 2026) â€” task5 follow-up
+## Replay-path UI on Workflows (Sept 2026) Ã¢â‚¬â€ task5 follow-up
 
 Root cause of "still don't see it": Workflows (`Agents.tsx`) renders `HumanRecordingsPanel` (human `hrec_*` flows), but the replay-path UI had only been added to `RecordingsPanel` (agent recordings, shown on AgentDetail). task5's runs are human flows. Fix: `human_recording_compiled` IPC (computes `to_compiled()` on demand, never stale) + shared `ReplayPathBreakdown`/`ReplayBadge` component used by BOTH panels + store cache in `humanRecordingStore` + service fn. Tests: new `HumanRecordingsPanel.test.tsx`, RecordingsPanel 9/9 after refactor. devbuild 11:03 PM (`keres.exe` 41MB). Disk: check timed out once at 15min (fingerprint loss + low space); cleaned to 1.09GB, build needed `build/` removal again, finished in ~28min; post-cleanup ~2GB free.
 
 ## task5 "where to run without AI" (Sept 2026)
 
-opencode_input.txt showed task5 = single-step flow ("visit nairaland.com, go to programming, summarize") whose only step is an **Ai step** ("AI decides", Needs AI). Two findings: (a) the replay button was icon-only and easy to miss â†’ both panels now have text-labeled buttons (`Run free` green when plan is fully free, else `Replay`, with tooltips stating AI usage); tests added for both labels. (b) BIGGER: `dist/` was stale since 9/22 â€” the exe serves `../dist`, and cargo never rebuilds it, so the user may never have seen ANY recent frontend work; ran `vite build` (22s) to refresh. Lesson: frontend changes need `vite build` + app restart, not just cargo build. For task5 itself: replay re-runs the one Ai step with the model (a summarize step has no deterministic form) â€” the plan honestly reports "1 step needs the AI".
-Reshaped as "task5 (cheap)" (`hrec_1790414411118_937.json`, same profile): 1 Navigate programming board (free) + 2 Extract topics tableâ†’{{topics}} (free re-read) + 3 Ai summarize {{topics}}â†’{{summary}} (1 small call) + 4 Ai email {{summary}} to halabione1@gmail.comâ†’{{output}} (1 small call). Caveats: step-2 selector `table` is best-effort (nairaland 403s fetches, no proven board-list selector; honest-fail â†’ re-pick once in recorder); step 4 assumes model email ability (Composio Gmail or browser).
+opencode_input.txt showed task5 = single-step flow ("visit nairaland.com, go to programming, summarize") whose only step is an **Ai step** ("AI decides", Needs AI). Two findings: (a) the replay button was icon-only and easy to miss Ã¢â€ â€™ both panels now have text-labeled buttons (`Run free` green when plan is fully free, else `Replay`, with tooltips stating AI usage); tests added for both labels. (b) BIGGER: `dist/` was stale since 9/22 Ã¢â‚¬â€ the exe serves `../dist`, and cargo never rebuilds it, so the user may never have seen ANY recent frontend work; ran `vite build` (22s) to refresh. Lesson: frontend changes need `vite build` + app restart, not just cargo build. For task5 itself: replay re-runs the one Ai step with the model (a summarize step has no deterministic form) Ã¢â‚¬â€ the plan honestly reports "1 step needs the AI".
+Reshaped as "task5 (cheap)" (`hrec_1790414411118_937.json`, same profile): 1 Navigate programming board (free) + 2 Extract topics tableÃ¢â€ â€™{{topics}} (free re-read) + 3 Ai summarize {{topics}}Ã¢â€ â€™{{summary}} (1 small call) + 4 Ai email {{summary}} to halabione1@gmail.comÃ¢â€ â€™{{output}} (1 small call). Caveats: step-2 selector `table` is best-effort (nairaland 403s fetches, no proven board-list selector; honest-fail Ã¢â€ â€™ re-pick once in recorder); step 4 assumes model email ability (Composio Gmail or browser).
 
 ## Per-workflow tokens + cost display (Sept 2026)
 
-Built exactly as agreed (reduce, don't pretend): provider-reported input/output summed per execution (`ModelUsage::note`, unmeasured calls flagged never guessed); `agent/pricing.rs` list-price table ($/1M, approx flag for marketplaces, $0 local, None unknown â†’ tokens-only UI); sealed once at finish (`seal_usage`, never re-priced); stored on ExecutionRecord + AttemptRecord (copied at finalize) + HumanPlaybackResult slices + ExecutionFinished event. UI: `lib/cost.ts` formatters (1.5k tok, $0.0060 with 4dp under a cent, `~` for approximate), `RunCost` fragment, cost on agent run history + task attempts + human replay result line + first-run line in agent breakdown + replay toasts; step-details collapsed behind toggle; human rows show profile NAME not id, dropped duplicate steps badge. Tests: pricing 7, model 3, cost 5, AgentDetail cost line; suites green (model 12, pricing 7, tasks 83, notify 5, human::recording 7, autonomy 4, frontend 377). devbuild 6:45 AM + fresh dist. Disk: archive os-112 at ~1.1GB twice; `cargo clean -p keres` freed 2.4GB (deps kept), build 8min; post-cleanup ~1.2GB free. C: structurally full â€” every build/test-link now needs a sweep first.
+Built exactly as agreed (reduce, don't pretend): provider-reported input/output summed per execution (`ModelUsage::note`, unmeasured calls flagged never guessed); `agent/pricing.rs` list-price table ($/1M, approx flag for marketplaces, $0 local, None unknown Ã¢â€ â€™ tokens-only UI); sealed once at finish (`seal_usage`, never re-priced); stored on ExecutionRecord + AttemptRecord (copied at finalize) + HumanPlaybackResult slices + ExecutionFinished event. UI: `lib/cost.ts` formatters (1.5k tok, $0.0060 with 4dp under a cent, `~` for approximate), `RunCost` fragment, cost on agent run history + task attempts + human replay result line + first-run line in agent breakdown + replay toasts; step-details collapsed behind toggle; human rows show profile NAME not id, dropped duplicate steps badge. Tests: pricing 7, model 3, cost 5, AgentDetail cost line; suites green (model 12, pricing 7, tasks 83, notify 5, human::recording 7, autonomy 4, frontend 377). devbuild 6:45 AM + fresh dist. Disk: archive os-112 at ~1.1GB twice; `cargo clean -p keres` freed 2.4GB (deps kept), build 8min; post-cleanup ~1.2GB free. C: structurally full Ã¢â‚¬â€ every build/test-link now needs a sweep first.
 
 ## Crash-hunt: 'kind' + component stack (Sept 2026)
 
-User hit boundary "Cannot read properties of undefined (reading 'kind')" replaying task6. Cause unidentified from code alone (all `.kind` reads look guarded). Shipped diagnosis + hardening, frontend-only (no cargo build): boundary now captures componentStack ("Where it broke (send this too)"); null-guards on aiFixes filter, promote-steps map, activity entries, trace list + describeTrace. Tests: boundary stack, malformed promote steps. dist 5:44 AM 9/28. Next: user reproduces once and pastes message + stack â†’ pinpoint.
+User hit boundary "Cannot read properties of undefined (reading 'kind')" replaying task6. Cause unidentified from code alone (all `.kind` reads look guarded). Shipped diagnosis + hardening, frontend-only (no cargo build): boundary now captures componentStack ("Where it broke (send this too)"); null-guards on aiFixes filter, promote-steps map, activity entries, trace list + describeTrace. Tests: boundary stack, malformed promote steps. dist 5:44 AM 9/28. Next: user reproduces once and pastes message + stack Ã¢â€ â€™ pinpoint.
 
 ## Rebuilt post-reboot with partition logic (Sept 2026)
 
-Reboot released the phantom lock (file deletable immediately after). Rebuilt clean: exe 9:28 AM 9/28, ZERO warnings (removed now-dead StepFate enum). Disk hit absolute 0 mid-build; clean -p + post-build incremental/build/pdb sweep â†’ 1.1GB free (minimum viable; C: remains the project's tax). Promote 14/14 before refactor; refactor mechanical + compile-verified. dist current (no frontend change since rebrand).
+Reboot released the phantom lock (file deletable immediately after). Rebuilt clean: exe 9:28 AM 9/28, ZERO warnings (removed now-dead StepFate enum). Disk hit absolute 0 mid-build; clean -p + post-build incremental/build/pdb sweep Ã¢â€ â€™ 1.1GB free (minimum viable; C: remains the project's tax). Promote 14/14 before refactor; refactor mechanical + compile-verified. dist current (no frontend change since rebrand).
 
 ## Anonymous telemetry round (Oct 2026, ADR-042)
 
-User: free users have no account so admin sees nothing; wants install/last-signin dates + anything measurable. Built: install_<hex> stable id (install.json + opt-out + daily gate), desktop bg-thread heartbeat / CLI gated sync heartbeat, POST /v1/telemetry/heartbeat (always 200, rate-limited), claim on sign-in (first wins), admin installs tab (lookup/detail/suspend+message/unsuspend), suspended-install enforcement via saved standing (telemetry clears install-origin only), Settings disclosure (ALWAYS ON â€” owner removed the opt-out toggle entirely), PRIVACY Â§3a, migration 0007 live. Proven live on staging vs real DB (createâ†’listâ†’suspendâ†’standingâ†’unsuspendâ†’clear); production deployed + smoke-green. Server 40/40, Rust 1764/1764, web 440/440, tsc clean. Boundary: descriptors + hour-counters only, never content.
-Follow-up: hourly gate (was daily) for prompt suspension; no off switch; rebuilt dist + keres.exe Oct-7 after split-brain diagnosis (user ran Oct-5 binary vs new frontend) â€” user must RESTART. Disk critically full repeatedly â€” drive upgrade due.
-BLOCKED Oct-7: user's suspension verified LIVE server-side (install_2383 suspended=true + message on both envs) but app still runs â€” heartbeat gate (hourly at the time) + no running loop. Built 10-min loop + startup beat + local logging + install-id in Settings + auth_telemetry read IPC. Tests green (Rust 75 auth, web 43, server 35). CANNOT SHIP: C: has 33MB free of 60GB; all cargo builds fail os-112. Freed ~1.5GB total (npm-cache, incremental, pdbs, stale dupes Ã—2 rounds) but builds re-consume it. Deleted NOTHING irreplaceable; Cargo.toml crate-type experiment fully reverted (pre-existing dep diff only). To unblock: free ~2GB (user files/harness snapshots are theirs to approve) then one `cargo build --bins` + restart. Server side 100% live; only the desktop binary is stale.
-RESOLVED Oct-7: user approved `cargo clean` (5.3GB target wiped). Rebuilt dist + exes from clean (10:40). PROVED END-TO-END on the real machine via CLI heartbeat: suspend â†’ suspension.json written (true + verbatim message); unsuspend â†’ cleared, server row clean. Disk 2.9GB free, shrinking with dev builds â€” drive upgrade still due.
+User: free users have no account so admin sees nothing; wants install/last-signin dates + anything measurable. Built: install_<hex> stable id (install.json + opt-out + daily gate), desktop bg-thread heartbeat / CLI gated sync heartbeat, POST /v1/telemetry/heartbeat (always 200, rate-limited), claim on sign-in (first wins), admin installs tab (lookup/detail/suspend+message/unsuspend), suspended-install enforcement via saved standing (telemetry clears install-origin only), Settings disclosure (ALWAYS ON Ã¢â‚¬â€ owner removed the opt-out toggle entirely), PRIVACY Ã‚Â§3a, migration 0007 live. Proven live on staging vs real DB (createÃ¢â€ â€™listÃ¢â€ â€™suspendÃ¢â€ â€™standingÃ¢â€ â€™unsuspendÃ¢â€ â€™clear); production deployed + smoke-green. Server 40/40, Rust 1764/1764, web 440/440, tsc clean. Boundary: descriptors + hour-counters only, never content.
+Follow-up: hourly gate (was daily) for prompt suspension; no off switch; rebuilt dist + keres.exe Oct-7 after split-brain diagnosis (user ran Oct-5 binary vs new frontend) Ã¢â‚¬â€ user must RESTART. Disk critically full repeatedly Ã¢â‚¬â€ drive upgrade due.
+BLOCKED Oct-7: user's suspension verified LIVE server-side (install_2383 suspended=true + message on both envs) but app still runs Ã¢â‚¬â€ heartbeat gate (hourly at the time) + no running loop. Built 10-min loop + startup beat + local logging + install-id in Settings + auth_telemetry read IPC. Tests green (Rust 75 auth, web 43, server 35). CANNOT SHIP: C: has 33MB free of 60GB; all cargo builds fail os-112. Freed ~1.5GB total (npm-cache, incremental, pdbs, stale dupes Ãƒâ€”2 rounds) but builds re-consume it. Deleted NOTHING irreplaceable; Cargo.toml crate-type experiment fully reverted (pre-existing dep diff only). To unblock: free ~2GB (user files/harness snapshots are theirs to approve) then one `cargo build --bins` + restart. Server side 100% live; only the desktop binary is stale.
+RESOLVED Oct-7: user approved `cargo clean` (5.3GB target wiped). Rebuilt dist + exes from clean (10:40). PROVED END-TO-END on the real machine via CLI heartbeat: suspend Ã¢â€ â€™ suspension.json written (true + verbatim message); unsuspend Ã¢â€ â€™ cleared, server row clean. Disk 2.9GB free, shrinking with dev builds Ã¢â‚¬â€ drive upgrade still due.
 OVERLAY Oct-7 (flag saved locally yet app "still working"): gates complete but (1) nothing visible without a denial, (2) open browser windows are separate OS windows. Added SuspendedOverlay (non-dismissible, message, sign-out only) in AppShell + closes open browsers once per episode via existing stop paths. Frontend-only, dist rebuilt 14:17. Overlay 3/3, AppShell 6/6, tsc clean.
-D2E Oct-7 (still "not working" with flag saved): root-caused via machine inspection â€” (1) status.suspended required signed_in, but this machine is signed OUT (Free cache) with an install-origin ban, so overlay + banner never rendered; (2) only profile launch was gated â€” runtime create/start/restart/recover (desktop+CLI) spawned browsers unchecked. Fixed: deny_if_suspended seam shared by feature/launch/runtime/CLI gates; status surfaces suspension signed-out. Rust 1763 pass + 5 automation handshake timeouts under full-suite load (pass solo, paths untouched â€” environmental); auth 76/76 incl. new signed-out test. Rebuilt 18:43 zero-warning, both bins hash-identical, dist rebuilt, overlay/AccountCard/AppShell 32/32.
-D2E Oct-7 (still "not working" with flag saved): root-caused via machine inspection â€” (1) status.suspended required signed_in, but this machine is signed OUT (Free cache) with an install-origin ban, so overlay+ banner never rendered; (2) only profile launch was gated â€” runtime create/start/restart/recover (desktop+CLI) spawned browsers unchecked. Fixed: deny_if_suspended seam shared by feature/launch/runtime/CLI gates; status surfaces suspension signed-out. Rust 1763+5 (5 automation handshake timeouts under full-suite load, pass solo â€” environmental, untouched paths); auth 76/76 incl. new signed-out test. Rebuilt 18:43, both bins hash-identical, dist rebuilt,
+D2E Oct-7 (still "not working" with flag saved): root-caused via machine inspection Ã¢â‚¬â€ (1) status.suspended required signed_in, but this machine is signed OUT (Free cache) with an install-origin ban, so overlay + banner never rendered; (2) only profile launch was gated Ã¢â‚¬â€ runtime create/start/restart/recover (desktop+CLI) spawned browsers unchecked. Fixed: deny_if_suspended seam shared by feature/launch/runtime/CLI gates; status surfaces suspension signed-out. Rust 1763 pass + 5 automation handshake timeouts under full-suite load (pass solo, paths untouched Ã¢â‚¬â€ environmental); auth 76/76 incl. new signed-out test. Rebuilt 18:43 zero-warning, both bins hash-identical, dist rebuilt, overlay/AccountCard/AppShell 32/32.
+D2E Oct-7 (still "not working" with flag saved): root-caused via machine inspection Ã¢â‚¬â€ (1) status.suspended required signed_in, but this machine is signed OUT (Free cache) with an install-origin ban, so overlay+ banner never rendered; (2) only profile launch was gated Ã¢â‚¬â€ runtime create/start/restart/recover (desktop+CLI) spawned browsers unchecked. Fixed: deny_if_suspended seam shared by feature/launch/runtime/CLI gates; status surfaces suspension signed-out. Rust 1763+5 (5 automation handshake timeouts under full-suite load, pass solo Ã¢â‚¬â€ environmental, untouched paths); auth 76/76 incl. new signed-out test. Rebuilt 18:43, both bins hash-identical, dist rebuilt,
 overlay/AccountCard/AppShell 32/32.
-D2F Oct-9 (user: overlay works, but Sign out is pointless + wants upgrade-with-email CTA, "fix excellently"): agreed sign-out can't lift a machine ban â€” but an upgrade button that takes money while the ban persists is a trap, so built the full loop. Server: banned install whose claimed account is Pro beats clear (server-side verified, unclaimed/account-bans untouched), tested + deployed staging+prod, smoke green. Client: installId now sent at sign-in/registration (server already claimed it there), auth_beat_now IPC, overlay = message + Go-Pro CTA (opens the single upgrade funnel, yields screen while open) + I've-upgraded-check-again (entitlement+beat+reload). Rust auth 77/77, lib 1768+1 env flake (passes solo), overlay 7/7 + AccountCard/AppShell 36/36, tsc clean. Rebuilt 00:18 (disk crisis: swept 3.7GB incremental/pdb/npm-cache, 3.2GB free â€” drive upgrade overdue), both bins hash-identical, dist rebuilt.
-D2G Oct-9 (user: devtools-removing the modal still allows using the app + CLI parity?): real flaw â€” overlay is presentation; backends allowed plenty (only profile-launch + runtime-cmds + features were gated; crash-recovery, sessions, automation/playback, agent runs, task/schedule firing, grandfathered integrations all open). Fixed with manager floors following the set_auth_gate precedent: Runtime create/start/restart/recover, Session create/create-page, Automation execute_with_cancel, AgentService run/resume/decide/interpret, TaskManager queue/tick_at, trial gates deny-first. Wired in lib.rs + cli/core.rs (CLI identical, deny-only, no sweep â€” stop via runtime stop); MCP covered via delegation (launch/session/automation floors); D2e call-site gates removed as subsumed. Reads/stops/sign-out/export stay open. Tests: 6 new floor tests pass; lib 1774 + 1 known env handshake flake (passes solo). Rebuilt 07:03, both bins hash-identical. 
-REL Oct-10 (user: hide Chrome-for-Testing text via CSS + Camoufox light default + Playwright-style device/OS choice, change ADR to fit â€” handle exceptionally well): (1) infobar = `--enable-automation` on Automation presets; Chromium has NO userChrome.css equivalent so the fix is launch-level, not CSS (Gecko robot was already CSS-hidden â€” precedent). Retired disclosure entirely per ADR-007 amendment A30 (stock can't separate webdriver=true from the infobar; only a custom patch could): generator stores webdriver=false for all presets, adapter ignores stored true, matrix/audit/lab report Unsupported, session caps chromium disclosure/value false + UI note "(clean browser default)", full-launch regression test bans testing-UI flags. (2) Camoufox light default via new `write_camoufox_profile_prefs` (base prefs + `browser.theme.content-theme/toolbar-theme=1`, robot CSS kept, stock Gecko untouched). (3) Device classes desktop/laptop/tablet/mobile (real display rows) + android/ios pins (handheld UA/platform/hints/neutral fonts, tablet UA omits Mobile, iPad desktop-mode) + coherence refusals everywhere (generator/manager set_appearance+set_device/validator, engine threaded through mutations for the Camoufox-mobile refusal, regenerate preserves device); stock gaps reported not hidden (touch/isMobile untranslatable; mobile UA keeps host navigator.platform â€” same accepted divergence as desktop pins). Surfaces: CreateProfileRequest.device, `keres profile create --device`, `keres env device`, `environment_set_device` IPC, wizard Device + Appears-as groups with visible auto-coherence + review rows, summary Device/Appears-as facts. No schema migration (value-vocab extensions). Found gaps (not fixed): missing ADR-035 file (Stage 29 refs), stale `src-tauri/lib.rs` duplicate crate root (34KB, uncompiled â€” real root is `src/lib.rs`). Disk: C: 329MB â†’ swept incremental+pdb â†’ 1GB before check. Outcome: 591 lib tests green (all new), tsc 0, vitest 20/20 (1 stale-closure test fixed), dist rebuilt (index-BSpr6Oga.js). Desktop relink BLOCKED: C: is 60GB with ~0.2GB free; keres_lib.lib staticlib archive dies with os-112 every attempt (4 tries, incl. --bin and rlib-only â€” the query-cache write itself hit 0 bytes once); swept back to ~237MB and stopped. User must free space/drive-upgrade, then cargo build + restart; dist already contains the new UI. REL Oct-10 cleanup+build: mapped target/debug (deps 2.7GB, build 786MB, stale keres_lib.lib 565MB + rlib 263MB + Oct-9 exe) + $TEMP 2.4GB of which opencode-tmp held 2.1GB (prior-session google-probe 2GB + browser-capture/node_modules); deleted those (logs kept), `cargo clean -p keres` dropped 902 files/2.2GB (dep rlibs kept, fingerprints kept, opencode.db + registry untouched) â†’ 4.4GB free â†’ `cargo build` EXIT 0 in 6m11s, fresh keres.exe 42MB + keres-cli 30MB, .cargo\bin copy was stale D2g A0C49F6C â†’ synced to 695417F5. Smoke: CLI boots but this box is install-suspended (pre-existing server ban, correctly enforced as ACCOUNT_SUSPENDED â€” not bypassed); `help env`/`help profile` prove device/android surface shipped. Post-build pdb+incremental sweep â†’ 3.2GB free. REL Oct-11 (user pasted approval notice from opencode_input.txt: upgrade-to-Pro lands on "waiting for owner approval", refresh never heals; non-pro sign-in dead-ends; split wizard step 2; camoufox still dark; chrome still shows testing text â€” fix all perfectly): root cause = webhook flips plan but device stays pending with zero active approvers = dead end by construction. Fix (ADR-040 D7): checkout binds buying device+install (client sends, LS custom data) â†’ webhook activates purchaser + claims install; new POST /v1/billing/claim-purchase heals pre-binding purchases (Pro + pending + zero active only; UPGRADE_REQUIRED/NEEDS_APPROVAL codes); desktop runs claim atop every refreshEntitlements (checkout watcher heals automatically). UI: approval notice gains inline Upgrade-to-Pro + check-again buttons (non-pro sign-in now always has a CTA). Wizard: 6 steps (Name/Browser/Identity/Device/System/Review). Camoufox: +layout.css.prefers-color-scheme.content-override=1. Chrome text: launch code proven clean (no automation flag in any spawn path, regression test green) + zero chrome.exe running â€” bars seen came from pre-rebuild launches; next launch is clean. Verified: server 48/48 (7 new paid-restore), Rust auth 81/81 (5 new), tsc 0, vitest 44/44 (4 new AccountCard + step tests), vite dist + cargo build EXIT 0, bins EF7125CE synced. BLOCKED: server deploy â€” CLOUDFLARE_API_TOKEN missing (opencode_input.txt overwritten, no env/cached login); server typecheck also pre-broken (workers-types not installed). DEPLOYED Oct-11: user restored tokens to opencode_input.txt â†’ wrangler staging (vID e96d6b18) + production (vID 39905961) both smoke-green (prod sign-in 502 once = transient mailer blip, full-green on retry); claim-purchase live on prod (401 without session, correct). REL Oct-11b (user: exact CfT banner text "only for automation testingâ€¦Download Chrome" + cap error generic + remove approval UI entirely + workflows UX/no redirects â€” fix excellently): (1) websearch found CfT â‰¥v121 implements --disable-infobars (absent in regular Chrome): LaunchSpec.chrome_for_testing gated to managed source, provider sets from resolved.source, 2 launcher tests; (2) over-cap create: store funnels ENTITLEMENT_REQUIRED to upgrade modal ("Unlimited profiles"), wizard shows backend's exact message otherwise, backend copy now "profile limit reached: Free includes 3 profilesâ€¦"; (3) approval RETIRED per owner order (ADR-040 D8): server register always-active + gate admits non-revoked + legacy-pending heal + burst alert removed, mock approval_mode deleted, UI notice/approve-deny/waiting badges removed (revoke kept), Rust second-device test rewritten; (4) workflows: SchedulesTab inline ScheduleEditor + in-place New-task empty state, NewTaskDialog no forced tab jump (toast), Agents passes opener. Verified: server 47/47, Rust 674/674 (auth+engines+fingerprint+lab+session+profile+cli), tsc 0, vitest 57/57 + 8/8 wizard, dist CSUS-QBB (approval strings absent), cargo build EXIT 0, bins 9C7B4B80 synced, staging (9ff8d0d7) + prod (09bd66a7) smoke-green. Box: 2GB RAM (1GB = harness) + full disk â€” check/test needed -j2, clean -p keres between link steps; ADR-040 file corrupted once by -NoNewline array write, rewrote from context, verified 169 lines.
+D2F Oct-9 (user: overlay works, but Sign out is pointless + wants upgrade-with-email CTA, "fix excellently"): agreed sign-out can't lift a machine ban Ã¢â‚¬â€ but an upgrade button that takes money while the ban persists is a trap, so built the full loop. Server: banned install whose claimed account is Pro beats clear (server-side verified, unclaimed/account-bans untouched), tested + deployed staging+prod, smoke green. Client: installId now sent at sign-in/registration (server already claimed it there), auth_beat_now IPC, overlay = message + Go-Pro CTA (opens the single upgrade funnel, yields screen while open) + I've-upgraded-check-again (entitlement+beat+reload). Rust auth 77/77, lib 1768+1 env flake (passes solo), overlay 7/7 + AccountCard/AppShell 36/36, tsc clean. Rebuilt 00:18 (disk crisis: swept 3.7GB incremental/pdb/npm-cache, 3.2GB free Ã¢â‚¬â€ drive upgrade overdue), both bins hash-identical, dist rebuilt.
+D2G Oct-9 (user: devtools-removing the modal still allows using the app + CLI parity?): real flaw Ã¢â‚¬â€ overlay is presentation; backends allowed plenty (only profile-launch + runtime-cmds + features were gated; crash-recovery, sessions, automation/playback, agent runs, task/schedule firing, grandfathered integrations all open). Fixed with manager floors following the set_auth_gate precedent: Runtime create/start/restart/recover, Session create/create-page, Automation execute_with_cancel, AgentService run/resume/decide/interpret, TaskManager queue/tick_at, trial gates deny-first. Wired in lib.rs + cli/core.rs (CLI identical, deny-only, no sweep Ã¢â‚¬â€ stop via runtime stop); MCP covered via delegation (launch/session/automation floors); D2e call-site gates removed as subsumed. Reads/stops/sign-out/export stay open. Tests: 6 new floor tests pass; lib 1774 + 1 known env handshake flake (passes solo). Rebuilt 07:03, both bins hash-identical. 
+REL Oct-10 (user: hide Chrome-for-Testing text via CSS + Camoufox light default + Playwright-style device/OS choice, change ADR to fit Ã¢â‚¬â€ handle exceptionally well): (1) infobar = `--enable-automation` on Automation presets; Chromium has NO userChrome.css equivalent so the fix is launch-level, not CSS (Gecko robot was already CSS-hidden Ã¢â‚¬â€ precedent). Retired disclosure entirely per ADR-007 amendment A30 (stock can't separate webdriver=true from the infobar; only a custom patch could): generator stores webdriver=false for all presets, adapter ignores stored true, matrix/audit/lab report Unsupported, session caps chromium disclosure/value false + UI note "(clean browser default)", full-launch regression test bans testing-UI flags. (2) Camoufox light default via new `write_camoufox_profile_prefs` (base prefs + `browser.theme.content-theme/toolbar-theme=1`, robot CSS kept, stock Gecko untouched). (3) Device classes desktop/laptop/tablet/mobile (real display rows) + android/ios pins (handheld UA/platform/hints/neutral fonts, tablet UA omits Mobile, iPad desktop-mode) + coherence refusals everywhere (generator/manager set_appearance+set_device/validator, engine threaded through mutations for the Camoufox-mobile refusal, regenerate preserves device); stock gaps reported not hidden (touch/isMobile untranslatable; mobile UA keeps host navigator.platform Ã¢â‚¬â€ same accepted divergence as desktop pins). Surfaces: CreateProfileRequest.device, `keres profile create --device`, `keres env device`, `environment_set_device` IPC, wizard Device + Appears-as groups with visible auto-coherence + review rows, summary Device/Appears-as facts. No schema migration (value-vocab extensions). Found gaps (not fixed): missing ADR-035 file (Stage 29 refs), stale `src-tauri/lib.rs` duplicate crate root (34KB, uncompiled Ã¢â‚¬â€ real root is `src/lib.rs`). Disk: C: 329MB Ã¢â€ â€™ swept incremental+pdb Ã¢â€ â€™ 1GB before check. Outcome: 591 lib tests green (all new), tsc 0, vitest 20/20 (1 stale-closure test fixed), dist rebuilt (index-BSpr6Oga.js). Desktop relink BLOCKED: C: is 60GB with ~0.2GB free; keres_lib.lib staticlib archive dies with os-112 every attempt (4 tries, incl. --bin and rlib-only Ã¢â‚¬â€ the query-cache write itself hit 0 bytes once); swept back to ~237MB and stopped. User must free space/drive-upgrade, then cargo build + restart; dist already contains the new UI. REL Oct-10 cleanup+build: mapped target/debug (deps 2.7GB, build 786MB, stale keres_lib.lib 565MB + rlib 263MB + Oct-9 exe) + $TEMP 2.4GB of which opencode-tmp held 2.1GB (prior-session google-probe 2GB + browser-capture/node_modules); deleted those (logs kept), `cargo clean -p keres` dropped 902 files/2.2GB (dep rlibs kept, fingerprints kept, opencode.db + registry untouched) Ã¢â€ â€™ 4.4GB free Ã¢â€ â€™ `cargo build` EXIT 0 in 6m11s, fresh keres.exe 42MB + keres-cli 30MB, .cargo\bin copy was stale D2g A0C49F6C Ã¢â€ â€™ synced to 695417F5. Smoke: CLI boots but this box is install-suspended (pre-existing server ban, correctly enforced as ACCOUNT_SUSPENDED Ã¢â‚¬â€ not bypassed); `help env`/`help profile` prove device/android surface shipped. Post-build pdb+incremental sweep Ã¢â€ â€™ 3.2GB free. REL Oct-11 (user pasted approval notice from opencode_input.txt: upgrade-to-Pro lands on "waiting for owner approval", refresh never heals; non-pro sign-in dead-ends; split wizard step 2; camoufox still dark; chrome still shows testing text Ã¢â‚¬â€ fix all perfectly): root cause = webhook flips plan but device stays pending with zero active approvers = dead end by construction. Fix (ADR-040 D7): checkout binds buying device+install (client sends, LS custom data) Ã¢â€ â€™ webhook activates purchaser + claims install; new POST /v1/billing/claim-purchase heals pre-binding purchases (Pro + pending + zero active only; UPGRADE_REQUIRED/NEEDS_APPROVAL codes); desktop runs claim atop every refreshEntitlements (checkout watcher heals automatically). UI: approval notice gains inline Upgrade-to-Pro + check-again buttons (non-pro sign-in now always has a CTA). Wizard: 6 steps (Name/Browser/Identity/Device/System/Review). Camoufox: +layout.css.prefers-color-scheme.content-override=1. Chrome text: launch code proven clean (no automation flag in any spawn path, regression test green) + zero chrome.exe running Ã¢â‚¬â€ bars seen came from pre-rebuild launches; next launch is clean. Verified: server 48/48 (7 new paid-restore), Rust auth 81/81 (5 new), tsc 0, vitest 44/44 (4 new AccountCard + step tests), vite dist + cargo build EXIT 0, bins EF7125CE synced. BLOCKED: server deploy Ã¢â‚¬â€ CLOUDFLARE_API_TOKEN missing (opencode_input.txt overwritten, no env/cached login); server typecheck also pre-broken (workers-types not installed). DEPLOYED Oct-11: user restored tokens to opencode_input.txt Ã¢â€ â€™ wrangler staging (vID e96d6b18) + production (vID 39905961) both smoke-green (prod sign-in 502 once = transient mailer blip, full-green on retry); claim-purchase live on prod (401 without session, correct). REL Oct-11b (user: exact CfT banner text "only for automation testingÃ¢â‚¬Â¦Download Chrome" + cap error generic + remove approval UI entirely + workflows UX/no redirects Ã¢â‚¬â€ fix excellently): (1) websearch found CfT Ã¢â€°Â¥v121 implements --disable-infobars (absent in regular Chrome): LaunchSpec.chrome_for_testing gated to managed source, provider sets from resolved.source, 2 launcher tests; (2) over-cap create: store funnels ENTITLEMENT_REQUIRED to upgrade modal ("Unlimited profiles"), wizard shows backend's exact message otherwise, backend copy now "profile limit reached: Free includes 3 profilesÃ¢â‚¬Â¦"; (3) approval RETIRED per owner order (ADR-040 D8): server register always-active + gate admits non-revoked + legacy-pending heal + burst alert removed, mock approval_mode deleted, UI notice/approve-deny/waiting badges removed (revoke kept), Rust second-device test rewritten; (4) workflows: SchedulesTab inline ScheduleEditor + in-place New-task empty state, NewTaskDialog no forced tab jump (toast), Agents passes opener. Verified: server 47/47, Rust 674/674 (auth+engines+fingerprint+lab+session+profile+cli), tsc 0, vitest 57/57 + 8/8 wizard, dist CSUS-QBB (approval strings absent), cargo build EXIT 0, bins 9C7B4B80 synced, staging (9ff8d0d7) + prod (09bd66a7) smoke-green. Box: 2GB RAM (1GB = harness) + full disk Ã¢â‚¬â€ check/test needed -j2, clean -p keres between link steps; ADR-040 file corrupted once by -NoNewline array write, rewrote from context, verified 169 lines.
 REL Oct-9 (user: CI/CD all-OS + public feed per-OS updates + excellent CLI docs = success/fail): found release.yml was Windows-only with the public mirror DISABLED (feed 404'd), desktop per-OS-ready (platform_key, UpdatesCard) but mac/linux had NO installer (WindowsInstaller hardcoded). Shipped: release.yml 3-OS matrix (win msi+nsis, mac universal dmg+app, linux appimage+deb) + standalone keres-cli per-OS binaries staged/mirrored; .github/scripts/feed-fragment.mjs + merge-feed.mjs (tested incl. failure modes: missing platform/conflict/dangling URL all exit 1); mirror to PUBLIC keres-releases re-enabled (needs RELEASE_PAT secret); install.rs MacInstaller (.app swap+reopen) + LinuxInstaller (AppImage swap, deb refused w/ apt guidance) via system tar (zero new deps), cfg-gated, platform_installer() compile-errors unknown targets; manager stages by URL ext; updates tests 32/32. Docs: docs/CLI.md (full reference harvested from live --help, exit codes, scripting), README rewritten (was Tauri template stub), RELEASE.md + UPDATE_ARCHITECTURE 18.1/18.3 updated. YAML parsed, tsc/vitest untouched (no frontend changes). NOT yet done live: first tag run (needs RELEASE_PAT) + owner verifies feed per OS.
 LAUNCHER Oct-7: `keres` on PATH was .cargo/bin Sept-18 binary (predates all enforcement) + vite-dev frontend = split-brain. Copied fresh 10:40 exe over it (hash-verified). Re-suspended install_2383 for live test.
-SMOKE Oct-7 (user: "still works", asked for live smoke): rotated logs proved the 11:00 run DID beat (suspended:false then) but the 11:08 relaunch gate-skipped SILENTLY 7 min after the beat â€” mechanism correct, latency + silence were the complaint.
+SMOKE Oct-7 (user: "still works", asked for live smoke): rotated logs proved the 11:00 run DID beat (suspended:false then) but the 11:08 relaunch gate-skipped SILENTLY 7 min after the beat Ã¢â‚¬â€ mechanism correct, latency + silence were the complaint.
 
 ## Behavior telemetry round (Oct 2026, ADR-041 D5)
 
@@ -1794,147 +1794,147 @@ User: admin didn't reflect sign-out; wants first-install/last-signin + whatever 
 
 ## Admin fixes + Free-disable round (Oct 2026)
 
-User: admin showed 0/0 + "Unknown account" for real Pro account; wants Free-disable with admin message. Diagnosed live: (1) PostgREST `or=` filter matched nothing â†’ admin queries now fetch bounded + merge in JS, exact-id detail; (2) desktop never wrote devices server-side â†’ new POST /v1/devices upsert, best-effort on sign-in + revalidation (backfills on update); (3) old builds broke on required device fields â†’ optional (legacy unbound, never 400). Free-disable: mig 0005 suspended_message, suspend message shown verbatim in denials/polls/banner, suspended mode fails ALL gates + ALL launches (sign-out/export stay), admin UI message field + mobile CSS. Verified live staging+prod: search/detail work, tunagee Pro row correct (0 devices until his app updates). Server 33/33, Rust auth 68/68 (suspend-block test), web 21+1 AccountCard.
+User: admin showed 0/0 + "Unknown account" for real Pro account; wants Free-disable with admin message. Diagnosed live: (1) PostgREST `or=` filter matched nothing Ã¢â€ â€™ admin queries now fetch bounded + merge in JS, exact-id detail; (2) desktop never wrote devices server-side Ã¢â€ â€™ new POST /v1/devices upsert, best-effort on sign-in + revalidation (backfills on update); (3) old builds broke on required device fields Ã¢â€ â€™ optional (legacy unbound, never 400). Free-disable: mig 0005 suspended_message, suspend message shown verbatim in denials/polls/banner, suspended mode fails ALL gates + ALL launches (sign-out/export stay), admin UI message field + mobile CSS. Verified live staging+prod: search/detail work, tunagee Pro row correct (0 devices until his app updates). Server 33/33, Rust auth 68/68 (suspend-block test), web 21+1 AccountCard.
 
 ## Operator console + deploy round (Oct 2026, ADR-041)
 
-User: deploy trust model + build admin portal (ban/unban, monitoring). Deployed: migrations 0002/0003/0004 via Management API (Node fetch; PS ConvertTo-Json corrupts body), Worker stagingâ†’smoke-greenâ†’production, both verified live incl. version caps + admin 403/page/list. Admin: migration 0004 suspension, /v1/admin/* (lookup/detail/suspend+reason/unsuspend/revoke, X-Admin-Key, 503 when unconfigured, live caller verification, audit rows), /admin Aurora console page (key memory-only), suspension enforcement at every gate (ACCOUNT_SUSPENDED) with desktop Free-downgrade + suspended flag/banner + test. ADMIN_API_KEY (64-hex) in wrangler secrets both envs + opencode_input.txt (gitignored). Staging sees 4 real accounts (shared Supabase project â€” established setup). Verified: server 30/30, Rust 66 auth (suspension downgrade test), web AccountCard 21/21, tsc clean. Docs: ADR-041, openapi admin routes, AUTH_API admin section.
+User: deploy trust model + build admin portal (ban/unban, monitoring). Deployed: migrations 0002/0003/0004 via Management API (Node fetch; PS ConvertTo-Json corrupts body), Worker stagingÃ¢â€ â€™smoke-greenÃ¢â€ â€™production, both verified live incl. version caps + admin 403/page/list. Admin: migration 0004 suspension, /v1/admin/* (lookup/detail/suspend+reason/unsuspend/revoke, X-Admin-Key, 503 when unconfigured, live caller verification, audit rows), /admin Aurora console page (key memory-only), suspension enforcement at every gate (ACCOUNT_SUSPENDED) with desktop Free-downgrade + suspended flag/banner + test. ADMIN_API_KEY (64-hex) in wrangler secrets both envs + opencode_input.txt (gitignored). Staging sees 4 real accounts (shared Supabase project Ã¢â‚¬â€ established setup). Verified: server 30/30, Rust 66 auth (suspension downgrade test), web AccountCard 21/21, tsc clean. Docs: ADR-041, openapi admin routes, AUTH_API admin section.
 
 ## Anti-resale device trust round (Oct 2026, ADR-040)
 
-User: strict anti-resale for Pro. Implemented device-bound leases + owner approval: server registry (migration 0003 status/approved_by/client/last_country; memory + Supabase impls), first-device-auto-active, later pend; poll returns deviceStatus + Free-shaped lease for pending; refresh/entitlements device-bound (unknownâ†’register-pending+403, pendingâ†’403, revokedâ†’401, rotated session must match account); live caller verification (sub==accountId) on device/entitlement/approval endpoints; heartbeat country-only (cf-ipcountry, no IPs); advisory alerts (geo-spread/approval-burst, never auto-ban); DELETE revoke actually revokes now (was a 204 no-op). Desktop: DeviceInfo at sign-in, device context on rotation, pending flags, refresh_devices merge, approve/deny, revoke propagation, AUTH_APPROVAL_REQUIRED/AUTH_DEVICE_REVOKED errors; mock email-stable accounts + approval mode. IPC auth_devices_refresh/auth_device_approve; CLI device-approve [--deny] + pending status; Settings pending rows + Approve/Deny + waiting banner. Drive-by: ensureAccount defaults fixed (profile_cap 3, cli_enabled true). Verified: server 26/26 (incl. full HTTP resale-kill flow), Rust auth+cli green, web green, tsc clean.
+User: strict anti-resale for Pro. Implemented device-bound leases + owner approval: server registry (migration 0003 status/approved_by/client/last_country; memory + Supabase impls), first-device-auto-active, later pend; poll returns deviceStatus + Free-shaped lease for pending; refresh/entitlements device-bound (unknownÃ¢â€ â€™register-pending+403, pendingÃ¢â€ â€™403, revokedÃ¢â€ â€™401, rotated session must match account); live caller verification (sub==accountId) on device/entitlement/approval endpoints; heartbeat country-only (cf-ipcountry, no IPs); advisory alerts (geo-spread/approval-burst, never auto-ban); DELETE revoke actually revokes now (was a 204 no-op). Desktop: DeviceInfo at sign-in, device context on rotation, pending flags, refresh_devices merge, approve/deny, revoke propagation, AUTH_APPROVAL_REQUIRED/AUTH_DEVICE_REVOKED errors; mock email-stable accounts + approval mode. IPC auth_devices_refresh/auth_device_approve; CLI device-approve [--deny] + pending status; Settings pending rows + Approve/Deny + waiting banner. Drive-by: ensureAccount defaults fixed (profile_cap 3, cli_enabled true). Verified: server 26/26 (incl. full HTTP resale-kill flow), Rust auth+cli green, web green, tsc clean.
 
 ## Device-cap + CLI attribution round (Oct 2026)
 
-User: Free devices 5â†’2, Pro unlimited; CLI must capture its device. Implemented per-plan caps in Rust (`FREE_DEVICE_CAP=2`, Pro bypass in `upsert_device`, only new registrations denied â€” existing devices grandfathered) + `clients_seen` attribution (`AuthManager::with_client_tag`; desktop="desktop", CLI="cli"; one shared entry per machine, shown in Settings + `keres auth devices` USED VIA column). Server: `/version` now `{freeProfileCap:3, freeDeviceCap:2, proDeviceCap:"unlimited"}` + migration 0002 plan-aware trigger (Pro bypass, Free cap 2, no-row=Free). Drive-by fixes on touched lines: server Free entitlement was `profileCap:5, cliEnabled:false` contradicting ADR-038 (now 3/true â€” live contract bug, desktop takes server value verbatim); CLI upgrade copy said "unlock the CLI" (CLI is free). Pricing table gained Devices row (2/Unlimited); recorded as ADR-038 D5 addendum. Verified: cargo lib 1754/1754, server 17/17, web 434/434, tsc clean, full build ok. Disk swept (incremental+pdb, 2.9GB free) â€” os-112 recurred during build.
+User: Free devices 5Ã¢â€ â€™2, Pro unlimited; CLI must capture its device. Implemented per-plan caps in Rust (`FREE_DEVICE_CAP=2`, Pro bypass in `upsert_device`, only new registrations denied Ã¢â‚¬â€ existing devices grandfathered) + `clients_seen` attribution (`AuthManager::with_client_tag`; desktop="desktop", CLI="cli"; one shared entry per machine, shown in Settings + `keres auth devices` USED VIA column). Server: `/version` now `{freeProfileCap:3, freeDeviceCap:2, proDeviceCap:"unlimited"}` + migration 0002 plan-aware trigger (Pro bypass, Free cap 2, no-row=Free). Drive-by fixes on touched lines: server Free entitlement was `profileCap:5, cliEnabled:false` contradicting ADR-038 (now 3/true Ã¢â‚¬â€ live contract bug, desktop takes server value verbatim); CLI upgrade copy said "unlock the CLI" (CLI is free). Pricing table gained Devices row (2/Unlimited); recorded as ADR-038 D5 addendum. Verified: cargo lib 1754/1754, server 17/17, web 434/434, tsc clean, full build ok. Disk swept (incremental+pdb, 2.9GB free) Ã¢â‚¬â€ os-112 recurred during build.
 
 ## Portal redesign + deploy round (Oct 2026)
 
-User: Cloudflare sign-in pages plain â†’ redesign in app colors; tokens via opencode_input.txt (GitHub ghp_â€¦ + Cloudflare cfut_â€¦ â€” secret, memory-only, file is git-ignored). Rewrote server/src/portal.ts shell in Aurora (dusty-rose gradient K badge, canvas #f6f6fb + rose glows, Inter stack, success/error cards, waiting pulse pill, footer, prefers-color-scheme dark, reduced-motion) â€” copy/IDs/scripts byte-identical behavior, no external assets. Verified: server tests 17/17 (typecheck failure is pre-existing: server/node_modules absent, fails stashed too). Deployed staging then production with wrangler 3.65 (CLOUDFLARE_API_TOKEN env, never logged): staging 5d0bc6d9 + production 05341afa, both fetched live showing new brand. Tests assert /v1/auth/complete + linkId + "Keres sign-in" â€” all preserved.
+User: Cloudflare sign-in pages plain Ã¢â€ â€™ redesign in app colors; tokens via opencode_input.txt (GitHub ghp_Ã¢â‚¬Â¦ + Cloudflare cfut_Ã¢â‚¬Â¦ Ã¢â‚¬â€ secret, memory-only, file is git-ignored). Rewrote server/src/portal.ts shell in Aurora (dusty-rose gradient K badge, canvas #f6f6fb + rose glows, Inter stack, success/error cards, waiting pulse pill, footer, prefers-color-scheme dark, reduced-motion) Ã¢â‚¬â€ copy/IDs/scripts byte-identical behavior, no external assets. Verified: server tests 17/17 (typecheck failure is pre-existing: server/node_modules absent, fails stashed too). Deployed staging then production with wrangler 3.65 (CLOUDFLARE_API_TOKEN env, never logged): staging 5d0bc6d9 + production 05341afa, both fetched live showing new brand. Tests assert /v1/auth/complete + linkId + "Keres sign-in" Ã¢â‚¬â€ all preserved.
 
 ## Interactive tour round (Oct 2026)
 
-User: video possible? Honest no on this hardware (same headless path that wedges the machine, heavier). Built the better substitute: in-app spotlight tour (src/tour/: tours.ts content, tourStore.ts persisted completed/dismissed, TourOverlay.tsx, TourOffer.tsx; mounted in AppShell). Friction rules enforced: never auto-starts (Home offer once, Guide button), performs ZERO actions (points + explains only), Skip/Esc always, missing targets degrade to centered cards (poll-then-settle, never hang), 5 steps ~2 min, completion/dismiss persisted (never nags), dim never traps pointer. Steps navigate by route (/, /profilesâ†’open-wizard, /agentsâ†’new-task-link + workflows-tabs, /guide) with ring-follow on scroll/resize. Entries: Home TourOffer card + Guide "Take the tour". Tests: store (walk/bounds/persist), overlay (walk+ring+skip+Esc+missing-target), offer (once-only), guide button â€” 11 new. Verified: web 434/434, tsc clean, rebuilt+restarted PID 6404.
+User: video possible? Honest no on this hardware (same headless path that wedges the machine, heavier). Built the better substitute: in-app spotlight tour (src/tour/: tours.ts content, tourStore.ts persisted completed/dismissed, TourOverlay.tsx, TourOffer.tsx; mounted in AppShell). Friction rules enforced: never auto-starts (Home offer once, Guide button), performs ZERO actions (points + explains only), Skip/Esc always, missing targets degrade to centered cards (poll-then-settle, never hang), 5 steps ~2 min, completion/dismiss persisted (never nags), dim never traps pointer. Steps navigate by route (/, /profilesÃ¢â€ â€™open-wizard, /agentsÃ¢â€ â€™new-task-link + workflows-tabs, /guide) with ring-follow on scroll/resize. Entries: Home TourOffer card + Guide "Take the tour". Tests: store (walk/bounds/persist), overlay (walk+ring+skip+Esc+missing-target), offer (once-only), guide button Ã¢â‚¬â€ 11 new. Verified: web 434/434, tsc clean, rebuilt+restarted PID 6404.
 
 ## Embedded Guide + screenshot harness round (Oct 2026)
 
-User: help embedded or separate? Embedded (offline, version-matched, local-first; content can export later). Screenshots possible? Yes â€” stub Tauri bridge in headless system-Chrome (no downloads), real components + fixture data. Built: 9-article Guide (`src/guide/articles.ts`, plain language, exact UI labels verified from code) + Guide page (search, anchors) + /guide route + nav + `npm run guide:shots` (harness.mjs fixtures/init-script + shots.mjs runner: file logging, per-shot bounds, instance lock, low-RAM flags, fresh browser/shot, failure DOM dumps). Gotchas fixed along the way: vite binds IPv6 localhost (force 127.0.0.1), networkidle never fires (HMR socket â€” explicit waits), correct internals key is __TAURI_INTERNALS__ (+transformCallback/event stubs, quiet plugin:log). Harness caught a REAL bug: integrations grandfathered nudge used local key-state and lied "unlimited" to metered trial users â€” now backend-authoritative (trial.state). Captured 11/13 PNGs (all verified visually). 2 recorder-overlay shots BLOCKED by environment: headless runs wedge the user's low-RAM machine (30-min hangs, killed processes, silent deaths); tried isolation/flags/retries â€” machine can't sustain it right now. Shipped recorder TOOLS as a precise text section (labels verified: Read/Write/Delete/AI decides/Conditions/Add, AI repairs 5/3/10/Off, Play/Load/Save/Clear, Repeat bulk bar, drag reorder, tab switcher); overlay PNGs are follow-up when machine allows (shot defs + seeded-draft variant already in harness). Verified: web 423/423, tsc clean, rebuilt+restarted PID 2868. NOTE for future: never run headless captures while user is active; prefer their idle window.
+User: help embedded or separate? Embedded (offline, version-matched, local-first; content can export later). Screenshots possible? Yes Ã¢â‚¬â€ stub Tauri bridge in headless system-Chrome (no downloads), real components + fixture data. Built: 9-article Guide (`src/guide/articles.ts`, plain language, exact UI labels verified from code) + Guide page (search, anchors) + /guide route + nav + `npm run guide:shots` (harness.mjs fixtures/init-script + shots.mjs runner: file logging, per-shot bounds, instance lock, low-RAM flags, fresh browser/shot, failure DOM dumps). Gotchas fixed along the way: vite binds IPv6 localhost (force 127.0.0.1), networkidle never fires (HMR socket Ã¢â‚¬â€ explicit waits), correct internals key is __TAURI_INTERNALS__ (+transformCallback/event stubs, quiet plugin:log). Harness caught a REAL bug: integrations grandfathered nudge used local key-state and lied "unlimited" to metered trial users Ã¢â‚¬â€ now backend-authoritative (trial.state). Captured 11/13 PNGs (all verified visually). 2 recorder-overlay shots BLOCKED by environment: headless runs wedge the user's low-RAM machine (30-min hangs, killed processes, silent deaths); tried isolation/flags/retries Ã¢â‚¬â€ machine can't sustain it right now. Shipped recorder TOOLS as a precise text section (labels verified: Read/Write/Delete/AI decides/Conditions/Add, AI repairs 5/3/10/Off, Play/Load/Save/Clear, Repeat bulk bar, drag reorder, tab switcher); overlay PNGs are follow-up when machine allows (shot defs + seeded-draft variant already in harness). Verified: web 423/423, tsc clean, rebuilt+restarted PID 2868. NOTE for future: never run headless captures while user is active; prefer their idle window.
 
 ## Trial taste-then-pay round ADR-039 (Oct 2026)
 
-User: no cloud, wants upgrade-eagerness. Chose free-taste over gallery/power-scheduling. Shape: connects FREE for everyone (key/OAuth/key-form enroll the trial doc), RUNS metered 10/calendar-month (local YYYY-MM bucket via time crate, wall-clock by definition); reads never metered. Grandfather = enrollment-shaped: no trial doc + saved key = unlimited forever (pre-existing); doc present = metered; no doc + no key = pass-through to key error (never burns a run). Execute reordered key-first (not-connected beats needs-Pro). Quota exhaustion â†’ ENTITLEMENT_REQUIRED naming the quota â†’ existing modal via translators (all surfaces: IPC/recorder/CLI/MCP share the manager seam). New IPC `integrations_trial` (local reads) â†’ Settings meter (X of 10 left + reset month / invite pre-enroll / inline Upgrade at zero); CLI connect gate â†’ trial_enroll parity (no CLI key cmd exists). Explicit non-goals: disconnect/clear never resets the meter (doc survives; fair trade not exploit), no trial for Koofr/Camoufox. Contract: table row `10 runs/mo | Unlimited`, PRODUCT Â§18, ADR-039, pricing.ts. Tests: 5 new auth trial tests + reworked execute gate test (key-first precedence) + 3 card tests (enrollâ†’meter, spentâ†’upgrade btn, grandfathered no meter). Verified: rust auth 61/61 composio 53/53, web 420/420, tsc clean, zero-warning, restarted PID 7356.
+User: no cloud, wants upgrade-eagerness. Chose free-taste over gallery/power-scheduling. Shape: connects FREE for everyone (key/OAuth/key-form enroll the trial doc), RUNS metered 10/calendar-month (local YYYY-MM bucket via time crate, wall-clock by definition); reads never metered. Grandfather = enrollment-shaped: no trial doc + saved key = unlimited forever (pre-existing); doc present = metered; no doc + no key = pass-through to key error (never burns a run). Execute reordered key-first (not-connected beats needs-Pro). Quota exhaustion Ã¢â€ â€™ ENTITLEMENT_REQUIRED naming the quota Ã¢â€ â€™ existing modal via translators (all surfaces: IPC/recorder/CLI/MCP share the manager seam). New IPC `integrations_trial` (local reads) Ã¢â€ â€™ Settings meter (X of 10 left + reset month / invite pre-enroll / inline Upgrade at zero); CLI connect gate Ã¢â€ â€™ trial_enroll parity (no CLI key cmd exists). Explicit non-goals: disconnect/clear never resets the meter (doc survives; fair trade not exploit), no trial for Koofr/Camoufox. Contract: table row `10 runs/mo | Unlimited`, PRODUCT Ã‚Â§18, ADR-039, pricing.ts. Tests: 5 new auth trial tests + reworked execute gate test (key-first precedence) + 3 card tests (enrollÃ¢â€ â€™meter, spentÃ¢â€ â€™upgrade btn, grandfathered no meter). Verified: rust auth 61/61 composio 53/53, web 420/420, tsc clean, zero-warning, restarted PID 7356.
 
 ## Koofr 405 + hang round (Oct 2026)
 
-User's repeat uploads failed with newly-visible "HTTP 405" (previous "unexpected response" was the same 405 masked). Cause: Koofr answers MKCOL-on-existing-folder with 405; ureq surfaces it as Err(Status) so the `Ok(405)` arm was unreachable â€” first-ever upload worked, EVERY later one failed. Same Err-vs-Ok confusion audited in siblings: folder PROPFIND 404 (fresh account) was degrading to koofr_auth_failed instead of empty-list. Fix: AuthedUreq maps MKCOL-405â†’Ok(405) + PROPFIND-404â†’Ok((404,"")) per the trait's status contract (connect/test root handling unchanged â€” verified identical outcomes); PUT now streams off disk (`put_file`, explicit Content-Length for picky servers) instead of a RAM-sized buffer â€” upload_file uses metadata for the 1 GiB gate, no full read; card busy label honest ("Backing upâ€¦" + prepares-then-uploads hint). Tests: live loopback-HTTP test proves the real-transport mappings (405/404/507/quota/401-auth) + fake-based 405-tolerates-existing-folder regression. Verified: koofr 14/14, card 6/6, tsc clean, zero-warning (sweep first on user hardware), restarted PID 8172. User: no cloud, wants upgrade-eagerness drivers â€” advised against 1-schedule cap (contradicts shipped table, taxes the conversion engine, zero marginal cost); proposal pending.
+User's repeat uploads failed with newly-visible "HTTP 405" (previous "unexpected response" was the same 405 masked). Cause: Koofr answers MKCOL-on-existing-folder with 405; ureq surfaces it as Err(Status) so the `Ok(405)` arm was unreachable Ã¢â‚¬â€ first-ever upload worked, EVERY later one failed. Same Err-vs-Ok confusion audited in siblings: folder PROPFIND 404 (fresh account) was degrading to koofr_auth_failed instead of empty-list. Fix: AuthedUreq maps MKCOL-405Ã¢â€ â€™Ok(405) + PROPFIND-404Ã¢â€ â€™Ok((404,"")) per the trait's status contract (connect/test root handling unchanged Ã¢â‚¬â€ verified identical outcomes); PUT now streams off disk (`put_file`, explicit Content-Length for picky servers) instead of a RAM-sized buffer Ã¢â‚¬â€ upload_file uses metadata for the 1 GiB gate, no full read; card busy label honest ("Backing upÃ¢â‚¬Â¦" + prepares-then-uploads hint). Tests: live loopback-HTTP test proves the real-transport mappings (405/404/507/quota/401-auth) + fake-based 405-tolerates-existing-folder regression. Verified: koofr 14/14, card 6/6, tsc clean, zero-warning (sweep first on user hardware), restarted PID 8172. User: no cloud, wants upgrade-eagerness drivers Ã¢â‚¬â€ advised against 1-schedule cap (contradicts shipped table, taxes the conversion engine, zero marginal cost); proposal pending.
 
 ## Koofr honesty + upgrade-everywhere + General removal round (Oct 2026)
 
-User reported Koofr uploads failing on Pro with "unexpected response" (worked before). Root cause at the TRANSPORT layer, not Koofr-specific logic: ureq 2 surfaces every 4xx/5xx as Err(Status) never Ok(status), and `transport_error` discarded the code+body into a bare "unexpected response" â€” which also made all the Ok(401)â†’auth_failed arms unreachable dead code. So an expired app password (most likely "worked before") or full Koofr storage (507, PUT-only â€” listing still works) reported the same mystery text. Fix: `status_error()` names the HTTP code always (401/403/404 â†’ koofr_auth_failed with app-password guidance; else `HTTP {status}` + 200-char whitespace-collapsed body peek, secret-free by construction) + regression tests. NOTE: fix reveals the cause, user must re-run upload to see it â€” most likely fix is fresh app password or Koofr space. Upgrade prompt parity: same translator wired into engineStore.install (Camoufox) + profileStore.launch (reads profile's own engine field, only translates explicit camoufox) so Free users get the modal in every plan state, not just known-free. UpgradeModal is now a full funnel when signed out: email â†’ sign-in link â†’ pending (open/copy/check) â†’ auto-flips to checkout on sign-in, no dead buttons. Settings â†’ General card REMOVED (Language was dead â€” no i18n exists, config key kept for compat; log level is live so it moved to Diagnostics as a slim Logging card with disk-relevant copy). Verified: koofr 12/12, web 419/419, tsc clean, zero-warning build (needed a target sweep: disk hit os-error-112 again on user hardware), restarted.
+User reported Koofr uploads failing on Pro with "unexpected response" (worked before). Root cause at the TRANSPORT layer, not Koofr-specific logic: ureq 2 surfaces every 4xx/5xx as Err(Status) never Ok(status), and `transport_error` discarded the code+body into a bare "unexpected response" Ã¢â‚¬â€ which also made all the Ok(401)Ã¢â€ â€™auth_failed arms unreachable dead code. So an expired app password (most likely "worked before") or full Koofr storage (507, PUT-only Ã¢â‚¬â€ listing still works) reported the same mystery text. Fix: `status_error()` names the HTTP code always (401/403/404 Ã¢â€ â€™ koofr_auth_failed with app-password guidance; else `HTTP {status}` + 200-char whitespace-collapsed body peek, secret-free by construction) + regression tests. NOTE: fix reveals the cause, user must re-run upload to see it Ã¢â‚¬â€ most likely fix is fresh app password or Koofr space. Upgrade prompt parity: same translator wired into engineStore.install (Camoufox) + profileStore.launch (reads profile's own engine field, only translates explicit camoufox) so Free users get the modal in every plan state, not just known-free. UpgradeModal is now a full funnel when signed out: email Ã¢â€ â€™ sign-in link Ã¢â€ â€™ pending (open/copy/check) Ã¢â€ â€™ auto-flips to checkout on sign-in, no dead buttons. Settings Ã¢â€ â€™ General card REMOVED (Language was dead Ã¢â‚¬â€ no i18n exists, config key kept for compat; log level is live so it moved to Diagnostics as a slim Logging card with disk-relevant copy). Verified: koofr 12/12, web 419/419, tsc clean, zero-warning build (needed a target sweep: disk hit os-error-112 again on user hardware), restarted.
 
 ## Disconnect-all + upgrade-moment-everywhere round (Oct 2026)
 
-Sign-out leaves integrations connected BY DESIGN (local-first: the Keres account never owns your third-party credentials; sign-out ends the session + drops to Free, same precedent as ADR-031 D3 website sessions). The confusion was UX, not architecture â€” fixed with words + one explicit wipe path. Also closed the paywall hole the user actually hit: the instant pre-gate only fires on KNOWN-free plan, so signed-out/loading/stale states reached the backend and got a raw ENTITLEMENT_REQUIRED error line instead of the upgrade modal (and the modal's checkout was a dead click when signed out). Backend: `auth_disconnect_all` sweep (sign_out + Composio key + Koofr link + saved AI provider keys only; best-effort with per-item report; profiles/tasks/recordings/backups never touched; server-side grants NOT revoked â€” dialog says to revoke at the provider), one audit event, registered in src/lib.rs only (src-tauri/lib.rs is a stale Sept duplicate, not compiled). Frontend: `openUpgradeForEntitlement()` shared translator wired into KoofrCard.run + 5 integrationStore gated paths (setKey/connect/connectService/connectWithKey/executeTool); UpgradeModal shows sign-in-first guidance with no dead checkout when signed out; AccountCard sign-out copy extended + Disconnect-everything two-step danger zone with exact clears/keeps scope + post-reload report via sessionStorage + full reload so no card shows stale "connected". Verified: web 419/419, tsc clean, rust auth 56/56, zero-warning build, restarted.
+Sign-out leaves integrations connected BY DESIGN (local-first: the Keres account never owns your third-party credentials; sign-out ends the session + drops to Free, same precedent as ADR-031 D3 website sessions). The confusion was UX, not architecture Ã¢â‚¬â€ fixed with words + one explicit wipe path. Also closed the paywall hole the user actually hit: the instant pre-gate only fires on KNOWN-free plan, so signed-out/loading/stale states reached the backend and got a raw ENTITLEMENT_REQUIRED error line instead of the upgrade modal (and the modal's checkout was a dead click when signed out). Backend: `auth_disconnect_all` sweep (sign_out + Composio key + Koofr link + saved AI provider keys only; best-effort with per-item report; profiles/tasks/recordings/backups never touched; server-side grants NOT revoked Ã¢â‚¬â€ dialog says to revoke at the provider), one audit event, registered in src/lib.rs only (src-tauri/lib.rs is a stale Sept duplicate, not compiled). Frontend: `openUpgradeForEntitlement()` shared translator wired into KoofrCard.run + 5 integrationStore gated paths (setKey/connect/connectService/connectWithKey/executeTool); UpgradeModal shows sign-in-first guidance with no dead checkout when signed out; AccountCard sign-out copy extended + Disconnect-everything two-step danger zone with exact clears/keeps scope + post-reload report via sessionStorage + full reload so no card shows stale "connected". Verified: web 419/419, tsc clean, rust auth 56/56, zero-warning build, restarted.
 
 ## Free vs Pro round: pricing contract enforced, visible-not-buried (Oct 2026)
 
-User pasted the Free/Pro table ($29/mo) + directive: paywalled features must stay VISIBLE, gate only the action ("Upgrade to connect" moment). ADR-038 records the contract; two table-vs-code conflicts resolved for the table (profiles 5â†’3, CLI Proâ†’Free). Backend: Feature += Integrations/Camoufox (+keys, display names), Entitlement::free cli_enabled=true, require_feature_or_grandfathered (local-state only, never network), Composio execute gated at manager level (covers IPC+recorder+CLI, wired in both runtimes), connect/key gates at 4 IPC + 1 CLI sites, Koofr connect/sync gates (IPC+CLI, linked = grandfathered), engine_install + EntitlementLaunchGate wrapper (every launch path, installed runtime = grandfathered). Frontend: shared pricing.ts + upgradeStore + UpgradeModal (mounted in AppShell, one funnel into existing checkout), Pro badges + gates on Integrations/Koofr/wizard/Diagnostics, grandfathered nudges, pricing table on AccountCard, stale copies fixed (5 profiles, CLI coming-soon, sync coming-soon). Gate UI only on KNOWN-free plan (backend is the real enforcement). Verified: rust 1743/1743, web 410/410, tsc clean, zero-warning build, app restarted.
+User pasted the Free/Pro table ($29/mo) + directive: paywalled features must stay VISIBLE, gate only the action ("Upgrade to connect" moment). ADR-038 records the contract; two table-vs-code conflicts resolved for the table (profiles 5Ã¢â€ â€™3, CLI ProÃ¢â€ â€™Free). Backend: Feature += Integrations/Camoufox (+keys, display names), Entitlement::free cli_enabled=true, require_feature_or_grandfathered (local-state only, never network), Composio execute gated at manager level (covers IPC+recorder+CLI, wired in both runtimes), connect/key gates at 4 IPC + 1 CLI sites, Koofr connect/sync gates (IPC+CLI, linked = grandfathered), engine_install + EntitlementLaunchGate wrapper (every launch path, installed runtime = grandfathered). Frontend: shared pricing.ts + upgradeStore + UpgradeModal (mounted in AppShell, one funnel into existing checkout), Pro badges + gates on Integrations/Koofr/wizard/Diagnostics, grandfathered nudges, pricing table on AccountCard, stale copies fixed (5 profiles, CLI coming-soon, sync coming-soon). Gate UI only on KNOWN-free plan (backend is the real enforcement). Verified: rust 1743/1743, web 410/410, tsc clean, zero-warning build, app restarted.
 
 ## CLI recording round: `task create --recording` (Oct 2026)
 
-User asked whether CLI/Playwright reach workflows. Answer: CLI had full task+schedule coverage but no way to create a recording-replay task (the primary creation flow); Playwright gateway is browser-automation only by design, no workflow surface. Fix (small, CLI-only): `keres task create NAME --recording REC [--agent A]` â€” resolves recording by id-or-name with the CLI's standard ambiguity errors, owner = explicit --agent else the runner on the recording's profile (never invents agents), goal defaults to `Replay "<name>"`, create+activate so it lands `ready` (schedule via `keres schedule set`). Verified live against the real store: ambiguous name refused, unknown id lists known recordings, real create â†’ `ready` + correct goal, probe task deleted after. Full lib suite 1738/1738, zero-warning build, app restarted.
+User asked whether CLI/Playwright reach workflows. Answer: CLI had full task+schedule coverage but no way to create a recording-replay task (the primary creation flow); Playwright gateway is browser-automation only by design, no workflow surface. Fix (small, CLI-only): `keres task create NAME --recording REC [--agent A]` Ã¢â‚¬â€ resolves recording by id-or-name with the CLI's standard ambiguity errors, owner = explicit --agent else the runner on the recording's profile (never invents agents), goal defaults to `Replay "<name>"`, create+activate so it lands `ready` (schedule via `keres schedule set`). Verified live against the real store: ambiguous name refused, unknown id lists known recordings, real create Ã¢â€ â€™ `ready` + correct goal, probe task deleted after. Full lib suite 1738/1738, zero-warning build, app restarted.
 
 ## Workflows tabs round: Tasks / Schedules / Recordings (Oct 2026)
 
-User asked for a clean tabbed Workflows page instead of "New workflow" language, no template tab. Shipped: `/agents` page now has Tasks (existing TasksPanel) / Schedules (new projection over tasks with embedded schedules: summary via existing `scheduleSummary`, next run, pause/resume, run now, edit-jumps-to-Tasks) / Recordings (existing panel) using the existing `Tabs` primitive (extended with controlled active/onChange). Header CTA is now "New task": name + required recording source (pick or record-new via overlay) + optional schedule (existing WhenPicker) â†’ new `taskStore.createRecordingReplay` (create+activate, mirrors scheduleRecordingReplay) or the existing scheduled path. Terminology: task = runnable unit, schedule = when it runs, recording = raw capture; schedules are embedded in tasks so the tab is a zero-backend view. Tests: SchedulesTab 5, NewTaskDialog 4, Agents tabs/switching/dialog updated, TasksPanel + ScheduleRecordingDialog wording updated; full web suite 401 passed, tsc clean, app restarted.
+User asked for a clean tabbed Workflows page instead of "New workflow" language, no template tab. Shipped: `/agents` page now has Tasks (existing TasksPanel) / Schedules (new projection over tasks with embedded schedules: summary via existing `scheduleSummary`, next run, pause/resume, run now, edit-jumps-to-Tasks) / Recordings (existing panel) using the existing `Tabs` primitive (extended with controlled active/onChange). Header CTA is now "New task": name + required recording source (pick or record-new via overlay) + optional schedule (existing WhenPicker) Ã¢â€ â€™ new `taskStore.createRecordingReplay` (create+activate, mirrors scheduleRecordingReplay) or the existing scheduled path. Terminology: task = runnable unit, schedule = when it runs, recording = raw capture; schedules are embedded in tasks so the tab is a zero-backend view. Tests: SchedulesTab 5, NewTaskDialog 4, Agents tabs/switching/dialog updated, TasksPanel + ScheduleRecordingDialog wording updated; full web suite 401 passed, tsc clean, app restarted.
 
 ## Provider-model round: the real "no good model" bug (Oct 2026)
 
-User rejected Apify-shaped patches and asked for the general question: why can't ANY good model handle ANY service. Live provider diagnostic (`live_provider_config_diagnostic`, test-only, `KERES_TEST_PROVIDER_DIAG=1`, prints no keys) against the user's real stored config found the actual defect: `ai_provider_candidates` took `models.first()` from the LIVE catalog as the model to run. Adapters declare nothing (wildcard `*`), so that first entry was arbitrary. Live evidence: OpenRouter listed 464 models led by `openai/gpt-6.1-sol-pro` â†’ 402 "requires more credits, or fewer max_tokens", while `openai/gpt-4o-mini` in the SAME catalog answered fine; OllamaCloud's first entry returned 16 output tokens and zero text; Gemini's catalog only has 2 models and `gemini-2.0-flash` is retired. So a working provider was thrown away because of an arbitrary pick â€” that is why runs fell through to a weak fallback. FIX (model-agnostic, no service named): per-provider model choice persisted in `ProviderSettingsDocument.models` (+ serde default for old files), `set_model`/`model_for`, `ai_provider_set_model` IPC, Model dropdown in `ProviderManagePanel`, and candidate order = step hint â†’ user choice â†’ catalog first. Also honest errors: HTTP 402 was landing in the catch-all arm and reading "unexpected response" â€” now `PROVIDER_OUT_OF_CREDITS`, and status+provider detail no longer concatenate into one token ("status 402Insufficient Balance").
+User rejected Apify-shaped patches and asked for the general question: why can't ANY good model handle ANY service. Live provider diagnostic (`live_provider_config_diagnostic`, test-only, `KERES_TEST_PROVIDER_DIAG=1`, prints no keys) against the user's real stored config found the actual defect: `ai_provider_candidates` took `models.first()` from the LIVE catalog as the model to run. Adapters declare nothing (wildcard `*`), so that first entry was arbitrary. Live evidence: OpenRouter listed 464 models led by `openai/gpt-6.1-sol-pro` Ã¢â€ â€™ 402 "requires more credits, or fewer max_tokens", while `openai/gpt-4o-mini` in the SAME catalog answered fine; OllamaCloud's first entry returned 16 output tokens and zero text; Gemini's catalog only has 2 models and `gemini-2.0-flash` is retired. So a working provider was thrown away because of an arbitrary pick Ã¢â‚¬â€ that is why runs fell through to a weak fallback. FIX (model-agnostic, no service named): per-provider model choice persisted in `ProviderSettingsDocument.models` (+ serde default for old files), `set_model`/`model_for`, `ai_provider_set_model` IPC, Model dropdown in `ProviderManagePanel`, and candidate order = step hint Ã¢â€ â€™ user choice Ã¢â€ â€™ catalog first. Also honest errors: HTTP 402 was landing in the catch-all arm and reading "unexpected response" Ã¢â‚¬â€ now `PROVIDER_OUT_OF_CREDITS`, and status+provider detail no longer concatenate into one token ("status 402Insufficient Balance").
 
-Live provider census (all 6 configured): Gemini reachable but empty/503; OpenRouter WORKS with `openai/gpt-4o-mini`; DeepSeek 402 Insufficient Balance on every model (no credit, unfixable in code); OllamaCloud reachable, first-listed model returns no text; OllamaLocal connection refused (server not running on 11434); Custom endpoint `freellmapi.sabireply.com` WORKS (`auto` â†’ 71 chars) and is what actually served the last run. Verdict: two of six providers are usable; nothing in the plumbing is broken.
+Live provider census (all 6 configured): Gemini reachable but empty/503; OpenRouter WORKS with `openai/gpt-4o-mini`; DeepSeek 402 Insufficient Balance on every model (no credit, unfixable in code); OllamaCloud reachable, first-listed model returns no text; OllamaLocal connection refused (server not running on 11434); Custom endpoint `freellmapi.sabireply.com` WORKS (`auto` Ã¢â€ â€™ 71 chars) and is what actually served the last run. Verdict: two of six providers are usable; nothing in the plumbing is broken.
 
-Also: `RunJobLedger` â€” paid job calls are now charged ONCE PER RUN, not once per AI step (the per-step memo reset let a later step re-run the identical actor call; observed 5 identical $0.40 jobs in one run). Jobs only: writes and reads keep re-executing so a read after a write still sees the write. Editor preview passes `jobs: None`. Tests: recorder 149/149, agent 321/321, frontend ProviderConnect 15/15, full lib 1737 passed 0 failed 13 ignored, zero-warning build, app restarted 12:20.
+Also: `RunJobLedger` Ã¢â‚¬â€ paid job calls are now charged ONCE PER RUN, not once per AI step (the per-step memo reset let a later step re-run the identical actor call; observed 5 identical $0.40 jobs in one run). Jobs only: writes and reads keep re-executing so a read after a write still sees the write. Editor preview passes `jobs: None`. Tests: recorder 149/149, agent 321/321, frontend ProviderConnect 15/15, full lib 1737 passed 0 failed 13 ignored, zero-warning build, app restarted 12:20.
 
 ## Simplification round: sync-first, condensed prompt, recovery-safe budgets (Oct 2026)
 
-User challenged patch complexity â€” audit result: keep all invisible/proven rails (memo, dead-set, key normalization, typo routing, hints, budgets, wrap-up â€” every one with live firing evidence), fix one real false positive, condense 14-rule prompt to 5. Key insight adopted: SYNC job tools already ARE startâ†’waitâ†’collect in one call (used successfully live, 24s full-JSON returns), so async choreography (run ids, polling) demoted to fallback-only; no new backend-overview tool (STORE_GET/runs/GET_LOG already cover it â€” new surface wouldn't fix assembly failures). False positive fixed: scope-check now passes explicitly enumerated targets (startUrls/URLs/IDs non-empty) since enumeration IS deliberate scope; category selectors (subreddit/query) still need limits. Live-forced fix: empty budget now gates JOB fetches only â€” it had blocked the input-schema read that would have enabled recovery. Wrap-up also fires on stuck-guard stops (data fetched 3Ã— then stalled â†’ answers with holdings). Cost-cap lesson encoded (count-limits, never sub-minimum price caps; empty success = fix query not runner). Live status: 8 smoke runs; rails + playbook demonstrably followed by weak fallbacks; remaining gap is model competence (relevance dithering, no-save) + backend flakiness (Composio "could not reach", Gemini 503/rate-limit, all 5 named providers failing) â€” not addressable in executor code. Tests: 145/145 playback, full suite 1729 green (one run died at 924MB disk â€” environmental).
+User challenged patch complexity Ã¢â‚¬â€ audit result: keep all invisible/proven rails (memo, dead-set, key normalization, typo routing, hints, budgets, wrap-up Ã¢â‚¬â€ every one with live firing evidence), fix one real false positive, condense 14-rule prompt to 5. Key insight adopted: SYNC job tools already ARE startÃ¢â€ â€™waitÃ¢â€ â€™collect in one call (used successfully live, 24s full-JSON returns), so async choreography (run ids, polling) demoted to fallback-only; no new backend-overview tool (STORE_GET/runs/GET_LOG already cover it Ã¢â‚¬â€ new surface wouldn't fix assembly failures). False positive fixed: scope-check now passes explicitly enumerated targets (startUrls/URLs/IDs non-empty) since enumeration IS deliberate scope; category selectors (subreddit/query) still need limits. Live-forced fix: empty budget now gates JOB fetches only Ã¢â‚¬â€ it had blocked the input-schema read that would have enabled recovery. Wrap-up also fires on stuck-guard stops (data fetched 3Ãƒâ€” then stalled Ã¢â€ â€™ answers with holdings). Cost-cap lesson encoded (count-limits, never sub-minimum price caps; empty success = fix query not runner). Live status: 8 smoke runs; rails + playbook demonstrably followed by weak fallbacks; remaining gap is model competence (relevance dithering, no-save) + backend flakiness (Composio "could not reach", Gemini 503/rate-limit, all 5 named providers failing) Ã¢â‚¬â€ not addressable in executor code. Tests: 145/145 playback, full suite 1729 green (one run died at 924MB disk Ã¢â‚¬â€ environmental).
 
 ## AI-in-charge round: scope-check, wrap-up answers, dead-set (Oct 2026)
 
-User's proposal ("AI in charge: 1 right-sized process, not blind 50s") implemented mechanically: job-like executes (RUN/SCRAPE/SEARCH/â€¦/ITEMS/LIST markers) REFUSE without a result-size limit or deliberate `__keres_unbounded_ok` hatch (stripped pre-wire); money budget (12) counts job actions only so free metadata reads can't starve the sheet write; `forced_wrap_up_text` converts spent-budget AND stuck-guard exits into best-effort answers (MockAdapter-tested); deterministic failures serve verbatim from a dead-set (validation/catalog/structural/service-invalid) while transport errors always retry; args-shape coercion (JSON-object strings parsed, else repair-naming errors); typo-tolerant routing for own tool names through execution+budgets; memo key carries the delete flag. Live observations that shaped it: 3Ã— 50-result Reddit runs for a 5-record ask; model setting Apify cost caps below the $0.04 minimum (runs rejected â€” guidance: count-limits, never price caps); success-with-empty-items means fix the query not the runner; catalog has NO Reddit action (runner+store path is the only way); Composioâ†’Apify flaky + all 5 named providers failing (weak custom-endpoint fallback serves: typos, relevance dithering, no-save). Wrap-up verified live twice (partial answers with data held, error: None). NOT YET GREEN: needs clean backend + strong provider to assemble actorId+input and commit the sheet write. Tests: 145/145 playback, full suite 1729 green. Permanent live gates: live_task8_services_replay + live_store_get_probe (live_smoke.rs, KERES_TEST_TASK8_LIVE=1, #[ignore]).
+User's proposal ("AI in charge: 1 right-sized process, not blind 50s") implemented mechanically: job-like executes (RUN/SCRAPE/SEARCH/Ã¢â‚¬Â¦/ITEMS/LIST markers) REFUSE without a result-size limit or deliberate `__keres_unbounded_ok` hatch (stripped pre-wire); money budget (12) counts job actions only so free metadata reads can't starve the sheet write; `forced_wrap_up_text` converts spent-budget AND stuck-guard exits into best-effort answers (MockAdapter-tested); deterministic failures serve verbatim from a dead-set (validation/catalog/structural/service-invalid) while transport errors always retry; args-shape coercion (JSON-object strings parsed, else repair-naming errors); typo-tolerant routing for own tool names through execution+budgets; memo key carries the delete flag. Live observations that shaped it: 3Ãƒâ€” 50-result Reddit runs for a 5-record ask; model setting Apify cost caps below the $0.04 minimum (runs rejected Ã¢â‚¬â€ guidance: count-limits, never price caps); success-with-empty-items means fix the query not the runner; catalog has NO Reddit action (runner+store path is the only way); ComposioÃ¢â€ â€™Apify flaky + all 5 named providers failing (weak custom-endpoint fallback serves: typos, relevance dithering, no-save). Wrap-up verified live twice (partial answers with data held, error: None). NOT YET GREEN: needs clean backend + strong provider to assemble actorId+input and commit the sheet write. Tests: 145/145 playback, full suite 1729 green. Permanent live gates: live_task8_services_replay + live_store_get_probe (live_smoke.rs, KERES_TEST_TASK8_LIVE=1, #[ignore]).
 
-## Bad-architecture round: grounding, empty budgets, typo routing + live red-green (Septâ€“Oct 2026)
+## Bad-architecture round: grounding, empty budgets, typo routing + live red-green (SeptÃ¢â‚¬â€œOct 2026)
 
-User's task8 log (126 calls, $0.87 burned, manual Stop) proved: invented slugs (3 guessed Apify names), empty `items: []` successes burning the per-slug cap, log_id-only differences reading as novelty, cross-slug wandering (fresh budget per slug + extension fuel), browser detours to service dashboards. Fixes, all service-agnostic: slug grounding rule + `suggest_action_slugs` (substring + token-overlap tiers) wired into get_tool/execute not-found paths via `suggest_action_slugs_for` (one free list); `connector_outcome_is_empty` tags empties with diagnose instruction + exempts them from money budgets; `strip_volatile_envelope` (log_id) + `strip_duration_receipt` folded into `connector_history_key_source` so repeats collapse; total executes 12/step + empty executes 6/step (both stable refusals); `normalize_recorder_tool_name` routes typo'd calls (`comcomposio_execute` seen live) through execution AND budgets; guidance rules 10â€“12 (slug grounding, prefer actions, runner-fallback: no bespoke action â†’ store/catalog search by name â†’ read input schema â†’ generic run once). `live_task8_services_replay` (live_smoke.rs, gate KERES_TEST_TASK8_LIVE=1, #[ignore]) replays the real step services-only with keyring providers + accounts, prints everything untruncated. Live runs observed: hint fires correctly; catalog has NO Reddit action (model must use RUN_ACTOR_SYNC + store-found actor id); Composioâ†’Apify flaky ("could not reach" Ã—N) + Gemini rate-limited (weak fallbacks serve, one garbled a tool name â€” now routed); weak-model 3-list stall self-terminates in 26s/$0; 29-call run self-terminates via guard (manual-Stop complaint fixed). NOT YET GREEN end-to-end: needs a clean backend window + strong provider to assemble actorId+input correctly. Tests: 133/133 playback, full suite 1717 green.
+User's task8 log (126 calls, $0.87 burned, manual Stop) proved: invented slugs (3 guessed Apify names), empty `items: []` successes burning the per-slug cap, log_id-only differences reading as novelty, cross-slug wandering (fresh budget per slug + extension fuel), browser detours to service dashboards. Fixes, all service-agnostic: slug grounding rule + `suggest_action_slugs` (substring + token-overlap tiers) wired into get_tool/execute not-found paths via `suggest_action_slugs_for` (one free list); `connector_outcome_is_empty` tags empties with diagnose instruction + exempts them from money budgets; `strip_volatile_envelope` (log_id) + `strip_duration_receipt` folded into `connector_history_key_source` so repeats collapse; total executes 12/step + empty executes 6/step (both stable refusals); `normalize_recorder_tool_name` routes typo'd calls (`comcomposio_execute` seen live) through execution AND budgets; guidance rules 10Ã¢â‚¬â€œ12 (slug grounding, prefer actions, runner-fallback: no bespoke action Ã¢â€ â€™ store/catalog search by name Ã¢â€ â€™ read input schema Ã¢â€ â€™ generic run once). `live_task8_services_replay` (live_smoke.rs, gate KERES_TEST_TASK8_LIVE=1, #[ignore]) replays the real step services-only with keyring providers + accounts, prints everything untruncated. Live runs observed: hint fires correctly; catalog has NO Reddit action (model must use RUN_ACTOR_SYNC + store-found actor id); ComposioÃ¢â€ â€™Apify flaky ("could not reach" Ãƒâ€”N) + Gemini rate-limited (weak fallbacks serve, one garbled a tool name Ã¢â‚¬â€ now routed); weak-model 3-list stall self-terminates in 26s/$0; 29-call run self-terminates via guard (manual-Stop complaint fixed). NOT YET GREEN end-to-end: needs a clean backend window + strong provider to assemble actorId+input correctly. Tests: 133/133 playback, full suite 1717 green.
 
 ## Background-job intelligence + live task8 smoke (Sept 2026)
 
-task8's worst run (70+ calls, manual Stop): memo-hits counted as novelty (each `[reused]` reset the stuck guard + earned extension â€” the cache funded the wandering), paid variant re-runs evaded the identical-call memo, and the model re-verified/browsed after holding everything. Fix, intelligence-first, service-agnostic: (1) duration receipts â€” every execute returns `done: [8.2s] ...` so a seconds-long job reads as expensive BEFORE re-running; (2) guidance rules 6â€“9 â€” one job one call (limit/count set once, never per-item), run ids are pointers (poll â‰¤3, never re-start), empty = diagnosis not retry, STOP rule (receipt IS the confirmation); (3) rails â€” `connector_history_key_source` strips the reuse marker so repeats collapse onto the original key (repetition, never novelty), per-slug success cap 3/step (failures/hits free, cross-slug free, byte-stable refusal). `live_task8_apify_smoke` (live.rs) proves the path vs real Composio: 183 apify tools live, APIFY_RUN_ACTOR_SYNC requires actorId+input, zero-cost ACTS_GET execute through memo (receipt + reuse), sheets create/values schemas readable, NOTHING executed that spends or creates. Tests: 120/120 playback, full suite 1703 + known solo-passing session flake. Still open: agent-side list-50/no-reader/no-memo parity.
+task8's worst run (70+ calls, manual Stop): memo-hits counted as novelty (each `[reused]` reset the stuck guard + earned extension Ã¢â‚¬â€ the cache funded the wandering), paid variant re-runs evaded the identical-call memo, and the model re-verified/browsed after holding everything. Fix, intelligence-first, service-agnostic: (1) duration receipts Ã¢â‚¬â€ every execute returns `done: [8.2s] ...` so a seconds-long job reads as expensive BEFORE re-running; (2) guidance rules 6Ã¢â‚¬â€œ9 Ã¢â‚¬â€ one job one call (limit/count set once, never per-item), run ids are pointers (poll Ã¢â€°Â¤3, never re-start), empty = diagnosis not retry, STOP rule (receipt IS the confirmation); (3) rails Ã¢â‚¬â€ `connector_history_key_source` strips the reuse marker so repeats collapse onto the original key (repetition, never novelty), per-slug success cap 3/step (failures/hits free, cross-slug free, byte-stable refusal). `live_task8_apify_smoke` (live.rs) proves the path vs real Composio: 183 apify tools live, APIFY_RUN_ACTOR_SYNC requires actorId+input, zero-cost ACTS_GET execute through memo (receipt + reuse), sheets create/values schemas readable, NOTHING executed that spends or creates. Tests: 120/120 playback, full suite 1703 + known solo-passing session flake. Still open: agent-side list-50/no-reader/no-memo parity.
 
 ## Service intelligence: call memo + engineer discipline (Sept 2026)
 
-task8 replay log showed the deeper disease: pay-per-event scraper ran 4 identical times in one step (real money), sheet got header + 3 rows from a 5-item result, then the stuck guard killed the step. Fix, service-agnostic: `ConnectorCallMemo` per AI step serves identical tool+args from cache, never re-executes (canonical JSON keys; only successes cached â€” failures/refusals always re-run, so a toggled delete permission still takes effect); prompt extracted to `recorder_connector_guidance()` with engineer rules â€” reads-to-completion first, ONE batch write covering the full range, fetched-N vs written-N reconciliation, no "retry to be sure", fresh cache each step. Receipt line renders cached hits honestly ("Saving via X â†’ done: [reused â€¦]"). Tests: 115/115 playback (5 new), full suite 1698 green. Still open: agent-side list cap 50 with no reader; agent-side has no memo either.
+task8 replay log showed the deeper disease: pay-per-event scraper ran 4 identical times in one step (real money), sheet got header + 3 rows from a 5-item result, then the stuck guard killed the step. Fix, service-agnostic: `ConnectorCallMemo` per AI step serves identical tool+args from cache, never re-executes (canonical JSON keys; only successes cached Ã¢â‚¬â€ failures/refusals always re-run, so a toggled delete permission still takes effect); prompt extracted to `recorder_connector_guidance()` with engineer rules Ã¢â‚¬â€ reads-to-completion first, ONE batch write covering the full range, fetched-N vs written-N reconciliation, no "retry to be sure", fresh cache each step. Receipt line renders cached hits honestly ("Saving via X Ã¢â€ â€™ done: [reused Ã¢â‚¬Â¦]"). Tests: 115/115 playback (5 new), full suite 1698 green. Still open: agent-side list cap 50 with no reader; agent-side has no memo either.
 
 ## AI-decides service discovery: 200-cap + schema reader (Sept 2026)
 
-task8 (Apify scrape) failed with "no scraping tools": recorder list capped at 50 while Apify ships 113 actions â€” actor-run tools sat below the cut, and the prompt's own advice ("list again with limit 50") re-fetched the same page twice. Fix: filtered lists go to 200 (unfiltered stays 50), preview LIMIT 200, new `composio_get_tool` reads one action's exact inputs (required + optional, types, formats) via the existing manager.get_tool, prompt rewritten (filter + limit 200 + read-first, never invent inputs). Live-verified apify account usable; failure was discovery depth, not auth. Tests: 110/110 playback (4 new), full suite 1693 green. Agent-side list (cap 50, default 20, no reader) has the same blind spot â€” follow-up, not done.
+task8 (Apify scrape) failed with "no scraping tools": recorder list capped at 50 while Apify ships 113 actions Ã¢â‚¬â€ actor-run tools sat below the cut, and the prompt's own advice ("list again with limit 50") re-fetched the same page twice. Fix: filtered lists go to 200 (unfiltered stays 50), preview LIMIT 200, new `composio_get_tool` reads one action's exact inputs (required + optional, types, formats) via the existing manager.get_tool, prompt rewritten (filter + limit 200 + read-first, never invent inputs). Live-verified apify account usable; failure was discovery depth, not auth. Tests: 110/110 playback (4 new), full suite 1693 green. Agent-side list (cap 50, default 20, no reader) has the same blind spot Ã¢â‚¬â€ follow-up, not done.
 
 ## Composio key-connect for API-key services (Sept 2026)
 
-Uncommon services (Apify et al) died at connect: flow spoke only managed OAuth, API_KEY toolkits have none. Fix reads each toolkit's own sign-in options (GET /toolkits/{slug} â†’ managed schemes + auth_config_details) and routes: managed â†’ one-click link (unchanged), credential (API_KEY/BEARER/BASIC) â†’ inline key form from provider field names, custom auth config (use_custom_auth, empty creds) + one-call account create. Keys memory-only (never logged/echoed/stored); refusal is fixed text. Provision failure consults detail first (key guidance vs honest not-found); resolve-known threading distinguishes "catalog never heard of it" from "detail fetch hiccup" (no stale dashboard text for known services). Verified: lib 1682 + frontend 14/14. NOTE 9/29: user's pasted errors were the OLD binary (verbatim old strings) â€” restart required. Live smoke with the test Apify token PROVED the full chain: custom-config body must use camelCase `authScheme` (snake 400s â€” found by probe matrix), `user_id` nests inside `connection`, Apify field is `generic_api_key` (dynamic form vindicated), Apify round-trip reached ACTIVE + net-zero delete. apify_mcp = DCR_OAUTH (not key-based): fallback now auto-provisions empty-creds custom config + links one-click (verified live, net zero). Full suite 1688 + 1 timing-flaky session test (passes solo, unrelated browser-handshake flake). Fresh exe + fresh dist pending user restart.
+Uncommon services (Apify et al) died at connect: flow spoke only managed OAuth, API_KEY toolkits have none. Fix reads each toolkit's own sign-in options (GET /toolkits/{slug} Ã¢â€ â€™ managed schemes + auth_config_details) and routes: managed Ã¢â€ â€™ one-click link (unchanged), credential (API_KEY/BEARER/BASIC) Ã¢â€ â€™ inline key form from provider field names, custom auth config (use_custom_auth, empty creds) + one-call account create. Keys memory-only (never logged/echoed/stored); refusal is fixed text. Provision failure consults detail first (key guidance vs honest not-found); resolve-known threading distinguishes "catalog never heard of it" from "detail fetch hiccup" (no stale dashboard text for known services). Verified: lib 1682 + frontend 14/14. NOTE 9/29: user's pasted errors were the OLD binary (verbatim old strings) Ã¢â‚¬â€ restart required. Live smoke with the test Apify token PROVED the full chain: custom-config body must use camelCase `authScheme` (snake 400s Ã¢â‚¬â€ found by probe matrix), `user_id` nests inside `connection`, Apify field is `generic_api_key` (dynamic form vindicated), Apify round-trip reached ACTIVE + net-zero delete. apify_mcp = DCR_OAUTH (not key-based): fallback now auto-provisions empty-creds custom config + links one-click (verified live, net zero). Full suite 1688 + 1 timing-flaky session test (passes solo, unrelated browser-handshake flake). Fresh exe + fresh dist pending user restart.
 
 ## Named-order anchor vs procedure retracing (Sept 2026)
 
-Cached task6 cost MORE (180k vs 125k): residual re-surveyed the board (back to /programming) following the original procedure. Fix: anchor now names visited destinations ("Do not navigate to these again") + fresh vars ("use {{topics}}, do not re-read") â€” orders beat disclaimers. Tested 9/9. exe 12:58 PM, zero warnings. Disk hit 129MB/67MB lows; post-sweep 934MB. Honest expectation set with user: cached saves transport+reads; topic-exploration count variance (2 vs 4 topics) is irreducible judgment.
+Cached task6 cost MORE (180k vs 125k): residual re-surveyed the board (back to /programming) following the original procedure. Fix: anchor now names visited destinations ("Do not navigate to these again") + fresh vars ("use {{topics}}, do not re-read") Ã¢â‚¬â€ orders beat disclaimers. Tested 9/9. exe 12:58 PM, zero warnings. Disk hit 129MB/67MB lows; post-sweep 934MB. Honest expectation set with user: cached saves transport+reads; topic-exploration count variance (2 vs 4 topics) is irreducible judgment.
 
 ## Residual anchor against redo (Sept 2026)
 
-task6 cached to 3 steps but residual AI re-visited from scratch (prompt says "visitâ€¦", models obey instructions over observed state). Fix: at apply, residual prompt gets a factual anchor (completed prefix steps as functional lines + "continue from CURRENT page state, do not redo") + original task verbatim; idempotent via marker; editable in recorder. Tested (anchor content + no-stacking). exe 11:06 AM + dist 11:08 AM 9/28, zero warnings. Disk hit 166MB pre-build; post-sweep 1.1GB.
+task6 cached to 3 steps but residual AI re-visited from scratch (prompt says "visitÃ¢â‚¬Â¦", models obey instructions over observed state). Fix: at apply, residual prompt gets a factual anchor (completed prefix steps as functional lines + "continue from CURRENT page state, do not redo") + original task verbatim; idempotent via marker; editable in recorder. Tested (anchor content + no-stacking). exe 11:06 AM + dist 11:08 AM 9/28, zero warnings. Disk hit 166MB pre-build; post-sweep 1.1GB.
 
 ## Transport/discovery partition + residual AI (Sept 2026)
 
-User showed saved "task6 (cached)" freezing discovered topic URLs (/8756545/...) â€” the wander, not the intent. Fix: `discovery_reason` (host must be user-driven AND every path segment a prompt/user word AND no query; templated exempt) + `promote_one` partitions at first judgment point (discovery or unprovable value) â†’ deterministic prefix + `residual_ai` flag; empty prefix fails instead of saving nothing; answer-extract popped when residual produces the answer; apply appends original AI clone + labels steps "Cached Â· {origin}" + meta cache_origin. Mechanical kinds exempt (scroll/wait/press/â€¦). Frontend: residualAi display. Verified promote 14/14. BLOCKED: `target/debug/deps/keres.exe` phantom-locked (no process, ACL fine, Defender unmanaged at our token, no sync/indexer) â€” bin link LNK1104 persists across retries; lib + test profiles link fine. Fix = reboot, then rebuild. Old "task6 (cached)" copy should be deleted by user (frozen discoveries).
+User showed saved "task6 (cached)" freezing discovered topic URLs (/8756545/...) Ã¢â‚¬â€ the wander, not the intent. Fix: `discovery_reason` (host must be user-driven AND every path segment a prompt/user word AND no query; templated exempt) + `promote_one` partitions at first judgment point (discovery or unprovable value) Ã¢â€ â€™ deterministic prefix + `residual_ai` flag; empty prefix fails instead of saving nothing; answer-extract popped when residual produces the answer; apply appends original AI clone + labels steps "Cached Ã‚Â· {origin}" + meta cache_origin. Mechanical kinds exempt (scroll/wait/press/Ã¢â‚¬Â¦). Frontend: residualAi display. Verified promote 14/14. BLOCKED: `target/debug/deps/keres.exe` phantom-locked (no process, ACL fine, Defender unmanaged at our token, no sync/indexer) Ã¢â‚¬â€ bin link LNK1104 persists across retries; lib + test profiles link fine. Fix = reboot, then rebuild. Old "task6 (cached)" copy should be deleted by user (frozen discoveries).
 
 ## Mechanical params exempt + disk reckoning (Sept 2026)
 
-Promoter refused on `scroll '300'`: offsets/durations/keys are behavior parameters, not data. `is_mechanical_kind` (scroll/wait/press/screenshot/hover/tabOpen/tabClose/upload) skips provenance â†’ Runs free; tabSwitch value gets URL-grade domain matching. Verified promote 11/11. Disk crisis: 484MB free, target/ had 7x duplicate dep artifacts; FULL `cargo clean` (5.7GB) was the fix; deps rebuilt once (~28min), exe 6:56 AM 9/28. Rules hardened: never delete .fingerprint (forces dep rebuild); clean -p keeps deps; full clean only at <1GB. Linker LNK1318 = disk-full signature. Pre-existing clippy never_loop + warnings untouched.
+Promoter refused on `scroll '300'`: offsets/durations/keys are behavior parameters, not data. `is_mechanical_kind` (scroll/wait/press/screenshot/hover/tabOpen/tabClose/upload) skips provenance Ã¢â€ â€™ Runs free; tabSwitch value gets URL-grade domain matching. Verified promote 11/11. Disk crisis: 484MB free, target/ had 7x duplicate dep artifacts; FULL `cargo clean` (5.7GB) was the fix; deps rebuilt once (~28min), exe 6:56 AM 9/28. Rules hardened: never delete .fingerprint (forces dep rebuild); clean -p keeps deps; full clean only at <1GB. Linker LNK1318 = disk-full signature. Pre-existing clippy never_loop + warnings untouched.
 
 ## Drop-failed rule: detours cache too (Sept 2026)
 
-task6 refused on untwinned failed click (model routed around it). Rule generalized: `collapse_retries` â†’ `drop_failed_actions` â€” on fully successful runs (the only ones promoted), ANY failed browser call drops with its paired record; success proves the goal without it. Note: "failed calls excluded â€” the run succeeded without them." Verified promote 10/10. exe 5:12 AM 9/28. Archive os-112 once more; clean -p (3.2GB) + rebuild fixed.
+task6 refused on untwinned failed click (model routed around it). Rule generalized: `collapse_retries` Ã¢â€ â€™ `drop_failed_actions` Ã¢â‚¬â€ on fully successful runs (the only ones promoted), ANY failed browser call drops with its paired record; success proves the goal without it. Note: "failed calls excluded Ã¢â‚¬â€ the run succeeded without them." Verified promote 10/10. exe 5:12 AM 9/28. Archive os-112 once more; clean -p (3.2GB) + rebuild fixed.
 
 ## Retry-collapse for failed-then-retried calls (Sept 2026)
 
-task5 refused: "these browser calls failed during the run: click". Correct refusal, but improvable: a failed click later retried SUCCESSFULLY on the same target is a transient prelude, not a missing plan. `collapse_retries` drops failed browser pairs with a later succeeded twin (same tool+target signature), dropping the paired record so the gate count stays exact; untwinned failures still refuse by name. Verified: promote 10/10, human:: 157/158 (one test-assertion fix, then green). exe 1:58 AM 9/28. On live smoke: declined to run live-smoke against nairaland (external site, Cloudflare/403s, ~150k tokens per run, flaky by nature) â€” unit suites + the new diagnosis loop are the verification; proof is task5's next preview.
+task5 refused: "these browser calls failed during the run: click". Correct refusal, but improvable: a failed click later retried SUCCESSFULLY on the same target is a transient prelude, not a missing plan. `collapse_retries` drops failed browser pairs with a later succeeded twin (same tool+target signature), dropping the paired record so the gate count stays exact; untwinned failures still refuse by name. Verified: promote 10/10, human:: 157/158 (one test-assertion fix, then green). exe 1:58 AM 9/28. On live smoke: declined to run live-smoke against nairaland (external site, Cloudflare/403s, ~150k tokens per run, flaky by nature) Ã¢â‚¬â€ unit suites + the new diagnosis loop are the verification; proof is task5's next preview.
 
 ## Domain-aware promote matching (Sept 2026)
 
-task6 refused on `navigate 'https://www.nairaland.com'` classified model-composed: prompt says "nairaland.com", model normalized to full URL, strict substring failed. Fix: `classify_value` takes `is_url`; URL fields match on registrable host (exact token equality â€” cousin-safe, no substring check); filled content stays strict. Tests: domain freeze for nav targets, strict for fills, cousin + bare-word refusal. Verified: human:: 156 passed. exe 3:44 PM 9/27 (no frontend change; dist current). Disk saga: dep rebuild flaked twice under pressure (silent exit-1), recovered after clean -p; archive os-112 twice more, recovered with clean -p each time (~2GB freed). Rule re-confirmed: never delete .fingerprint (forces full dep rebuild), clean -p only.
+task6 refused on `navigate 'https://www.nairaland.com'` classified model-composed: prompt says "nairaland.com", model normalized to full URL, strict substring failed. Fix: `classify_value` takes `is_url`; URL fields match on registrable host (exact token equality Ã¢â‚¬â€ cousin-safe, no substring check); filled content stays strict. Tests: domain freeze for nav targets, strict for fills, cousin + bare-word refusal. Verified: human:: 156 passed. exe 3:44 PM 9/27 (no frontend change; dist current). Disk saga: dep rebuild flaked twice under pressure (silent exit-1), recovered after clean -p; archive os-112 twice more, recovered with clean -p each time (~2GB freed). Rule re-confirmed: never delete .fingerprint (forces full dep rebuild), clean -p only.
 
 ## Global rose rebrand (Sept 2026)
 
-User saw purple everywhere: the clay tokens were in the build but scoped to 2 chips. Rebranded the whole brand ramp to dusty rose around #9B666F (50 #faf5f6 â†’ 950 #2f1b1f; 500 exact #9b666f, 600 #8a5560 for light text contrast, 300 #d3a7b0 for dark); rewrote gradients/glows/canvas wash to rose (removed indigo #4338ca + violet); 100+ usages follow the tokens automatically. Semantic green/amber/red + cyan info accents untouched. dist rebuilt (25 rose refs in CSS). No backend change.
+User saw purple everywhere: the clay tokens were in the build but scoped to 2 chips. Rebranded the whole brand ramp to dusty rose around #9B666F (50 #faf5f6 Ã¢â€ â€™ 950 #2f1b1f; 500 exact #9b666f, 600 #8a5560 for light text contrast, 300 #d3a7b0 for dark); rewrote gradients/glows/canvas wash to rose (removed indigo #4338ca + violet); 100+ usages follow the tokens automatically. Semantic green/amber/red + cyan info accents untouched. dist rebuilt (25 rose refs in CSS). No backend change.
 
 ## Promote round 2: decides-mode, diagnosis, loop-correctness, clay (Sept 2026)
 
-task6 (single AI step, NO output var = AI-decides mode) refused with the generic message. Root cause: gate's answer-preservation rule treats 0-names like multi-names. Fix: 0-name + JSON-object answer â†’ checkable keys, convertible iff no later step reads them (+ note "answer values not reproduced"); 0-name + free text convertible iff no later steps at all. `materialization_gate` gained `allow_answer_drop` (preview passes false). Refusals now numbered (`gate_diagnosis`: goto / captured-vs-made counts / failed tool names / unconvertible tools / multi-answer / observers-only). Loop-correctness bug fixed: materialize no longer collapses verbatim repeats (5 "next" clicks reach page 6; collapsing replayed a different run) â€” test updated. Candidate `note` surfaced in PromoteBox. Entry button now shows whenever the run used AI (not just convertible). Clay ramp `--color-clay-{300,500,600}` (#9B666F family, deeper light text + lifted dark text for contrast) applied to provenance chips/variable pills in Workflows; global brand untouched (100+ spots, separate decision). Cargo detached per user instruction. Verified: lib 1663 passed, promote 7, materialize 5, frontend targeted 13 green, tsc/eslint/prettier clean; exe 1:42 PM 9/27 + dist 1:40 PM. Pre-existing clippy `never_loop` error at playback.rs:6792 (retry loop, untouched) + pre-existing warnings left alone. C: ~1.4GB free after sweep.
+task6 (single AI step, NO output var = AI-decides mode) refused with the generic message. Root cause: gate's answer-preservation rule treats 0-names like multi-names. Fix: 0-name + JSON-object answer Ã¢â€ â€™ checkable keys, convertible iff no later step reads them (+ note "answer values not reproduced"); 0-name + free text convertible iff no later steps at all. `materialization_gate` gained `allow_answer_drop` (preview passes false). Refusals now numbered (`gate_diagnosis`: goto / captured-vs-made counts / failed tool names / unconvertible tools / multi-answer / observers-only). Loop-correctness bug fixed: materialize no longer collapses verbatim repeats (5 "next" clicks reach page 6; collapsing replayed a different run) Ã¢â‚¬â€ test updated. Candidate `note` surfaced in PromoteBox. Entry button now shows whenever the run used AI (not just convertible). Clay ramp `--color-clay-{300,500,600}` (#9B666F family, deeper light text + lifted dark text for contrast) applied to provenance chips/variable pills in Workflows; global brand untouched (100+ spots, separate decision). Cargo detached per user instruction. Verified: lib 1663 passed, promote 7, materialize 5, frontend targeted 13 green, tsc/eslint/prettier clean; exe 1:42 PM 9/27 + dist 1:40 PM. Pre-existing clippy `never_loop` error at playback.rs:6792 (retry loop, untouched) + pre-existing warnings left alone. C: ~1.4GB free after sweep.
 
 ## Intelligent promote-to-cache (Sept 2026)
 
-User saw task6 replay cost ~150-180k tokens 3x and asked why deterministic+intelligence doesn't cache. True: no replay-path caching existed (materialization lived only in step-editor preview, with no UI). Built "Save this run's AI work as reusable steps": new `human/transform.rs` (10 pure ops: trim/lower/upper/lines/split/between/replace/strip_prefix/strip_suffix/json_pick, bounded, tested), `HumanStepKind::Transform` + exec arm + labels, `human/promote.rs` (lossless gate â†’ provenance classifier â†’ verified auto-battery â†’ candidates; strict rules: templates re-resolve, user literals freeze, page values rebind to deterministic producer vars or byte-verified transforms, model-composed text NEVER freezes), in-memory stash on AppState, `human_recording_promote_preview/apply` (cached copy, original untouched, dangling-{{var}} refusal), frontend PromoteBox with per-step origin chips + Transform rendering + KIND_ICON. Verified: backend full lib 1661 passed (promote 5, transform 6), clippy/fmt clean, frontend 384 passed, tsc/eslint/prettier clean; exe 9:33 AM 9/27 + dist 9:39 AM. Limits (told user): first run always pays; mixed/judgment content stays AI; single-sample verification is hint-not-proof (battery ordered by risk); model-proposed complex transforms = v2. Next: user replays task6 â†’ promotes â†’ replays cached copy â†’ compares receipts.
+User saw task6 replay cost ~150-180k tokens 3x and asked why deterministic+intelligence doesn't cache. True: no replay-path caching existed (materialization lived only in step-editor preview, with no UI). Built "Save this run's AI work as reusable steps": new `human/transform.rs` (10 pure ops: trim/lower/upper/lines/split/between/replace/strip_prefix/strip_suffix/json_pick, bounded, tested), `HumanStepKind::Transform` + exec arm + labels, `human/promote.rs` (lossless gate Ã¢â€ â€™ provenance classifier Ã¢â€ â€™ verified auto-battery Ã¢â€ â€™ candidates; strict rules: templates re-resolve, user literals freeze, page values rebind to deterministic producer vars or byte-verified transforms, model-composed text NEVER freezes), in-memory stash on AppState, `human_recording_promote_preview/apply` (cached copy, original untouched, dangling-{{var}} refusal), frontend PromoteBox with per-step origin chips + Transform rendering + KIND_ICON. Verified: backend full lib 1661 passed (promote 5, transform 6), clippy/fmt clean, frontend 384 passed, tsc/eslint/prettier clean; exe 9:33 AM 9/27 + dist 9:39 AM. Limits (told user): first run always pays; mixed/judgment content stays AI; single-sample verification is hint-not-proof (battery ordered by risk); model-proposed complex transforms = v2. Next: user replays task6 Ã¢â€ â€™ promotes Ã¢â€ â€™ replays cached copy Ã¢â€ â€™ compares receipts.
 
 ## Spend-line crash root cause + fix (Sept 2026)
 
-User pasted the boundary message into opencode_input.txt: "Cannot read properties of undefined (reading 'inputTokens')". Root cause: `UsageSliceDto` in commands/human.rs serialized FLAT (`inputTokens` beside `provider`) while the UI reads NESTED (`slice.usage.inputTokens`) â€” every human replay touching AI crashed the row render (hence blank, hence no receipt ever); the flat mapping also dropped `unmeasured_calls`. Agent/tasks paths were already nested-correct. Fix: DTO field is now `Vec<model::UsageSlice>` passed through untouched (keeps unmeasured for `~`); added `playback_dto_keeps_usage_nested_for_the_spend_line` regression test; frontend `describeReplaySpend` returns "cost not recorded" on malformed slices instead of throwing. Verified: commands::human 7, model 12, pricing 7, tasks 83, human::recording 7, cost 10/10; clippy clean for human.rs; fresh exe 3:44 AM 9/27 + dist 3:45 AM (build took 26min after clean -p; C: ~1GB free).
+User pasted the boundary message into opencode_input.txt: "Cannot read properties of undefined (reading 'inputTokens')". Root cause: `UsageSliceDto` in commands/human.rs serialized FLAT (`inputTokens` beside `provider`) while the UI reads NESTED (`slice.usage.inputTokens`) Ã¢â‚¬â€ every human replay touching AI crashed the row render (hence blank, hence no receipt ever); the flat mapping also dropped `unmeasured_calls`. Agent/tasks paths were already nested-correct. Fix: DTO field is now `Vec<model::UsageSlice>` passed through untouched (keeps unmeasured for `~`); added `playback_dto_keeps_usage_nested_for_the_spend_line` regression test; frontend `describeReplaySpend` returns "cost not recorded" on malformed slices instead of throwing. Verified: commands::human 7, model 12, pricing 7, tasks 83, human::recording 7, cost 10/10; clippy clean for human.rs; fresh exe 3:44 AM 9/27 + dist 3:45 AM (build took 26min after clean -p; C: ~1GB free).
 
 ## Blank-app-on-finish fix (Sept 2026, frontend only)
 
-User ran task6 OK but the whole app went blank at finish, twice. Found: App.tsx had NO error boundary â€” any render throw blanks the entire app. Fixed the class: new `ErrorBoundary.tsx` wraps App in main.tsx (message + Reload button, never blank again) + hardened `cost.ts` (missing usage â†’ "cost not recorded", never throws, never falsely "No AI calls"). Backend finish path audited panic-free (saturating math, Option chains) and old records load via serde defaults â€” no backend change, no rebuild needed. Verified: tsc/eslint clean, 381/381 vitest, fresh dist 11:49 PM. The true trigger is still unidentified â€” if the boundary catches it, the user will now SEE the message; ask them to paste it.
+User ran task6 OK but the whole app went blank at finish, twice. Found: App.tsx had NO error boundary Ã¢â‚¬â€ any render throw blanks the entire app. Fixed the class: new `ErrorBoundary.tsx` wraps App in main.tsx (message + Reload button, never blank again) + hardened `cost.ts` (missing usage Ã¢â€ â€™ "cost not recorded", never throws, never falsely "No AI calls"). Backend finish path audited panic-free (saturating math, Option chains) and old records load via serde defaults Ã¢â‚¬â€ no backend change, no rebuild needed. Verified: tsc/eslint clean, 381/381 vitest, fresh dist 11:49 PM. The true trigger is still unidentified Ã¢â‚¬â€ if the boundary catches it, the user will now SEE the message; ask them to paste it.
 
 ## Recording entry UX (Sept 2026, frontend only)
 
-Killed the redirect-to-Profiles record flow: 4 scattered entries (Workflows button â†’ /profiles dead-end, per-card Record, 2Ã— detail page, header) replaced by one. Workflows "Record a workflow" now opens the floating recorder unscoped (`openFor(null)`); the recorder settles on running-first profile automatically (manual Change respected), shows a Create-profile empty state (`/profiles?new=1` opens the wizard), and offers in-place Launch for stopped profiles. Record buttons removed from profile cards + detail page (recordings tab keeps its list + a Workflows link); header Record already used the chooser flow. Verified: tsc/eslint/prettier clean, frontend 358 passed (new FloatingHumanRecorder.test.tsx Ã—3, Agents click-through test).
+Killed the redirect-to-Profiles record flow: 4 scattered entries (Workflows button Ã¢â€ â€™ /profiles dead-end, per-card Record, 2Ãƒâ€” detail page, header) replaced by one. Workflows "Record a workflow" now opens the floating recorder unscoped (`openFor(null)`); the recorder settles on running-first profile automatically (manual Change respected), shows a Create-profile empty state (`/profiles?new=1` opens the wizard), and offers in-place Launch for stopped profiles. Record buttons removed from profile cards + detail page (recordings tab keeps its list + a Workflows link); header Record already used the chooser flow. Verified: tsc/eslint/prettier clean, frontend 358 passed (new FloatingHumanRecorder.test.tsx Ãƒâ€”3, Agents click-through test).
 
 ## REL Oct-11b (CfT banner, cap errors, approval retired, schedules inline)
 
@@ -1942,65 +1942,65 @@ User: exact CfT banner text + cap error generic + remove approval UI entirely + 
 
 ## Task copy/delete + Ollama honesty + custom domains + site (Oct-11c)
 
-User: scheduled-task copy lands under Saved, delete leaves stale rows, Ollama says connected with no server, move workers to keresruntime.com subdomains, wow landing page (+ developer page: path vs subdomain?). (1) Copy: backend duplicate() now arms the copy (activate + set_schedule) when source is SCHEDULED â€” stays Scheduled with fresh anchored cursor; unscheduled copies stay Draft (test). (2) Stale delete: (a) TaskStore::save recreated deleted dirs via atomic_write (scheduler scan / attempt teardown snapshots resurrected ghosts) â€” save now returns TASK_NOT_FOUND when the file is gone, background paths stay silent on it via deleted_mid_flight(); (b) refused deletes (run started mid-confirm) were silent â€” TasksPanel delete/duplicate now toast failures. Tests: store no-resurrect + manager scheduled-copy + stale-snapshot + TasksPanel delete/duplicate wiring. (3) Ollama: backend already probes on status() â€” UI ignored error. New isProviderLive()/preferredProvider() in lib/providers: grid shows not-reachable badge, manage panel swaps green Connected note for amber unreachable note, Agents chips/banner + dialog needsProvider/auto-pick require live (saved fallback). Tests: providers.test 6/6 + grid/panel unreachable cases. (4) Domains: wrangler routes staging-api.keresruntime.com + api.keresruntime.com (custom_domain), both smoke-green (prod 502s were edge warmup, 201 on retry); workers.dev hosts now 404 (disabled) â€” custom domains are the ONLY hosts. DEFAULT_BACKEND_URL=https://api.keresruntime.com compiled in; smoke default=staging-api; deploy.md/ADR-033/harness/tests updated. OWNER ACTION: Supabase dashboard SITE_URL + redirect allow-list must move to api.keresruntime.com. (5) Site: site/public (index + developer + styles + app.js + _redirects) + site/wrangler.toml (keres-site static worker, apex+www routes). Worker uploaded (bfca78d6) but apex has externally-managed DNS (100117) â€” user chose site-takes-apex; BLOCKED until user deletes apex A/CNAME records in Cloudflare DNS, then redeploy. Developer page at /developer path per user choice. Verified: Rust tasks 87/87 + auth 81/81, tsc 0, frontend 53+26 tests green, exe 6F12E5B9 synced (new URL embedded, old absent). Box still 2GB RAM/full disk: -j2 + clean -p keres between links.
+User: scheduled-task copy lands under Saved, delete leaves stale rows, Ollama says connected with no server, move workers to keresruntime.com subdomains, wow landing page (+ developer page: path vs subdomain?). (1) Copy: backend duplicate() now arms the copy (activate + set_schedule) when source is SCHEDULED Ã¢â‚¬â€ stays Scheduled with fresh anchored cursor; unscheduled copies stay Draft (test). (2) Stale delete: (a) TaskStore::save recreated deleted dirs via atomic_write (scheduler scan / attempt teardown snapshots resurrected ghosts) Ã¢â‚¬â€ save now returns TASK_NOT_FOUND when the file is gone, background paths stay silent on it via deleted_mid_flight(); (b) refused deletes (run started mid-confirm) were silent Ã¢â‚¬â€ TasksPanel delete/duplicate now toast failures. Tests: store no-resurrect + manager scheduled-copy + stale-snapshot + TasksPanel delete/duplicate wiring. (3) Ollama: backend already probes on status() Ã¢â‚¬â€ UI ignored error. New isProviderLive()/preferredProvider() in lib/providers: grid shows not-reachable badge, manage panel swaps green Connected note for amber unreachable note, Agents chips/banner + dialog needsProvider/auto-pick require live (saved fallback). Tests: providers.test 6/6 + grid/panel unreachable cases. (4) Domains: wrangler routes staging-api.keresruntime.com + api.keresruntime.com (custom_domain), both smoke-green (prod 502s were edge warmup, 201 on retry); workers.dev hosts now 404 (disabled) Ã¢â‚¬â€ custom domains are the ONLY hosts. DEFAULT_BACKEND_URL=https://api.keresruntime.com compiled in; smoke default=staging-api; deploy.md/ADR-033/harness/tests updated. OWNER ACTION: Supabase dashboard SITE_URL + redirect allow-list must move to api.keresruntime.com. (5) Site: site/public (index + developer + styles + app.js + _redirects) + site/wrangler.toml (keres-site static worker, apex+www routes). Worker uploaded (bfca78d6) but apex has externally-managed DNS (100117) Ã¢â‚¬â€ user chose site-takes-apex; BLOCKED until user deletes apex A/CNAME records in Cloudflare DNS, then redeploy. Developer page at /developer path per user choice. Verified: Rust tasks 87/87 + auth 81/81, tsc 0, frontend 53+26 tests green, exe 6F12E5B9 synced (new URL embedded, old absent). Box still 2GB RAM/full disk: -j2 + clean -p keres between links.
 
 ## Ghost tasks + /developer + icons + broadcasts (Oct-11d)
 
 User: 2 Saved tasks delete as "not exist" (clean + fix), /developer 404 (apex worked), broadcast notification system with bell + priority + high-priority modal (+ audience targeting: anonymous/free/pro/all, then changed to CHECKBOXES), consistent pro icon everywhere. Fix-everything-before-build.
-(1) Ghosts ROOT-CAUSED (not storage): both were `condition_test (copy)` â€” desktop `task_duplicate` never called `register_resource`, so copies were listed but every guarded op denied `enterprise_not_found` ("task X does not exist"). CLI duplicate already registered; backup restore is consistent (registry travels with data). Fix: `task_duplicate` registers the copy + new `EnterpriseManager::adopt_tasks` (mirrors `adopt_profiles`) called at startup in lib.rs + cli/core.rs (best-effort, never fails boot) heals all pre-fix ghosts; fail-closed preserved (adopt only grants what create-time registration would). Test: adopt_tasks unit test. PROOF LIVE: `keres-cli task list` showed both ghosts, `task delete --yes` removed both, tasks dir empty.
-(2) /developer 404: `_redirects` is Pages-only â€” Workers applied it as a canonical 307 loop (/developer* -> /developer). Deleted the file; worker.js rewrite serves the page (200, verified body) with .html/trailing-slash canonicalizing to /developer (good SEO). Apex+www both 200.
-(3) Icons: old mark was off-brand (teal/orange on black). New master `src-tauri/icons/keres-logo.svg` (aurora gradient tile + white rounded K, matches site brand-mark); rasterized with Keres' own Chromium headless (transparent, verified visually); `scripts/make-icons.ps1` (System.Drawing bicubic) generated icon.png/32/128/256 + 7-entry PNG-compressed icon.ico (validated) + apple-touch-icon + site icon.svg; both pages link /icon.svg. Taskbar+exe+site consistent. icns (mac) still old â€” needs a mac one-liner at release time. No ImageMagick/Python on box (convert.exe = Windows disk tool).
-(4) Broadcasts (Stage 31): server `notifications.ts` (KV `notif:` keys + index on LINKS, cap 20, TTL 1-90d default 30, memory impl for tests) + `GET /v1/notifications?audience=` (public, rate-limited, self-declared slice filter) + `POST/DELETE /v1/admin/notifications[/:id]` (new adminKeyGate: operator key WITHOUT Supabase requirement) + admin console Broadcasts tab (compose: title/body/priority/audience CHECKBOXES default-all-checked/link/days; list with priority+audience tags + delete). Audience model: `audiences[]` set, empty = everyone. Desktop: `notifications.rs` (ureq poll, seen/dismissed in notifications.json, prune-on-refresh, local-only = empty, failures loud-but-UI-silent) + `commands/notify.rs` (refresh/mark_seen/mark_all_seen/dismiss; audience from auth status: anonymous/pro/free) + bell in AppShell header (badge, dropdown, mark-all, link open) + HighPriorityNotice modal (explicit Got-it/X only, no backdrop/Esc dismiss, focus on close, queues one-at-a-time) + 10-min polling. Docs: openapi.yaml routes + AUTH_API.md rows. Verified: server 55/55 (8 new), Rust notifications 5/5 + enterprise 56/56 + FULL lib 1824/1824, tsc 0, frontend full suite 472/472 (incl. fixing 3 PRE-EXISTING stale Profiles.test wizard tests for the 6-step flow â€” not my regression), staging+prod deployed + smoke-green, feeds live empty on both, /admin serves Broadcasts tab, console JS node-checked. LIVE COMPOSE NOT PROVEN (operator key is owner-held; opencode_input.txt no longer has it) â€” owner composes first broadcast from /admin to verify.
-Builds: exe 7986C333 (contains notif_refresh/api-domain/infobars/claim) synced to .cargo/bin; dist _0L-8HKx (bell/modal/unreachable/schedules verified in bundle). CLI binary NOT rebuilt (os-112 at 935MB; code compile-verified, CI builds release CLIs). C: ended ~727MB â€” drive upgrade overdue.
+(1) Ghosts ROOT-CAUSED (not storage): both were `condition_test (copy)` Ã¢â‚¬â€ desktop `task_duplicate` never called `register_resource`, so copies were listed but every guarded op denied `enterprise_not_found` ("task X does not exist"). CLI duplicate already registered; backup restore is consistent (registry travels with data). Fix: `task_duplicate` registers the copy + new `EnterpriseManager::adopt_tasks` (mirrors `adopt_profiles`) called at startup in lib.rs + cli/core.rs (best-effort, never fails boot) heals all pre-fix ghosts; fail-closed preserved (adopt only grants what create-time registration would). Test: adopt_tasks unit test. PROOF LIVE: `keres-cli task list` showed both ghosts, `task delete --yes` removed both, tasks dir empty.
+(2) /developer 404: `_redirects` is Pages-only Ã¢â‚¬â€ Workers applied it as a canonical 307 loop (/developer* -> /developer). Deleted the file; worker.js rewrite serves the page (200, verified body) with .html/trailing-slash canonicalizing to /developer (good SEO). Apex+www both 200.
+(3) Icons: old mark was off-brand (teal/orange on black). New master `src-tauri/icons/keres-logo.svg` (aurora gradient tile + white rounded K, matches site brand-mark); rasterized with Keres' own Chromium headless (transparent, verified visually); `scripts/make-icons.ps1` (System.Drawing bicubic) generated icon.png/32/128/256 + 7-entry PNG-compressed icon.ico (validated) + apple-touch-icon + site icon.svg; both pages link /icon.svg. Taskbar+exe+site consistent. icns (mac) still old Ã¢â‚¬â€ needs a mac one-liner at release time. No ImageMagick/Python on box (convert.exe = Windows disk tool).
+(4) Broadcasts (Stage 31): server `notifications.ts` (KV `notif:` keys + index on LINKS, cap 20, TTL 1-90d default 30, memory impl for tests) + `GET /v1/notifications?audience=` (public, rate-limited, self-declared slice filter) + `POST/DELETE /v1/admin/notifications[/:id]` (new adminKeyGate: operator key WITHOUT Supabase requirement) + admin console Broadcasts tab (compose: title/body/priority/audience CHECKBOXES default-all-checked/link/days; list with priority+audience tags + delete). Audience model: `audiences[]` set, empty = everyone. Desktop: `notifications.rs` (ureq poll, seen/dismissed in notifications.json, prune-on-refresh, local-only = empty, failures loud-but-UI-silent) + `commands/notify.rs` (refresh/mark_seen/mark_all_seen/dismiss; audience from auth status: anonymous/pro/free) + bell in AppShell header (badge, dropdown, mark-all, link open) + HighPriorityNotice modal (explicit Got-it/X only, no backdrop/Esc dismiss, focus on close, queues one-at-a-time) + 10-min polling. Docs: openapi.yaml routes + AUTH_API.md rows. Verified: server 55/55 (8 new), Rust notifications 5/5 + enterprise 56/56 + FULL lib 1824/1824, tsc 0, frontend full suite 472/472 (incl. fixing 3 PRE-EXISTING stale Profiles.test wizard tests for the 6-step flow Ã¢â‚¬â€ not my regression), staging+prod deployed + smoke-green, feeds live empty on both, /admin serves Broadcasts tab, console JS node-checked. LIVE COMPOSE NOT PROVEN (operator key is owner-held; opencode_input.txt no longer has it) Ã¢â‚¬â€ owner composes first broadcast from /admin to verify.
+Builds: exe 7986C333 (contains notif_refresh/api-domain/infobars/claim) synced to .cargo/bin; dist _0L-8HKx (bell/modal/unreachable/schedules verified in bundle). CLI binary NOT rebuilt (os-112 at 935MB; code compile-verified, CI builds release CLIs). C: ended ~727MB Ã¢â‚¬â€ drive upgrade overdue.
 OWNER ACTIONS: (a) Supabase dashboard SITE_URL + redirect allow-list -> api.keresruntime.com; (b) compose a test broadcast (e.g. low priority, all checked) from /admin and watch the bell + modal.
 
-## Schema repair + silent bell root causes (Oct-12e, user pasted keys into opencode_input.txt: supabase PAT / CF token / gh / 64-hex operator key â€” file stays git-ignored, keys never printed)
+## Schema repair + silent bell root causes (Oct-12e, user pasted keys into opencode_input.txt: supabase PAT / CF token / gh / 64-hex operator key Ã¢â‚¬â€ file stays git-ignored, keys never printed)
 
-ROOT CAUSE device-not-recorded: live `keres_devices` lacked `app_version`+`sign_in_count` (0006 never applied â€” single live project keclopuyzcfpndstejll; staging runs memory-mode). Every device SELECT/INSERT 400d â†’ row never persisted â†’ every authed call (gateDevice) re-registered + audited. Fits all evidence (5 accts, 0 devices, 84 audits, entitlements fine). BOTH audit names in tail (`_first` old build, `auto_approved` current) were the same phantom loop.
-Fixed live: 0006 columns + 0009 UNIQUE(account_id,device_id) via query endpoint (SINGLE statements only â€” multi-statement file 400s); worker-SELECT shape verified clean; probe INSERTâ†’SELECTâ†’DELETE on dead test acct proved writes, zero residue.
-Code: `SupabaseDeviceRegistry::register` audits ONLY on confirmed creation (`inserted && fresh registered_at`, Â±5s window) â€” exactly one event per device per account; insert failures `console.error` loudly, no phantom audit; upsert doc corrected (D8 active). New `test/device-register.test.ts` 3/3 (once-across-repeats, stale silent, failed-insert silent+logged). Server 70/70.
-ROOT CAUSE silent bell: `notif_refresh` used `backend.url` which is None in default Local mode (auth uses DEFAULT internally, notifications didn't) â†’ Ok([]) forever. Fix: `effective_url` = custom URL else built-in default; 2 Rust unit tests; doc updated. Needs app rebuild+restart (exe 09C114195712 synced, dist Da-Hd_2m).
+ROOT CAUSE device-not-recorded: live `keres_devices` lacked `app_version`+`sign_in_count` (0006 never applied Ã¢â‚¬â€ single live project keclopuyzcfpndstejll; staging runs memory-mode). Every device SELECT/INSERT 400d Ã¢â€ â€™ row never persisted Ã¢â€ â€™ every authed call (gateDevice) re-registered + audited. Fits all evidence (5 accts, 0 devices, 84 audits, entitlements fine). BOTH audit names in tail (`_first` old build, `auto_approved` current) were the same phantom loop.
+Fixed live: 0006 columns + 0009 UNIQUE(account_id,device_id) via query endpoint (SINGLE statements only Ã¢â‚¬â€ multi-statement file 400s); worker-SELECT shape verified clean; probe INSERTÃ¢â€ â€™SELECTÃ¢â€ â€™DELETE on dead test acct proved writes, zero residue.
+Code: `SupabaseDeviceRegistry::register` audits ONLY on confirmed creation (`inserted && fresh registered_at`, Ã‚Â±5s window) Ã¢â‚¬â€ exactly one event per device per account; insert failures `console.error` loudly, no phantom audit; upsert doc corrected (D8 active). New `test/device-register.test.ts` 3/3 (once-across-repeats, stale silent, failed-insert silent+logged). Server 70/70.
+ROOT CAUSE silent bell: `notif_refresh` used `backend.url` which is None in default Local mode (auth uses DEFAULT internally, notifications didn't) Ã¢â€ â€™ Ok([]) forever. Fix: `effective_url` = custom URL else built-in default; 2 Rust unit tests; doc updated. Needs app rebuild+restart (exe 09C114195712 synced, dist Da-Hd_2m).
 Admin icon: K-tile SVG favicon (data URI) + header logo replacing `.badge` K; verified live in /admin HTML.
 Deployed staging 954f22fe + prod c3e9e825, smoke-green; /admin icon+logo live, feed live, halabione1 still 0 devices/50 audits UNTIL next register. Rust full 1839 (1826 pass). C: ~763MB.
-OWNER ACTION: RESTART the app â€” first sync_device will now persist dev_f9caa506â€¦ (Devices 1, last-seen live) with exactly ONE new audit; bell will fill (footer "Updated just now" proves polling). Old 50 noise audits stay as history (hidden by routine toggle).
+OWNER ACTION: RESTART the app Ã¢â‚¬â€ first sync_device will now persist dev_f9caa506Ã¢â‚¬Â¦ (Devices 1, last-seen live) with exactly ONE new audit; bell will fill (footer "Updated just now" proves polling). Old 50 noise audits stay as history (hidden by routine toggle).
 
-## Live smoke drove it home (Oct-12f â€” "still the same" was a stale saved URL)
+## Live smoke drove it home (Oct-12f Ã¢â‚¬â€ "still the same" was a stale saved URL)
 
-User rightly complained: icon fixed, everything else unchanged. Live check showed audits frozen at 50 and NO app process running â€” server fixes were deployed but untriggered. Launched the new build (exe 09C11419) and read its log â€” smoking gun:
-`GET https://keres-backend-production.keres.workers.dev/v1/notifications?audience=pro â†’ 404`.
-The app's saved `config.json â†’ account.backendUrl` still pointed at workers.dev (dead since the custom-domain cutover), so EVERY backend call 404d silently: no register, no feed. The effective_url fallback only covers url=None, not a stale custom URL â€” code was correct, the setting was dead.
+User rightly complained: icon fixed, everything else unchanged. Live check showed audits frozen at 50 and NO app process running Ã¢â‚¬â€ server fixes were deployed but untriggered. Launched the new build (exe 09C11419) and read its log Ã¢â‚¬â€ smoking gun:
+`GET https://keres-backend-production.keres.workers.dev/v1/notifications?audience=pro Ã¢â€ â€™ 404`.
+The app's saved `config.json Ã¢â€ â€™ account.backendUrl` still pointed at workers.dev (dead since the custom-domain cutover), so EVERY backend call 404d silently: no register, no feed. The effective_url fallback only covers url=None, not a stale custom URL Ã¢â‚¬â€ code was correct, the setting was dead.
 Fix: set backendUrl to https://api.keresruntime.com in %APPDATA%/com.keres.browser/config/config.json, relaunched. Wire then read, from the app log:
-`POST /v1/auth/refresh â†’ 200`, `GET /v1/notifications?audience=pro â†’ 200`, `GET /v1/notifications/mine â†’ 200`.
-Proof: Devices 0â†’1 (dev_f9caa506 active, this machine); audits +exactly 1 (`device.auto_approved` at refresh time, verified via SQL window query â€” the one-event discipline holds live); bell fills + high-priority modal pops in the running app. Note: console audit tail caps at 50 rows (true count via SQL was 78 for the account) â€” display cap, not data loss. Tail job used for watching cleaned up. App left RUNNING for the user.
-Lesson: after any backend move, check the saved account.backendUrl on dev machines â€” silent 404s look exactly like "server broken".
+`POST /v1/auth/refresh Ã¢â€ â€™ 200`, `GET /v1/notifications?audience=pro Ã¢â€ â€™ 200`, `GET /v1/notifications/mine Ã¢â€ â€™ 200`.
+Proof: Devices 0Ã¢â€ â€™1 (dev_f9caa506 active, this machine); audits +exactly 1 (`device.auto_approved` at refresh time, verified via SQL window query Ã¢â‚¬â€ the one-event discipline holds live); bell fills + high-priority modal pops in the running app. Note: console audit tail caps at 50 rows (true count via SQL was 78 for the account) Ã¢â‚¬â€ display cap, not data loss. Tail job used for watching cleaned up. App left RUNNING for the user.
+Lesson: after any backend move, check the saved account.backendUrl on dev machines Ã¢â‚¬â€ silent 404s look exactly like "server broken".
 
-## Click-only capture (Oct-12g â€” link clicks recorded click+navigate)
+## Click-only capture (Oct-12g Ã¢â‚¬â€ link clicks recorded click+navigate)
 
 User: recorder double-registers link clicks (click + navigate); dynamic links then replay stale. Fix: capture NEVER emits navigate anymore.
 - `human/capture.rs`: removed history.pushState/replaceState wrappers + popstate listener (the only auto-navigate sources; full loads never emitted anyway). Clicks keep href in meta as context.
-- `lib/humanFlow.ts`: `processDrainedEvents` drops kind==="navigate" defensively (stale queues from old scripts/sessionStorage mirrors); removed the followsClick window machinery (lastClickHref/Ts/AnyClick gone â€” the per-drain reset is exactly why slow navigates leaked through as second steps).
+- `lib/humanFlow.ts`: `processDrainedEvents` drops kind==="navigate" defensively (stale queues from old scripts/sessionStorage mirrors); removed the followsClick window machinery (lastClickHref/Ts/AnyClick gone Ã¢â‚¬â€ the per-drain reset is exactly why slow navigates leaked through as second steps).
 - Kept: manual Navigate (both Add-step pickers), Navigate replay/playback, mcp_capture op translation, HumanStepKind::Navigate.
 - Tests: tabflow rewritten (slow-navigate + lone-navigate dropped); new Rust guard `capture_never_emits_navigate_clicks_drive_navigation`. Frontend 52/52 (tabflow+Notifications+AppShell), HumanRecorder panels 14/14, Rust full 1840 (1827 pass), tsc clean. Exe 52551E23F26C synced, dist CmyF1qOE (stale bundle pruned).
-- Unread bell badge: ALREADY implemented (store unreadCount derived on refresh/seen/dismiss; badge number + 9+ cap + aria; mark-all; modal for high) â€” verified by Notifications.test 7/7; it only lacked data before today's feed fix, now live.
-OWNER ACTION: RESTART the app â€” capture injects from the running binary, so the click-only recorder takes effect on the next launch/record.
+- Unread bell badge: ALREADY implemented (store unreadCount derived on refresh/seen/dismiss; badge number + 9+ cap + aria; mark-all; modal for high) Ã¢â‚¬â€ verified by Notifications.test 7/7; it only lacked data before today's feed fix, now live.
+OWNER ACTION: RESTART the app Ã¢â‚¬â€ capture injects from the running binary, so the click-only recorder takes effect on the next launch/record.
 
-## Rhai script steps (Oct-12h â€” AI recipes, zero-token replay)
+## Rhai script steps (Oct-12h Ã¢â‚¬â€ AI recipes, zero-token replay)
 
-User: AI generates Rhai script â†’ recording step â†’ no tokens at replay. Built excellently, full surface:
+User: AI generates Rhai script Ã¢â€ â€™ recording step Ã¢â€ â€™ no tokens at replay. Built excellently, full surface:
 - Deps (justified ADR-043): rhai 1.26.1, scraper 0.27, chrono 0.4.45, regex 1.13 (rand/csv/sha2/ureq/serde_json already present).
-- `human/script.rs`: locked-down engine (500k ops, 32 call levels, size caps, eval/import disabled, printâ†’logs) + 29 primitives (filesÃ—5 workspace-sandboxed, dataÃ—5, regexÃ—3, randomÃ—4 seeded, CSVÃ—3 Rust-escaped, httpÃ—2 {status,body}, systemÃ—2, keresÃ—3 with composio sender seam). `ScriptCtx` (files root, seed, budgets) + `run_script`/`verify_script` (byte-equal gate)/`hash_output`.
+- `human/script.rs`: locked-down engine (500k ops, 32 call levels, size caps, eval/import disabled, printÃ¢â€ â€™logs) + 29 primitives (filesÃƒâ€”5 workspace-sandboxed, dataÃƒâ€”5, regexÃƒâ€”3, randomÃƒâ€”4 seeded, CSVÃƒâ€”3 Rust-escaped, httpÃƒâ€”2 {status,body}, systemÃƒâ€”2, keresÃƒâ€”3 with composio sender seam). `ScriptCtx` (files root, seed, budgets) + `run_script`/`verify_script` (byte-equal gate)/`hash_output`.
 - `HumanStepKind::Script` + `ScriptSpec{source,version,verifiedOutputHash}` + playback arm (version check, salt+seq seed, files root `script_files`, honest stop) + describe line + `human_script_verify` command (spawn_blocking, composio wired from AppState, always-Ok DTO) + UI (ScriptStepEditor with verify-then-add discipline in AddStepSheet AND LogicSheet, KIND_LABEL/ICON, toDisplayValue) + types/service + ADR-043.
-- KEY FINDING: Rhai string calls MUTATE in place (trim/replace/make_upper return unit; no string to_upper) â€” tests, starter, module docs, ADR-D6 all teach copy-then-mutate.
+- KEY FINDING: Rhai string calls MUTATE in place (trim/replace/make_upper return unit; no string to_upper) Ã¢â‚¬â€ tests, starter, module docs, ADR-D6 all teach copy-then-mutate.
 - Proven: Rust full 1852 (1839 pass incl. 12 script tests: flagship, CSV round-trip, determinism, budget kill, import/eval off, traversal/ scheme refused, fail honest, byte-gate); frontend 476 (475 pass); tsc clean; exe 76310E60349A synced; dist CWGAK_ur (Verify UI in bundle).
-- ENV LESSONS: (1) target/ was a 4.7GB museum (getrandomÃ—12!) â€” full `cargo clean`, one consistent flag set from now on, NEVER RUSTFLAGS experiments (each duplicates the world); (2) rustc codegen crashes under 2GB were fixed by splitting 400-line build_engine into 8 register_* fns; (3) keep â‰¥1.5GB free for links. C: ~1.5GB post-sweep.
-- Deferred honestly: send_to_composio at replay (needs manager threaded through 7 execute_step callers â€” seam + authoring wiring done), promote-pass script synthesis, profile-proxy for http (direct+timeout v1).
+- ENV LESSONS: (1) target/ was a 4.7GB museum (getrandomÃƒâ€”12!) Ã¢â‚¬â€ full `cargo clean`, one consistent flag set from now on, NEVER RUSTFLAGS experiments (each duplicates the world); (2) rustc codegen crashes under 2GB were fixed by splitting 400-line build_engine into 8 register_* fns; (3) keep Ã¢â€°Â¥1.5GB free for links. C: ~1.5GB post-sweep.
+- Deferred honestly: send_to_composio at replay (needs manager threaded through 7 execute_step callers Ã¢â‚¬â€ seam + authoring wiring done), promote-pass script synthesis, profile-proxy for http (direct+timeout v1).
 OWNER ACTION: RESTART the app (new exe has engine + click-only capture + notif fixes).
 
-## AI-generated scripts + Run another recording + simplified picker (Oct-13 â€” AI script, manual sub-flow)
+## AI-generated scripts + Run another recording + simplified picker (Oct-13 Ã¢â‚¬â€ AI script, manual sub-flow)
 
 User: Add a new step type to run other recordings inline; simplify the Add-step picker into one list, removing Read/Write/Delete buttons (script covers file work); bridge recorder variables to scripts (both directions); make "Script" consistent in editor/step list.
 - **Run another recording** (`runRecording` step kind, `Layers` icon):
-  - Explicit composition: runs a saved flow inline on the current page, sharing variables (caller â†’ sub-flow â†’ caller). Cycle-guarded (`MAX_SUB_FLOW_DEPTH=3`) and depth-capped; loops, conditions, AI and tab steps inside the target are refused at replay (linear composition only).
+  - Explicit composition: runs a saved flow inline on the current page, sharing variables (caller Ã¢â€ â€™ sub-flow Ã¢â€ â€™ caller). Cycle-guarded (`MAX_SUB_FLOW_DEPTH=3`) and depth-capped; loops, conditions, AI and tab steps inside the target are refused at replay (linear composition only).
   - Picker (`RunRecordingFields` for add/edit) lists saved recordings (name + step count); UI shows `Run "name"` label.
   - Playback (`playback.rs` arm) loads the sub-flow, pushes to a call stack (`sub_stack`), iterates steps, pops. Failures stop honestly.
 - **Simplified Add-step picker (single list)**:
@@ -2023,229 +2023,229 @@ User: Add a new step type to run other recordings inline; simplify the Add-step 
   - Dist bundle `index-BBaZepzG.js` verified (contains "Run another recording", "Choose a saved flow", "Describe the script").
 - **OWNER ACTION: RESTART the app, then test the new Add step picker (single list, AI/Script/Run Recording present and ordered) and verify variable bridging for Script steps (both generate and verify). The `.cargo/bin/keres.exe` is the old `staticlib` build; the new `rlib`-only build has not been synced to that path.**
 
-## Self-proving Script generation + Standard/Advanced tools (Oct-14 â€” Generate arrives verified)
+## Self-proving Script generation + Standard/Advanced tools (Oct-14 Ã¢â‚¬â€ Generate arrives verified)
 
-User report (opencode_input.txt): 3 generation failures â€” (1)(2) drafts TRUNCATED mid-block (model hit max_tokens 2000 inside a map literal/condition â†’ "does not parse"), (3) C-style `for (let i...)` â€” JavaScript, not Rhai. Fix: backend proves every draft before returning it.
-- **Generateâ†’proveâ†’repair loop** (`human_script_generate` rewritten): per provider, up to 3 attempts (initial + 2 self-repairs). Each draft is parse-checked AND executed against the live run variables (same execution as Verify, Composio sender shared via new `script_composio_sender` helper also used by verify). Parse/runtime failures feed back to the model with the exact error + failed draft (new pure `script_repair_message`), demanding the full corrected script. First verified draft wins with output+hash â†’ editor marks it verified immediately (one-click Generate). `max_tokens` 2000â†’4000 (truncation fix). DTO gains `verified/output/hash/attempts`. All-fail outcome stays honest ("no provider produced a working script (...)").
-- **Guide rule 8**: Rhai is NOT JavaScript â€” no C-style for(;;), no let-in-headers, no arrows; `for item in list` / `for i in 0..n` / `while` only.
-- **AI disclosure** (`ScriptStepEditor`): live provider-status note ("Generate uses AI (names). Verify runs on this machine and is always free." / "Generate needs AI â€” no provider connected. Connect one under Workflows â†’ AI providers."). Generate button disabled + tooltip when unconfigured. Backend no-provider error remains as backstop.
+User report (opencode_input.txt): 3 generation failures Ã¢â‚¬â€ (1)(2) drafts TRUNCATED mid-block (model hit max_tokens 2000 inside a map literal/condition Ã¢â€ â€™ "does not parse"), (3) C-style `for (let i...)` Ã¢â‚¬â€ JavaScript, not Rhai. Fix: backend proves every draft before returning it.
+- **GenerateÃ¢â€ â€™proveÃ¢â€ â€™repair loop** (`human_script_generate` rewritten): per provider, up to 3 attempts (initial + 2 self-repairs). Each draft is parse-checked AND executed against the live run variables (same execution as Verify, Composio sender shared via new `script_composio_sender` helper also used by verify). Parse/runtime failures feed back to the model with the exact error + failed draft (new pure `script_repair_message`), demanding the full corrected script. First verified draft wins with output+hash Ã¢â€ â€™ editor marks it verified immediately (one-click Generate). `max_tokens` 2000Ã¢â€ â€™4000 (truncation fix). DTO gains `verified/output/hash/attempts`. All-fail outcome stays honest ("no provider produced a working script (...)").
+- **Guide rule 8**: Rhai is NOT JavaScript Ã¢â‚¬â€ no C-style for(;;), no let-in-headers, no arrows; `for item in list` / `for i in 0..n` / `while` only.
+- **AI disclosure** (`ScriptStepEditor`): live provider-status note ("Generate uses AI (names). Verify runs on this machine and is always free." / "Generate needs AI Ã¢â‚¬â€ no provider connected. Connect one under Workflows Ã¢â€ â€™ AI providers."). Generate button disabled + tooltip when unconfigured. Backend no-provider error remains as backstop.
 - **Conditions parity** (`LOGIC_PICKER_KINDS`): branch actions gain whole-page Extract (new VariableSelect "save into" + `scope: page` meta + validation) and Upload (file-path input + validation). Still excluded: if/loop/loopEnd (branch-unsafe), transform (promote-only), legacy r/w/d.
-- **Standard vs Advanced** (`STANDARD_TOOL_KINDS` 21 / `ADVANCED_TOOL_KINDS` 6: if, loop, loopEnd, setVariable, transform, restart): both pickers show standard + one "Advanced tools â–¾/â–´" toggle (LogicSheet: compact "Advanced â–¾"). Edit mode with an advanced kind starts revealed; toggling off never strands the current selection. `ADD_PICKER_KINDS` (TOOL minus if/transform/extract) and `LOGIC_PICKER_KINDS` (TOOL minus if/loop/loopEnd/transform) replace the two hand-kept literals â€” pickers can only offer buildable tools, never dead ends.
-- **Proven**: tsc clean; targeted 11/11; FULL frontend 482 passed + 1 skipped (69 files); dist `index-eEw9_naP.js` byte-verified (Advanced tools, Generate uses AI, whole-page var, saved-flow picker). Rust: `script_repair_message` unit test added; full `cargo test/check` + exe link STILL BLOCKED â€” C: ~0.1GB free and the running app (PID 6484) locks `target\debug\keres.exe` (os error 5). Backend changes (generate loop, hint, runRecording arm) are compile-unverified â€” reviewed carefully but not proven.
-- **OWNER ACTION x2**: (1) RESTART the app (releases the exe lock; loads nothing new yet â€” exe is still the old build). (2) Free â‰¥1.5GB on C: (target/incremental + pdbs + old logs are safe to delete), then say "rebuild" and the backend (self-proving generate, hint, sub-flows) gets compiled, tested, and synced.
+- **Standard vs Advanced** (`STANDARD_TOOL_KINDS` 21 / `ADVANCED_TOOL_KINDS` 6: if, loop, loopEnd, setVariable, transform, restart): both pickers show standard + one "Advanced tools Ã¢â€“Â¾/Ã¢â€“Â´" toggle (LogicSheet: compact "Advanced Ã¢â€“Â¾"). Edit mode with an advanced kind starts revealed; toggling off never strands the current selection. `ADD_PICKER_KINDS` (TOOL minus if/transform/extract) and `LOGIC_PICKER_KINDS` (TOOL minus if/loop/loopEnd/transform) replace the two hand-kept literals Ã¢â‚¬â€ pickers can only offer buildable tools, never dead ends.
+- **Proven**: tsc clean; targeted 11/11; FULL frontend 482 passed + 1 skipped (69 files); dist `index-eEw9_naP.js` byte-verified (Advanced tools, Generate uses AI, whole-page var, saved-flow picker). Rust: `script_repair_message` unit test added; full `cargo test/check` + exe link STILL BLOCKED Ã¢â‚¬â€ C: ~0.1GB free and the running app (PID 6484) locks `target\debug\keres.exe` (os error 5). Backend changes (generate loop, hint, runRecording arm) are compile-unverified Ã¢â‚¬â€ reviewed carefully but not proven.
+- **OWNER ACTION x2**: (1) RESTART the app (releases the exe lock; loads nothing new yet Ã¢â‚¬â€ exe is still the old build). (2) Free Ã¢â€°Â¥1.5GB on C: (target/incremental + pdbs + old logs are safe to delete), then say "rebuild" and the backend (self-proving generate, hint, sub-flows) gets compiled, tested, and synced.
 
-## Empty-state honesty + provider chips + REBUILD DONE (Oct-14 â€” exe BF878F7C synced)
+## Empty-state honesty + provider chips + REBUILD DONE (Oct-14 Ã¢â‚¬â€ exe BF878F7C synced)
 
 User: empty Tasks tab stuck on "task loading..."; empty tabs hide connected providers; then rebuild.
-- **Loaded flags** (`taskStore.loaded`, `humanRecordingStore.loaded`, `agentStore.providersLoaded`; resets updated): spinners render ONLY before the first fetch settles. Empty tabs instantly show their EmptyState ("No tasks yet" etc.) â€” no more perpetual "Loading history.../Loading human recordings..." on every visit when empty. Agents Tasks tab + TasksPanel + HumanRecordingsPanel all gate on `loaded`, not `loading`.
-- **ProviderChips always show configured providers**: live â†’ green dot; saved-but-unreachable (Ollama down, bad key) â†’ error dot + probe error as title + click-to-fix â€” never vanish as if unconfigured. "Checking providersâ€¦" holds the row until the first status arrives (no connect-CTA flash). Section heading still honesty-gated on live (`AI is connected` vs unlock copy).
-- **Rebuild saga (env rules learned)**: LNK1318 PDB-out-of-disk â†’ swept incremental/pdbs; os-112 archive â†’ cleared npm-cache (637MB) + cargo registry cache (103MB); rustc OOM under -j2 after incremental delete â†’ -j1; 134 dup rlib sets (cargo-check + rlib-trim forks) â†’ attempted per-p convergence (names don't map 1:1, all failed, but ~774MB freed anyway); exe locked by running app (os-5, PID 6484) â†’ waited for restart; final: full `cargo clean` (4.6GB) + single `cargo build -j 1 --bin keres` (43min) â†’ exe **BF878F7C44A2** synced to `.cargo/bin`. `cargo test -j 1 --lib`: **1842 passed, 0 failed** (13 ignored pre-existing), incl. 3 new (sub-flow guards, missing-var hint, repair message). Frontend full suite re-run for the Agents/TasksPanel changes (see below). `Cargo.toml` crate-type untouched this round (full staticlib build succeeded).
+- **Loaded flags** (`taskStore.loaded`, `humanRecordingStore.loaded`, `agentStore.providersLoaded`; resets updated): spinners render ONLY before the first fetch settles. Empty tabs instantly show their EmptyState ("No tasks yet" etc.) Ã¢â‚¬â€ no more perpetual "Loading history.../Loading human recordings..." on every visit when empty. Agents Tasks tab + TasksPanel + HumanRecordingsPanel all gate on `loaded`, not `loading`.
+- **ProviderChips always show configured providers**: live Ã¢â€ â€™ green dot; saved-but-unreachable (Ollama down, bad key) Ã¢â€ â€™ error dot + probe error as title + click-to-fix Ã¢â‚¬â€ never vanish as if unconfigured. "Checking providersÃ¢â‚¬Â¦" holds the row until the first status arrives (no connect-CTA flash). Section heading still honesty-gated on live (`AI is connected` vs unlock copy).
+- **Rebuild saga (env rules learned)**: LNK1318 PDB-out-of-disk Ã¢â€ â€™ swept incremental/pdbs; os-112 archive Ã¢â€ â€™ cleared npm-cache (637MB) + cargo registry cache (103MB); rustc OOM under -j2 after incremental delete Ã¢â€ â€™ -j1; 134 dup rlib sets (cargo-check + rlib-trim forks) Ã¢â€ â€™ attempted per-p convergence (names don't map 1:1, all failed, but ~774MB freed anyway); exe locked by running app (os-5, PID 6484) Ã¢â€ â€™ waited for restart; final: full `cargo clean` (4.6GB) + single `cargo build -j 1 --bin keres` (43min) Ã¢â€ â€™ exe **BF878F7C44A2** synced to `.cargo/bin`. `cargo test -j 1 --lib`: **1842 passed, 0 failed** (13 ignored pre-existing), incl. 3 new (sub-flow guards, missing-var hint, repair message). Frontend full suite re-run for the Agents/TasksPanel changes (see below). `Cargo.toml` crate-type untouched this round (full staticlib build succeeded).
 - **Proven**: Rust 1842/0; frontend targeted 31/31 (Agents 11, TasksPanel, RecordingsPanel, AgentDetail); dist `index-CdnUwJzn.js` byte-verified (Checking providers, Loading tasks, No tasks yet, Advanced tools).
-- **OWNER ACTION: RESTART the app â€” the new exe (self-proving Script generate, var hint, Run-another-recording, honest empty states, always-visible providers) is synced and ready.**
+- **OWNER ACTION: RESTART the app Ã¢â‚¬â€ the new exe (self-proving Script generate, var hint, Run-another-recording, honest empty states, always-visible providers) is synced and ready.**
 
-## Grouped pickers + page-source extract + single Add entry (Oct-14 â€” exe 8A9E9259 synced)
+## Grouped pickers + page-source extract + single Add entry (Oct-14 Ã¢â‚¬â€ exe 8A9E9259 synced)
 
-User: (1) Advanced toggle is poor â€” group tools into Standard/Advanced instead; (2) no way to fetch page source into a variable for topic-name+URL parsing; (3) AI decides + Conditions duplicated on the toolbar â€” everything should live in the Add tools.
+User: (1) Advanced toggle is poor Ã¢â‚¬â€ group tools into Standard/Advanced instead; (2) no way to fetch page source into a variable for topic-name+URL parsing; (3) AI decides + Conditions duplicated on the toolbar Ã¢â‚¬â€ everything should live in the Add tools.
 - **Grouped pickers**: both selects render `Standard tools` + `Advanced tools` optgroups (toggle buttons removed). Same STANDARD/ADVANCED sets; edit-with-advanced-kind needs no special casing (groups always visible).
-- **Page-source-to-variable** (the topics scenario, end to end): backend whole-page extract honors `attribute == "html"` â†’ `document.documentElement.outerHTML` capped 500k (new pure `page_read_script(want_html)` helper; text path byte-identical incl. same-origin frames). ExtractSheet page mode copy updated (Text for reading vs HTML source for Script parsing); submit passes attribute through (already did); add-mode seeds the LIVE value into draft vars (text 15k / html 100k cap, best-effort) so Script Verify/Generate never starve. Step list shows `Saves page HTML â†’ "var"`; replay log says "Reading page HTML into â€¦".
+- **Page-source-to-variable** (the topics scenario, end to end): backend whole-page extract honors `attribute == "html"` Ã¢â€ â€™ `document.documentElement.outerHTML` capped 500k (new pure `page_read_script(want_html)` helper; text path byte-identical incl. same-origin frames). ExtractSheet page mode copy updated (Text for reading vs HTML source for Script parsing); submit passes attribute through (already did); add-mode seeds the LIVE value into draft vars (text 15k / html 100k cap, best-effort) so Script Verify/Generate never starve. Step list shows `Saves page HTML Ã¢â€ â€™ "var"`; replay log says "Reading page HTML into Ã¢â‚¬Â¦".
 - **Single Add entry**: toolbar AI decides + Conditions buttons removed (only Add remains). Add picker includes ai/if/extract and ROUTES to their dedicated editors (AiSheet / LogicSheet / ExtractSheet modals; new `showExtract` state; `onRouteEditor` prop). showAi/showLogic state, modals, and capture-suppression guards untouched. Edit path unchanged (EditStepSheet already routed each kind).
 - **Proven**: Rust **1843 passed, 0 failed** (13 ignored) incl. new `page_read_script_serves_text_and_html`; frontend full **489 passed** + targeted 12/12; tsc clean; exe **8A9E9259C81D** (fresh, contains generate loop + hint + sub-flow arm + html branch) synced; dist `index-BZYtqa3b.js` byte-verified (Standard tools, Saves page HTML, Run another recording, Generate uses AI, Choose a saved flow).
 - **Rebuild notes**: concurrent vitest + rustc caused STATUS_STACK_BUFFER_OVERRUN (never again); archive os-112 beaten by deleting STALE lib outputs (old .lib/.rlib/test-exe useless for new source) + incremental; final link needed only a pdb/incremental sweep. Rule: one heavy job at a time, -j 1 for lib work.
-- **OWNER ACTION: RESTART the app â€” new flow to try: Add â†’ Extract â†’ Page content â†’ HTML â†’ save as `page_source` â†’ Add â†’ Script â†’ "get all topic names and urls" â†’ Generate (arrives verified) â†’ replay free forever.**
+- **OWNER ACTION: RESTART the app Ã¢â‚¬â€ new flow to try: Add Ã¢â€ â€™ Extract Ã¢â€ â€™ Page content Ã¢â€ â€™ HTML Ã¢â€ â€™ save as `page_source` Ã¢â€ â€™ Add Ã¢â€ â€™ Script Ã¢â€ â€™ "get all topic names and urls" Ã¢â€ â€™ Generate (arrives verified) Ã¢â€ â€™ replay free forever.**
 
-## BeautifulSoup-grade script HTML + empty-result repair (Oct-15 â€” exe 54EEDE9E synced)
+## BeautifulSoup-grade script HTML + empty-result repair (Oct-15 Ã¢â‚¬â€ exe 54EEDE9E synced)
 
 User: scripts pass "" to extract_text and return nothing; primitives must work like BeautifulSoup on any page; prove with live smoke.
-- **Root causes found by reading the code**: (1) `extract_text(html_string, "")` ERRORED ("selector '' does not parse") instead of reading the doc â€” the exact "empty argument" failure; (2) element maps lacked `tag`; (3) attr lookup was case-sensitive; (4) guide taught the fragile re-select pattern instead of direct field reads. (Earlier empties were also unwired verify vars + invented names â€” already fixed.)
+- **Root causes found by reading the code**: (1) `extract_text(html_string, "")` ERRORED ("selector '' does not parse") instead of reading the doc Ã¢â‚¬â€ the exact "empty argument" failure; (2) element maps lacked `tag`; (3) attr lookup was case-sensitive; (4) guide taught the fragile re-select pattern instead of direct field reads. (Earlier empties were also unwired verify vars + invented names Ã¢â‚¬â€ already fixed.)
 - **Fixes** (`script.rs`): empty/blank selector = whole-document handle `{tag: "document", html, text, attrs: {}}`; `tag` on every element map; case-insensitive attr lookup via shared pure `element_attr` helper; `is_empty_result` helper ("" / [] / {} / null).
-- **Generate-prove treats empty as retryable**: a draft that runs but finds nothing triggers one repair cycle ("selector likely missed â€” prefer broader selectors, read fields directly") instead of shipping an empty "verified" draft; genuinely-empty pages exhaust attempts and load unverified. Explicit user Verify keeps rule 7 (empty can be correct).
+- **Generate-prove treats empty as retryable**: a draft that runs but finds nothing triggers one repair cycle ("selector likely missed Ã¢â‚¬â€ prefer broader selectors, read fields directly") instead of shipping an empty "verified" draft; genuinely-empty pages exhaust attempts and load unverified. Explicit user Verify keeps rule 7 (empty can be correct).
 - **Guide + STARTER rewritten** to the canonical pattern (parse ONCE with `a[href]`, read `link.text` + `extract_attribute(link, "href")`) using the user's exact topics scenario as the worked example; rule 8 (no JS syntax) kept.
-- **Tests**: 4 new fixture tests with messy forum HTML (unclosed tags, `&amp;` entities, mixed-case HREF, href-less anchor) â€” `topics_flow_returns_names_and_urls` runs the EXACT user script (names+urls out, href-less excluded); `empty_selector_reads_the_whole_document`; `element_maps_carry_tag_text_and_attrs`; `empty_results_sniff`. Plus new ignored+gated live test `live_script_topics_over_browser_html` (KERES_LIVE_SMOKE=1): writes fixture via evaluate (no network), reads outerHTML like the extract bridge, runs the canonical script â€” for capable machines; NOT runnable here (no Testing Profile runtime on this box, and headless runs wedge it).
+- **Tests**: 4 new fixture tests with messy forum HTML (unclosed tags, `&amp;` entities, mixed-case HREF, href-less anchor) Ã¢â‚¬â€ `topics_flow_returns_names_and_urls` runs the EXACT user script (names+urls out, href-less excluded); `empty_selector_reads_the_whole_document`; `element_maps_carry_tag_text_and_attrs`; `empty_results_sniff`. Plus new ignored+gated live test `live_script_topics_over_browser_html` (KERES_LIVE_SMOKE=1): writes fixture via evaluate (no network), reads outerHTML like the extract bridge, runs the canonical script Ã¢â‚¬â€ for capable machines; NOT runnable here (no Testing Profile runtime on this box, and headless runs wedge it).
 - **Proven**: Rust **1847 passed, 0 failed** (14 ignored); frontend 489 full + 12/12 targeted; tsc clean; exe **54EEDE9E7A6A** synced; dist `index-BMg2usWH.js` byte-verified (new STARTER + groups + HTML copy).
-- **OWNER ACTION: RESTART the app, then run the topics flow â€” Generate should now return names+urls verified on the first try.**
+- **OWNER ACTION: RESTART the app, then run the topics flow Ã¢â‚¬â€ Generate should now return names+urls verified on the first try.**
 
-## script_test root-caused via live data (Oct-15 â€” exe 0487FC22 synced)
+## script_test root-caused via live data (Oct-15 Ã¢â‚¬â€ exe 0487FC22 synced)
 
-User: still failing â€” `pageHtml` in the draft, "ran but found NOTHING". Used live smoke approach on the REAL artifacts.
-- **Found `script_test`** (`hrec_1792046520553_470`, steps tab_open(nairaland) + extractâ†’`page_source` attr html scope page): the variable is `page_source`, the model wrote `pageHtml` (copied from the guide example). Repair fixed the NAME on attempt 2 â€” then every draft found nothing because `page_source` was EMPTY (extract never ran live; my add-time seeding postdates the step). Two bugs in sequence, proven from the artifacts, not guessed.
-- **Fixes**: (1) `empty_scope_error` precheck in generate â€” no vars â†’ "add an Extract step"; all-empty vars â†’ "run the extract once (Play)" naming the vars. Fail fast, zero model calls burned. (2) CRITICAL exact-names line in first + repair prompts ("never reuse example names like pageHtml unless listed"). (3) Editor shows `In scope: page_source (128,400 chars)` / `(empty â€” run the extract first)` (`script-scope` testid).
-- **Live proof without a browser**: nairaland 403s direct fetches; fetched real iana.org HTML (6.7KB, 31 anchors) and ran the EXACT topics flow through `run_script` in a temporary test â€” harvested 10+ complete rows (deleted after passing; fixture stays out of the repo). Permanent fixture tests already cover the messy cases. New ignored+gated live test `live_script_topics_over_browser_html` (document.write fixture â†’ outerHTML â†’ script) for capable machines; NOT runnable here (no Testing Profile runtime; headless wedges this box).
-- **Proven**: Rust **1849 passed, 0 failed** (incl. temp harvest + empty_scope + CRITICAL repair tests); frontend 8/8 targeted + tsc; exe **0487FC222C48** (fresh, all backend fixes) synced; dist `index-JZm6bmWl.js` (scope display) verified; `Cargo.toml` crate-type restored to full (verified in git diff â€” only legit dep additions remain).
-- **Rebuild method that finally sticks**: full clean + rlib-trim + `build -j 1` + sync + restore (54 min, 4.2GBâ†’fits). The 626MB staticlib archive simply cannot link on this disk incrementally â€” always go clean-slatte for exe rebuilds.
-- **OWNER ACTION: RESTART the app. Then: open script_test, Play/replay once so page_source fills, then Add â†’ Script â†’ Generate â€” expect verified topics+urls first try.**
+User: still failing Ã¢â‚¬â€ `pageHtml` in the draft, "ran but found NOTHING". Used live smoke approach on the REAL artifacts.
+- **Found `script_test`** (`hrec_1792046520553_470`, steps tab_open(nairaland) + extractÃ¢â€ â€™`page_source` attr html scope page): the variable is `page_source`, the model wrote `pageHtml` (copied from the guide example). Repair fixed the NAME on attempt 2 Ã¢â‚¬â€ then every draft found nothing because `page_source` was EMPTY (extract never ran live; my add-time seeding postdates the step). Two bugs in sequence, proven from the artifacts, not guessed.
+- **Fixes**: (1) `empty_scope_error` precheck in generate Ã¢â‚¬â€ no vars Ã¢â€ â€™ "add an Extract step"; all-empty vars Ã¢â€ â€™ "run the extract once (Play)" naming the vars. Fail fast, zero model calls burned. (2) CRITICAL exact-names line in first + repair prompts ("never reuse example names like pageHtml unless listed"). (3) Editor shows `In scope: page_source (128,400 chars)` / `(empty Ã¢â‚¬â€ run the extract first)` (`script-scope` testid).
+- **Live proof without a browser**: nairaland 403s direct fetches; fetched real iana.org HTML (6.7KB, 31 anchors) and ran the EXACT topics flow through `run_script` in a temporary test Ã¢â‚¬â€ harvested 10+ complete rows (deleted after passing; fixture stays out of the repo). Permanent fixture tests already cover the messy cases. New ignored+gated live test `live_script_topics_over_browser_html` (document.write fixture Ã¢â€ â€™ outerHTML Ã¢â€ â€™ script) for capable machines; NOT runnable here (no Testing Profile runtime; headless wedges this box).
+- **Proven**: Rust **1849 passed, 0 failed** (incl. temp harvest + empty_scope + CRITICAL repair tests); frontend 8/8 targeted + tsc; exe **0487FC222C48** (fresh, all backend fixes) synced; dist `index-JZm6bmWl.js` (scope display) verified; `Cargo.toml` crate-type restored to full (verified in git diff Ã¢â‚¬â€ only legit dep additions remain).
+- **Rebuild method that finally sticks**: full clean + rlib-trim + `build -j 1` + sync + restore (54 min, 4.2GBÃ¢â€ â€™fits). The 626MB staticlib archive simply cannot link on this disk incrementally Ã¢â‚¬â€ always go clean-slatte for exe rebuilds.
+- **OWNER ACTION: RESTART the app. Then: open script_test, Play/replay once so page_source fills, then Add Ã¢â€ â€™ Script Ã¢â€ â€™ Generate Ã¢â‚¬â€ expect verified topics+urls first try.**
 
-## Live smoke 100% in Testing Profile (Oct-16 â€” exe 7CEEC4A0 synced)
+## Live smoke 100% in Testing Profile (Oct-16 Ã¢â‚¬â€ exe 7CEEC4A0 synced)
 
 User: "make live smoke work and fix 100% before build". Did exactly that.
 - **Both live tests PASS against a real Testing Profile chromium** (each launches the profile itself when nothing runs, kills nothing else):
-  - `live_script_test_recording_replay`: loaded the REAL `script_test` from disk, navigated real nairaland.com, ran its REAL extract step through `execute_step` â†’ `page_source` 30,062 chars â†’ canonical topics script â†’ **134 rows** (names+urls). The user's exact failing scenario, live-OK.
-  - `live_script_topics_over_browser_html`: messy fixture (unclosed tags, entities, mixed-case HREF, href-less anchor) â†’ browser round-trip â†’ canonical script â†’ names+urls, href-less excluded.
-- **Real bugs the live runs caught and fixed**: (1) fresh browsers need session-create retry (handshake ceiling while warming up â€” 4 attempts/8s); (2) fresh tabs enforce TrustedHTML â†’ stage fixtures on `about:blank`; (3) my read script missed `()` call parens (returned the fn, not the HTML). All test-only fixes; production code untouched since the green 1849 suite (`live_smoke` is `#[cfg(test)]`).
-- **Proven**: 2/2 live pass; exe **7CEEC4A0** (54MB, 10m38s `-j 1` incremental â€” clean-slate NOT needed this time; sweep recovered 170MBâ†’824MB free) synced (hashes match); dist `index-JZm6bmWl.js` still current.
-- **OWNER ACTION: RESTART the app, then run the topics flow live â€” Generate should return verified names+urls first try.**
+  - `live_script_test_recording_replay`: loaded the REAL `script_test` from disk, navigated real nairaland.com, ran its REAL extract step through `execute_step` Ã¢â€ â€™ `page_source` 30,062 chars Ã¢â€ â€™ canonical topics script Ã¢â€ â€™ **134 rows** (names+urls). The user's exact failing scenario, live-OK.
+  - `live_script_topics_over_browser_html`: messy fixture (unclosed tags, entities, mixed-case HREF, href-less anchor) Ã¢â€ â€™ browser round-trip Ã¢â€ â€™ canonical script Ã¢â€ â€™ names+urls, href-less excluded.
+- **Real bugs the live runs caught and fixed**: (1) fresh browsers need session-create retry (handshake ceiling while warming up Ã¢â‚¬â€ 4 attempts/8s); (2) fresh tabs enforce TrustedHTML Ã¢â€ â€™ stage fixtures on `about:blank`; (3) my read script missed `()` call parens (returned the fn, not the HTML). All test-only fixes; production code untouched since the green 1849 suite (`live_smoke` is `#[cfg(test)]`).
+- **Proven**: 2/2 live pass; exe **7CEEC4A0** (54MB, 10m38s `-j 1` incremental Ã¢â‚¬â€ clean-slate NOT needed this time; sweep recovered 170MBÃ¢â€ â€™824MB free) synced (hashes match); dist `index-JZm6bmWl.js` still current.
+- **OWNER ACTION: RESTART the app, then run the topics flow live Ã¢â‚¬â€ Generate should return verified names+urls first try.**
 
-## Generate still failing â€” root-caused from the user's live error text (Oct-16 â€” BS4 parity shipped)
+## Generate still failing Ã¢â‚¬â€ root-caused from the user's live error text (Oct-16 Ã¢â‚¬â€ BS4 parity shipped)
 
 User: `opencode_input.txt` (2:58AM) still failing. Every provider reported "ran but found NOTHING" / "truncated". Four root causes, all proven from the artifacts (not guessed):
-- **The guide poisoned every draft.** `SCRIPT_GENERATION_GUIDE` taught `pageHtml` in TWO examples (element pattern + canonical example) while the user's variable is `page_source` â€” so models copied a name that does not exist. Fixed: examples use a `source_html` placeholder, rule 2 now says THE REQUEST WINS, plus a locked regression test (`generation_guide_never_teaches_a_bogus_variable_name`).
-- **120-char previews starved the model.** It sent `value.slice(0,120)`, so models concluded "the page source is truncated" and invented class selectors. Fixed: the frontend now ships live values and Rust builds a STRUCTURAL catalog (`build_var_catalog`) â€” kind, size, parsed tag counts (`<a=142`), real anchor hrefs, real link texts. Live proof: `page_source: HTML page source (29939 chars) â€” tag counts: <b=277, <a=142, <script=9 â€¦ â€” sample hrefs: / | /register | /login â€¦ â€” sample link texts: â‚¦airaland Forum | Register | Login | With Google`.
+- **The guide poisoned every draft.** `SCRIPT_GENERATION_GUIDE` taught `pageHtml` in TWO examples (element pattern + canonical example) while the user's variable is `page_source` Ã¢â‚¬â€ so models copied a name that does not exist. Fixed: examples use a `source_html` placeholder, rule 2 now says THE REQUEST WINS, plus a locked regression test (`generation_guide_never_teaches_a_bogus_variable_name`).
+- **120-char previews starved the model.** It sent `value.slice(0,120)`, so models concluded "the page source is truncated" and invented class selectors. Fixed: the frontend now ships live values and Rust builds a STRUCTURAL catalog (`build_var_catalog`) Ã¢â‚¬â€ kind, size, parsed tag counts (`<a=142`), real anchor hrefs, real link texts. Live proof: `page_source: HTML page source (29939 chars) Ã¢â‚¬â€ tag counts: <b=277, <a=142, <script=9 Ã¢â‚¬Â¦ Ã¢â‚¬â€ sample hrefs: / | /register | /login Ã¢â‚¬Â¦ Ã¢â‚¬â€ sample link texts: Ã¢â€šÂ¦airaland Forum | Register | Login | With Google`.
 - **Invented names burned all retries silently.** New `unknown_var_references` (static, reserved-name aware, skips literals/comments/locals/fields) fails a draft BEFORE the proof with one precise instruction ("`pageHtml` does NOT EXIST; only `page_source` exists"). New primitives were added to the reserved list so they are never flagged.
 - **Provider refusals were reported as draft failures** ("last draft failed (no reason given)"), burying the real blockers (no credit / unreachable). Now a provider-level error is recorded once and the provider stops.
-- **BeautifulSoup parity** (user: "handle anything BS4 can"): `element_text` (get_text with sep/strip), `element_tag`, `element_attrs`, `element_classes`, `element_has_class` (multi-token `class_=`), `find_within` (`el.select`), `find_containing` (`find_all(string=)`), `clean_html` (drops script/style/head/noscript/svg/template via an ego-tree walk â€” scraper 0.27 has no removal API), `normalize_text`, `unescape_html`, `join_url` (urljoin semantics), `dedupe`, and `:contains("â€¦")` inside `parse_html`. `SCRIPT_PRIMITIVES_VERSION` 1â†’2 with `SCRIPT_MIN_COMPATIBLE_VERSION=1` so existing v1 steps keep replaying (v2 is additive only).
-- **Bugs the tests + live smoke caught**: `:contains` off-by-one (`a)`), catalog slicing panic at buffer end, `clean_html` never recursing past the document node, tag "counts" including attributes, anchor labels leaking raw markup, and â€” found only by the nairaland live run â€” the hand-written anchor scanner missing `<a\n`, stopping at the first unclosed anchor, and reporting `<link href>` CSS files as link URLs. That scanner now reads the PARSED tree (the whole point: html5ever handles real markup, string surgery does not).
-- **Live proof** (`live_script_test_recording_replay`, real Testing Profile + real nairaland.com): extract â†’ 29,939 chars â†’ topics rows; then the parity script over that same live page â€” 135 absolute URLs (join_url+dedupe), `:contains` matched, 140 scoped `find_within` hits, clean_html 25,344 chars with zero `<script>`, element_text 6,987 chars.
-- **Proven**: Rust **242 human:: script+playback tests green**, full lib **1860 passed / 1 flaky** (`snapshot_refs_enable_click_then_stale_after_navigation` â€” browser handshake ceiling on this box, passes in isolation, untouched code); frontend **490/490**; `tsc --noEmit` clean.
-- **Env note that unblocked testing**: `keres_lib.lib` (626MB) + `libkeres_lib.rlib` (273MB) starved rustc ("memory allocation â€¦ failed"). Fix that worked: temporary `crate-type = ["rlib"]`, delete both, test/build, restore. Free disk went 605MB â†’ 1.6GB. The exe link then hit disk 0 (LNK1140) â€” same fix again (sweep `incremental`/`*.pdb`, rlib-only, build bin, restore `["staticlib","cdylib","rlib"]`).
-- **Proven**: exe **0016915D8B7F** (52.2MB) built and synced to `~/.cargo/bin` (hashes match); dist `index-CBAIvktf.js` â€” **`pageHtml` appears 0 times** in the whole bundle (de-poisoned), `In scope:` and the new starter rule present. `Cargo.toml` restored to full crate-type; `ego-tree = "0.11.0"` added as a direct dep (already in the lock via scraper â€” no new package compiled).
-## "All topics" returned the menu â€” root-caused, then generalized (Oct-16, final design)
+- **BeautifulSoup parity** (user: "handle anything BS4 can"): `element_text` (get_text with sep/strip), `element_tag`, `element_attrs`, `element_classes`, `element_has_class` (multi-token `class_=`), `find_within` (`el.select`), `find_containing` (`find_all(string=)`), `clean_html` (drops script/style/head/noscript/svg/template via an ego-tree walk Ã¢â‚¬â€ scraper 0.27 has no removal API), `normalize_text`, `unescape_html`, `join_url` (urljoin semantics), `dedupe`, and `:contains("Ã¢â‚¬Â¦")` inside `parse_html`. `SCRIPT_PRIMITIVES_VERSION` 1Ã¢â€ â€™2 with `SCRIPT_MIN_COMPATIBLE_VERSION=1` so existing v1 steps keep replaying (v2 is additive only).
+- **Bugs the tests + live smoke caught**: `:contains` off-by-one (`a)`), catalog slicing panic at buffer end, `clean_html` never recursing past the document node, tag "counts" including attributes, anchor labels leaking raw markup, and Ã¢â‚¬â€ found only by the nairaland live run Ã¢â‚¬â€ the hand-written anchor scanner missing `<a\n`, stopping at the first unclosed anchor, and reporting `<link href>` CSS files as link URLs. That scanner now reads the PARSED tree (the whole point: html5ever handles real markup, string surgery does not).
+- **Live proof** (`live_script_test_recording_replay`, real Testing Profile + real nairaland.com): extract Ã¢â€ â€™ 29,939 chars Ã¢â€ â€™ topics rows; then the parity script over that same live page Ã¢â‚¬â€ 135 absolute URLs (join_url+dedupe), `:contains` matched, 140 scoped `find_within` hits, clean_html 25,344 chars with zero `<script>`, element_text 6,987 chars.
+- **Proven**: Rust **242 human:: script+playback tests green**, full lib **1860 passed / 1 flaky** (`snapshot_refs_enable_click_then_stale_after_navigation` Ã¢â‚¬â€ browser handshake ceiling on this box, passes in isolation, untouched code); frontend **490/490**; `tsc --noEmit` clean.
+- **Env note that unblocked testing**: `keres_lib.lib` (626MB) + `libkeres_lib.rlib` (273MB) starved rustc ("memory allocation Ã¢â‚¬Â¦ failed"). Fix that worked: temporary `crate-type = ["rlib"]`, delete both, test/build, restore. Free disk went 605MB Ã¢â€ â€™ 1.6GB. The exe link then hit disk 0 (LNK1140) Ã¢â‚¬â€ same fix again (sweep `incremental`/`*.pdb`, rlib-only, build bin, restore `["staticlib","cdylib","rlib"]`).
+- **Proven**: exe **0016915D8B7F** (52.2MB) built and synced to `~/.cargo/bin` (hashes match); dist `index-CBAIvktf.js` Ã¢â‚¬â€ **`pageHtml` appears 0 times** in the whole bundle (de-poisoned), `In scope:` and the new starter rule present. `Cargo.toml` restored to full crate-type; `ego-tree = "0.11.0"` added as a direct dep (already in the lock via scraper Ã¢â‚¬â€ no new package compiled).
+## "All topics" returned the menu Ã¢â‚¬â€ root-caused, then generalized (Oct-16, final design)
 
-User feedback that changed the design: **"nairaland.com is just an example â€” the implementation must work excellently and intelligently with ANY page."** The first version of this fix judged rows by URL depth and by a chrome-word list; both were rejected as hardcoding and both had false positives (a shop whose items live at `/12345` would have been blocked). The shipped rule is structural and site-agnostic.
+User feedback that changed the design: **"nairaland.com is just an example Ã¢â‚¬â€ the implementation must work excellently and intelligently with ANY page."** The first version of this fix judged rows by URL depth and by a chrome-word list; both were rejected as hardcoding and both had false positives (a shop whose items live at `/12345` would have been blocked). The shipped rule is structural and site-agnostic.
 
-**Root cause:** the guide's canonical example used `parse_html(html, "a[href]")`, which returns every link on the page â€” including nav, category rails, login/register and footers. The model followed the example, the verifier proved it "ran and was non-empty", and the UI stamped a menu dump **Verified**. The proof never checked whether the answer was the thing that was asked for.
+**Root cause:** the guide's canonical example used `parse_html(html, "a[href]")`, which returns every link on the page Ã¢â‚¬â€ including nav, category rails, login/register and footers. The model followed the example, the verifier proved it "ran and was non-empty", and the UI stamped a menu dump **Verified**. The proof never checked whether the answer was the thing that was asked for.
 
 **Shipped, in three parts:**
-1. **`content_links(html)`** â€” the page's content links: nav-ish anchors removed (tag `nav/header/footer/aside/menu`, or class/id reading like menu/category/footer/social), detail-shaped URLs (â‰¥2 path segments) preferred. **Robustness ladder so no page is ever emptied by a heuristic:** detail-shaped non-chrome â†’ any non-chrome â†’ all links (some frameworks wrap content in header/menu-named containers; returning links beats returning nothing).
-2. **Guide teaches scoping, not dogma** â€” narrowest selector that still matches the items: `content_links(html)`, or a scoped container (`main a[href]`, `article a[href]`, `[itemprop] a[href]`, `tr td a[href]`), or the container itself when items are cards/rows (`element_text`, `element_attrs`, `find_within`). A bare `a[href]` sweep is explicitly allowed when the request really is every link.
-3. **`link_result_problem(source, request, scope)`** â€” the anti-"Verified" gate, and the part that had to be non-cosmetic. It fires only when ALL hold: the draft is an unscoped link sweep (`is_unscoped_link_sweep`: bare `a`/`a[href]`/`*`/`[href]` selector, no `content_links`), the request is not literally "every/all links" (`request_wants_every_link`), and the page is furniture-heavy by the **`<main>` landmark**: `page_is_furniture_heavy` = â‰¥10 links, a real `<main>`/`<article>`/`[role=main]` landmark exists, and â‰¥60% of navigable links sit **outside** it.
+1. **`content_links(html)`** Ã¢â‚¬â€ the page's content links: nav-ish anchors removed (tag `nav/header/footer/aside/menu`, or class/id reading like menu/category/footer/social), detail-shaped URLs (Ã¢â€°Â¥2 path segments) preferred. **Robustness ladder so no page is ever emptied by a heuristic:** detail-shaped non-chrome Ã¢â€ â€™ any non-chrome Ã¢â€ â€™ all links (some frameworks wrap content in header/menu-named containers; returning links beats returning nothing).
+2. **Guide teaches scoping, not dogma** Ã¢â‚¬â€ narrowest selector that still matches the items: `content_links(html)`, or a scoped container (`main a[href]`, `article a[href]`, `[itemprop] a[href]`, `tr td a[href]`), or the container itself when items are cards/rows (`element_text`, `element_attrs`, `find_within`). A bare `a[href]` sweep is explicitly allowed when the request really is every link.
+3. **`link_result_problem(source, request, scope)`** Ã¢â‚¬â€ the anti-"Verified" gate, and the part that had to be non-cosmetic. It fires only when ALL hold: the draft is an unscoped link sweep (`is_unscoped_link_sweep`: bare `a`/`a[href]`/`*`/`[href]` selector, no `content_links`), the request is not literally "every/all links" (`request_wants_every_link`), and the page is furniture-heavy by the **`<main>` landmark**: `page_is_furniture_heavy` = Ã¢â€°Â¥10 links, a real `<main>`/`<article>`/`[role=main]` landmark exists, and Ã¢â€°Â¥60% of navigable links sit **outside** it.
    - Why the landmark: on real pages the category rail carries **no nav tag and no telling class name** (measured live: only 12 of nairaland's 140 links were inside nav/header/footer elements), so class-based chrome detection alone misses it. `<main>` vs outside is the signal that generalizes.
    - Why no false positives: a 50/50 page (shop grid next to a small nav) is never condemned; a page with no landmark is never judged; items at single-segment URLs pass; a deliberately-scoped selector always passes. URL depth is used only for *preference ordering* inside `content_links`, never for judgement.
 
-**Proof** â€” the logic was compiled and run in a standalone harness (same code, copied verbatim) because the box cannot link the full crate: 6/6 cases green, including a synthetic page that reproduces the real failure (30 unnamed rail links outside `<main>`, 8 items inside) being caught, and the shop case passing. Unit tests mirroring these live in `script.rs`: `unscoped_link_sweeps_are_recognised_scope_is_not`, `a_menu_dump_is_rejected_but_real_results_never_are`, `single_segment_content_pages_are_never_rejected`, `unnamed_navigation_rails_are_caught_by_the_main_landmark`, `content_links_drops_the_menu_and_keeps_the_topics`, `content_links_falls_back_when_a_page_has_no_detail_urls`, `link_inventory_counts_content_chrome_and_sections`.
+**Proof** Ã¢â‚¬â€ the logic was compiled and run in a standalone harness (same code, copied verbatim) because the box cannot link the full crate: 6/6 cases green, including a synthetic page that reproduces the real failure (30 unnamed rail links outside `<main>`, 8 items inside) being caught, and the shop case passing. Unit tests mirroring these live in `script.rs`: `unscoped_link_sweeps_are_recognised_scope_is_not`, `a_menu_dump_is_rejected_but_real_results_never_are`, `single_segment_content_pages_are_never_rejected`, `unnamed_navigation_rails_are_caught_by_the_main_landmark`, `content_links_drops_the_menu_and_keeps_the_topics`, `content_links_falls_back_when_a_page_has_no_detail_urls`, `link_inventory_counts_content_chrome_and_sections`.
 
-**Environment truth (this box):** ~1.3GB RAM, ~188MB free at peak â†’ LLVM `Allocation failed` during codegen for the keres crate, and `windows`/`scraper` crates fail too. Compiling this crate here is a coin flip that has passed and failed repeatedly. Compiling MUST use `CARGO_TARGET_DIR` in Temp (the workspace path hits Defender DLL blocks â†’ LNK1104) and `CARGO_PROFILE_TEST_DEBUG=0`. **The full suite has NOT been re-run since this change; the lib type-checks and `rustfmt` parses the file.** Run `cargo test --lib human::script` on a machine with RAM before trusting it.
+**Environment truth (this box):** ~1.3GB RAM, ~188MB free at peak Ã¢â€ â€™ LLVM `Allocation failed` during codegen for the keres crate, and `windows`/`scraper` crates fail too. Compiling this crate here is a coin flip that has passed and failed repeatedly. Compiling MUST use `CARGO_TARGET_DIR` in Temp (the workspace path hits Defender DLL blocks Ã¢â€ â€™ LNK1104) and `CARGO_PROFILE_TEST_DEBUG=0`. **The full suite has NOT been re-run since this change; the lib type-checks and `rustfmt` parses the file.** Run `cargo test --lib human::script` on a machine with RAM before trusting it.
 
-**Also fixed on the way:** a PowerShell `Set-Content` on `commands/human.rs` silently re-encoded the file as ANSI and destroyed 71 em-dashes; repaired from git HEAD (27 lines) plus contextual restoration (44). **Never write these sources with PowerShell â€” use the editor tools.**
+**Also fixed on the way:** a PowerShell `Set-Content` on `commands/human.rs` silently re-encoded the file as ANSI and destroyed 71 em-dashes; repaired from git HEAD (27 lines) plus contextual restoration (44). **Never write these sources with PowerShell Ã¢â‚¬â€ use the editor tools.**
 
 ## Operator power tools (Oct-11e)
 
 User: broadcast-for-all not showing in app; admin accounts/devices/last-seen "not recorded"; audit full of auto-approval noise (wants anomaly detection e.g. 1 account on 5 devices); targeted warning broadcasts to a specific (Pro) account; timed Pro upgrade with timeframe; deletes for installs + accounts; landing must mention Camoufox + unify logo to the K tile.
-DIAGNOSIS (Supabase PAT read-only queries): server feed LIVE with their high-priority all-slices "Welcome to keres" (expires in 30d) â€” app-side cause: their install last beat Oct-11 17:28 UTC, i.e. app NOT running the new build (bell/modal/polling only exist post-restart). Tables: installs 3 (theirs claimed + beating, 2 stale test), accounts 5 (4 Sept tests + halabione1 Oct-10), devices 0 (nobody signed in with sync â€” sync_device runs on sign-in/refresh; server upsert verified correct), ents 5. So empty devices/last-seen is CORRECT state (signed-out), not a write bug; accounts/installs DO have rows.
-Built: (1) Anomaly engine `accountAnomalies` (fleetâ‰¥5, free-cap overage, 24h burstâ‰¥3, 2+ countries/week, revoke churnâ‰¥2, 30d stale) + `anomalyCount` in list (âš  badge per row) + Anomalies section atop detail + audit hides `device.auto_approved*` by default with Show-all toggle (display-level; stored audit untouched). (2) Targeted broadcasts: `accountIds[]` (charset-checked, cap 20); public feed EXCLUDES targeted; new session-authed `GET /v1/notifications/mine` (verifyCaller; explicit targeting wins); new `GET /v1/admin/notifications` full list for console; desktop merges mine via new `AuthProvider::session_token` trait method (default None; Supabase override rotates; Switchable delegates) + `AuthManager::personal_feed_token`, dedupe by id. Console compose gained account-ids input + â†’tags. (3) Timed Pro: migration 0008 (pro_expires_at_ms/granted_by/granted_at_ms â€” migrations endpoint 400s empty, applied via database/query DDL, verified 3/3 cols) + `setAccountPlan` + `POST /v1/admin/accounts/:id/plan {plan,days 0-3650}` + expiry-on-read in fetchEntitlement (expired pro reads Free; row kept) + billing webhook clears window + console plan section (expiry date, grant form, revoke, delete account). (4) Deletes: `DELETE /v1/admin/installs/:id` + `DELETE /v1/admin/accounts/:id` (explicit per-table then account; FKs cascade anyway) + console confirms. (5) Landing: K-tile logo (img /icon.svg) in nav+footers both pages; engines card + Camoufox banner (index) + camoufox tool + hero (developer). (6) Bell panel footer "Updated Xm ago" for self-diagnosis.
+DIAGNOSIS (Supabase PAT read-only queries): server feed LIVE with their high-priority all-slices "Welcome to keres" (expires in 30d) Ã¢â‚¬â€ app-side cause: their install last beat Oct-11 17:28 UTC, i.e. app NOT running the new build (bell/modal/polling only exist post-restart). Tables: installs 3 (theirs claimed + beating, 2 stale test), accounts 5 (4 Sept tests + halabione1 Oct-10), devices 0 (nobody signed in with sync Ã¢â‚¬â€ sync_device runs on sign-in/refresh; server upsert verified correct), ents 5. So empty devices/last-seen is CORRECT state (signed-out), not a write bug; accounts/installs DO have rows.
+Built: (1) Anomaly engine `accountAnomalies` (fleetÃ¢â€°Â¥5, free-cap overage, 24h burstÃ¢â€°Â¥3, 2+ countries/week, revoke churnÃ¢â€°Â¥2, 30d stale) + `anomalyCount` in list (Ã¢Å¡Â  badge per row) + Anomalies section atop detail + audit hides `device.auto_approved*` by default with Show-all toggle (display-level; stored audit untouched). (2) Targeted broadcasts: `accountIds[]` (charset-checked, cap 20); public feed EXCLUDES targeted; new session-authed `GET /v1/notifications/mine` (verifyCaller; explicit targeting wins); new `GET /v1/admin/notifications` full list for console; desktop merges mine via new `AuthProvider::session_token` trait method (default None; Supabase override rotates; Switchable delegates) + `AuthManager::personal_feed_token`, dedupe by id. Console compose gained account-ids input + Ã¢â€ â€™tags. (3) Timed Pro: migration 0008 (pro_expires_at_ms/granted_by/granted_at_ms Ã¢â‚¬â€ migrations endpoint 400s empty, applied via database/query DDL, verified 3/3 cols) + `setAccountPlan` + `POST /v1/admin/accounts/:id/plan {plan,days 0-3650}` + expiry-on-read in fetchEntitlement (expired pro reads Free; row kept) + billing webhook clears window + console plan section (expiry date, grant form, revoke, delete account). (4) Deletes: `DELETE /v1/admin/installs/:id` + `DELETE /v1/admin/accounts/:id` (explicit per-table then account; FKs cascade anyway) + console confirms. (5) Landing: K-tile logo (img /icon.svg) in nav+footers both pages; engines card + Camoufox banner (index) + camoufox tool + hero (developer). (6) Bell panel footer "Updated Xm ago" for self-diagnosis.
 Verified: server 67/67 (12 new admin-ops), Rust full lib 1837 (1824 pass, 0 fail), tsc 0, frontend notifications 13/13; staging+prod deployed + smoke-green; /admin has Broadcasts/plan/anomaly/audit-toggle/deletes; feeds live; console JS node-checked; site redeployed (logo+Camoufox both pages); exe 4D365455 sync; dist Da-Hd_2m (bell/modal/footer in bundle). CLI binary not relinked (os-112; code compiled, CI builds release CLIs). C: ~809MB.
-NOT live-proven: operator-key mutations (grant/delete/compose/delete-broadcast) â€” key is owner-held; owner exercises from /admin. OWNER ACTIONS: (a) RESTART the app (nothing new appears until then â€” bell, modal, devices sync all need the new build running); (b) Settings â†’ account server must be api.keresruntime.com (where broadcasts are composed); (c) sign in (or Refresh) once so this machine registers its device row; (d) Supabase SITE_URL still pending from before.
+NOT live-proven: operator-key mutations (grant/delete/compose/delete-broadcast) Ã¢â‚¬â€ key is owner-held; owner exercises from /admin. OWNER ACTIONS: (a) RESTART the app (nothing new appears until then Ã¢â‚¬â€ bell, modal, devices sync all need the new build running); (b) Settings Ã¢â€ â€™ account server must be api.keresruntime.com (where broadcasts are composed); (c) sign in (or Refresh) once so this machine registers its device row; (d) Supabase SITE_URL still pending from before.
 
 
 ## Windows-first CI/CD, and the pipeline that never shipped (Oct-19)
 
 User: "read opencode_input.txt and let do ci/cd workflow of windows os first and when it works as expected we can do the other os distribution". The file held a GitHub PAT (never committed, never printed; the file stays git-ignored).
 
-**State found:** the source repo (private) was red on every CI run since Aug 2026 â€” lint failed on a stale `eslint-disable react/no-array-index-key` (rule not installed), `cargo fmt --check` failed with 192 diffs over 30 files, and `cargo clippy --all-targets -- -D warnings` had **77** errors, including Windows-only dead code (the macOS/Linux updater helpers were compiled on Windows and flagged). The public mirror `tunagy/keres-releases` held releases with **zero assets**: the old workflow's release action reported "Uploaded â€¦" for six files, and none of them became visible. The built-in feed URL 404ed, so no installed app could update.
+**State found:** the source repo (private) was red on every CI run since Aug 2026 Ã¢â‚¬â€ lint failed on a stale `eslint-disable react/no-array-index-key` (rule not installed), `cargo fmt --check` failed with 192 diffs over 30 files, and `cargo clippy --all-targets -- -D warnings` had **77** errors, including Windows-only dead code (the macOS/Linux updater helpers were compiled on Windows and flagged). The public mirror `tunagy/keres-releases` held releases with **zero assets**: the old workflow's release action reported "Uploaded Ã¢â‚¬Â¦" for six files, and none of them became visible. The built-in feed URL 404ed, so no installed app could update.
 
 **Fixed, in order:**
 1. Lint: removed the stale disable comment (the rule is not installed; the key is already `${i}-${line}`).
-2. `cargo fmt` over the tree (master had never been rustfmt-clean â€” one file even had test functions at column 0 inside `mod tests`).
-3. All 77 clippy errors, by hand (clippy's own `--fix` aborted on a bad suggestion): needless borrows, `map_err`â†’`inspect_err`, `too_many_arguments` (allowed, documented), dead code re-gated with `#[cfg(target_os = â€¦)]` (and the updater tests split per OS), a `never_loop` rewritten as a labelled block `'attempt: { â€¦ break 'attempt StepRecovery::â€¦; }` with identical control flow, `question_mark`, `manual_clamp`, `map_entry`, `doc_lazy_continuation`.
+2. `cargo fmt` over the tree (master had never been rustfmt-clean Ã¢â‚¬â€ one file even had test functions at column 0 inside `mod tests`).
+3. All 77 clippy errors, by hand (clippy's own `--fix` aborted on a bad suggestion): needless borrows, `map_err`Ã¢â€ â€™`inspect_err`, `too_many_arguments` (allowed, documented), dead code re-gated with `#[cfg(target_os = Ã¢â‚¬Â¦)]` (and the updater tests split per OS), a `never_loop` rewritten as a labelled block `'attempt: { Ã¢â‚¬Â¦ break 'attempt StepRecovery::Ã¢â‚¬Â¦; }` with identical control flow, `question_mark`, `manual_clamp`, `map_entry`, `doc_lazy_continuation`.
 4. `.gitattributes` (`* text=auto eol=lf`) + `prettier --write .` (94 files): Windows clones were CRLF while CI was LF, and Prettier (LF by default) disagreed with the working tree. Line endings are now pinned per platform.
-5. `rust-toolchain.toml` pinning **1.97.1** (with rustfmt+clippy): a floating `stable` is why CI was red for weeks â€” upstream lint additions broke an unrelated release.
+5. `rust-toolchain.toml` pinning **1.97.1** (with rustfmt+clippy): a floating `stable` is why CI was red for weeks Ã¢â‚¬â€ upstream lint additions broke an unrelated release.
 6. **Windows-first distribution as configuration**: `CI_TARGETS` / `RELEASE_TARGETS` repo variables (both `windows`) drive `.github/scripts/release-plan.mjs`, which yields the build matrix, the feed fragments and the platform keys a complete feed must carry. `merge-feed.mjs` gained `--require`, so a Windows-only release publishes a Windows-only feed (honest) instead of failing on platforms nobody ships. Adding macOS/Linux later = one variable change.
 7. **The release pipeline now proves itself**: publishes via `gh release upload --clobber` (the action's cross-repo uploads vanished), then fetches the versioned URL *and* the built-in default URL, parses them, checks the version, and fetches every artifact the feed points at. A green run that published a broken feed is a failed release.
 
-**Also fixed:** `merge-feed.mjs` parsed its fragments as "everything after `--sums`", so the `--require` value was read as a fragment path â€” argument parsing is now positional-agnostic. `SHA256SUMS.txt` no longer lists the build fragments it does not publish.
+**Also fixed:** `merge-feed.mjs` parsed its fragments as "everything after `--sums`", so the `--require` value was read as a fragment path Ã¢â‚¬â€ argument parsing is now positional-agnostic. `SHA256SUMS.txt` no longer lists the build fragments it does not publish.
 
-**Verified on this box:** `cargo fmt --check` clean Â· `cargo clippy --all-targets -- -D warnings` clean Â· **1865 lib tests pass, 0 fail** Â· frontend: typecheck, eslint, prettier, **490 vitest tests**, build all green.
+**Verified on this box:** `cargo fmt --check` clean Ã‚Â· `cargo clippy --all-targets -- -D warnings` clean Ã‚Â· **1865 lib tests pass, 0 fail** Ã‚Â· frontend: typecheck, eslint, prettier, **490 vitest tests**, build all green.
 
-**Environment truth (this box):** 2 GB RAM, 0.2 GB free â†’ the Rust **link step** dies with `STATUS_STACK_BUFFER_OVERRUN` (a linker OOM, not a code error). Build with `CARGO_TARGET_DIR` in Temp, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_BUILD_JOBS=2`. C: was 100 % full (freed ~6.4 GB of stale scratch build cache + `src-tauri/target`).
+**Environment truth (this box):** 2 GB RAM, 0.2 GB free Ã¢â€ â€™ the Rust **link step** dies with `STATUS_STACK_BUFFER_OVERRUN` (a linker OOM, not a code error). Build with `CARGO_TARGET_DIR` in Temp, `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_BUILD_JOBS=2`. C: was 100 % full (freed ~6.4 GB of stale scratch build cache + `src-tauri/target`).
 
-## v0.1.2 shipped â€” the pipeline finally works end to end (Oct-20)
+## v0.1.2 shipped Ã¢â‚¬â€ the pipeline finally works end to end (Oct-20)
 
-**v0.1.2 is published and reachable.** `tunagy/keres-releases` release v0.1.2 carries all seven assets (MSI + .sig, NSIS .exe + .sig, `keres-cli-windows-x86_64.exe`, `latest.json`, `SHA256SUMS.txt`) â€” the first time that public mirror ever held a single asset. The built-in feed URL (`releases/latest/download/latest.json`) now answers with `{"version":"0.1.2", "platforms":{"windows-x86_64":{â€¦}}}` and every artifact URL in it downloads (verified independently of the workflow).
+**v0.1.2 is published and reachable.** `tunagy/keres-releases` release v0.1.2 carries all seven assets (MSI + .sig, NSIS .exe + .sig, `keres-cli-windows-x86_64.exe`, `latest.json`, `SHA256SUMS.txt`) Ã¢â‚¬â€ the first time that public mirror ever held a single asset. The built-in feed URL (`releases/latest/download/latest.json`) now answers with `{"version":"0.1.2", "platforms":{"windows-x86_64":{Ã¢â‚¬Â¦}}}` and every artifact URL in it downloads (verified independently of the workflow).
 
 **Four pipeline bugs, each found by running it (not by reading it):**
-1. **`GITHUB_TOKEN` creates DRAFT releases** (a PAT does not) â€” verified with a throwaway probe release. A draft is invisible on the release page and never becomes "latest", so the built-in feed could not resolve. Both publish steps now end with `gh release edit --draft=false --latest`.
+1. **`GITHUB_TOKEN` creates DRAFT releases** (a PAT does not) Ã¢â‚¬â€ verified with a throwaway probe release. A draft is invisible on the release page and never becomes "latest", so the built-in feed could not resolve. Both publish steps now end with `gh release edit --draft=false --latest`.
 2. **The default shell on a Windows runner is PowerShell.** The feed-fragment step was written in bash (line continuations, `${VAR:-default}`) and died with `ParserError`. `shell: bash` is now explicit on every block that needs it.
-3. **A missing `done`** in the artifact-verification loop â€” a bash syntax error, caught only when the step ran.
-4. **`RELEASE_PAT` was stale** â†’ `401 Bad credentials` on the mirror step. Rotated with the PAT from `opencode_input.txt` (user `tunagy`, scopes `repo, workflow, write:packages`).
+3. **A missing `done`** in the artifact-verification loop Ã¢â‚¬â€ a bash syntax error, caught only when the step ran.
+4. **`RELEASE_PAT` was stale** Ã¢â€ â€™ `401 Bad credentials` on the mirror step. Rotated with the PAT from `opencode_input.txt` (user `tunagy`, scopes `repo, workflow, write:packages`).
 
-**The Windows-only feed is deliberate**: the merged `latest.json` carries `windows-x86_64` only, because that is what was built. The full four-key requirement stays the default for a release that enables more OSes â€” a feed that claims a platform it never built would tell those users "no artifact for platform" on update day.
+**The Windows-only feed is deliberate**: the merged `latest.json` carries `windows-x86_64` only, because that is what was built. The full four-key requirement stays the default for a release that enables more OSes Ã¢â‚¬â€ a feed that claims a platform it never built would tell those users "no artifact for platform" on update day.
 
-**The tag was moved twice** (v0.1.2 â†’ cc6b5aa â†’ 723002b). Both times no release had been published from the old tag, so nothing was rewritten. The version bump itself (0.1.1 â†’ 0.1.2) happened before the first run and never changed.
+**The tag was moved twice** (v0.1.2 Ã¢â€ â€™ cc6b5aa Ã¢â€ â€™ 723002b). Both times no release had been published from the old tag, so nothing was rewritten. The version bump itself (0.1.1 Ã¢â€ â€™ 0.1.2) happened before the first run and never changed.
 
-**CI is green on master for the first time since August 2026**: Plan âœ“, Frontend (typecheck, eslint, prettier, 490 vitest, build) âœ“, Rust on windows-latest (fmt, clippy -D warnings, 1865 lib + 7 CLI integration tests, production build) âœ“.
+**CI is green on master for the first time since August 2026**: Plan Ã¢Å“â€œ, Frontend (typecheck, eslint, prettier, 490 vitest, build) Ã¢Å“â€œ, Rust on windows-latest (fmt, clippy -D warnings, 1865 lib + 7 CLI integration tests, production build) Ã¢Å“â€œ.
 
-## The friction round â€” script files, documents, sessions, chrome (Oct-20b)
+## The friction round Ã¢â‚¬â€ script files, documents, sessions, chrome (Oct-20b)
 
-Owner directive, six things in one pass: (1) the Script tool's Verify button is a redundancy â€” Generate already returns verified code; (2) files a script created were NOT in the Keres files sandbox the user already has; (3) the script needs a primitive that gets ANY document's data (pdf, excel, markdownâ€¦); (4) the app told a long-time user to log in again â€” remove that friction; (5) the Announcements and Activities icons are the same bell â€” remove one, and let a user delete an announcement (locally only); (6) an animation so Keres shows immediately on slow machines. Plus: verify the whole CLI works, including sync between two machines, and prove Playwright compatibility with advanced Playwright code.
+Owner directive, six things in one pass: (1) the Script tool's Verify button is a redundancy Ã¢â‚¬â€ Generate already returns verified code; (2) files a script created were NOT in the Keres files sandbox the user already has; (3) the script needs a primitive that gets ANY document's data (pdf, excel, markdownÃ¢â‚¬Â¦); (4) the app told a long-time user to log in again Ã¢â‚¬â€ remove that friction; (5) the Announcements and Activities icons are the same bell Ã¢â‚¬â€ remove one, and let a user delete an announcement (locally only); (6) an animation so Keres shows immediately on slow machines. Plus: verify the whole CLI works, including sync between two machines, and prove Playwright compatibility with advanced Playwright code.
 
-**Script tool (ADR-043 â†’ ADR-044).** The Verify button is gone: `ScriptStepEditor` now exposes `verify()` through a `forwardRef` handle and the ADD button proves the script itself (a hand-edited script used to be stuck behind a button people forgot). Generate keeps its one-click proof. The editor shows proof STATE, not a second way to do the same thing.
+**Script tool (ADR-043 Ã¢â€ â€™ ADR-044).** The Verify button is gone: `ScriptStepEditor` now exposes `verify()` through a `forwardRef` handle and the ADD button proves the script itself (a hand-edited script used to be stuck behind a button people forgot). Generate keeps its one-click proof. The editor shows proof STATE, not a second way to do the same thing.
 
-**One files sandbox (the real bug).** Script steps wrote into `human_recordings/script_files/` â€” a directory the Files page never browsed, so a script's output was invisible to the user. `StoragePaths::ai_files_dir` (`<data>/ai_files`) is now the single root for the Files page, uploads, agent tooling AND scripts. The sandbox resolver is untouched: absolute paths, `..` and symlink escapes still refuse structurally.
+**One files sandbox (the real bug).** Script steps wrote into `human_recordings/script_files/` Ã¢â‚¬â€ a directory the Files page never browsed, so a script's output was invisible to the user. `StoragePaths::ai_files_dir` (`<data>/ai_files`) is now the single root for the Files page, uploads, agent tooling AND scripts. The sandbox resolver is untouched: absolute paths, `..` and symlink escapes still refuse structurally.
 
 **Documents are a subsystem (new `src-tauri/src/documents/mod.rs`).** One reader for every format: pdf (page-aware text + page count), docx/odt/pptx/epub/rtf, xlsx/xlsm/xls/ods/csv/tsv (header + rows + sheet names), markdown (text + headings + links + tables), json/xml/yaml/toml, html (text + title + links), plain text for the rest. New deps: **`pdf-extract 0.12`** (pure Rust, page-aware; hand-rolling a PDF parser was rejected as a permanent bug farm) and **`pulldown-cmark 0.13`** (CommonMark). `calamine`/`csv`/`zip`/`scraper`/`serde_json` were already there.
 
-**Writing is half the feature.** `write_spreadsheet` (writes real .xlsx when the path says so, else .csv), `write_json`, `write_markdown`, plus the table editors `update_cell(path,row,column,value)` (column by index OR name), `set_cell(path,column,value,match_column,match_value)`, `append_row`. Each reads the table, changes it, writes it back WITH the header. A bug found by the new tests: the rewrite dropped the header row (`write_table_file` handed `write_csv_rows` the data rows only) â€” fixed and now covered. Honest limitation, stated in the guide: an edited .xlsx is rewritten, so cell formatting is not preserved.
+**Writing is half the feature.** `write_spreadsheet` (writes real .xlsx when the path says so, else .csv), `write_json`, `write_markdown`, plus the table editors `update_cell(path,row,column,value)` (column by index OR name), `set_cell(path,column,value,match_column,match_value)`, `append_row`. Each reads the table, changes it, writes it back WITH the header. A bug found by the new tests: the rewrite dropped the header row (`write_table_file` handed `write_csv_rows` the data rows only) Ã¢â‚¬â€ fixed and now covered. Honest limitation, stated in the guide: an edited .xlsx is rewritten, so cell formatting is not preserved.
 
-**Session friction (the "log in again" wall).** Root cause found: `refresh_expires_at_ms` was written ONCE at sign-in and never extended â€” 30 days after the FIRST sign-in the app said "your session is no longer valid; sign in again", even for a daily user. Fixes: (a) `AuthManager::extend_session` rolls the window forward on every successful revalidation (only ever extends; an expired session is never resurrected â€” both covered by new tests); (b) the app revalidates QUIETLY in the background on start (`useAccountKeepAlive` â†’ `refreshEntitlementsQuiet`: never busy, never an error banner), so the "needs revalidation" banner rarely appears and the window keeps rolling; (c) copy softened: `AUTH_SESSION_INVALID` now says "everything local keeps working", an expired sign-in LINK says "ask for a new one" (new `AUTH_LINK_EXPIRED` â€” it was wrongly reporting a session problem), and `ENTITLEMENT_EXPIRED` no longer says "sign in again".
+**Session friction (the "log in again" wall).** Root cause found: `refresh_expires_at_ms` was written ONCE at sign-in and never extended Ã¢â‚¬â€ 30 days after the FIRST sign-in the app said "your session is no longer valid; sign in again", even for a daily user. Fixes: (a) `AuthManager::extend_session` rolls the window forward on every successful revalidation (only ever extends; an expired session is never resurrected Ã¢â‚¬â€ both covered by new tests); (b) the app revalidates QUIETLY in the background on start (`useAccountKeepAlive` Ã¢â€ â€™ `refreshEntitlementsQuiet`: never busy, never an error banner), so the "needs revalidation" banner rarely appears and the window keeps rolling; (c) copy softened: `AUTH_SESSION_INVALID` now says "everything local keeps working", an expired sign-in LINK says "ask for a new one" (new `AUTH_LINK_EXPIRED` Ã¢â‚¬â€ it was wrongly reporting a session problem), and `ENTITLEMENT_EXPIRED` no longer says "sign in again".
 
-**Chrome.** The Activity rail's header bell is REMOVED (the header bell means Announcements; two bells side by side read as the same thing â€” the rail keeps its text title). Announcements gained a per-item delete: it calls the existing `notif_dismiss`, which only records the id in the local `notifications.json` â€” the operator's broadcast is untouched. Deleted items are filtered out of the dropdown.
+**Chrome.** The Activity rail's header bell is REMOVED (the header bell means Announcements; two bells side by side read as the same thing Ã¢â‚¬â€ the rail keeps its text title). Announcements gained a per-item delete: it calls the existing `notif_dismiss`, which only records the id in the local `notifications.json` Ã¢â‚¬â€ the operator's broadcast is untouched. Deleted items are filtered out of the dropdown.
 
 **Boot splash.** Inline in `index.html` (so it paints before the bundle is even parsed): the K tile with a soft pulse, light/dark aware, `prefers-reduced-motion` respected, hidden by `noscript`. React removes it on its first commit (`App.tsx`); a 15s timer in `main.tsx` is the safety net for a bundle that never mounts.
 
-**CLI, live.** All 18 resource groups parse and run; `keres status/doctor/profile/session/runtime/engine/agent/task/schedule/provider/mcp/gateway/connectors/backup/koofr/server/update/auth` all exit 0. Two real bugs found: `keres menu` was DOCUMENTED in `docs/CLI.md` but not parsed (exit 2) â€” now a first-class command with a parser test; and `koofr upload` refused a file called `My Backup.kbackup` with "only .kbackup files can be uploaded" â€” the remote name is now sanitized (`remote_name_for`) instead of refusing, the local file is never renamed.
+**CLI, live.** All 18 resource groups parse and run; `keres status/doctor/profile/session/runtime/engine/agent/task/schedule/provider/mcp/gateway/connectors/backup/koofr/server/update/auth` all exit 0. Two real bugs found: `keres menu` was DOCUMENTED in `docs/CLI.md` but not parsed (exit 2) Ã¢â‚¬â€ now a first-class command with a parser test; and `koofr upload` refused a file called `My Backup.kbackup` with "only .kbackup files can be uploaded" Ã¢â‚¬â€ the remote name is now sanitized (`remote_name_for`) instead of refusing, the local file is never renamed.
 
-**Environment truth (this box, again):** C: was 100 % full (0 bytes free) â€” freed ~1.8 GB (Chrome/Edge caches, npm cache, the stale cargo `incremental` dir); the Rust build then died with `LNK1318 Unexpected PDB error; LIMIT (12)` because of it. The build recipe that works here: `CARGO_TARGET_DIR=C:\Users\ADMINI~1\AppData\Local\Temp\opencode\keres-target` + `CARGO_PROFILE_DEV_DEBUG=0` + `CARGO_PROFILE_TEST_DEBUG=0` + `CARGO_INCREMENTAL=0` + `CARGO_BUILD_JOBS=2` (that combination is what the warm cache was built with; without the DEBUG=0 the cache misses and cargo rebuilds every dependency). **Never write these sources with PowerShell `Set-Content`** â€” it re-encodes as ANSI and destroys em-dashes (it did it again to `cli/parser.rs`; reverted from git and redone with the editor tool).
+**Environment truth (this box, again):** C: was 100 % full (0 bytes free) Ã¢â‚¬â€ freed ~1.8 GB (Chrome/Edge caches, npm cache, the stale cargo `incremental` dir); the Rust build then died with `LNK1318 Unexpected PDB error; LIMIT (12)` because of it. The build recipe that works here: `CARGO_TARGET_DIR=C:\Users\ADMINI~1\AppData\Local\Temp\opencode\keres-target` + `CARGO_PROFILE_DEV_DEBUG=0` + `CARGO_PROFILE_TEST_DEBUG=0` + `CARGO_INCREMENTAL=0` + `CARGO_BUILD_JOBS=2` (that combination is what the warm cache was built with; without the DEBUG=0 the cache misses and cargo rebuilds every dependency). **Never write these sources with PowerShell `Set-Content`** Ã¢â‚¬â€ it re-encodes as ANSI and destroys em-dashes (it did it again to `cli/parser.rs`; reverted from git and redone with the editor tool).
 
 ## The Playwright compatibility bugs the live suite found (Oct-20c)
 
-The live test (`compatibility/playwright/test/live-advanced.test.ts`, opt-in via `KERES_TEST_PLAYWRIGHT_LIVE=1`) drives a REAL Chromium through the whole Playwright surface against a local fixture server â€” every locator strategy, the action set, assertions, evaluation, frames, cookies, storage state, network observation, screenshots, history. It found **seven real bugs that no unit test could have caught**:
+The live test (`compatibility/playwright/test/live-advanced.test.ts`, opt-in via `KERES_TEST_PLAYWRIGHT_LIVE=1`) drives a REAL Chromium through the whole Playwright surface against a local fixture server Ã¢â‚¬â€ every locator strategy, the action set, assertions, evaluation, frames, cookies, storage state, network observation, screenshots, history. It found **seven real bugs that no unit test could have caught**:
 
-1. **`getByRole("heading")` could NEVER match.** The role candidate list was `[role],a,button,input,textarea,select,label` â€” no `h1`â€“`h6`, so `defaultRole`'s "heading" was unreachable. One of the most common Playwright locators was dead. (fixed: `js.rs` role strategy)
-2. **Every click was a SILENT NO-OP.** `Input.dispatchMouseEvent` was sent without the `buttons` bitmask, so Chromium never registered a press and synthesised no `click` event â€” while the automation reported success. (fixed: `mouse_event_params`, with a regression test)
+1. **`getByRole("heading")` could NEVER match.** The role candidate list was `[role],a,button,input,textarea,select,label` Ã¢â‚¬â€ no `h1`Ã¢â‚¬â€œ`h6`, so `defaultRole`'s "heading" was unreachable. One of the most common Playwright locators was dead. (fixed: `js.rs` role strategy)
+2. **Every click was a SILENT NO-OP.** `Input.dispatchMouseEvent` was sent without the `buttons` bitmask, so Chromium never registered a press and synthesised no `click` event Ã¢â‚¬â€ while the automation reported success. (fixed: `mouse_event_params`, with a regression test)
 3. **Clicks were dropped entirely when the browser was NOT the foreground window.** Chromium discards synthesised input for a background window. Keres's browser is usually in the background (the user is in the app; the CLI started it headless), so the click vanished. Found by A/B-ing a raw CDP dispatch with and without `Page.bringToFront`. (fixed: `ensure_foreground` before every mouse/key/text event; the BiDi path calls `browsingContext.activate`)
-4. **A click that does nothing is worse than an error** â€” so the click now VERIFIES itself: a one-shot probe on the element records whether the click arrived; "missed" (or a vanished element) triggers a DOM-click fallback. The element being GONE means it navigated, which is proof the click landed.
-5. **`page.back()` / `page.forward()` always failed** â€” `Page.navigateToHistoryEntry` takes the entry's **id**, not its index, and Chromium RENAMED the parameter (`historyEntryId` â†’ `entryId`). Now: read `Page.getNavigationHistory`, take `entries[i].id`, send `entryId` (with a `historyEntryId` retry for older builds).
-6. **`page.waitForURL(/regex/)` produced "invalid parameters: missing field `value`"** â€” the client silently built an empty pattern. Now a string, a RegExp (matched as a substring) and `{exact|glob|contains}` are all accepted, and anything else is refused with a clear message (TS + Python).
-7. **The client's timeout raced the server's own timeout** â€” the transport timeout equalled the operation timeout, so the caller got "timed out" instead of the server's honest "the action timed out". The client now waits 2 s longer (the operation keeps running server-side otherwise).
+4. **A click that does nothing is worse than an error** Ã¢â‚¬â€ so the click now VERIFIES itself: a one-shot probe on the element records whether the click arrived; "missed" (or a vanished element) triggers a DOM-click fallback. The element being GONE means it navigated, which is proof the click landed.
+5. **`page.back()` / `page.forward()` always failed** Ã¢â‚¬â€ `Page.navigateToHistoryEntry` takes the entry's **id**, not its index, and Chromium RENAMED the parameter (`historyEntryId` Ã¢â€ â€™ `entryId`). Now: read `Page.getNavigationHistory`, take `entries[i].id`, send `entryId` (with a `historyEntryId` retry for older builds).
+6. **`page.waitForURL(/regex/)` produced "invalid parameters: missing field `value`"** Ã¢â‚¬â€ the client silently built an empty pattern. Now a string, a RegExp (matched as a substring) and `{exact|glob|contains}` are all accepted, and anything else is refused with a clear message (TS + Python).
+7. **The client's timeout raced the server's own timeout** Ã¢â‚¬â€ the transport timeout equalled the operation timeout, so the caller got "timed out" instead of the server's honest "the action timed out". The client now waits 2 s longer (the operation keeps running server-side otherwise).
 
-Plus three more found on the way: **screenshots hung FOREVER on a GPU-less host** (`Page.captureScreenshot` waits on the GPU process, which had died â€” `--disable-gpu-compositing` fixes it, proved by a raw CDP A/B); **the CDP readiness probe had a 1 s timeout** and failed with "timed out reading response" on a slow start (now 5 s for the fatal path, 1 s for the readiness poll); and **`page.url()` went stale** after a navigation the client did not initiate (the server now returns the current URL from `waitForURL`/`back`/`forward` and the client updates its cached URL).
+Plus three more found on the way: **screenshots hung FOREVER on a GPU-less host** (`Page.captureScreenshot` waits on the GPU process, which had died Ã¢â‚¬â€ `--disable-gpu-compositing` fixes it, proved by a raw CDP A/B); **the CDP readiness probe had a 1 s timeout** and failed with "timed out reading response" on a slow start (now 5 s for the fatal path, 1 s for the readiness poll); and **`page.url()` went stale** after a navigation the client did not initiate (the server now returns the current URL from `waitForURL`/`back`/`forward` and the client updates its cached URL).
 
-**Also: the CLI was unusable whenever the app was open.** Every short-lived `keres` command bound the MCP (9378) and gateway (9379) ports, so it died with "address already in use" as soon as the desktop app (or another CLI) held them. Short-lived commands now bind NOTHING; `keres gateway serve` is the long-running mode that owns the gateway (and it leaves the MCP port alone). The status surfaces now report the MACHINE's truth â€” the discovery file plus a port probe â€” not this process's listener. And a short-lived command no longer deletes the running server's discovery file (that silently broke every Playwright client's endpoint discovery).
+**Also: the CLI was unusable whenever the app was open.** Every short-lived `keres` command bound the MCP (9378) and gateway (9379) ports, so it died with "address already in use" as soon as the desktop app (or another CLI) held them. Short-lived commands now bind NOTHING; `keres gateway serve` is the long-running mode that owns the gateway (and it leaves the MCP port alone). The status surfaces now report the MACHINE's truth Ã¢â‚¬â€ the discovery file plus a port probe Ã¢â‚¬â€ not this process's listener. And a short-lived command no longer deletes the running server's discovery file (that silently broke every Playwright client's endpoint discovery).
 
 **The CLI now logs to a file** (`<logs>/cli.log`, `KERES_LOG=debug` for the internals): the headless runtime's `log::warn!`s used to go nowhere, which made every runtime bug harder to diagnose than it needed to be.
 
-**Live two-machine sync, proven against the user's own Koofr:** machine A â†’ `backup workspace` â†’ `koofr upload`; machine B (a separate `APPDATA`, i.e. a genuinely separate install) â†’ `koofr list` â†’ `koofr download` â†’ `backup verify` (1212 files, integrity-checked) â†’ `backup restore` â†’ all 7 profiles present. The restore FAILED first with "profile â€¦ has metadata but its browser data directory is missing": a backup carries FILES, so a profile created but never launched came back without its (empty) `browser-data/` directory, and the CLI deleted every restored profile. The restore now materialises the canonical profile shape (fixed + regression test).
+**Live two-machine sync, proven against the user's own Koofr:** machine A Ã¢â€ â€™ `backup workspace` Ã¢â€ â€™ `koofr upload`; machine B (a separate `APPDATA`, i.e. a genuinely separate install) Ã¢â€ â€™ `koofr list` Ã¢â€ â€™ `koofr download` Ã¢â€ â€™ `backup verify` (1212 files, integrity-checked) Ã¢â€ â€™ `backup restore` Ã¢â€ â€™ all 7 profiles present. The restore FAILED first with "profile Ã¢â‚¬Â¦ has metadata but its browser data directory is missing": a backup carries FILES, so a profile created but never launched came back without its (empty) `browser-data/` directory, and the CLI deleted every restored profile. The restore now materialises the canonical profile shape (fixed + regression test).
 
-**New CLI surface:** `keres menu` (documented but never parsed â€” exit 2), `keres gateway token` (reveal WITHOUT rotating â€” rotating to read a token disconnects every client that has it), `keres gateway serve` (headless gateway until Ctrl+C), `keres koofr delete NAME` (a shelf you can fill but never prune is not a shelf). `koofr upload` now sanitises the REMOTE name instead of refusing a file called `My Backup.kbackup` (the local file is never renamed).
+**New CLI surface:** `keres menu` (documented but never parsed Ã¢â‚¬â€ exit 2), `keres gateway token` (reveal WITHOUT rotating Ã¢â‚¬â€ rotating to read a token disconnects every client that has it), `keres gateway serve` (headless gateway until Ctrl+C), `keres koofr delete NAME` (a shelf you can fill but never prune is not a shelf). `koofr upload` now sanitises the REMOTE name instead of refusing a file called `My Backup.kbackup` (the local file is never renamed).
 
-**Verified on this box:** 1886 Rust lib tests pass, 0 fail Â· 7 CLI integration tests Â· clippy `-D warnings` clean Â· `cargo fmt --check` clean Â· frontend 466 + 25 vitest tests, typecheck, eslint, prettier clean Â· the live Playwright suite green against a real Chromium.
+**Verified on this box:** 1886 Rust lib tests pass, 0 fail Ã‚Â· 7 CLI integration tests Ã‚Â· clippy `-D warnings` clean Ã‚Â· `cargo fmt --check` clean Ã‚Â· frontend 466 + 25 vitest tests, typecheck, eslint, prettier clean Ã‚Â· the live Playwright suite green against a real Chromium.
 
 **Final state of the user's machine:** the test profile, the test backup on the Koofr shelf and the simulated machine-B directory were all removed; the shelf is back to its original two backups.
 
-## Stage 12B memory (Oct-22) â€” Playwright Protocol Server
+## Stage 12B memory (Oct-22) Ã¢â‚¬â€ Playwright Protocol Server
 
-**Why this stage existed.** The Stage 12 compatibility layer mirrors Playwright's *method names*; it cannot be 100% Playwright, because Playwright's client is a thin RPC facade and every hard behaviour (selector language, strict mode, actionability, `expect`) lives SERVER-side. Verified against `playwright-core` v1.64.1: `locator.click()` is one RPC (`Frame.click({selector, strict})`); `expect(locator).toBeVisible()` is `Frame.expect({expression:'to.be.visible'})`. Measured Stage 12 coverage: **57 of Playwright's 648 public methods (8.8%)**, and 0% of the wire protocol â€” a stock `playwright` client could not connect at all.
+**Why this stage existed.** The Stage 12 compatibility layer mirrors Playwright's *method names*; it cannot be 100% Playwright, because Playwright's client is a thin RPC facade and every hard behaviour (selector language, strict mode, actionability, `expect`) lives SERVER-side. Verified against `playwright-core` v1.64.1: `locator.click()` is one RPC (`Frame.click({selector, strict})`); `expect(locator).toBeVisible()` is `Frame.expect({expression:'to.be.visible'})`. Measured Stage 12 coverage: **57 of Playwright's 648 public methods (8.8%)**, and 0% of the wire protocol Ã¢â‚¬â€ a stock `playwright` client could not connect at all.
 
-**Decision (ADR-045, amends ADR-012 Â§1's envelope only).** Keres now speaks Playwright's OWN client/server protocol on a loopback `/playwright` endpoint on the SAME port as the gateway (9379). `chromium.connect('ws://127.0.0.1:9379/playwright?profile=<id>', { headers: { Authorization: 'Bearer <token>' } })` gives a stock client the whole Playwright API, and Keres users get the actual Playwright ecosystem (@playwright/test, reporters, fixtures) instead of a lookalike. ADR-012 Â§2 (raw CDP = default-off Developer-access escape hatch), Â§3 (Camoufox on BiDi), Â§4 (own keyring token), Â§5 (one authorization choice) and Â§6 (**Profile â‰  Context**) all STAND.
+**Decision (ADR-045, amends ADR-012 Ã‚Â§1's envelope only).** Keres now speaks Playwright's OWN client/server protocol on a loopback `/playwright` endpoint on the SAME port as the gateway (9379). `chromium.connect('ws://127.0.0.1:9379/playwright?profile=<id>', { headers: { Authorization: 'Bearer <token>' } })` gives a stock client the whole Playwright API, and Keres users get the actual Playwright ecosystem (@playwright/test, reporters, fixtures) instead of a lookalike. ADR-012 Ã‚Â§2 (raw CDP = default-off Developer-access escape hatch), Ã‚Â§3 (Camoufox on BiDi), Ã‚Â§4 (own keyring token), Ã‚Â§5 (one authorization choice) and Ã‚Â§6 (**Profile Ã¢â€°Â  Context**) all STAND.
 
 **Key protocol facts verified from Playwright's own source (v1.64.1, Apache-2.0 `packages/protocol/spec/*.yml`):**
 - The handshake is ONLY `Root.initialize`; there is NO version field on the wire, so the version is pinned out of band (`PLAYWRIGHT_PROTOCOL_VERSION = 1.64.1`).
-- Attach is expressed in the `Root.initialize` REPLY: the `Playwright` initializer carries `preLaunchedBrowser: Browser?`. `denyLaunch` then forbids launch/launchPersistentContext/connectOverCDP â€” exactly the "Keres owns the runtime" posture.
-- **Channel creation ORDER matters**: the client validates a parent's initializer against the channels it ALREADY knows, so children are created FIRST and re-parented with `__adopt__`. Keres creates Frameâ†’Page (frame first, then adopt) and Debugger/APIRequestContext/Tracingâ†’BrowserContext the same way. Getting this wrong makes the client throw.
-- The client sends `Authorization` at the upgrade (`connect(wsEndpoint,{headers})`), so this route is header-only auth â€” the gateway's first-frame fallback cannot apply because the first frame must be `Root.initialize`.
+- Attach is expressed in the `Root.initialize` REPLY: the `Playwright` initializer carries `preLaunchedBrowser: Browser?`. `denyLaunch` then forbids launch/launchPersistentContext/connectOverCDP Ã¢â‚¬â€ exactly the "Keres owns the runtime" posture.
+- **Channel creation ORDER matters**: the client validates a parent's initializer against the channels it ALREADY knows, so children are created FIRST and re-parented with `__adopt__`. Keres creates FrameÃ¢â€ â€™Page (frame first, then adopt) and Debugger/APIRequestContext/TracingÃ¢â€ â€™BrowserContext the same way. Getting this wrong makes the client throw.
+- The client sends `Authorization` at the upgrade (`connect(wsEndpoint,{headers})`), so this route is header-only auth Ã¢â‚¬â€ the gateway's first-frame fallback cannot apply because the first frame must be `Root.initialize`.
 - The Playwright initializer REQUIRES `android` + `electron` channels; Keres creates them as placeholders whose every command is refused (never a silent success).
 
-**New Rust module `src-tauri/src/playwright_protocol/`** (envelope, serialized values, selector compiler, channel registry, dispatcher, WS transport). The dispatcher issues **AutomationOperation**s only â€” never engine commands â€” so permissions, capability honesty, cancellation and audit apply to a stock client exactly as to the Keres-native one.
+**New Rust module `src-tauri/src/playwright_protocol/`** (envelope, serialized values, selector compiler, channel registry, dispatcher, WS transport). The dispatcher issues **AutomationOperation**s only Ã¢â‚¬â€ never engine commands Ã¢â‚¬â€ so permissions, capability honesty, cancellation and audit apply to a stock client exactly as to the Keres-native one.
 
-**Automation API additions (additive):** `Locator::Chained { parts }` (the `>>` chain) and `AutomationOperation::CountMatches` (the count that makes strict mode possible). `CountMatches` is a Safe-tier, `AutomationSnapshot`-permission operation â€” it must NOT need `AutomationEvaluate`, because the default `browse_and_interact` preset does not grant evaluate, and Playwright's `page.evaluate` is core. Both CDP and BiDi sessions implement it via a new all-matches JS matcher (`js::locator_matches_expression` / `locator_count_expression`) that returns EVERY match (Playwright semantics: smallest-element text matching, role by computed role) instead of Keres' ranked best match.
+**Automation API additions (additive):** `Locator::Chained { parts }` (the `>>` chain) and `AutomationOperation::CountMatches` (the count that makes strict mode possible). `CountMatches` is a Safe-tier, `AutomationSnapshot`-permission operation Ã¢â‚¬â€ it must NOT need `AutomationEvaluate`, because the default `browse_and_interact` preset does not grant evaluate, and Playwright's `page.evaluate` is core. Both CDP and BiDi sessions implement it via a new all-matches JS matcher (`js::locator_matches_expression` / `locator_count_expression`) that returns EVERY match (Playwright semantics: smallest-element text matching, role by computed role) instead of Keres' ranked best match.
 
-**Selector compiler** (`playwright_protocol/selector.rs`) maps Playwright's grammar onto the engine-neutral locators: `css=`, `xpath=`, `text=`, `id=`, `internal:role` (with `[name="â€¦"]`), `internal:text`, `internal:label`, `internal:attr` (â†’ Placeholder/TestId/CSS), `internal:testid`, plus `>>` chains. An unsupported construct (`internal:has-text`, regex text, `internal:and/or`) is REFUSED with a message naming it â€” never approximated silently, because a selector that quietly matches the wrong element is worse than one that refuses.
+**Selector compiler** (`playwright_protocol/selector.rs`) maps Playwright's grammar onto the engine-neutral locators: `css=`, `xpath=`, `text=`, `id=`, `internal:role` (with `[name="Ã¢â‚¬Â¦"]`), `internal:text`, `internal:label`, `internal:attr` (Ã¢â€ â€™ Placeholder/TestId/CSS), `internal:testid`, plus `>>` chains. An unsupported construct (`internal:has-text`, regex text, `internal:and/or`) is REFUSED with a message naming it Ã¢â‚¬â€ never approximated silently, because a selector that quietly matches the wrong element is worse than one that refuses.
 
 **Shared refactor:** the profile attach/launch logic moved to `gateway/connect.rs` (`connect_to_profile`) so the gateway and the protocol server share ONE implementation of the security-relevant attach rules (never adopt a desktop-user session; preset permissions; auto-create the first page).
 
-**Measured, not claimed (Phase 0 tooling):** `scripts/playwright-api-inventory.mjs` parses Playwright's own `types/types.d.ts` (the oracle) and scans BOTH the Keres-native client sources AND the protocol server's dispatch table (the implementation) â†’ `docs/compatibility/PLAYWRIGHT_API_MATRIX.{json,md}` with per-surface numbers (stock-client vs Keres-native). Semantic states that scanning cannot judge need a written reason in `docs/compatibility/playwright-support-overrides.json`. `compatibility/conformance/playwright-protocol.test.ts` drives Keres with the **stock `playwright-core` client** (added as a root devDependency â€” dev-only, no runtime coupling). `playwright-core@1.64.1` also fills the stale root lockfile entry that `scripts/guide-shots/shots.mjs` needed.
+**Measured, not claimed (Phase 0 tooling):** `scripts/playwright-api-inventory.mjs` parses Playwright's own `types/types.d.ts` (the oracle) and scans BOTH the Keres-native client sources AND the protocol server's dispatch table (the implementation) Ã¢â€ â€™ `docs/compatibility/PLAYWRIGHT_API_MATRIX.{json,md}` with per-surface numbers (stock-client vs Keres-native). Semantic states that scanning cannot judge need a written reason in `docs/compatibility/playwright-support-overrides.json`. `compatibility/conformance/playwright-protocol.test.ts` drives Keres with the **stock `playwright-core` client** (added as a root devDependency Ã¢â‚¬â€ dev-only, no runtime coupling). `playwright-core@1.64.1` also fills the stale root lockfile entry that `scripts/guide-shots/shots.mjs` needed.
 
 **Honest limits, stated not faked:** `browserType.launch*`, `connectOverCDP`, `browser.newContext()`, `browser.close()`, `browserContext.close()` and `playwright.request` are REFUSED with a message that says why. Tracing, video, PDF and the virtual clock are Chromium-only (Playwright has the same split). The Playwright protocol server needs the **fully automate** preset for evaluate/file-upload commands, and the error says so.
 
-**Verification (2238-line state, final):** 37 new Rust tests green (envelope, serialized values, selector compiler, channel tree ordering, strict-mode refusal, unsupported-selector refusal, session-ownership refusal); 25 existing gateway vitest tests green; the conformance suite correctly SKIPS without its opt-in gate (`KERES_TEST_PLAYWRIGHT_PROTOCOL=1`) â€” skipped, never fake-success. `npm run typecheck` clean. Final round: 37 playwright_protocol tests green, full `cargo test --lib` **1923 passed / 0 failed / 15 ignored**, `cargo clippy --all-targets` clean (fixed dead `remove_session` helper, unused `SerializedArgument` by WIRING it into `evalOnSelector` â€” Playwright's `arg` param now flows through `SerializedArgument::to_json` into the evaluated function), `cargo fmt` clean, full vitest **491 passed / 12 skipped**, eslint clean. `node scripts/playwright-api-inventory.mjs --check` up to date. The endpoint is surfaced in the Settings Gateway card: a third "Stock Playwright" tab shows the `chromium.connect()` example against `status.playwrightUrl`, next to the gateway URL. **Lessons:** never `Set-Content` a Rust source here (it re-encoded UTF-8 and mangled every em-dash in `manager.rs` â€” reverted from git and redone with the editor tool); and the Playwright docs pages are client-rendered, so the authoritative method list must come from `types/types.d.ts`, not from scraping playwright.dev. NOTE: pre-existing committed mojibake (77 occurrences of `Ã¢â‚¬"/ÃƒÂ¢Ã¢â€šÂ¬`) lives in OTHER files (`agent/live.rs`, `agent/provider/*`, `sidecar/manifest.rs`, `updates/manager.rs`, `perf/soak.rs`, `Home.tsx`, some docs) â€” verified zero mojibake in this round's diffs; repair separately, do not silently expand scope.
+**Verification (2238-line state, final):** 37 new Rust tests green (envelope, serialized values, selector compiler, channel tree ordering, strict-mode refusal, unsupported-selector refusal, session-ownership refusal); 25 existing gateway vitest tests green; the conformance suite correctly SKIPS without its opt-in gate (`KERES_TEST_PLAYWRIGHT_PROTOCOL=1`) Ã¢â‚¬â€ skipped, never fake-success. `npm run typecheck` clean. Final round: 37 playwright_protocol tests green, full `cargo test --lib` **1923 passed / 0 failed / 15 ignored**, `cargo clippy --all-targets` clean (fixed dead `remove_session` helper, unused `SerializedArgument` by WIRING it into `evalOnSelector` Ã¢â‚¬â€ Playwright's `arg` param now flows through `SerializedArgument::to_json` into the evaluated function), `cargo fmt` clean, full vitest **491 passed / 12 skipped**, eslint clean. `node scripts/playwright-api-inventory.mjs --check` up to date. The endpoint is surfaced in the Settings Gateway card: a third "Stock Playwright" tab shows the `chromium.connect()` example against `status.playwrightUrl`, next to the gateway URL. **Lessons:** never `Set-Content` a Rust source here (it re-encoded UTF-8 and mangled every em-dash in `manager.rs` Ã¢â‚¬â€ reverted from git and redone with the editor tool); and the Playwright docs pages are client-rendered, so the authoritative method list must come from `types/types.d.ts`, not from scraping playwright.dev. NOTE: pre-existing committed mojibake (77 occurrences of `ÃƒÂ¢Ã¢â€šÂ¬"/ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬`) lives in OTHER files (`agent/live.rs`, `agent/provider/*`, `sidecar/manifest.rs`, `updates/manager.rs`, `perf/soak.rs`, `Home.tsx`, some docs) Ã¢â‚¬â€ verified zero mojibake in this round's diffs; repair separately, do not silently expand scope.
 
 ## The Script step is a data tool, not only a page tool (Oct-23)
 
-**Owner directive, three linked complaints from one real recording (`test1`):** (1) Generate refused with "no run variables are in scope â€” add an Extract step" even when the job was cleaning a saved file; (2) the Script language had no replace/split/advanced-regex primitives, only Rhai's mutating string methods; (3) the generated recipe produced `todays_topics.csv` with EVERY link because the model never looked at the file and guessed at its columns. The third is the actual bug: generation is only as good as the data it was shown.
+**Owner directive, three linked complaints from one real recording (`test1`):** (1) Generate refused with "no run variables are in scope Ã¢â‚¬â€ add an Extract step" even when the job was cleaning a saved file; (2) the Script language had no replace/split/advanced-regex primitives, only Rhai's mutating string methods; (3) the generated recipe produced `todays_topics.csv` with EVERY link because the model never looked at the file and guessed at its columns. The third is the actual bug: generation is only as good as the data it was shown.
 
-**Variables are no longer a gate (ADR-044 amendment).** `human_script_generate` does not require an in-scope variable. `empty_scope_note` returns guidance â€” files are readable by name, `parse_html` parses a fetched page, `text_*`/`regex_*` clean strings â€” and the request goes to the provider. The UI says the same thing next to the scope list (`script-no-scope`): "No run variables â€” fine for data cleaning: read a saved file by name". A page is still *one* way to feed a script, not the price of admission.
+**Variables are no longer a gate (ADR-044 amendment).** `human_script_generate` does not require an in-scope variable. `empty_scope_note` returns guidance Ã¢â‚¬â€ files are readable by name, `parse_html` parses a fetched page, `text_*`/`regex_*` clean strings Ã¢â‚¬â€ and the request goes to the provider. The UI says the same thing next to the scope list (`script-no-scope`): "No run variables Ã¢â‚¬â€ fine for data cleaning: read a saved file by name". A page is still *one* way to feed a script, not the price of admission.
 
-**Primitives v4 (additive; v1â€“v3 unchanged, `SCRIPT_PRIMITIVES_VERSION = 4`).** `text_*` (trim/upper/lower/title/replace/split/join/contains/blank/truncate, plus `slugify`, `slug_to_title`, `strip_html_tags`) are NON-mutating and composable, so `let x = text_trim(text_lower(...))` works without Rhai's mutate-and-return-unit trap. `regex_*` grew `extract_all`, `captures`, `captures_all`, `split`, `count`, `replace_first`, `escape` (named groups become map keys). URL tools decompose links the way a data cleaner needs: `url_shape` (`/news/:id/topic`), `url_segments`, `url_basename`, `url_query`, `extract_urls`, `strip_urls`, `url_encode/decode`. Row tools operate on tables: `filter_rows`, `dedupe_rows`, `select_columns`, `sort_rows`, `pluck_column`, `count_by`, `flatten`. All names are in `RESERVED_IDENTIFIERS`, so a script cannot shadow one. That list was also missing 20 REGISTERED file/document primitives (`read_document`, `read_spreadsheet`, `update_cell`, `write_spreadsheet`, `list_dir`, `path_exists`, `content_links`, ...): the static "invented variable" gate would have rejected any correct file-reading draft, so the exact workflow this round enables was silently poisoned. Fixed, with `file_and_document_primitives_are_not_reported_as_invented` locking it.
+**Primitives v4 (additive; v1Ã¢â‚¬â€œv3 unchanged, `SCRIPT_PRIMITIVES_VERSION = 4`).** `text_*` (trim/upper/lower/title/replace/split/join/contains/blank/truncate, plus `slugify`, `slug_to_title`, `strip_html_tags`) are NON-mutating and composable, so `let x = text_trim(text_lower(...))` works without Rhai's mutate-and-return-unit trap. `regex_*` grew `extract_all`, `captures`, `captures_all`, `split`, `count`, `replace_first`, `escape` (named groups become map keys). URL tools decompose links the way a data cleaner needs: `url_shape` (`/news/:id/topic`), `url_segments`, `url_basename`, `url_query`, `extract_urls`, `strip_urls`, `url_encode/decode`. Row tools operate on tables: `filter_rows`, `dedupe_rows`, `select_columns`, `sort_rows`, `pluck_column`, `count_by`, `flatten`. All names are in `RESERVED_IDENTIFIERS`, so a script cannot shadow one. That list was also missing 20 REGISTERED file/document primitives (`read_document`, `read_spreadsheet`, `update_cell`, `write_spreadsheet`, `list_dir`, `path_exists`, `content_links`, ...): the static "invented variable" gate would have rejected any correct file-reading draft, so the exact workflow this round enables was silently poisoned. Fixed, with `file_and_document_primitives_are_not_reported_as_invented` locking it.
 
-**Generation reads the data first.** `build_saved_file_catalog` samples up to 3 saved files (400 rows each), prints the REAL columns, per-column distinct/empty counts and samples, JSON keys, and ranked URL path shapes for URL-like columns. A file the request NAMES is always measured (explicit intent); an UNNAMED file is sampled only when the run scope holds no live data and the request talks about files. A page-only request does not even receive the workspace file names, so unrelated private documents are never shipped to the provider; a named-but-missing file lists the workspace instead of silently sampling some "latest" file. The prompt and every repair message now carry that catalog, and the first user message says "Analyse this data FIRST, then write the recipe." The guide's canonical example reads `todays_topics.csv`, drops `/`, one-segment category paths and furniture (`/login`, `/privacy`, ...), keeps detail URLs with =2 segments, dedupes by label, and emits `{topic, url}` â€” and a test (`guide_file_cleaning_example_actually_runs_and_keeps_topics`) runs that exact script so the example can never rot.
+**Generation reads the data first.** `build_saved_file_catalog` samples up to 3 saved files (400 rows each), prints the REAL columns, per-column distinct/empty counts and samples, JSON keys, and ranked URL path shapes for URL-like columns. A file the request NAMES is always measured (explicit intent); an UNNAMED file is sampled only when the run scope holds no live data and the request talks about files. A page-only request does not even receive the workspace file names, so unrelated private documents are never shipped to the provider; a named-but-missing file lists the workspace instead of silently sampling some "latest" file. The prompt and every repair message now carry that catalog, and the first user message says "Analyse this data FIRST, then write the recipe." The guide's canonical example reads `todays_topics.csv`, drops `/`, one-segment category paths and furniture (`/login`, `/privacy`, ...), keeps detail URLs with =2 segments, dedupes by label, and emits `{topic, url}` Ã¢â‚¬â€ and a test (`guide_file_cleaning_example_actually_runs_and_keeps_topics`) runs that exact script so the example can never rot.
 
 **Real-data proof (Oct-23).** Ran the exact guide cleaner against the actual 128-row `todays_topics.csv` (test1's output) through the real Rhai engine: **65 article rows, 0 duplicates, 0 links outside `nairaland.com/<id>/...`**, with `/news/:id` pagination, `/hopto/...` rails, `javascript:` and social links excluded; wrote `todays_topics_clean.csv` (66 lines incl. header). This run caught the remaining bug: the old generic ">=2 segments" rule kept `/news/1234/front-page`. The guide now requires the dominant numeric-id shape (`/:id/:slug` or `/:id`) and the runnable example fixture includes pagination/hopto furniture. **Honest limit / data loss:** a later live replay hit Cloudflare and overwrote both CSVs; recovery was not possible, so the workspace now holds header-only files. The validated script and 65-row result are preserved as test1 step 4 (unverified hash) and in the synthetic guide test. `test1`'s stored v1 all-links script remains step 3 for history.
 
@@ -2279,7 +2279,7 @@ Plus three more found on the way: **screenshots hung FOREVER on a GPU-less host*
 
 ## Agent step + script compatibility (Oct-31)
 
-**Live function-not-found failures.** `opencode_input.txt` showed `to_float(string)` (Rhai's `to_float` accepts numbers, not strings) and `* (string, string)` (arithmetic on CSV cells before conversion). Fixes: `to_number` (forgiving money/count parser: `Ã¢â€šÂ¦ 174,499`, `(797)`, locale separators, blanks), `to_float(text)`, `to_int(text)`, `parse_number` (strict), `number_or`, `is_number`, `ceil`, `round_to`, `to_upper`/`to_lower` aliases, `sort_rows_numeric`, `first_rows`, and `write_pdf`. `SCRIPT_PRIMITIVES_VERSION` is now 5; additive only. The generation guide now has a NUMBERS section, a rank-and-PDF example, and explicit string-arithmetic warnings; `script_error_with_hint` maps `to_float`/arithmetic/`ceil`/`to_upper`/`read_csv` errors to exact repairs. Requested the model's own output tokens stay stripped and unknown placeholders still fail before a provider call.
+**Live function-not-found failures.** `opencode_input.txt` showed `to_float(string)` (Rhai's `to_float` accepts numbers, not strings) and `* (string, string)` (arithmetic on CSV cells before conversion). Fixes: `to_number` (forgiving money/count parser: `ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¦ 174,499`, `(797)`, locale separators, blanks), `to_float(text)`, `to_int(text)`, `parse_number` (strict), `number_or`, `is_number`, `ceil`, `round_to`, `to_upper`/`to_lower` aliases, `sort_rows_numeric`, `first_rows`, and `write_pdf`. `SCRIPT_PRIMITIVES_VERSION` is now 5; additive only. The generation guide now has a NUMBERS section, a rank-and-PDF example, and explicit string-arithmetic warnings; `script_error_with_hint` maps `to_float`/arithmetic/`ceil`/`to_upper`/`read_csv` errors to exact repairs. Requested the model's own output tokens stay stripped and unknown placeholders still fail before a provider call.
 
 **PDF.** New `documents::write_pdf` uses `lopdf` (already in the dependency graph via `pdf-extract`), built-in Courier, A4, wrapping, multiline pages. The Naira sign is transliterated to `NGN`; Unicode font embedding remains a separate feature. Script primitive: `write_pdf(path, text)` or `write_pdf(path, title, lines_array)`; sandboxed and capped. The PDF itself renders (verified with MuPDF); the Files page preview was blank because WebView2 does not render `<embed>`/data-URI PDFs. Files now extracts PDF text through `human_files_pdf_text` and shows it with an **Open in viewer** button backed by `human_files_open_pdf`; only workspace PDFs can be opened, never arbitrary uploads.
 
@@ -2401,9 +2401,9 @@ same-path query navigation.
   (`score/upvotes/comment_count/date_posted/posted`). Relative URLs resolve
   against `<base>`, canonical or `og:url`. Counts parse `10 votes`,
   `21 comments`, `1.2k`; dates prefer `<time datetime>`/timestamp attributes.
-- The prompt/catalog now print `extracted items: <selector> xN Ã¢â‚¬â€ fields
-  present: ... Ã¢â‚¬â€ sample: ...`, teach the mapping (votes/pointsÃ¢â€ â€™votes,
-  comments/repliesÃ¢â€ â€™comments, posted/createdÃ¢â€ â€™date), and forbid reusing
+- The prompt/catalog now print `extracted items: <selector> xN ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â fields
+  present: ... ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â sample: ...`, teach the mapping (votes/pointsÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢votes,
+  comments/repliesÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢comments, posted/createdÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢date), and forbid reusing
   product-review fields or a previous site's selectors.
 - The gate handles array-of-arrays + header rows, rejects columns empty in
   every row, rejects the page's sort/filter rail (same path + short labels +
@@ -2711,8 +2711,8 @@ same text every run.
 **Fixes.** HTTP budget is now 64 calls per execution. Explicit ?first/top/latest
 N? overrides the all/every completeness heuristic. Added `extract_article(html,
 url)` (title/content/author/date, semantic article body, chrome/comment removal)
-and two deterministic recipes: file/listing â†’ visit each detail URL â†’ JSON/CSV,
-and rendered search â†’ HTTP-first + `browser_visit` â†’ readable answer + content
+and two deterministic recipes: file/listing Ã¢â€ â€™ visit each detail URL Ã¢â€ â€™ JSON/CSV,
+and rendered search Ã¢â€ â€™ HTTP-first + `browser_visit` Ã¢â€ â€™ readable answer + content
 links. Detail outputs are rejected when content is empty, too short, or equal to
 the title. Multi-page grounding uses the union of fetched pages; structural
 listing checks use the relevant page. Provider drafts for rendered search must
@@ -3109,10 +3109,10 @@ started; fix v0.1.12 addresses the display and sandbox causes.
 - **Symptom:** the noVNC page loaded and showed Connect, then "failed to
   connect to the server".
 - **Cause:** noVNC builds the WebSocket as
-  `wss://<host>[:port]/<path>`. The Worker handed it `path=websockify?token=â€¦`,
+  `wss://<host>[:port]/<path>`. The Worker handed it `path=websockify?token=Ã¢â‚¬Â¦`,
   so the browser connected to the site root instead of the Worker's VNC proxy.
 - **Fix:** `handleRemoteLogin` now emits the full relative proxy path
-  `v1/cloud/sessions/<id>/vnc/websockify?token=â€¦`. Verified the WebSocket
+  `v1/cloud/sessions/<id>/vnc/websockify?token=Ã¢â‚¬Â¦`. Verified the WebSocket
   upgrades through the Worker (state Open), and the machine listens on
   `0.0.0.0:6080` with Xvfb/Chromium/x11vnc/websockify running.
 - Worker production `1fe4f30a-be05-4c9a-a05c-2d05a437026e`; runner
@@ -3187,7 +3187,7 @@ started; fix v0.1.12 addresses the display and sandbox causes.
   15/15); Rust check and web build/lint clean.
 ## Cloud Files, run hygiene, and machine specs (Nov 2026)
 
-- **Cloud Files is live** under Files â†’ Cloud. It is durable R2 storage under
+- **Cloud Files is live** under Files Ã¢â€ â€™ Cloud. It is durable R2 storage under
   `files/<accountId>/`, separate from profile bundles and the machine volume.
   UI supports folder navigation, upload (OS picker, multi-file), download,
   create folder, rename, recursive delete, usage meter, and explicit
@@ -3434,7 +3434,7 @@ started; fix v0.1.12 addresses the display and sandbox causes.
   `GenerateContentRequest...items.items: missing field` rejection.
 - **Cloud page:** one refresh action, compact stat tiles, add-ons moved beside
   the machine card instead of above it, human-readable MB/GB formatting, and
-  replaced the corrupted `Aï¿½` separators with middle dots.
+  replaced the corrupted `AÃ¯Â¿Â½` separators with middle dots.
 - **Live verification:** a scheduled recording run completed and the AI task
   `nairaland1` completed through the Google fallback on image
   `registry.fly.io/keres-cloud-runner-production:v0.1.30`.
@@ -3460,8 +3460,8 @@ started; fix v0.1.12 addresses the display and sandbox causes.
 
 ## Collision-safe files, cloud CLI/SDK, admin cloud usage, and free backup limits (Nov 2026)
 
-- **Duplicate naming:** one policy everywhere â€” `name (1).ext`, `name (2).ext`
-  â€” preserves extensions, continues from an existing numeric suffix, keeps
+- **Duplicate naming:** one policy everywhere Ã¢â‚¬â€ `name (1).ext`, `name (2).ext`
+  Ã¢â‚¬â€ preserves extensions, continues from an existing numeric suffix, keeps
   folder dots intact, and never overwrites. Implemented in `storage` for
   local rename/copy/move/write/upload/agent writes and in `cloud/files.ts`
   for upload/folder/copy/move. Tests updated for local and R2 paths.
@@ -3644,7 +3644,7 @@ started; fix v0.1.12 addresses the display and sandbox causes.
 
 ### UI cleanup, remote profile picker, and admin dashboard pass
 
-- Normalized mojibake in the desktop/PWA surfaces (`Â·`, `â€”`, and similar)
+- Normalized mojibake in the desktop/PWA surfaces (`Ã‚Â·`, `Ã¢â‚¬â€`, and similar)
   so Cloud, schedule summaries, and recorder copy render clean punctuation.
 - PWA Open Browser now shows a profile picker before starting a session. The
   selected profile is passed to `remote-login`, matching Desktop instead of
@@ -3940,7 +3940,7 @@ started; fix v0.1.12 addresses the display and sandbox causes.
   - The keyboard frame reserves the visual-viewport inset and keeps the bar
     above the keyboard; the hidden textarea is pinned top-left at 16px to avoid
     mobile viewport jumps.
-  - Reconnect UX live test: offline showed a blocking “Waiting for internet”
+  - Reconnect UX live test: offline showed a blocking â€œWaiting for internetâ€
     overlay with remote controls disabled; restoring the connection automatically
     returned to Connected. Initial machine startup 502s are retried instead of
     surfacing as a frozen browser.
@@ -4016,12 +4016,12 @@ started; fix v0.1.12 addresses the display and sandbox causes.
   - Copy now waits up to 1.6s for the RFB clipboard event instead of a fixed
     420ms wait, then copies to the phone or opens the clipboard sheet.
   - Added the first-use cloud-browser guide with scroll/selection/keyboard/copy/
-    toolbar instructions and a persisted “Don’t show again” option. A Help
+    toolbar instructions and a persisted â€œDonâ€™t show againâ€ option. A Help
     button reopens it.
   - Cloud focus telemetry now includes `scrollX`/`scrollWidth` in addition to
     vertical scroll metrics.
   - Schedule create/edit blockers were fixed: `alertPolicy` is persisted,
-    existing tasks missing from the catalog use the schedule’s own task, task
+    existing tasks missing from the catalog use the scheduleâ€™s own task, task
     catalog errors are visible, and PWA alert choices are simplified to
     Success / Failure / Missed. Recent runs and past alerts have confirmed clear
     actions.
@@ -4080,7 +4080,7 @@ started; fix v0.1.12 addresses the display and sandbox causes.
 ## Agency-first default + Developer Mode (Nov 2026, ADR-070)
 
 User directive (opencode_input.txt): Keres must be non-developer-first while
-still exposing everything to developers — hide the plumbing, keep the magic.
+still exposing everything to developers â€” hide the plumbing, keep the magic.
 Implemented in five phases:
 
 1. Config/IPC: `developer_access.developer_mode: bool` (serde default, false)
@@ -4103,7 +4103,7 @@ Implemented in five phases:
    Settings switch; stale guide labels updated to the new section names.
 3. De-jargon: DeliveryEditor no longer shows tool slugs (service names /
    "No destination set"); IntegrationsCard connection status + key controls
-   moved into an "Advanced — connection status and key" disclosure (Composio
+   moved into an "Advanced â€” connection status and key" disclosure (Composio
    key onboarding intentionally unchanged until platform-hosted keys, Phase 5).
 4. New `/browsers` page (plain-language Chromium/Firefox/Camoufox install,
    reuses engineStore incl. Camoufox upgrade translation), routed + nav'd.
@@ -4117,7 +4117,7 @@ Implemented in five phases:
    link to the profile instead of the gated Diagnostics page; the headless
    switch/badge copy reads "Run without a visible window" / "Hidden window".
 
-Docs: ADR-070, PRODUCT §4/§12, UX_PRINCIPLES Stage 32 addendum,
+Docs: ADR-070, PRODUCT Â§4/Â§12, UX_PRINCIPLES Stage 32 addendum,
 SYSTEM_ARCHITECTURE presentation note. Tests: Settings (default gated + on +
 persist), AppShell (hidden/shown diagnostics), CommandBar (hidden/shown),
 Home (no AI stat, x/3 browsers), Guide (dev hidden default, searchable),
@@ -4184,7 +4184,7 @@ status 401 unauthenticated as expected). Composio key verified live
 Verified: tsc clean, eslint clean, prettier applied, full web suite 77 passed
 / 7 skipped, server typecheck + 16 test files green (including 6 proxy tests),
 `cargo check` exit 0, targeted Rust suites: integrations 56, tasks 90, config
-17, cloud 5 — all pass. Full `cargo test --lib` could not complete on this
+17, cloud 5 â€” all pass. Full `cargo test --lib` could not complete on this
 box (OOM/kill; test binary built with CARGO_PROFILE_TEST_DEBUG=0 -j 1 took
 32m). Disk was at 0 during the attempt: removed `target/debug/incremental`
 (3GB) and rebuilt the dev binary with CARGO_PROFILE_DEV_DEBUG=0 (8m). dist
@@ -4245,47 +4245,47 @@ binary rebuilt.
 
 ## Recorder "Add logic / AI" vertical slice (Nov 2026, ADR-073)
 
-User correction: "Add condition" in Show Me Once must be AI→Rhai plus an
+User correction: "Add condition" in Show Me Once must be AIâ†’Rhai plus an
 explicit AI block, must not restrict AI, and must follow the JSON source of
 truth model. Landed the first vertical slice of ADR-073:
 
 - Recorder header now has a prominent **Add logic / AI** action (wine primary)
   replacing the developer-labelled "Agent step".
 - The sheet offers three choices:
-  1. **Simple condition — no AI** (routes to the existing structured
+  1. **Simple condition â€” no AI** (routes to the existing structured
      Conditions editor; native, no model calls).
-  2. **Smart step — AI writes Rhai once** (existing Script editor/generator/
+  2. **Smart step â€” AI writes Rhai once** (existing Script editor/generator/
      prover; verified source, zero AI at replay).
-  3. **AI step — thinks every run** (existing AI step with browser/file/
+  3. **AI step â€” thinks every run** (existing AI step with browser/file/
      Composio tools and per-step cost).
 - UI labels changed from Script/AI decides to Smart step/AI step in
   `KIND_LABEL`, the sheet, branch-action copy, and the Guide. Step cards now
   use the user's request as the plain-language label (Smart and AI steps,
-  truncated to 120 chars), so the timeline reads like "If price < $50 …" or
+  truncated to 120 chars), so the timeline reads like "If price < $50 â€¦" or
   "Summarize the page" instead of "Script"/"AI decides".
 - Capture drain pauses while any editor sheet (Add, logic/AI, conditions, AI,
   extract, export) is open, so an inserted Smart/AI step keeps its exact place
   in the timeline; queued page events land after it when the sheet closes.
 - Architecture decision recorded in `ADR-073`: JSON source of truth; native
   actions/control; deterministic Rhai Smart steps; explicit AI nodes; no full
-  JSON→Rhai engine rewrite; compiled-plan/eject as later trust features.
+  JSONâ†’Rhai engine rewrite; compiled-plan/eject as later trust features.
 
 Verified: tsc/lint clean; full web suite 78 files passed / 7 skipped
 (including the updated AgentStepSheet test for simple condition + Smart + AI);
 dist rebuilt.
 
 Remaining phases from ADR-073 (not built yet): canonical WorkflowDefinition and
-task decoupling, local replay without an AI provider, agent-run → workflow
+task decoupling, local replay without an AI provider, agent-run â†’ workflow
 conversion, template gallery, curated App nodes, compiled-plan/eject view.
 
 ## Describe-it authoring + local replay + Playwright UI E2E (Nov 2026, ADR-073)
 
 Shipped the next vertical slice of the unified authoring plan:
 
-1. **Describe it** (`DescribeTaskDialog`, opened from Workflows → "Describe it"):
-   prompt + profile → one visible agent run (live plain timeline from the
-   agent activity pump, Stop) → captures the produced `TaskRecording` by
-   `sourceExecutionId` → review (step labels via `lib/toolLabels.ts`) → Save as
+1. **Describe it** (`DescribeTaskDialog`, opened from Workflows â†’ "Describe it"):
+   prompt + profile â†’ one visible agent run (live plain timeline from the
+   agent activity pump, Stop) â†’ captures the produced `TaskRecording` by
+   `sourceExecutionId` â†’ review (step labels via `lib/toolLabels.ts`) â†’ Save as
    task. The task uses `executionTarget: "recording"` and the agent recording
    id, so future runs use the compiled replay path. Partial/failed runs never
    save. Cost/provider disclosure is explicit; missing provider disables Start.
@@ -4297,7 +4297,7 @@ Shipped the next vertical slice of the unified authoring plan:
    shows "This computer" for the local owner. AI steps inside a workflow still
    require a provider at run time and fail honestly.
 3. **Playwright UI E2E**: `npm run e2e:describe` boots the real app with the
-   guide harness stub, drives Describe → run → review → save, asserts the toast
+   guide harness stub, drives Describe â†’ run â†’ review â†’ save, asserts the toast
    and dialog close, screenshots `artifacts/e2e/describe-task.png`, and fails if
    any Tauri fixture is missing. Added the `describe` fixture variant
    (agent/run/execution/recording/task commands) and `npm run e2e:describe`.
@@ -4309,7 +4309,7 @@ Verified: full web suite 79 files passed / 7 skipped; NewTaskDialog local-replay
 test; DescribeTaskDialog success/no-provider/failure tests; Rust
 `validate_task` local-owner test + cargo check; `npm run e2e:describe` PASS.
 
-## Templates, agent→workflow drafts, execution plan, AI presets (Nov 2026, ADR-073)
+## Templates, agentâ†’workflow drafts, execution plan, AI presets (Nov 2026, ADR-073)
 
 Continued the remaining authoring phases:
 
@@ -4317,12 +4317,12 @@ Continued the remaining authoring phases:
    (collect a list, watch a price, download an invoice, summarize and send,
    check for changes, fill a form) fill the prompt; no vendor-specific claims.
    Describe also gained a **template click** assertion in the Playwright E2E.
-2. **Agent recording → editable workflow** (`services/taskRecordingToWorkflow.ts`
+2. **Agent recording â†’ editable workflow** (`services/taskRecordingToWorkflow.ts`
    + tests): maps navigate/click/double-click/hover/fill/press/select/scroll/
    wait/text/html/attribute reads into native workflow steps, resolves selectors
    from `refSelectors`, and skips planning-only/unknown tools with a count.
-   Describe review has **Edit steps**; agent recording rows have an “Edit as a
-   workflow” action; the recorder opens with the draft for review before save.
+   Describe review has **Edit steps**; agent recording rows have an â€œEdit as a
+   workflowâ€ action; the recorder opens with the draft for review before save.
 3. **Execution plan view** (`lib/workflowPlan.ts` + tests): read-only plan with
    `__step_start/__step_end`, native action descriptions, embedded Smart Rhai
    sources, and AI prompts. Human recording rows have a **Plan** action; the
@@ -4333,8 +4333,8 @@ Continued the remaining authoring phases:
 Verified: tsc/eslint clean (zero warnings), full web suite 81 files passed /
 7 skipped, `npm run e2e:describe` PASS (template + describe/save flow), dist
 rebuilt. Remaining intentionally unbuilt: canonical WorkflowDefinition/task
-decoupling and a deterministic in-flow App step (delivery + guided AI “Use an
-app” cover the app path today).
+decoupling and a deterministic in-flow App step (delivery + guided AI â€œUse an
+appâ€ cover the app path today).
 
 ## Canonical workflows + outcome-first Task Studio (Nov 2026, ADR-074)
 
@@ -4352,7 +4352,7 @@ behavior:
   canonicalizes a just-saved recording.
 - Execution bridge: `wf_*` and canonicalized `hrec_*` tasks replay through the
   existing native human loop; `rec_*` stays on compiled agent playback. No new
-  engine, no JSON→Rhai rewrite.
+  engine, no JSONâ†’Rhai rewrite.
 - Describe now canonicalizes the recording it saves (best-effort; honest toast
   if the copy fails).
 - Task Studio start screen at `/create` with outcome prompt, Ask Keres first,
@@ -4365,42 +4365,42 @@ behavior:
   Describe tests 32 passed.
 
 Still phased (documented in ADR-074): Task Studio timeline/right rail/Finish;
-automatic routing + “Make this run free”; in-flow App node; in-page capture
+automatic routing + â€œMake this run freeâ€; in-flow App node; in-page capture
 pill; revision editing/eject.
 
 Task decoupling slice (same day): `TaskDefinition` schema v4 adds optional
 `workflowId`/`workflowRevision` and `ExecutionTarget::Workflow`; validation
 allows workflow tasks with no agent/goal; preflight skips the agent lookup;
-the dispatcher prefers workflowId → recordingId → agent. `TaskRunner` gained
+the dispatcher prefers workflowId â†’ recordingId â†’ agent. `TaskRunner` gained
 `start_workflow`; RecordingRunner converts the canonical workflow to the
 transient human-playback shape. IPC/TaskCreateRequest/TS types updated. Tests:
 `cargo test --lib tasks::` 92 passed (plus 9 validation incl. workflow tasks);
 targeted web 58 passed; typecheck/build/binary rebuilt.
 
 Task Studio draft Finish (same day): a captured draft now shows a Draft-ready
-card with its step count and name; “Create task” saves the draft as a
+card with its step count and name; â€œCreate taskâ€ saves the draft as a
 canonical workflow (server assigns `wf_*`), then creates a
 `executionTarget: "workflow"` task owned by the local replay runner. No agent
 or recording id is required. Timeline: consecutive native actions collapse
-into a “Browser actions” group (`lib/taskTimeline.ts`), Smart/AI/condition
-steps stay standalone with free/AI badges, and “Try it” replays the draft.
+into a â€œBrowser actionsâ€ group (`lib/taskTimeline.ts`), Smart/AI/condition
+steps stay standalone with free/AI badges, and â€œTry itâ€ replays the draft.
 Tests: TaskStudio 4 (including canonical draft creation), taskTimeline 3, web
 target 46 passed.
 
-Intent routing + make-free (same day): Task Studio “Add step” now routes by
-intent — page work returns to capture; “Clean or transform data” calls the
-Smart-step generator/prover and adds a verified Rhai step; “Let Keres decide”
-adds an explicit AI step. AI steps in the timeline get “Make free”: Keres
+Intent routing + make-free (same day): Task Studio â€œAdd stepâ€ now routes by
+intent â€” page work returns to capture; â€œClean or transform dataâ€ calls the
+Smart-step generator/prover and adds a verified Rhai step; â€œLet Keres decideâ€
+adds an explicit AI step. AI steps in the timeline get â€œMake freeâ€: Keres
 attempts a proved Smart replacement and refuses honestly when the step still
 needs judgment. Schedule is available in the same draft Finish block. Tests:
 TaskStudio 7 (AI route, Smart route, make-free proof, canonical create),
 typecheck/build green.
 
 In-page capture pill (same day): capture injects a fixed Shadow-DOM pill
-(“Keres · Capturing”) with Add step, Pause/Resume and Done. Overlay clicks are
+(â€œKeres Â· Capturingâ€) with Add step, Pause/Resume and Done. Overlay clicks are
 excluded from capture; commands queue in the drain envelope and the recorder
 processes/dedupes them. Pause/resume scripts update the pill; clear removes it.
-Fixed the real “pill disappears” bug: the capture script’s already-installed
+Fixed the real â€œpill disappearsâ€ bug: the capture scriptâ€™s already-installed
 early return skipped overlay installation after clear/stop, so stale tabs never
 recreated it. It now installs on that path and shows the live step count.
 Tests: 7 human::capture tests incl. overlay/commands; typecheck, dist and
@@ -4417,12 +4417,12 @@ App node + revision history (same day): explicit `kind: "app"` steps store
 toolSlug/arguments/account/destructive/output in meta; the main replay loop
 resolves `{{vars}}` in JSON leaves and dispatches through the existing
 Composio manager (no model), stores the receipt preview, and refuses App steps
-inside branches honestly. Task Studio Add step exposes “Use an app”.
+inside branches honestly. Task Studio Add step exposes â€œUse an appâ€.
 Canonical saves already wrote immutable revisions; added
 workflow_revisions/get_revision IPC + a History dialog on recording rows with
 copy-forward restore. Tests: TaskStudio 8 (incl. App step), history dialog 2,
 workflow facade 2, tool categories 5; typecheck/build green. Remaining only
-optional “eject to raw Rhai” (ADR-073 D4) — not built because it is an optional
+optional â€œeject to raw Rhaiâ€ (ADR-073 D4) â€” not built because it is an optional
 advanced export, not a second execution path.
 
 
@@ -4436,7 +4436,7 @@ User: capture mode had no profile/browser choice; buttons/functionality unverifi
 
 Fixes/results:
 - Task Studio now has an explicit **Capture in** profile selector (name, engine, running marker), defaults to running/first, and Capture/Build use that profile. Capture mode shows the chosen profile.
-- **Root cause of the invisible pill found**: the injected capture JS contained an invalid Rust test line (ssert!(script.contains("Keres - Capturing"));) inside the overlay updater, so every injection threw before appending the host. Fixed to the real label assignment, added regression assertions, and rebuilt the desktop binary. Live proof: Chromium and Gecko both install → clear → reinstall the pill; no Camoufox runtime is installed on this machine, so Camoufox remains untested.
+- **Root cause of the invisible pill found**: the injected capture JS contained an invalid Rust test line (ssert!(script.contains("Keres - Capturing"));) inside the overlay updater, so every injection threw before appending the host. Fixed to the real label assignment, added regression assertions, and rebuilt the desktop binary. Live proof: Chromium and Gecko both install â†’ clear â†’ reinstall the pill; no Camoufox runtime is installed on this machine, so Camoufox remains untested.
 - HumanRecorder gained captureOnly/autoStart + imperative start/stop/pause; Task Studio capture mode runs it hidden and keeps the grouped timeline live.
 - Playwright: new `npm run e2e:studio` covers profile selection, Ask Keres, capture mode, AI/Smart/App steps, make-free, Try it, schedule toggle, Create task, and workflow history. Updated `e2e:describe` for the new `/create` entry. Both PASS.
 - Verified: capture tests 8 passed; Chromium + Gecko live `live_record_replay_contract` passed (with `KERES_TEST_AGENT_LIVE=1`); `TaskStudio` 9 tests; typecheck/build green; binary rebuilt; dist current.
@@ -4507,7 +4507,7 @@ Final authoring pass verification: TaskStudio/AppShell/HumanRecorder tabflow/nor
 - Fix: `local_target_recipe` in `human/script.rs` now turns simple picked-element intents into verified Rhai browser primitives (`browser_get_text`, `browser_get_html`, `browser_get_attr`, `browser_click`, `browser_wait_selector`, `browser_is_visible`) and proves them live before any provider call. Text output is checked against the picked snapshot.
 - `human_script_generate` hydrates a selector-only target from the live page (text + outerHTML + page URL), so in-page selector requests and app picks use the same evidence. A target request that cannot prove no longer silently becomes page-blind AI; the composer shows the real error.
 - In-page composer (capture v3) gains **Pick element**: the page queues `pick_element`, HumanRecorder runs the real picker, and the full snapshot returns to the panel. Generate sends `targetSnapshot`, Refine reuses it, and Add is unchanged. Legacy `add_step` no longer opens an app modal.
-- Composer preview now shows the exact selector and picked text under “Picked element used”; judgment is labeled “calls the model on every run”.
+- Composer preview now shows the exact selector and picked text under â€œPicked element usedâ€; judgment is labeled â€œcalls the model on every runâ€.
 - Verified: TypeScript typecheck, ESLint, production build; full Vitest with `--testTimeout=20000` = 87 files / 583 tests passed (7 skipped); `e2e:studio`, `e2e:describe`, and new `e2e:pill` PASS. Rust `cargo check -j 1`, the 3 picked-element tests, and 10 capture tests PASS. The desktop binary was rebuilt at `src-tauri/target/debug/keres.exe` and launches with the latest frontend/Rust. `e2e:pill` proves the real capture v3 script opens the in-page composer, Pick queues `pick_element`, and Generate carries the picked text snapshot.
 
 ## Capture isolation, draggable pill, composite authoring, default provider (Nov 2026)
@@ -4517,7 +4517,7 @@ Final authoring pass verification: TaskStudio/AppShell/HumanRecorder tabflow/nor
 - Pill: drag handle (`#keres-pill-drag`) uses pointer events, persists position in `localStorage` (`__keres_pill_pos_v1`), clamps to the viewport, and places the composer above/below based on available space.
 - In-page composer now renders You/Keres chat history from the shared authoring service, keeps refinement turns, supports Enter-to-refine, and still sends Pick/Generate/Refine/Add commands.
 - Composite authoring: `authorPlan()` splits explicit compound prompts (`, then`, `and save`, newlines, semicolons), classifies creative clauses as AI judgment, uses the previous output variable in deterministic save clauses (`write_json`/`write_file`), verifies the save step, and returns visible `Smart` + `AI` parts. `previewToSteps` adds all parts in order.
-- Agent provider: `preferredProvider` now honors `isDefault` (live default → live → saved default → saved), runners use `selectedModel` (not `models[0]`), Describe/replay runners are created only when provider+model match, and `resolve_for_run` tries the explicit default before the old bound provider. This stops old Google runners from overriding a working Custom/DeepSeek default.
+- Agent provider: `preferredProvider` now honors `isDefault` (live default â†’ live â†’ saved default â†’ saved), runners use `selectedModel` (not `models[0]`), Describe/replay runners are created only when provider+model match, and `resolve_for_run` tries the explicit default before the old bound provider. This stops old Google runners from overriding a working Custom/DeepSeek default.
 - Added `recordingTask` tests, provider default tests, composite-plan tests, `e2e:pill` drag/chat/isolation assertions, and ADR-077.
 - Verified after this pass: typecheck, ESLint, production build; full Vitest `--testTimeout=20000` = 88 files / 590 tests passed (16 skipped); `e2e:studio`, `e2e:describe`, `e2e:pill` PASS; `cargo check -j 1` PASS; desktop binary rebuilt and launched. Rust test compilation hit the box's quota/elsa panic, but cargo check validates the code.
 
@@ -4530,8 +4530,8 @@ Final authoring pass verification: TaskStudio/AppShell/HumanRecorder tabflow/nor
 - Real CLI verification: built `keres-cli`, ran agent `agent_1795842825137_3` with DeepSeek `deepseek-v4.1-flash` against the real Nairaland CSV. Run completed with `status: completed`, 13 model calls, and wrote `ai_files/topic1.json` with real `title`, `url`, `summary` (866 bytes). Read the file back to confirm.
 - Capture composer verification: `e2e:pill` PASS proves the real capture v4 script opens the in-page composer, drag works, chat renders, UI interactions leak 0 capture events, and one real page click records exactly 1 step. Target Smart recipes and composite plan tests pass.
 - Added ADR-078. Remaining note: Rust test compilation is still resource-blocked on this box, but `cargo check` and the real `keres-cli` build/run pass.
-- Final real Agent proof: after the OpenCode session header, shared Files workspace, and tool-classification fixes, the same live agent completed the advanced CSV → Nairaland topic → summary → `topic1.json` task with provider `openai_compatible`, model `deepseek-v4.1-flash`, 13 model calls, and no Google fallback. `topic1.json` exists in `ai_files` with the real title, URL, and summary.
-- Final capture proof: `e2e:pill` uses the advanced prompt “Using ONLY the picked element, return its exact visible text…” and passes with Pick, target snapshot, chat/refine, drag, and zero UI capture leaks. `e2e:studio` also passes after the full task/composer changes.
+- Final real Agent proof: after the OpenCode session header, shared Files workspace, and tool-classification fixes, the same live agent completed the advanced CSV â†’ Nairaland topic â†’ summary â†’ `topic1.json` task with provider `openai_compatible`, model `deepseek-v4.1-flash`, 13 model calls, and no Google fallback. `topic1.json` exists in `ai_files` with the real title, URL, and summary.
+- Final capture proof: `e2e:pill` uses the advanced prompt â€œUsing ONLY the picked element, return its exact visible textâ€¦â€ and passes with Pick, target snapshot, chat/refine, drag, and zero UI capture leaks. `e2e:studio` also passes after the full task/composer changes.
 ## Replay path safety, plan variables, duplicate capture events (Nov 2026)
 
 - User report after two real tasks: agent replay failed with `'' tables are not supported (csv and xlsx are)`; workflow replay failed with `Variable not found: smart_1`; duplicate steps sometimes appeared; in-page Generate looked idle.
@@ -4547,14 +4547,464 @@ Final authoring pass verification: TaskStudio/AppShell/HumanRecorder tabflow/nor
 
 - Navigation timeout: agent `navigate` used `Load` with a 30 s CDP/BiDi ceiling; news pages kept `readyState` at interactive behind ads/trackers. Agent navigation now defaults to `DomContentLoaded`, both engines use `timeouts::NAVIGATION_MS` (raised to 60 s), and `NAVIGATION_TIMEOUT` is retried once as a transient navigation failure. Full-load waiting stays available through `wait_for_load`.
 - Cross-page values: smart/judgment previews now expose `previewVariables(preview)` and auto-name captured results (`email`, `verification_link`, `username`, `code`, `topics`, ...). Add seeds those live values into `draft.varValues` in Task Studio and capture mode, so an email captured on one tab is available to a fill on another tab.
-- Internal fill resolution: `local_value_recipe` detects fill/type intent plus a picked input, resolves the matching captured value (explicit `{{name}}`, name match, value shape, then single candidate), and live-proves `browser_wait_selector` + `browser_fill/browser_type`. Ambiguous values stay with the model instead of guessing; no new “Use value” picker was added.
+- Internal fill resolution: `local_value_recipe` detects fill/type intent plus a picked input, resolves the matching captured value (explicit `{{name}}`, name match, value shape, then single candidate), and live-proves `browser_wait_selector` + `browser_fill/browser_type`. Ambiguous values stay with the model instead of guessing; no new â€œUse valueâ€ picker was added.
 - Composer behavior: in-page Generate stays disabled for `status: working` (the update handler no longer re-enables it), shows elapsed progress, and Add remains the single commit path. Script guidance now tells the model to use an existing run variable for entered values instead of re-reading the page.
 - Undo: both composers keep preview/chat snapshots. Task Studio has an Undo button; the in-page composer queues `undo_compose_step` and restores the prior preview or clears back to idle.
 - Real replay after the rebuild: the agent task navigated all five Nairaland URLs in 2-3 s each (the previous 30 s `NAVIGATION_TIMEOUT` is gone). Nairaland then served its bot-verification page and the browser runtime was interrupted by the 2 GB box, so content summarization could not finish in this environment.
 - Verification: typecheck, ESLint, production build, full Vitest `--testTimeout=20000` = 88 files / 594 tests passed (16 skipped), `e2e:studio` and `e2e:pill` PASS; Rust targeted tests for navigation transience, DomContentLoaded navigation, captured-value fill recipes, capture scripts, workflow repair, replay path restore, and structural selectors PASS.
 ## AI output, AI-every-run, and write-file handoff (Nov 2026)
 
-- AI preview placeholder: `previewDetails()` now returns the actual Smart source/result and the real AI `output`/vars, and the in-page composer sends it as `previewText`. `runJudgment()` rejects example echoes such as `the final value`, retries once with an explicit “return the real result” instruction, and surfaces an honest error if the model repeats the placeholder.
+- AI preview placeholder: `previewDetails()` now returns the actual Smart source/result and the real AI `output`/vars, and the in-page composer sends it as `previewText`. `runJudgment()` rejects example echoes such as `the final value`, retries once with an explicit â€œreturn the real resultâ€ instruction, and surfaces an honest error if the model repeats the placeholder.
 - AI every run: both composers now have a single checkbox, **Use AI on every run**. It adds `forceJudgment` to `AuthoringRequest`; `authorPlan` returns one AI judgment, `authorStep` skips Smart generation and uses the picked element as context, and `refineStep` refines the AI result. In-page sends `aiEveryRun`; Task Studio and capture both create an `ai` step when checked. No extra value picker was added.
-- `write_file` replay intelligence: `CompiledTask::requires_ai_handoff()` is true only for an Intelligence step whose model-invented value is generated `content` (including nested `content.*`), not structural selectors/paths or short form values. `AgentRuntime::replay_requires_ai_handoff()` exposes it. `RecordingRunner::start_recording` now hands the task to its agent with the recording goal instead of replaying, logging “needs AI judgment; continuing with agent …”. Passwords/codes remain deterministically regenerable and do not trigger a handoff.
+- `write_file` replay intelligence: `CompiledTask::requires_ai_handoff()` is true only for an Intelligence step whose model-invented value is generated `content` (including nested `content.*`), not structural selectors/paths or short form values. `AgentRuntime::replay_requires_ai_handoff()` exposes it. `RecordingRunner::start_recording` now hands the task to its agent with the recording goal instead of replaying, logging â€œneeds AI judgment; continuing with agent â€¦â€. Passwords/codes remain deterministically regenerable and do not trigger a handoff.
 - Verification: full Vitest `--testTimeout=20000` = 88 files / 597 tests passed (16 skipped); typecheck, ESLint, production build, `e2e:studio`, `e2e:pill` PASS; Rust compiler test proves generated `write_file` content requires handoff while a password fill does not; `cargo check` and both desktop/CLI builds PASS. Real task launch log confirmed: `rec_1795885888767_0 needs AI judgment; continuing with agent agent_1795842825137_3`.
+
+## Multi-tenant foundation, client access keys, workspace-scoped cloud (Nov 2026)
+
+Implemented Stage 32A/32B/32G/32H foundation in the isolated `server/` project (ADR-079/082/083/084; ADR-080/081 remain accepted-but-pending).
+
+- Tenancy: `0018_tenancy.sql` adds `keres_organizations`, `keres_memberships`, `keres_workspaces`, `keres_workspace_members`, `keres_tenancy_audit`, and idempotently backfills every account to `org_personal_<account>` + `ws_personal_<account>`. `server/src/tenancy/` implements fail-closed RBAC (owner/admin/manager/operator/developer/viewer), workspace grants never broader than the org role, last-owner protection, audited mutations, and `/v1/orgs` APIs. Personal bootstrap is lazy for new accounts.
+- Cloud scoping: `0021_cloud_workspace_scope.sql` adds `org_id`/`workspace_id` to machines, schedules, jobs, usage, bundles, sessions, and catalogs, backfilling legacy rows to the personal workspace. Cloud routes resolve a workspace (`cloud.read`/`run`/`manage`) and pass it to enable/enroll/status/usage/run-now/schedules/bundles/remote-login/disable/remove. Public payloads expose `orgId`/`workspaceId`; one machine per `(workspace, profileGroup)`; status/usage filter by workspace. R2 bundle keys still use the legacy account prefix (dual-read migration remains).
+- Client access: `0020_client_access.sql` + `server/src/client/` implement one-time 14-day workspace invites (PBKDF2 verifier, shown once), atomic consume, device-bound seats, mandatory client passkey (8â€“128 chars), opaque `keres_client` HttpOnly sessions, revoke key/seat â†’ sessions, seat lockout after 5 failures, and no-account scoped console (`/v1/client/me`). Agency messages are one-way with per-seat delivered/read/acknowledge receipts. Client seats cannot reach org/billing/member/sibling-workspace routes.
+- Availability: `workspaces.settings.availability` supports always/scheduled/paused with independent `pauseClientAccess`/`pauseExecution`; client data routes return 423 while client-paused, `/v1/client/me` still reports status. Execution-pause scheduler gating + missed-run stamping remain.
+- Docs: `docs/architecture/MULTI_TENANCY_ARCHITECTURE.md`, `api/CLIENT_ACCESS_API.md`, ADR-079/080/081/082/083/084.
+- Verified: server `tsc --noEmit` clean; full `npm test` in `server/` = 21 files / 179 tests passed (tenancy 11, client-access 11, cloud 31 incl. workspace isolation + ephemeral + pause, credits 10, announcements 4, llm-router 8).
+
+## Stage 32 completion pass (Nov 2026) â€” 32C/32E/32F/32H/32I
+
+- **32H scheduler gate:** `CloudService.setExecutionGate`; the Worker installs it in `cloudFor` and the cron handler. A workspace execution pause marks scheduled occurrences `missed` (`CLOUD_WORKSPACE_PAUSED`) with no wake and no credits; `run-now` returns `423`.
+- **32I announcements:** `0022_platform_announcements.sql`, `server/src/announcements.ts`, `announcements-handlers.ts`. Operator `GET/POST/DELETE /v1/admin/announcements` (`ADMIN_API_KEY` + `x-operator-id`; broad audiences need `confirmBroadAudience`), account `/v1/announcements`, client-seat `/v1/client/announcements`, server-resolved audiences, receipts. Pull-based; push fan-out pending.
+- **32E credits:** `0023_credit_ledger.sql` + `server/src/billing/credits.ts` (unit rates, 3x markup, wallets/holds/ledger, memory+Supabase). `CloudService` reserves before run-now/scheduled runs and settles measured compute on report/cancel/timeout when `CLOUD_CREDITS_ENFORCED=1`; idempotent by run id; balances never negative. 10 tests incl. CloudService settlement.
+- **32F routing:** `server/src/integrations/llm-router.ts`: DeepSeek default, OpenRouter failover, `zdr` (OpenRouter only, `data_collection: deny`, no fallbacks), BYOK on every tier, normalized errors, usage receipts. Pure module with injected fetch; 8 tests. Streaming proxy endpoint and UI routing mode pending.
+- **32C ephemeral runs:** `0024_ephemeral_runs.sql`, `CloudMachine.executionMode`, provider `ephemeral` flag (Fly: no volume, `auto_destroy`, no mounts; MemoryProvider mirrors). `execution=ephemeral` creates a template record only; run-now/scheduled runs provision a fresh machine, attach the job, then destroy + delete on report/cancel/timeout. Status hides transient `#run#` machines. Tests cover create-per-run and destroy. Per-workspace DEK and interactive ephemeral runs pending.
+- Docs: ADR-080/081/083/084 statuses updated; ADR-085 (managed LLM routing) added; `docs/architecture/MULTI_TENANCY_ARCHITECTURE.md` updated. Verified: typecheck clean, 21 files / 179 tests passed. Migrations 0022â€“0024 written and later applied (see next record).
+
+## Multi-tenant deploy + credit/LLM HTTP (Nov 2026)
+
+- **Credit HTTP:** `server/src/billing/credits-handlers.ts`: owner `GET /v1/orgs/{org}/credits`, workspace ledger `GET .../workspaces/{ws}/credits`, owner `POST .../credits/topup` (`organization.billing`), operator `POST /v1/admin/orgs/{org}/credits/topup` (`ADMIN_API_KEY`). `CreditService.chargeUsage` meters hold-less intervals (LLM proxy) idempotently by request id. 1 new HTTP test.
+- **LLM proxy:** `server/src/integrations/llm-handlers.ts`: `POST /v1/llm/chat`, workspace-scoped (`agent.execute`), per-workspace `settings.llmRoutingMode`, managed/zdr/byok, DeepSeekâ†’OpenRouter failover, BYOK skips server keys and token debits, token usage charged when `CLOUD_CREDITS_ENFORCED=1`. 4 proxy tests (default, ZDR, BYOK, cross-workspace denial).
+- **Deployed live:** Supabase project `keclopuyzcfpndstejll` now has migrations `0018_tenancy` (v20261129150355) and `0020`â€“`0024` applied via Management API. Personal backfill verified: `keres_organizations`/`keres_workspaces` rows exist. Workers redeployed: staging `ee048acfâ€¦`, production `c63c1296â€¦`; smoke `/health` 200, `/version` 200, `/v1/orgs` 401, `/v1/announcements` 401, `/v1/llm/chat` POST 401, `/v1/admin/announcements` 401, `/v1/orgs/x/credits` 401. No secrets printed/committed.
+- **Not enabled yet:** `CLOUD_CREDITS_ENFORCED` remains unset (zero-wallet orgs would otherwise be blocked); DeepSeek/OpenRouter secrets are not in `opencode_input.txt`, so managed LLM calls return `LLM_NOT_CONFIGURED` until set. Announcement push fan-out, desktop/PWA UI, per-workspace DEK, ephemeral live view remain.
+- Verified: typecheck clean; full `server/` suite = 22 files / **184 tests passed**.
+## Streaming LLM, budgets, and client PWA (Nov 2026)
+
+- **SSE streaming:** `POST /v1/llm/chat` now accepts `stream: true`; `streamCompletion` fails over before the first byte, passes provider SSE through, requests `stream_options.include_usage`, and meters the final usage chunk via `CreditService.chargeUsage` in a TransformStream flush. Response headers expose `x-keres-provider/model/request-id`. 1 streaming test.
+- **Workspace budgets:** `workspace.settings.creditBudget`; `CreditService.ensureWorkspaceBudget/workspaceSpent/workspaceReserved`; preflight blocks the LLM proxy at `402` and cloud reserve includes the budget. Budget test: first call passes, second after budget exhaustion is denied.
+- **Client PWA:** `web/src/lib/client.ts` + `web/src/pages/ClientAccess.tsx` + route `/client`; one-time key â†’ mandatory passkey â†’ workspace console with agency messages, announcements, read/acknowledge, pause banner, logout. Sign-in links to it. Web allowlist now proxies `/v1/client/`, `/v1/orgs`, `/v1/announcements`, `/v1/llm/chat`.
+- **Deployed:** backend staging `a260e8abâ€¦`, production `f3a55ec5â€¦`; web `8016edf1â€¦` (then final deploy). Smoke: backend `/health` 200 both; `app.keresruntime.com/client` 200; `/api/v1/client/me` 401 (proxy + auth working). No secrets printed.
+- Verified: server typecheck clean, 22 files / **186 tests passed**; web `tsc` + `vite build` clean.
+- Still pending: announcement push fan-out, per-workspace DEK, ephemeral live view, desktop (Tauri) org/workspace UI, pack checkout wiring.
+
+## Push fan-out + ephemeral live view (Nov 2026)
+
+- **Announcement push:** `resolveAnnouncementAccountIds` resolves org/workspace audiences; `notifyBroadcast` fans out for `all`, `orgs`, and `workspaces`. `agencies`, `seats`, and `client_seats` are feed-only for now (client push subscriptions are a separate table). Best-effort, never blocks publication.
+- **Ephemeral live view:** `createRemoteLogin` provisions a per-run ephemeral machine when given an ephemeral template; close/expiry destroys the machine and record. Session, usage, and no-volume guarantees are tested.
+- **Redeployed:** backend staging `29bd0999â€¦`, production `7e093bcaâ€¦`. Full suite: 22 files / **188 tests passed**; web build previously green.
+- **Remaining:** desktop (Tauri) org/workspace UI and pack checkout/routing-mode settings UI; per-workspace DEK intentionally not added because ADR-061 already wraps each bundle with its own data key (per-bundle is stronger than a shared workspace key).
+
+## Desktop workspaces UI + final desktop bridge (Nov 2026)
+
+- Rust: `AuthManager::tenancy_call` (ureq, bearer session, 20s timeout, no token logging) plus `tenancy_list`, `tenancy_update_workspace`, `tenancy_set_availability`, `tenancy_credits`. New `commands/tenancy.rs`, registered in `commands/mod.rs` and `lib.rs` invoke handler. Rust sources pass `rustfmt --check`; full `cargo check` was not completed because native `lzma-sys` compilation exceeded the 20-minute box limit (no compile errors were reached).
+- Backend: `orgViewJson` now exposes safe workspace metadata `llmRoutingMode` and `creditBudget` alongside availability; typecheck green.
+- Frontend: `src/services/tenancy.ts` and `src/components/WorkspaceCard.tsx` (orgs, workspaces, role, wallet, routing mode, credit budget, client/execution pause, save/refresh). Added under Settings â†’ Account. `tsc` clean; `src/pages/Settings.test.tsx` 4/4 pass.
+- **Intentionally excluded:** Lemon Squeezy/pack checkout (payment provider will be replanned; disconnected by March). Client-seat Web Push remains the one open item.
+- Verified this pass: server 22 files / 188 tests; web/desktop `tsc` clean; Settings tests 4/4. No commit.
+
+## Client-seat Web Push (Nov 2026) â€” final remaining item
+
+- Migration `0025_client_push.sql`: `keres_client_push_subscriptions` (seat-scoped, endpoint unique, revocable). Applied to Supabase.
+- Backend: `ClientAccessStore` push methods (memory + Supabase), `server/src/client/push.ts` (`notifyClientSeats`, `notifyAllClientSeats`), `deliverPushTarget` exported from `pwa/push.ts`. Endpoints: `GET /v1/client/push/public-key`, `POST/DELETE /v1/client/push/subscribe`. Agency messages push to targeted/all active seats; announcements push to `client_seats`/`workspaces`/`seats`; seat/key revocation revokes push. 3 new client-access tests.
+- PWA: `web/public/client/sw.js` (push + notification click, scope `/client/`), `web/src/lib/clientPush.ts`, and an **Enable notifications** control in the client console.
+- Deployed: backend staging `e6daef27â€¦`, production `07f6a843â€¦`; web `2c81c54câ€¦`. Smoke: `/client/sw.js` 200, `/api/v1/client/push/public-key` 200, backend `/health` 200.
+- Verified: server typecheck clean, 22 files / **190 tests passed**; web typecheck + build clean.
+- Remaining: none for the requested scope. Lemon Squeezy/pack checkout intentionally excluded (payment replan; provider disconnects by March). Desktop binary still needs a full rebuild on a machine that can finish `cargo check` (native lzma build exceeded the box timeout).
+
+## Provider-neutral billing + Lemon Squeezy removal (Nov 2026)
+
+- **LS removed:** deleted `server/src/billing.ts`, LS checkout/webhook/claim routes, LS env types, LS variant tables (migration 0027), and LS tests. Only a historical test comment remains; no LS code/routes/tables.
+- **Billing core:** migration 0026 adds `keres_billing_accounts/products/org_billing/processed_webhooks/credit_lots`, alters holds/ledger, seeds Free/Pro/Agency + 10k/60k/150k packs. `server/src/billing/{catalog,provider,service,handlers}.ts`: internal SKUs, Freemius hosted checkout, X-Signature HMAC verification, normalized events, idempotent webhook processing, org plan projection, pack grants, refund revocation.
+- **Ledger v2:** credit lots (plan expiring + permanent packs), lot-aware debit allocation, `grant`, `expireLots`, `revokeLot`, lots in summary. Monthly grant expires at period end + 3 days; packs permanent; plan credits consumed first.
+- **APIs:** `GET /v1/billing/catalog`, `POST /v1/billing/checkout {sku,quantity,orgId?}`, `GET /v1/orgs/{org}/billing`, `POST /v1/webhooks/billing/freemius`. Desktop checkout now sends internal SKUs.
+- **Deployed:** Freemius developer/public/secret keys set as Worker secrets on staging+production. Migrations 0026/0027 applied. Backend versions: staging `f69b2355â€¦`, production `e6baf0eeâ€¦` (deployed before later local doc-only edits; code tested at 181).
+- **Verified:** server typecheck clean; 22 files / **181 tests passed**; catalog returns 200; old `/v1/webhooks/lemonsqueezy` returns 404.
+- **Not yet live:** `FREEMIUS_PRODUCT_ID` and plan/pack IDs are not in the token file, so catalog reports `configured:false` and checkout returns `BILLING_NOT_CONFIGURED` until those dashboard IDs are set. Desktop/PWA still show the old add-on wording; pack purchase UI and plan chooser update are the remaining UI work.
+
+## Billing cutover deploy (Nov 2026)
+
+- Lemon Squeezy code/routes/tables removed; migrations 0026 (billing core + credit lots) and 0027 (LS purge) applied.
+- Backend deployed: staging `76116e1eâ€¦`, production `83d06472â€¦`. `/v1/billing/catalog` 200 on both (`configured:false`), old `/v1/webhooks/lemonsqueezy` 404.
+- Freemius developer/public/secret keys set as Worker secrets on both environments.
+- **Product creation blocked:** the Freemius developer key cannot create a product; the API exposes create/update **plans only under an existing product** (`/v1/developers/{developer_id}/products/{product_id}/plans.json`) and product-scoped Bearer access requires the productâ€™s own API token. A product must be created once in the Freemius dashboard; then set FREEMIUS_PRODUCT_ID + the five plan/pack IDs.
+- Remaining UI work: plan chooser (Free/Pro/Agency), credit pack purchase (10k/60k/150k with quantity), and removal of old cloud add-on wording. Backend endpoints exist.
+- Verified this pass: server typecheck clean, 22 files / **181 tests passed**; web/desktop unchanged since previous 190-test pass? Desktop Settings UI remains as previously built.
+
+## Freemius IDs + billing UI (Nov 2026)
+
+- Freemius product/plan IDs set in `server/wrangler.toml` for staging and production: product `46929`; Pro plan `82661`; Agency plan `82662`; packs `82663`/`82664`/`82665`. Catalog now reports `configured:true`; hosted checkout URLs for Pro and pack 10k return 200.
+- Desktop: added `billing_catalog` / `billing_checkout` Rust commands and `src/services/billing.ts`; Settings â†’ Account â†’ Workspaces now shows Pro/Agency plan buttons and 10k/60k/150k pack buttons that open Freemius checkout. `tsc` clean; Settings tests 4/4.
+- Backend redeployed: staging `d8a84c53â€¦`, production `d856d74dâ€¦` (with Freemius IDs). Server suite 181 passed.
+- Remaining: optional quantity selector for packs (current UI buys 1), and full-credit-balance breakdown UI. Lemon Squeezy fully removed.
+
+## Playwright verification, dev reset, release build (Nov 2026)
+
+- Playwright: `e2e:studio`, `e2e:describe`, `e2e:pill` PASS. Added `scripts/e2e-client.mjs` (live client console, invalid-key error, screenshots) and `scripts/e2e-workspaces.mjs` (Settings â†’ Workspaces, plan/pack buttons, screenshot). Both PASS. Screenshots: `artifacts/e2e/client-access.png`, `client-access-invalid.png`, `settings-workspaces.png`.
+- Harness: added `tenancy_list`, `tenancy_credits`, `billing_catalog`, `billing_checkout` fixtures and opener stub so Settings renders real workspace/plan/pack UI.
+- Unit tests: root Vitest 88 files / 597 passed (16 skipped); server 22 files / 181 passed.
+- Supabase dev reset: migration `0028_dev_reset.sql` applied. All `keres_*` rows truncated; catalog re-seeded (6 products). Verified: accounts/orgs/workspaces/credit_lots/webhooks = 0, billing_products = 6.
+- Builds: desktop frontend + web production builds pass. Tauri release build succeeded after freeing 6.8 GB (`target/debug` removed): `src-tauri/target/release/keres.exe` (~45 MB, built 35m30s). No installer bundle (`--no-bundle`). Rust emitted only pre-existing warnings.
+- No commit.
+
+## UX conversion pass + sandbox billing (Nov 2026)
+
+- **Freemius sandbox:** `FREEMIUS_SANDBOX=true` on staging/production. Checkout URL now appends `sandbox` + `s_ctx_ts` using MD5 token; webhook records `environment` (migration 0029) and rejects mismatched sandbox/live events. Backend deployed staging `a78a6ebaâ€¦`, production `9d855369â€¦`.
+- **Chunking:** all desktop routes are React.lazy; manualChunks for react/tauri/icons; Cloud page split out. Main entry 510 KB, largest page chunk 88 KB, no chunk-size warning.
+- **Billing UX:** new `src/components/billing/PricingTable.tsx` + `BillingSection.tsx`; Settings now has Plan & credits with Pro/Agency cards and 10k/60k/150k packs with quantity. WorkspaceCard no longer sells plans; only routing/budget/pause. CloudAccountCard removed from Settings.
+- **Cloud UX:** removed `CloudAddonsCard`, compute/storage add-on purchases and old constants; Cloud has a plan/credits CTA linking to Settings billing; machine size remains.
+- **Task Cloud UX (first pass):** TasksPanel now has one Cloud action: run existing copy, move schedule to Cloud, or copy+run once. Copy-to-cloud duplicate button removed; copy language reduced.
+- **Copy:** Managed AI no longer mentions DeepSeek; labels are Managed AI / Private AI / My own key.
+- Verified: server typecheck + billing/credits tests; desktop typecheck; Settings 4/4; TasksPanel 13/13; Playwright studio/describe/pill/client/workspaces PASS; production build no warning.
+- Remaining from the master UX plan: full workspace switcher/task location sheet, PWA unified shell/workspaces/billing, client live view in PWA, and full Settings section reorg.
+
+## UX pass 2: sandbox, PWA workspaces, billing, chunk (Nov 2026)
+
+- Sandbox checkout live (`FREEMIUS_SANDBOX=true`): MD5 token + `sandbox`/`s_ctx_ts`; webhook `environment` column (migration 0029) rejects mismatches. Backend staging `a78a6ebaâ€¦`, production `9d855369â€¦`.
+- Chunking: lazy routes + manualChunks; main 510 KB, Settings 88 KB, Cloud 22 KB, no warning.
+- Desktop: shared PricingTable/BillingSection in Settings; WorkspaceCard no longer sells; Cloud add-on UI removed and replaced with plan/credits CTA; TasksPanel single Cloud action (run/move schedule/copy+run) and no duplicate copy button; Managed AI copy.
+- PWA: `WorkspaceProvider` + header workspace selector; nav renamed Work/Browser/Inbox; Home/Cloud pass `workspaceId`; Settings has Plan & credits with Pro/Agency/packs; billing API methods added. Web deployed `d6fa3c8dâ€¦`; `/mobile/home` 200, `/api/v1/orgs` 401.
+- Verified: desktop/web typecheck; Settings 4/4; TasksPanel 13/13; Playwright studio/describe/pill/client/workspaces PASS; server billing/credits tests pass; production builds green.
+- Remaining: full CloudRunSheet + desktop global workspace switcher/workspace-scoped cloud commands; PWA Work/Browser/Inbox split and client live view; full Settings reorg; rebuild desktop binary.
+
+## Workspace switcher + workspace-scoped cloud (Nov 2026)
+
+- Desktop: `workspaceStore` (persistent selection) + `WorkspaceSwitcher` in AppShell; Settings Price/Billing section.
+- Rust: `cloud_status`, `cloud_enable`, `cloud_run_now` accept optional `workspaceId`; control passes `/v1/cloud/status?workspaceId=` and body fields. Cloud page reloads status on workspace change.
+- PWA: WorkspaceProvider/header selector; Home/Cloud pass `workspaceId`; nav Work/Browser/Inbox; Settings Plan & credits (Pro/Agency/packs).
+- Sandbox: FREEMIUS_SANDBOX true; checkout URLs include sandbox token; webhook environment column applied.
+- Verified: desktop/web typecheck; builds green (main 512 KB); e2e workspaces PASS; server billing/credits tests pass.
+- Remaining: full CloudRunSheet/task-location sheet, PWA Work/Browser/Inbox split + client live view, Settings full reorg, desktop binary rebuild.
+
+## CloudRunSheet + workspace-scoped desktop cloud (Nov 2026)
+
+- Added `CloudRunSheet`: choose workspace, run once or move schedule to Cloud, inline "Set up Cloud" when the workspace has no machine. TasksPanel now opens the sheet from one Cloud action.
+- Added desktop `workspaceStore` + `WorkspaceSwitcher` in AppShell; Cloud reloads on workspace change.
+- Rust cloud status/enable/run-now accept optional workspaceId; control sends query/body. Frontend cloud service resolves the selected workspace.
+- PWA: workspace provider/header selector, Home/Cloud workspaceId, nav Work/Browser/Inbox, Settings Plan & credits.
+- Sandbox checkout + webhook environment applied (migration 0029); backend deployed staging `a78a6ebaâ€¦`, production `9d855369â€¦`.
+- Verified: typechecks; Settings 4/4; TasksPanel 13/13; e2e workspaces + studio PASS; desktop build main 512 KB no warning.
+- Remaining: PWA Work/Browser/Inbox content split + client live view, full Settings reorg, desktop binary rebuild for the Rust changes.
+
+## PWA Work tab + CloudRunSheet + workspace-scoped cloud (Nov 2026)
+
+- PWA: new `/mobile/work` page with Tasks / Schedules / Runs tabs; Work tab points there; Tasks lists Cloud tasks with Run now; Schedules/Runs summarize workspace status. Deployed web `064cb121â€¦`; `/mobile/work` 200.
+- Desktop: CloudRunSheet (workspace + run once/move schedule + inline Set up Cloud), WorkspaceSwitcher, workspaceStore; TasksPanel opens the sheet.
+- Rust: cloud_status/enable/run_now optional workspaceId; control sends query/body. Frontend cloud service resolves selected workspace.
+- Sandbox Freemius deployed; migration 0029 applied.
+- Verified: desktop/web typecheck; Settings 4/4; TasksPanel 13/13; e2e workspaces + studio PASS; builds green.
+- Remaining: client live view inside PWA, full Settings reorg, desktop binary rebuild.
+
+## PWA Work + client live view (Nov 2026)
+
+- PWA `/mobile/work`: Tasks / Schedules / Runs tabs; Cloud tasks with Run now, schedule summaries, run history. Nav points Work there.
+- Client live view: `POST /v1/client/browser/session` resolves the seat â†’ workspace â†’ owner account â†’ cloud machine, creates a scoped remote-login session, and returns a noVNC `viewUrl`. Client console has an **Open browser** action.
+- Backend deployed staging `758a8510â€¦`, production `831bea13â€¦`; web deployed `66246866â€¦`.
+- Smoke: client browser route 401 unauthenticated, `/mobile/work` 200, `/client` 200; e2e client PASS.
+- Remaining: full Settings reorg, desktop binary rebuild for latest Rust/Cloud changes.
+
+## Final UX pass: Settings reorg, PWA Work, client live view, release binary (Nov 2026)
+
+- Settings reordered: Plan & credits â†’ Workspaces â†’ Account & devices â†’ AI â†’ Integrations â†’ Appearance â†’ Updates â†’ Advanced â†’ Security. Billing/workspaces lead; developer tools gated.
+- PWA `/mobile/work` with Tasks/Schedules/Runs; Work tab points there.
+- Client live view: `POST /v1/client/browser/session` resolves seatâ†’workspaceâ†’ownerâ†’machine, creates scoped remote login, returns noVNC URL; client console has Open browser.
+- Desktop: WorkspaceSwitcher/store, CloudRunSheet, workspace-scoped status/enable/run-now; Sandbox Freemius; chunked routes.
+- Deployed: backend staging `758a8510â€¦`, production `831bea13â€¦`; web `66246866â€¦`; desktop release rebuilt `src-tauri/target/release/keres.exe` (45.5 MB, 32m31s, warnings only).
+- Verified: typecheck; Settings 4/4; TasksPanel 13/13; e2e workspaces + client PASS; builds green.
+
+
+## Task-first UX + credit-weighted cloud machines (Nov 2026)
+
+- **Task navigation:** removed the top-level Captured tab. Created flows now appear as draft captures at the top of Tasks with Review & save. Tabs are Tasks and Schedules; schedule controls moved into each task row so creation no longer mixes timing.
+- **New task:** `/create` starts with a method chooser (Describe the outcome / Capture it yourself / Use a saved capture / Developer Mode recorder). Describe and capture never share one form. Scheduling is deferred until after the task exists. `NewTaskDialog` supports `allowSchedule={false}` for saved-capture creation.
+- **Cloud credits:** machine packs now use credit weights: Efficient 0.5x, Balanced 1x, Power 2x. Cloud UI shows credits/hour and estimated hours per plan credits, plus plan credits/wallet from `/v1/orgs/{org}/credits` and `/billing`.
+- **Cloud storage:** persistent storage is R2 Cloud Files, fixed at 10 GB for paid plans and independent of machine size. Machine volume/storage is no longer shown in setup or machine cards. Legacy compute-hour copy removed.
+- **Backend:** `UsageEvent.weight` prices compute by machine size; CloudService passes the pack weight to reserve/settle; credit-enabled orgs bypass the legacy compute-minute cap; holds scale with weight and max job minutes; BYO servers skip managed compute credits; plan Cloud Files quota is 10 GB.
+- **Config:** `CLOUD_CREDITS_ENFORCED = "1"` added to staging and production Worker vars. Not deployed yet.
+- **PWA:** Cloud/Home show credits and R2 storage instead of compute minutes; machine cards show hardware and credit rate.
+- **Verified:** desktop/web/server typecheck clean; root Vitest 616 tests (600 passed, 16 skipped pre-existing); server 22 files / 182 tests passed; desktop and web production builds green. Rust check not rerun this pass.
+
+
+## Sandbox billing, operator console, vault, and managed AI config (Nov 2026)
+
+- **Sandbox diagnosis:** staging/production admin status shows `mode=sandbox`, product/plans configured, and checkout-test returns `token=true ctx=true`. Playwright completed the Freemius hosted checkout form with `4242 4242 4242 4242`; Freemius returned: â€œYour card was declined. Your request was in live mode, but used a known test card.â€
+- **Root cause:** the sandbox token generated by the Worker matches the **developer** public/secret keys in `opencode_input.txt`, not the **product** keys. Freemius requires product Settings â†’ API & Keys secret/public for sandbox checkout. Product keys are not present in the provided input.
+- **Fix in place:** admin Billing tab exposes sandbox/live mode, checkout self-test, and a warning. Product keys can be stored without redeploy in Vault as `FREEMIUS_SECRET_KEY` and `FREEMIUS_PUBLIC_KEY`; `materializeVaultEnv` overlays vault values onto Worker env.
+- **Sandbox fail-closed:** sandbox checkout now errors if product secret/public are missing instead of silently opening live. Added billing status/self-test endpoints and billing tests.
+- **Settings:** free/personal workspace rows now hide credit budget, client pause, and execution pause; show a soft Manage workspace/plan CTA. AI card now loads providers on mount and opens the provider modal on â€œMy own keyâ€ when none is connected. Composio BYO empty state says integrations are not configured and to add the Composio key below. Pricing mentions remote access from any device and 24/7 scheduled cloud runs.
+- **Admin dashboard:** new React operator console at `app.keresruntime.com/operator` (lazy route, proxied `/api/v1/admin/`). Tabs: Overview, Organizations, Accounts, AI, Vault, Audit, Billing. KPIs plus tables; org drawer supports manual Pro/Agency grants, credits, and workspace view.
+- **Manual access:** org-level plan grants now update `keres_org_billing`, entitlements, plan credit lots, and audit. Account plan route resolves the personal org and uses the same path. Credits add through the ledger with idempotency.
+- **Vault:** migration `0030_admin_config_vault.sql` applied; PostgREST schema reloaded. `KERES_VAULT_KEY` set on staging and production. AES-GCM vault tested on staging: rotate â†’ decrypt/test â†’ delete passed. Bootstrap keys remain Worker secrets.
+- **Managed AI:** admin can add/edit/enable/prioritize/test providers (DeepSeek, OpenRouter, OpenCode Go/Zen, custom OpenAI-compatible), choose automatic priority failover or pin one provider, and store API keys in Vault. Runtime router reads providers dynamically.
+- **Admin audit:** `keres_admin_audit` records plan, credit, vault, AI, and settings changes; operator Audit tab shows KPIs + paginated recent events.
+- **Deployed:** backend staging `145ad7ed-0490-47d1-90ad-bf206ddf554b`, production `519fd137-6c4a-4231-bd70-3d914f2168d6`; web `09817cad-0145-4ac3-8b63-ec3e613d2d3f`. `app.keresruntime.com/operator` returns 200; admin proxy returns sandbox status.
+- **Verified:** temp sandbox test account/org created, manual plan + 1,234 credit grant passed, then deleted. Vault probe passed. Root Vitest 600 passed / 16 skipped; server 184 passed; desktop/web builds green.
+- **Remaining blocker:** paste Freemius **product** `FREEMIUS_SECRET_KEY` and `FREEMIUS_PUBLIC_KEY` into Admin â†’ Vault, then rerun the 4242 sandbox checkout. Current keys are developer keys, so Freemius still processes in live mode.
+
+
+## Admin hardening, model discovery, vault catalog, and E2E (Dec 2026)
+
+- **Admin auth/loading:** operator key is trimmed and validated against `/v1/admin/billing/status` before unlock. Wrong key shows an explicit â€œOperator key rejectedâ€ screen. Dashboard now loads endpoints with `Promise.allSettled`, shows per-panel errors/skeletons, and only locks out on actual 401/403. Old `/admin` key input also trims whitespace.
+- **AI provider UX:** adding a provider now only asks label, base URL, and API key. Backend creates `AI_<PROVIDER>_API_KEY` in Vault, saves the provider, calls `GET {baseUrl}/models`, stores `available_models`, and returns a model list. UI shows a model dropdown; no typed model or key id. Added `0031_ai_provider_models.sql`.
+- **Routing order:** provider list supports up/down reordering persisted via `PUT /v1/admin/ai/providers/order` (priorities 10,20,...). Automatic routing follows order; pin mode remains optional. Router failover treats 402/403 as retryable along with 429/5xx.
+- **Vault catalog:** `GET /v1/admin/vault/catalog` exposes grouped selectable keys (Freemius, DeepSeek, OpenRouter, OpenCode Go/Zen, Composio, Fly, VAPID) with configured/missing status. Vault form now chooses a key, then only label + secret value; no manual key id. AI provider keys are generated automatically.
+- **Real verification:** production/staging provider order reorder + restore passed; adding a temporary AI provider created its Vault key and was cleaned up; catalog returned 10 keys; vault rotate/test/delete passed.
+- **E2E:** added `scripts/e2e-operator.mjs`. Screenshots in `artifacts/e2e/operator-{forbidden,overview,organizations,accounts,ai,vault,audit,billing}.png`. Wrong key, real admin login, all tabs, model dropdown mock, vault selector, and billing all PASS.
+- **Deployed:** backend staging `98177932-23aa-4ff1-b4d6-5f9c65ec3f9e`, production `add030a8-ae2d-4078-b44b-65d904c60b7a`; web `eff45196-514d-42d7-87d2-06207e0ba1b4`.
+- **Verified:** root Vitest 600 passed / 16 skipped (one McpCard teardown timer fixed after the run); server 23 files / 187 tests passed; desktop + web builds green; operator E2E passed.
+
+## Operator key sanitization + responsive admin (Dec 2026)
+
+- **Fetch header crash fixed:** operator key is normalized with `NFKC` and stripped to printable ASCII before it is used in `x-admin-key`. Smart quotes, bullets, zero-width characters, newlines, and full-width punctuation from copy/paste can no longer throw `String contains non ISO-8859-1 code point`.
+- Invalid keys show the explicit â€œOperator key rejectedâ€ screen instead of a browser exception.
+- **Responsive tabs:** operator tabs are now a wrapping flex layout (not a fixed 7-column grid). Added mobile breakpoints and `overflow-x: clip` on the shell; table cells wrap long ids.
+- **E2E upgraded:** wrong-key test now pastes non-ASCII characters; mobile viewport 390px asserts no horizontal overflow and captures `artifacts/e2e/operator-mobile.png`.
+- Final deployments: backend staging `723696ed-e0d1-49a2-ad28-93f8e2fadf34`, production `a4f65593-dd97-4fed-9bf1-cafab8b08db2`; web `10c05e5c-71a5-4e9c-be41-e61d7878fe1c`.
+- Verified: operator E2E passed, mobile overflow check passed, web build green, server tests 187 passed, root suite 600 passed / 16 skipped.
+
+## OpenCode Go fix + Freemius product-key audit (Dec 2026)
+
+- **OpenCode Go 400 fixed:** model discovery now works (`GET /inference/go/v1/models` returns `deepseek-v4.1-flash`), and chat tests succeed. Changes: auto-send `x-opencode-session` on OpenCode model discovery, admin tests, and runtime attempts; partial provider PUTs now keep the existing base URL; discovery auto-selects the first model when the provider has none; test falls back to the first discovered model.
+- Verified staging and production: `POST /v1/admin/ai/providers/opencode_go/models` â†’ 200 with `deepseek-v4.1-flash`; `/test` â†’ 200 â€œProvider answered.â€
+- **Manual plan restore:** account-level `/v1/admin/accounts/:id/plan` now updates the org billing record, entitlements, and plan credits through `grantOrgPlan`; setting Free uses `revokeOrgPlan`. New operator Organization panel also exposes Grant plan / Add credits.
+- **Freemius sandbox:** inspected the newly supplied snippet. It contains a real frontend `public_key` (`pk_...`), but `apiKey`/`secretKey`/`publicKey` in the backend sample are `process.env.*` placeholders. The only real product public key is not enough: sandbox checkout still reports live mode with test card 4242. A **product secret key** from Freemius Product Settings â†’ API & Keys is still missing. Admin Vault supports `FREEMIUS_SECRET_KEY` + `FREEMIUS_PUBLIC_KEY` with no redeploy.
+- **Deployed:** backend staging `783ab9e5-0f19-4e91-88b6-6731f3211963`, production `09753fce-71ec-46a6-80cd-463d89983037`; web remains `10c05e5c-71a5-4e9c-be41-e61d7878fe1c`.
+- **Verified:** server typecheck; OpenCode discovery/test staging+production; operator E2E passed; root suite 600 passed / 16 skipped; server 187 passed; desktop/web builds green.
+
+## Manual plans, workspace limits, PWA access, and Settings refresh (Dec 2026)
+
+- **Manual Agency:** `/v1/admin/accounts/:id/plan` now accepts `free|pro|agency`; legacy `/admin` account detail has a Free/Pro/Agency picker. Verified on staging: Agency grant returned `plan: agency`, persisted `plan_agency`, workspace limit 20, and expected credits.
+- **Workspaces:** `tenancy_create_workspace`, rename/archive, and server-enforced plan workspace limits. Settings shows plan SKU, x/limit, New workspace, Default workspace labels, rename/archive, credits, budgets, pause controls, and refresh.
+- **Agency client access:** Rust/Tauri and React now expose per-workspace client keys + seats. Client key creation is Agency-only on the server; keys are shown once, seats can be revoked. Default workspace remains the compatibility workspace; new workspaces are normal client workspaces.
+- **Keres Remote passkey:** the orphaned `RemoteAccessCard` is now mounted under Settings â†’ Keres Remote with signed-out guidance. It is account-level, not plan-gated; Pro enables cloud features inside the owner PWA. Sign-in copy now points to Keres Remote.
+- **Plan buttons:** Free shows Pro/Agency; Pro shows only Upgrade to Agency; Agency shows no plan upgrades. PricingTable receives the org billing SKU.
+- **Auto-refresh:** `settingsRefresh` signal refreshes billing, catalog, workspaces, account, and entitlements after sign-in/sign-out, focus, visibility, pageshow, and checkout return. PWA Shell/Settings do the same for session/workspace/catalog.
+- **PWA plan:** `/v1/pwa/session` now exposes `planSku`; mobile Settings applies the same plan-upgrade rules.
+- **Text integrity:** removed literal `\\r\\n` from App, repaired mojibake across 246 lines, corrected corrupted punctuation, and added `npm run check:text`.
+- **Verified:** server typecheck + full suite 23 files / 187 tests; targeted UI suites (Billing/Settings/Account) 26 tests; desktop/web typecheck and builds; ESLint 0 errors (3 pre-existing warnings); UI text check OK. Full root suite exceeded the shell window while still passing displayed tests; rerun separately if needed.
+- **Deployed:** backend staging `5082e5a1-3489-4cf0-a691-af60dd7d4652`, production `02a3cab0-6252-42d1-a00d-6a01817a5738`; web `25334d76-c915-4463-8d0f-c9cbc34c1ac1`. Production admin billing status and `/mobile`, `/mobile/settings`, `/client` smoke checks pass.
+
+## Keres Admin consolidation + workspace runner + UX (Dec 2026)
+
+- **Keres Admin canonical:** `app.keresruntime.com/admin` is the single admin UI. `api.keresruntime.com/admin` 302s there, and `app.keresruntime.com/operator` 308s there. Legacy `adminPage()` is no longer served.
+- **Merged admin actions:** Accounts detail with suspend/unsuspend/delete/devices/audit; Installs tab; Announcements tab with publish/delete; Organizations drawer shows used/limit, Set Free, and support Create workspace.
+- **Plan/workspace behavior:** granting Pro/Agency raises the limit only (5/20); no empty workspaces are auto-created. Settings is a compact summary; `/workspaces` is the management page. Header workspace menu is always visible when signed in and links to New/Manage.
+- **Cloud runner:** persistent cloud machine is now workspace-scoped, not profile-scoped. `enable` reuses one runner per workspace; `runNow` resolves runner by workspace and bundle by the task profile. Desktop task runs resolve the recording's profile; Cloud sync uploads all profiles. Ephemeral machines still create per run.
+- **Cloud UX:** Workspace runner wording, profile count, â€œSync all profilesâ€, profile-aware task copy/run/schedule flow.
+- **Admin/UX text:** Admin renamed, legacy `/admin` redirect test updated, text integrity check hardened with explicit mojibake escapes.
+- **Verified:** server typecheck + 23 files / 188 tests; targeted desktop UI 36 tests; desktop/web builds; ESLint 0 errors (3 pre-existing warnings); operator E2E passed against production; production admin/billing smoke passed.
+- **Deployed:** staging API `bc2f8556-58da-4ac3-8871-7436b47ca3ae`, production API `3376a304-56f8-44c5-b969-1b726b3fb19d`, web `104258fb-d7f3-47e9-96ce-c3f01621376a`.
+- **Note:** Desktop release binary is still not built in this environment; rebuild Tauri to expose the new header menu, `/workspaces`, and Cloud runner UI.
+
+## Reliability credits, runner schema, schedule handoff, and workspace isolation (Dec 2026)
+
+- **Credit replacement:** added `CreditService.replacePlan`, `reconcilePlanLots`, and `refundRun`. Admin plan grants, Freemius plan activations, and free/cancel transitions now replace plan allowances instead of stacking. Packs, bonuses, and valid usage remain untouched.
+- **Reconciliation:** `GET/POST /v1/admin/orgs/:id/credits/reconcile` previews and applies duplicate-plan cleanup, with optional `refundRunId`/`refundCredits`. Keres Admin Organizations now has **Review plan credits** with a before/after confirmation.
+- **Credits UI:** Cloud shows available credits split into plan, bonus, and reserved. PWA Home replaces the Cloud Files KPI with Available credits.
+- **Runner schema:** removed `deny_unknown_fields` from `TaskDefinition`, added explicit `TASK_SCHEMA_UNSUPPORTED` for newer schemas, and made older task definitions tolerate newer keys. This fixes the `TASK_DATA_CORRUPTED` root cause seen with runner image `v0.1.46`.
+- **Runner metadata:** migration `0032_cloud_runner_metadata.sql` stores runner version, task schema, and ready timestamp. The runner reports `taskSchemaVersion`; desktop/server refuse known-incompatible runners with `CLOUD_RUNNER_OUTDATED`.
+- **Failed-run billing:** pre-execution failures (`TASK_DATA_CORRUPTED`, schema mismatch, needs login/unlock) release the credit hold and skip metered job usage.
+- **Schedule handoff:** `moveScheduleToCloudAndStart` creates, syncs, activates, and verifies the cloud schedule, queues the first run, then disables the local schedule. Newly created cloud copies roll back on failure; cloud copies no longer appear as duplicate local schedule rows. The Schedules action is now **Move & start**.
+- **Cloud run UX:** CloudRunSheet shows step progress, locks duplicate clicks, keeps failures visible, and uses the atomic schedule handoff.
+- **Cloud browser:** desktop now uses native noVNC instead of an iframe. Tauri CSP allows API/WSS origins. Server sessions record `connectedAt` on the first VNC/control WebSocket; interactive billing uses connected time only and never charges a session that never connected (`0033_cloud_session_connected.sql`).
+- **Workspace isolation:** added `StoragePaths.app_data_dir`, `workspaces_dir`, `workspace_id`, and `workspace_dir`; all profile/task/agent/recording/workflow/files/config/enterprise/backup data lives under `workspaces/<id>`. Auth, runtimes, cache/logs, MCP/gateway endpoints, and the workspace catalog stay global.
+- **Migration:** legacy top-level directories move once into the active workspace (`workspaces/.layout-v1`). The first explicit switch away from `ws_default` carries legacy data into the selected workspace when it is empty; later switches are isolated.
+- **Hot switching:** a later pass replaced the restart path with `WorkspaceCore` + `WorkspaceRegistry`; see the hot workspace switching entry below.
+- **PWA:** workspace picker is now a bottom sheet with current/default labels, activation state, Escape/backdrop close, and touch targets.
+- **Verified:** server typecheck + 23 files / 191 tests; desktop/web typecheck and production builds; `cargo check --lib` succeeds; ESLint 0 errors (3 pre-existing warnings); UI text check OK.
+
+## Deployed reliability + isolation pass (Dec 2026)
+
+- Applied additive migrations to Supabase project `keclopuyzcfpndstejll` via the Management API: `0032_cloud_runner_metadata`, `0033_cloud_session_connected`.
+- Deployed staging Worker `fb40eb24-8402-4639-8ba7-4d9cc1b6984f`; production Worker `287b2c67-955b-4388-9c34-f650f4c29f63`.
+- Deployed web Worker `91af3f65-76c9-4314-83a8-f60d9aef8c75`.
+- Smoke: `/health` 200; `/admin`, `/workspaces`, `/mobile/settings`, `/client` 200; `api/admin` 302 to `app/admin`.
+- Production credit preview for `org_personal_0ba3e1f489c34da1934d574c20f31033`: 109,995 -> 10,000, two duplicate plan lots, 99,995 revocable. Not applied; preview only.
+- Runner image publish was not possible: local Fly credentials are rejected (`401`), and Docker is unavailable. Publish a current image via `cloud-runner.yml` before expecting `taskSchemaVersion` preflight to represent the deployed runner.
+- Published cloud runner images `registry.fly.io/keres-cloud-runner-production:v0.1.48` and `registry.fly.io/keres-cloud-runner-staging:v0.1.48` (sha256:53244dc2a99d1517c5c564336f0118a2d8980ba32591448f59cfcd7bde884624).
+- Updated Worker secrets on staging and production: `FLY_API_TOKEN` (new token) and `KERES_CLOUD_IMAGE` (`...:v0.1.48`). Existing stopped machines update to v0.1.48 on their next wake.
+- Final Worker versions after the runner token/image secret updates: staging `0274800a-6da8-482b-a973-197aa5c9890b`, production `dee6fe18-7d2c-4fae-a341-62398a0d7aec`.
+- Updated all three stopped production runner machines in place to v0.1.48 with their volumes preserved (d8d97469f70328, 865646ebed7568, e82e2e1c217008). Staging has no machines.
+- Applied production credit reconciliation for `org_personal_0ba3e1f489c34da1934d574c20f31033`: two duplicate Agency plan lots revoked, newest Pro 10,000 kept, failed 5-credit runner job refunded. Final balance 10,005 (10,000 plan + 5 refund).
+
+## Hot workspace switching + PWA tenant boundary (Dec 2026)
+
+- **Desktop hot-swap:** split workspace-scoped managers into `WorkspaceCore`; added `WorkspaceRegistry` with loaded cores, active `Arc<WorkspaceCore>`, and no app restart. Global runtime/session/automation/engine services remain stable, so open browsers survive a switch.
+- **Scheduler:** only the active workspace scheduler scans/queues/retries; live attempts in inactive workspaces continue to poll and finish.
+- **MCP/gateway:** `WorkspaceToolBackend` resolves the active core per call. Workspace MCP/gateway settings and Composio mode are applied during activation.
+- **Desktop UI:** workspace switch writes the catalog, activates the core, then reloads the webview only. Running browsers remain open.
+- **PWA catalogs:** task/profile catalogs now filter by `workspaceId`; desktop sends the active workspace on bundle/task/profile sync. PWA alerts carry `workspace_id` (`0034_pwa_workspace_scope.sql`) and are filtered per workspace.
+- **Cloud Files:** non-personal workspaces use `files/<account>/workspaces/<workspace>/`; the personal workspace retains the legacy path so existing files stay visible. Quota remains account-wide.
+- **PWA client:** cache v2 is keyed by workspace, workspace-scoped requests pass `workspaceId`, pages remount by workspace, and the picker has search, org context, transition feedback, and a live-browser close prompt.
+- **Runner:** published and rolled `v0.1.49` (sha256 `9b71c2551d709727f6ff4f27e30c2f6ea4d11e1b37eb40626388206d6717d52c`); runner artifact uploads now carry the job workspace.
+- **Verified:** server 23 files / 192 tests; desktop/web/server typechecks; desktop and web production builds; `cargo check --lib`; cargo fmt; ESLint 0 errors (3 pre-existing warnings); UI text check OK.
+- **Deployed:** migration `0034`; staging Worker `13a532c1-6ffd-439e-b26b-4576207abc66`, production Worker `17a99740-c4e1-481b-868a-8c666a31de6a`, web `8de1c3ae-2109-4a49-b112-b92416c770a6`.
+
+## Desktop release binary (Dec 2026)
+
+- Built `src-tauri/target/release/keres.exe` with `custom-protocol` (embedded frontend), release profile, debug info disabled.
+- Latest size: 45,607,936 bytes. SHA-256: `569C9DBAB8C533FCA9ADFFEDCD0717F5E909F650372A4C1AF0C270A2DD57B777`.
+- Cleaned old `desktop-final13/`, `desktop-final14/`, generated `artifacts/`, `build/`, npm cache, and Cargo registry cache before rebuilding.
+
+## Credit ledger audit, manual billing, and ephemeral-only Cloud (Dec 2026)
+
+- Added migration `0035_credit_audit_hardening.sql`: refund lot source allowed, machine usage kind allowed, ledger actor/reason/hold/job/session/provider columns, wallet non-negative checks, active-hold uniqueness, audit indexes, and audit views (`v_credit_ledger_balances`, `v_org_credit_invariants`, `v_cloud_usage_credit_link`, `v_credit_hold_lifecycle`, `v_admin_audit_redacted`). Applied live.
+- `tunageeonline@gmail.com` corrected from 10,005 to **10,000** with idempotent `adjust -5` (`refund-reversal:<org>:<run>`). Verified wallet = active lots = ledger = 10,000, zero drift. `halabione1@gmail.com` historical manual sessions waived.
+- Credit ledger now writes `lot_id`, `provider_ref`, `balance_after`, cost micros, actor/reason, and org-scoped run keys; storage read/write failures now fail closed; expired lots write `adjust` entries; cron calls `expireAll()`.
+- Manual browser sessions now reserve credits at session creation, extend TTL on connect, and settle full machine uptime from t0 wake to t3 destroy. Boot/R2 hydration and teardown are included; the 120s boot allowance is part of the hold. Regression test: 10s boot + 127s connected = 137s billed (897 credits left from 1,000).
+- Removed public owner top-up route; admin top-up/reconcile now audit operator actions with reason and resulting balances. Admin `Credit Ledger` tab added with global invariants, per-org lots/holds/ledger, jobs/sessions/usage, boot/active/teardown phases, and cents-first display.
+- Managed Cloud is ephemeral-only in production via `CLOUD_EPHEMERAL_ONLY=1`: cloud setup records are templates, each run/session provisions a fresh machine with no Fly Volume, then destroys it. All 3 legacy Fly machines and all 3 legacy volumes (27GB) were destroyed on owner authorization. No new volumes are created.
+- UX: Cloud empty state explains missing profiles and links to create one; CloudRunSheet no longer half-selects a workspace; stale Cloud state is cleared on switch. Backups rename "Agents" to "AI agents & memory", remove "Tasks (large)", clarify task-flow scope, reject empty selections, show profile names, and use lifetime backup copy. Tasks/Schedules copy and counts aligned.
+- Cents display: `1 credit = $0.001`; 215 credits = 21.5c, 5 = 0.5c, 2,700/hour = $2.70/hour. Integer credits remain the ledger unit.
+- Validation: server 23 files / **193 tests** passed; root/web/server typechecks passed; root and web production builds passed; desktop release binary built.
+- JIT auth configs: added `0036_jit_auth_configs.sql` project-level cache; managed proxy reuses an existing config and remembers newly created ones, while the Rust manager serializes concurrent provisioning. Disconnect never deletes auth configs. All migrations applied live.
+- Deployed: production API `c8642d3f-5a52-432a-9ff1-5ca85e9bc862`; staging API `80240651-c049-41e3-9368-dded736cdc4d`; app `39aba255-6014-41aa-bd80-990d0fa75a96`.
+- Desktop binary: `src-tauri/target/release/keres.exe`, SHA-256 `569C9DBAB8C533FCA9ADFFEDCD0717F5E909F650372A4C1AF0C270A2DD57B777`.
+
+## Enable Cloud no-op fix + real E2E browser proof (Dec 2026)
+
+- **Root cause:** the halabione1 Personal workspace had four invisible `#run#` ephemeral rows in `error` state. `CloudService.enable()` reused any workspace machine, including those hidden runs; `status()` filters `#run#`, so the UI saw no setup and the button appeared dead. Fly confirmed there were no provider machines left; the rows were control-plane debris.
+- **Lookup fix:** `enable()` now only reuses durable setup records. `isDurableCloudSetup()` rejects `#run#`; stale `#run#` records are retired before lookup.
+- **Lifecycle fix:** ephemeral create now includes `KERES_CONTROL_URL`, `KERES_MACHINE_TOKEN`, `KERES_IMAGE_VERSION`, and the correct mode at create time. Fly auto-starts ephemeral machines, so this prevents the old boot-exit loop. The run is stored as `waking` with its token hash, usage starts immediately, and `runner/ready` promotes it to `running`.
+- **Cleanup fix:** failed provisioning and failed interactive session creation retire the run. `retireEphemeral()` deletes only after provider destroy succeeds; otherwise it marks error so a later sweep retries. Stale-run cleanup now goes through `retireEphemeral()` so usage is closed.
+- **Cold-boot VNC:** the first noVNC handshake can land before the runner's VNC server is ready. `CloudRemoteLogin` now retries transient disconnects up to 20 times instead of showing a dead modal. The real E2E shows a 502 handshake then a successful retry.
+- **UI:** Enable Cloud clears stale notices, returns the button to idle before profile sync, and reports background sync progress. The sync is no longer allowed to make Enable look stuck.
+- **Data cleanup:** deleted the four stale halabione rows; verified Fly `keres-cloud-runner-production` has zero machines and zero volumes.
+- **E2E:** added `scripts/e2e-cloud.mjs`. It uses real WebView2 CDP, the signed-in `halabione1@gmail.com` test account, removes/creates Cloud, opens the profile picker, launches a real run, opens a fresh machine, waits for RFB frames, loads `https://example.com` through the profile bundle, and closes the session.
+- **E2E result:** PASS; `connected=true`, 169 RFB frames, WebSocket `/v1/cloud/sessions/.../vnc/websockify`; no page errors. Screenshots: `artifacts/e2e/cloud-01-before-enable.png`, `cloud-02-enabled.png`, `cloud-03-profile-picker.png`, `cloud-04-browser-connected.png`, `cloud-04b-browser-example.png`, `cloud-05-after-close.png`; report `artifacts/e2e/cloud-result.json`.
+- **Post-test state:** machine template remains, no run machine, no session, no active hold; wallet `8,876` credits, `reserved=0`. Test profile startup URL restored to null.
+- **Known gap:** the runner currently ignores `KERES_LOGIN_URL`; the cloud profile's synced `startup_url` is what determines the first page. The E2E sets and restores the profile startup URL via `profile_update` and relies on the enable-time profile sync. A future runner image should honor `KERES_LOGIN_URL` directly.
+- **Validation:** server 23 files / **194 tests**; server and desktop typechecks; release build with embedded frontend; ESLint 0 errors (3 pre-existing warnings).
+- **Deployed:** production API `cabb85f3-bc95-4e01-9519-4d9e09ae01d6`; staging API `58668b78-8914-4794-8c6b-115cfde53943`.
+- **Desktop binary:** `src-tauri/target/release/keres.exe`, 45,607,936 bytes, SHA-256 `29640593DA44EB3A91ECA88B56D3EC1D9D978F11B69817D56899CD98CAA797A5`.
+
+## Cloud profile persistence, encoding, UI, and push recovery (Dec 2026)
+
+- **Cloud state was upload-only:** interactive runs installed a bundle, stopped the profile, and destroyed the machine without exporting browser state. Cloudflare/cookies made in the cloud were therefore lost on the next run.
+- **Profile-scoped bundles:** `create_profile_bundle()` now archives only the selected profile plus tasks/agents/recordings/ai_files. Desktop sync dropped from whole-workspace 172 MB bundles to profile bundles (observed 10–62 MB). `install_profile_bundle()` extracts only that profile and can overwrite local browser state; normal runner installs still preserve existing volume state.
+- **Cloud-origin uploads:** after a graceful SIGTERM the runner stops the browser, rebuilds the encrypted profile bundle with the escrow key and provider keys, uploads it with its machine token, then acknowledges the session. `closeRemoteLogin()` waits up to 60 s for that acknowledgement before destroying the machine.
+- **Versioning:** migration `0037_cloud_profile_state.sql` adds `source`/`base_bundle_id` to bundles and `state_bundle_id`/`state_synced_at` to sessions. Cloud-origin uploads with a stale base return `CLOUD_PROFILE_CONFLICT`; newest usable bundle wins.
+- **Desktop pull:** added `cloud_pull_profile` IPC and `/v1/cloud/profiles/:id/latest`. Closing the cloud browser downloads the new cloud bundle and installs only the matching profile locally, so local cookies/history reflect the cloud fix.
+- **Verified persistence:** Chromium and Firefox cloud browsers connected; closing uploaded a `source=cloud` bundle (`11–47 MB`), local pull completed, and local Chromium History contained the cloud-visited `httpbin.org` URL. Example screenshots: `artifacts/e2e/persist-chromium-open.png`, `persist-chromium-closed.png`, `persist-chromium-after-pull.png`, `gecko-v151.png`.
+- **Gecko runner fix:** Firefox 153.7 ESR failed version probing when invoked as the runner user without a usable display. `detect_version()` now sets `MOZ_HEADLESS=1`, and the shared probe timeout is 10 s. Runner `v0.1.51` verified: Firefox2 cloud browser connects again.
+- **Cloud UX:** global `busy` replaced with action-scoped pending state. Enable/Sync/Open/Turn off/Remove/schedule rows show their own spinners and errors. “Sync all profiles” now shows per-profile progress (`2/6`, progress bar) and no longer freezes unrelated actions. Workspace runner card is full-width with a 4-column spec grid; empty state is full-width.
+- **Encoding:** normalized mojibake/BOM across UI, server, and Rust source. `check-ui-text.mjs` now scans `src`, `web/src`, `web/public`, `server/src`, and `src-tauri/src`; `lint`, desktop `build`, and `build:web` run the guard. Current result: `UI text integrity: OK`.
+- **PWA push recovery:** server had **0** active push subscriptions for halabione1 even though browser permission/session existed. Added idempotent `ensurePushRegistration()` on PWA shell load/visibility, `pushsubscriptionchange` re-registration, `GET /v1/pwa/push/status`, `POST /v1/pwa/push/test`, and Settings “Send test notification” with registration count. Existing device subscriptions re-register on next PWA open.
+- **PWA deploy:** `web/public/mobile/sw.js` bumped behavior for subscription change; app deployed `37dfc03b-ed0e-43bc-ac0e-dd2f484f2842`.
+- **Runner images:** production and staging `v0.1.51` built/pushed; Worker secrets updated. Production Worker `4069d0c8-2dc2-45a5-998e-9226aec81b8f`; staging Worker `6f828d52-6643-439a-893e-fde8d224e120`.
+- **Validation:** server 23 files / **195 tests**; server, web, and desktop typechecks; ESLint 0 errors (3 pre-existing warnings); PWA production build; Cloud create/close/pull E2E on Chromium and Firefox.
+- **Desktop binary:** `src-tauri/target/release/keres.exe`, 45,706,240 bytes, SHA-256 `7D9AA7C5663D4E47C1AF7B769341C53E6B5819CBEF8D1759D96AC9EC73CD46E0`.
+
+
+
+
+
+
+
+
+
+## Shared PWA/desktop cloud state + session heartbeat (Dec 2026)
+
+- **Shared-state conflict guard:** `cloud_pull_profile(force)` now compares the local profile tree mtime with the cloud bundle timestamp and returns `applied=false` instead of silently replacing newer desktop state. The Cloud page shows a conflict modal with **Keep desktop** and **Use cloud**; the latter force-pulls the selected bundle. `CloudProfilePullResult` exposes `createdAtMs` and `localUpdatedAtMs`.
+- **PWA session lifetime:** added `POST /v1/cloud/remote-login/:id/heartbeat`; the PWA beats every 25 s while the session is open/visible/online. This prevents the 5-minute TTL from expiring an actively viewed cloud browser.
+- **Graceful PWA close:** the PWA close button waits for the server close (which now waits up to 60 s for runner state export/upload). pagehide/beforeunload send a keepalive close, the session id is kept until success, and the next open closes any stale session before creating a new run. Expiry now stops the runner and waits for state sync before retiring an ephemeral machine.
+- **PWA profile selection:** selected profile is persisted per workspace and validated against the loaded catalog, so reopening Cloud no longer silently falls back to the first profile.
+- **Validation:** server 23 files / **196 tests** (added heartbeat + close contract test); root, web, and server typechecks; ESLint 0 errors (3 pre-existing warnings); UI text integrity OK; PWA production build; desktop release build with embedded frontend.
+- **Deployed:** production API `35ed4832-df47-4fe5-9f81-9bc3c089a6b4`; staging API `b0cbbbe0-3655-42fc-810a-16c9dc1ba889`; PWA `85f88880-74f4-481b-8c89-8df25ad51c47`.
+- **Desktop binary:** `src-tauri/target/release/keres.exe`, 45,760,512 bytes, SHA-256 `AC0A3859F69270FB9CE88CAA1C1A94C6FBC543D5BB1EE50F5E5EBFD589474391`.
+- **Known gap:** real Android/PWA heartbeat >5 minutes and push delivery still need device verification; this machine has no signed-in PWA device session. Server heartbeat/close behavior is covered by hermetic tests.
+
+## Local profile <-> cloud automatic sync (Dec 2026)
+
+- **Root fix:** desktop Profiles launches/stops were completely local. Added per-profile sync metadata at `<workspace>/cloud-sync/<profileId>.json`, outside the profile tree so metadata writes never change the profile mtime.
+- **Launch:** `cloud_profile_launch_plan` checks the latest cloud bundle before a manual local launch. Cloud-newer state is installed before the browser opens; a true two-sided conflict opens a global "Choose browser state" dialog. Keeping this computer force-saves the local copy first so the PWA sees it; using cloud force-pulls the cloud copy first.
+- **Close:** local browser close (including a crashed window) schedules `cloud_profile_publish`. It uploads `source=desktop` with `baseBundleId` when the local tree changed. If another device changed cloud first, it returns a conflict and marks the profile pending instead of overwriting.
+- **Pending:** failed/offline uploads and browsers still open at app shutdown are marked pending. App startup retries pending uploads after the cloud catalog sync succeeds.
+- **Server:** stale-writer protection now applies to desktop uploads too, using the existing `base_bundle_id` column. Manual "Sync all profiles" remains an explicit overwrite path.
+- **Duplicate guard:** a process-wide per-profile publish lock prevents the runtime-close event and the Stop/close action from uploading the same profile twice.
+- **UI:** Profile Overview now shows cloud sync status and explicit **Use cloud state** / **Save this computer's state** recovery actions.
+- **Real E2E:** For Testing Profile, launch plan detected cloud bundle `cb_44cdef4e...` as newer and pulled it locally. After launching and stopping the local browser, the runtime-close auto-publish uploaded `source=desktop` bundle `cb_ddfb323d...`; concurrent publish calls produced exactly one new bundle and the second returned "already in progress". A later status was `upToDate`.
+- **Validation:** server 23 files / **196 tests**; root/web/server typechecks; ESLint 0 errors (3 pre-existing warnings); UI text integrity OK; `cargo check --lib --release` passes; desktop release build succeeds. Targeted AppShell/Profiles/ProfileDetail tests: 25 passed. The full root suite still reports two unrelated existing assertions (Backups profile label, Schedules empty-state copy).
+- **Deployed:** production API `3ab2d5f1-447a-46fb-b215-10d6d403ad50`; staging API `a832f760-b73a-423a-a26d-5edcdba478e6`.
+- **Desktop binary:** `src-tauri/target/release/keres.exe`, 45,959,168 bytes, SHA-256 `C87DA02D984561C37F400802231CE79A4D4E3CB682B4296E022B2C0A5A71ABC5`.
+- **Known limitation:** simultaneous live edits on two devices are resolved by bundle-ID conflicts on close; there is no real-time collaborative browser state.
+
+## Per-workspace Fixed IP + location + network credits (Dec 2026, in progress)
+
+- **Why:** managed Cloud is ephemeral-only, so every browser open can get a new Fly machine and outbound IP. Nairaland/Cloudflare treats that as a new network identity. A fixed IP is the missing continuity layer; it does not by itself preserve tabs or login state.
+- **Product decision:** Automatic/dynamic remains free and default. Fixed IP is optional per workspace, private to that workspace, and billed through credits. There is no shared static IP and no separate dedicated tier. Fixed IP uses Fly's real `$0.005/hour` (~`$3.60/month`) plus the existing credit markup.
+- **Data rates:** `$0.02/GB` standard (North America/Europe), `$0.04/GB` regional (Asia Pacific/Oceania/South America), `$0.12/GB` premium (Africa/India). Rates live with location metadata.
+- **Schema:** migration `0038_cloud_connection_modes.sql` adds `connection_mode`, `fixed_ip`, `workspace_app_name`, `network_billed_at_ms` to machines and creates `keres_cloud_network_usage`. Migration is **not applied yet**.
+- **Server:** `CloudConnectionMode` automatic/fixed; per-workspace app name `keres-ws-<hash>`; `ensureApp` + app-scoped egress allocation; machine control routes through the workspace app; `locations()` maps Fly regions to user-facing city/country and data-rate group; `collectNetworkUsage()` charges hourly IP and data via the credit ledger.
+- **Credits:** `CreditService.chargeRawCost()` prices provider USD with the normal markup and writes a network debit with `pricingVersion: network-v1`. Network usage rows advance the billed period only when credits were charged.
+- **Desktop:** `cloud_locations` command; `getCloudLocations()`; Cloud enable accepts `region` + `connectionMode`; Cloud setup UI now has Location and Automatic/Fixed IP choices; runner card shows Location and Connection.
+- **Validation so far:** server typecheck; root typecheck; server cloud tests **39 passed** (added fixed-IP allocation, location rate groups, fixed-IP hourly billing); server full suite **196 passed** before the new network tests; lint 0 errors (3 pre-existing warnings); UI text integrity OK.
+- **Remaining gaps:** network usage read API/UI and a visible total-cost breakdown; updater signing key; persistent tabs/login; `KERES_LOGIN_URL` handling. Migration, Fly verification, static-egress deploy, desktop rebuild, in-place location/mode switching, 24h grace/release, fixed-IP launch, fixed-IP Nairaland load, and PWA mobile validation were completed (see checkpoint below).
+- **Known gap:** static IP fixes network continuity only. Persistent tabs/login across opens still requires the separate keep-signed-in/persistent-profile work.
+
+### Fixed IP implementation checkpoint
+
+- **Migration applied:** `0038_cloud_connection_modes.sql` applied to live Supabase project `keclopuyzcfpndstejll`; machine columns and `keres_cloud_network_usage` confirmed.
+- **Fly verified:** org slug `personal`; regions API returns 17 locations; temporary app creation, `fra` egress allocation (`209.71.123.71`), listing, and app deletion all succeeded. Fly GraphQL usage query works (`keres-cloud-runner-production` returned an empty usage list).
+- **Server deployed:** staging `1074def3-fe18-40f8-8ca0-ec9f060251ad`; production `e0c184ef-c888-4656-ba5e-fc76607b7173`. Both expose `/v1/cloud/locations` (17 rows; `fra` standard, `jnb` premium) and include `FLY_ORG_SLUG=personal`. Locations are cached for one hour so the cron does not hit Fly every minute.
+- **Server tests:** 23 files / **200 passed**.
+- **Desktop build:** `src-tauri/target/release/keres.exe`, 46,025,728 bytes, SHA-256 `DA46D2AE705B359ED1C191A8F17C26520BD0883DF259C8EEA847C7750257B824`; MSI and NSIS installers produced. Tauri ended with the known missing `TAURI_SIGNING_PRIVATE_KEY` updater-signing error after producing the binaries.
+- **Behavior added:** ephemeral templates can switch Automatic/Fixed and location in place while keeping the machine id/schedules; fixed IP billing is all-or-nothing; after 24h without credits the app/IP is released and the setup falls back to Automatic while keeping profile data.
+- **Real fixed-IP E2E:** switched the Testing workspace template from Automatic to Fixed IP in place; Fly app `keres-ws-80ff2eb819454f3215` was created and egress IP `209.71.123.91` allocated in `fra`. Opening the cloud browser launched machine `80e629ef6609d8` inside that workspace app, not the shared runner app. Closing the session destroyed the machine; the app and static IP remained. The Cloud page shows `Connection: Fixed IP · 209.71.123.91` and `Location: Germany — Frankfurt`.
+
+## Fixed-IP routing, auth restart, and mobile PWA verification (Dec 2026)
+
+- **Auth restart fix:** Supabase rotates refresh tokens during access-token refresh. The provider now exposes the current refresh handle and `AuthManager::personal_feed_token` persists it back to the OS keyring before returning. Verified by restarting the desktop twice and calling `cloud_status` successfully with the fixed machine.
+- **Workspace app ingress:** fixed apps now allocate a shared IPv4 (`allocateIngress`) so they get a routable `*.fly.dev` hostname for noVNC/native input. Egress remains the separate static pair.
+- **Fixed-app proxying:** control and VNC proxies use the machine's `workspaceAppName`; the `fly-force-instance-id` header is only sent for the shared runner app. Sending it for a one-machine workspace app made the Fly router hang until Cloudflare returned 520.
+- **Proxy fallback:** HTTPS is primary; HTTP is retried only when the upstream is 5xx, covering the certificate-provisioning window on a new workspace app. VNC now returns a real upstream error instead of a null 101.
+- **VNC verified:** fixed-app noVNC loaded and received 128 RFB frames. Native control WebSocket authenticated with `{"ok":true,"type":"auth"}`.
+- **PWA mobile:** PWA sends `mobile=true` and the measured stage viewport. Chromium session used `KERES_INTERACTIVE_SCREEN=390x844`; Firefox's 500px minimum window made the old 480 clamp crop, so Gecko now uses 500px (Camoufox 512) and the Firefox window matched the screen exactly (`500x1082`, no crop). PWA rebuilt and deployed.
+- **Deployed:** production server `ba33b7e6-2264-4019-83c4-641236dc0f0d`; staging `ec3e5475-17b7-41d0-84f2-a97d1ccbfb66`; PWA `c7654aec-ef4c-403a-9d94-2f0a1ab376f8`.
+- **Current account state:** fixed `209.71.123.91` in `fra`; no cloud machines running; wallet `17,778` credits, `reserved=0`.
+- **Remaining:** network usage total-cost UI, updater signing key, persistent tabs/login, and honoring `KERES_LOGIN_URL` (runner currently opens the profile's startup page).
+- **Nairaland fixed-IP validation:** launched Testing Profile in a 390x844 Chromium mobile session on the fixed app. Inside the machine `wget https://api.ipify.org` returned `209.71.123.91`; opening `https://www.nairaland.com/` through Chromium's local DevTools endpoint reported title `Nairaland Forum` at the fixed IP, with no Cloudflare interstitial. Machine/session were closed afterward; no cloud machines remain running.
+- **PWA mobile:** Chromium window geometry is exactly `390x844`; Firefox resolves to the 500px minimum and now uses `500x1082` (no crop). PWA rebuilt/deployed with `mobile=true` + measured viewport (`c7654aec-ef4c-403a-9d94-2f0a1ab376f8`).
+- **Desktop auth recovery:** refreshed Supabase session in the local keyring once after the expired-token failure, then verified `cloud_status` survives restarts. Rotated refresh handles are now written back automatically.
+- **Updated desktop binary:** `src-tauri/target/release/keres.exe`, 45,977,600 bytes, SHA-256 `1EA132A6488EF9E005FFB1E9C39AADEAC8020372B3BAA74EC0330417366CCBA2` (custom-protocol build). Installer bundles were not regenerated in this pass.
+
+## Remaining-scope completion: network costs, persistence, Camoufox, signed bundles (Dec 2026)
+
+- **Network cost UI/API:** added `GET /v1/cloud/network-usage`, `CloudService.networkUsage`, Rust `cloud_network_usage`, and a Cloud runner card section showing Fixed IP hours, Data used, and Total cost in credits. Network usage remains backed by the existing credit ledger.
+- **Persistent tabs/login:** Gecko profiles now launch with `browser.startup.page=3`, `browser.sessionstore.resume_from_crash=true`, and `restore_on_demand=false`; Chromium already launches with `--restore-last-session`. Profile bundles include the browser-data session/cookie files, so tabs and cookies survive the ephemeral runner.
+- **Login URL:** the runner now opens `KERES_LOGIN_URL` after the browser window appears (background thread, 30s window wait, X11 focus+type). `about:blank` is skipped.
+- **Camoufox cloud fix:** Camoufox exposes Playwright Juggler, not the stock Remote Agent BiDi endpoint, so the Core launch readiness gate timed out even though Camoufox was running. Interactive Camoufox sessions now launch the display directly (profile prefs + `--profile ... -no-remote`) and keep the child in the runner lifecycle; scheduled jobs still use the Core path. Verified VNC received 95 RFB frames on image `v0.1.54`.
+- **Runner images:** production `registry.fly.io/keres-cloud-runner-production:v0.1.54`, digest `sha256:db72e5ac...`; Worker `KERES_CLOUD_IMAGE` updated for production and staging.
+- **Updater signing:** used the existing `C:\Users\Administrator\.keres\release\keres.key` + `.password`; MSI/NSIS and both updater signatures were produced successfully.
+- **Deployed:** production API `3c9d7bbb-0f10-4ab0-b98c-a328d972b80c`; staging API `8aecbf9a-4d0f-4797-8693-10f274feeae9`; PWA `c7654aec-ef4c-403a-9d94-2f0a1ab376f8`.
+- **Desktop binary:** `45,931,520` bytes, SHA-256 `C8780AAC4C5619C32BB43A55741EF3CD197DA8AF232974D714997A002619A1BA`.
+- **MSI:** `26,501,120` bytes, SHA-256 `89604DF7C81E1706FEAA88A3D70D6962E15FD25FB859F77D8927E28F89542E87`.
+- **NSIS:** `18,948,856` bytes, SHA-256 `CC94525A3A1CA9326621A549651D63E5B5C4DA60D42FB06BC79ACEB98497CA90`.
+- **Validation:** server typecheck + 40 cloud tests; root typecheck; lint 0 errors; PWA build; signed desktop MSI/NSIS build. Disk was tight (C: had ~93 MB free before cleanup); release target was cleaned and rebuilt.
+
+### Final remaining-scope correction
+
+- **Runner image superseded upstream:** final production image is `v0.1.55` (`sha256:78dea187...`). Worker secrets now point to it.
+- **Login URL correction:** Camoufox ignores window-focus-only X11 input; the runner now sends `ctrl+l`, URL text, and Return with `--window <id>`. Verified manually on Camoufox: title changed to `Example Domain — Camoufox`.
+- **Camoufox interactive fix verified:** image launch produced a real Camoufox window and noVNC frames; the Core BiDi readiness gate is bypassed only for interactive Camoufox. Scheduled Camoufox automation still uses the Core path and remains limited by Camoufox's Juggler-only protocol.
+- **Final Worker versions:** production `17617620-360b-4de3-8b1c-73253f246df2`; staging `05921b44-6d17-468e-b082-27a61068f4eb`.
+- **Network card verified:** Cloud page shows `Network`, Fixed IP hours, Data used, and Total cost once a runner exists.
+- **No cloud machines remain running.**
+
+### Camoufox BiDi correction (final)
+
+- **The Juggler conclusion was wrong.** A clean Camoufox profile launched with `--remote-debugging-port` prints `WebDriver BiDi listening on ws://127.0.0.1:<port>`; Camoufox’s BiDi works in this image.
+- **Real cause:** Core’s default 30s startup readiness window was too short for Camoufox cold starts with the restored cloud profile. The session-restore prefs alone did not prevent BiDi (tested with `browser.startup.page=3` + `sessionstore` prefs).
+- **Final fix:** removed `launch_camoufox_display`; interactive Camoufox uses `core.profiles.launch` again. Added `KERES_CAMOUFOX_STARTUP_TIMEOUT_MS=90000` in the cloud runner and Camoufox provider support for it.
+- **Verified on image `v0.1.56`:** Camoufox logged `WebDriver BiDi listening`, completed RemoteAgent connection, loaded `Example Domain — Camoufox`, and noVNC received 52 RFB frames.
+- **Persistent tabs remain enabled** via Gecko session restore; Chromium continues using `--restore-last-session`.
+- **Final image:** `registry.fly.io/keres-cloud-runner-production:v0.1.56`, digest `sha256:a6b593fd...`.
+- **Final Worker versions:** production `0080319b-848e-4799-88c0-3bc93dffadd0`; staging `e43059ca-28bd-4980-84da-24899e8b0206`.
+- **No cloud machines remain running.**

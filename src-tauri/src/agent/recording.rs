@@ -1,7 +1,7 @@
 //! Task recording + LLM-free playback (recording/playback stage).
 //!
 //! A recording is a versioned, structured capture of every tool call an
-//! agent made during one execution â€” the exact arguments the model sent and
+//! agent made during one execution — the exact arguments the model sent and
 //! the exact result the tool returned. That full-fidelity stream is the
 //! "compiled program" for a task: it can be re-executed deterministically
 //! without any model, and later fed to the scheduler as a runnable unit.
@@ -9,14 +9,14 @@
 //! ```text
 //! Agent run (LLM)                        Playback run (LLM-free)
 //!   RunContext::invoke_tool                  PlaybackRunner
-//!        â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”                 â”‚
-//!        â”œâ”€â”€â”¤ RecordingWriter   â”œâ”€â”€â–º recordings/  â”‚
-//!        â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜     <id>.json   â”‚
-//!        â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â–º shared tool dispatch
+//!        │  ┌───────────────────┐                 │
+//!        ├──┤ RecordingWriter   ├──► recordings/  │
+//!        │  └───────────────────┘     <id>.json   │
+//!        └────────────────────────────────────────┴──► shared tool dispatch
 //! ```
 //!
-//! SECURITY (AGENTS.md Â§22): recordings contain the full arguments and
-//! results â€” including generated credentials, cookies, and page payloads.
+//! SECURITY (AGENTS.md §22): recordings contain the full arguments and
+//! results — including generated credentials, cookies, and page payloads.
 //! They are an opt-in local artifact stored beside profile data and must
 //! never be committed, logged, or surfaced in traces.
 
@@ -92,7 +92,7 @@ pub struct RecordingStep {
 
 /// A snapshot ref id resolved at record time: its stable CSS selector plus the
 /// snapshot element's semantic identity (tag/role/name/text). The semantic
-/// identity powers locator regeneration on replay â€” when the recorded selector
+/// identity powers locator regeneration on replay — when the recorded selector
 /// no longer matches a drifted page, replay re-derives the element by identity,
 /// the same way the agent's brain finds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -770,7 +770,7 @@ fn rewrite_into(value: &mut serde_json::Value, map: &HashMap<&str, &str>) {
 /// returns the pairs that differ. A recorded evaluate result and its live
 /// counterpart are structurally identical (same script, same shape) but carry
 /// different generated values (temp emails, confirmation codes, timestamps).
-/// These pairs are the recordedâ†’live substitutions replay must apply to every
+/// These pairs are the recorded→live substitutions replay must apply to every
 /// later step that embedded the recorded value.
 pub(crate) fn differing_string_pairs(
     recorded: &serde_json::Value,
@@ -889,7 +889,7 @@ pub(crate) fn merge_substitutions(
 }
 
 /// Compares a replayed step's live result against the recorded one. A
-/// difference is a deviation, never a hard failure â€” ephemeral payloads
+/// difference is a deviation, never a hard failure — ephemeral payloads
 /// (timestamps, page ids, ad contents) legitimately drift between runs.
 /// `None` means the live result matches the recording.
 pub(crate) fn deviation_between(
@@ -912,7 +912,7 @@ pub(crate) fn deviation_between(
 fn summarize(value: &serde_json::Value) -> String {
     let text = value.to_string();
     if text.len() > 140 {
-        format!("{}â€¦", &text[..137])
+        format!("{}…", &text[..137])
     } else {
         text
     }

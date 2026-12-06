@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use crate::errors::KeresError;
 
 /// How long we wait for `--version` before giving up on a candidate.
-pub const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+pub const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Hides the probe's window on Windows. Version probes are background work:
 /// they must never flash a console (or any transient) window while the user

@@ -218,7 +218,7 @@ pub struct ElementStates {
 }
 
 /// A normalized, machine-readable view of a page optimized for automation and
-/// AI consumption â€” never a raw DOM dump.
+/// AI consumption — never a raw DOM dump.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageSnapshot {
@@ -355,7 +355,7 @@ pub struct FrameInfo {
 }
 
 /// Network observation summary. Keres observes request/response metadata only;
-/// bodies are never captured by default (privacy, AGENTS.md Â§22).
+/// bodies are never captured by default (privacy, AGENTS.md §22).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkRequestSummary {
@@ -415,7 +415,7 @@ pub enum LoadState {
 )]
 pub enum UrlPattern {
     /// Internally-tagged newtype variants cannot carry plain strings through
-    /// serde, so patterns are struct variants (`{"type":"exact","value":â€¦}`).
+    /// serde, so patterns are struct variants (`{"type":"exact","value":…}`).
     Exact {
         value: String,
     },
@@ -791,7 +791,7 @@ pub struct StorageOriginState {
 }
 
 /// The Playwright-compatible `storageState` document: cookies plus per-origin
-/// storage. Cookie values are sensitive and must never be logged (Â§22).
+/// storage. Cookie values are sensitive and must never be logged (§22).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageStateModel {

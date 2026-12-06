@@ -17,6 +17,13 @@ const ALLOWED_API = [
   "/v1/notifications",
   "/v1/devices",
   "/v1/billing/",
+  "/v1/orgs",
+  "/v1/orgs/",
+  "/v1/client/",
+  "/v1/announcements",
+  "/v1/llm/chat",
+  "/v1/llm/",
+  "/v1/admin/",
 ];
 
 function securityHeaders(response) {
@@ -92,6 +99,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const normalized = url.pathname.replace(/\/+$/, "") || "/";
+    if (normalized === "/operator") {
+      return Response.redirect(`${url.origin}/admin`, 308);
+    }
     if (
       url.hostname === "app.keresruntime.com" &&
       request.headers.get("x-keres-docs-proxy") !== "1"

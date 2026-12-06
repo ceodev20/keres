@@ -1,4 +1,4 @@
-//! CDP session adapter (Stages 9Ã¢â‚¬â€œ10).
+//! CDP session adapter (Stages 9–10).
 //!
 //! Wraps a persistent Chromium DevTools Protocol connection at the **browser**
 //! level (the `/devtools/browser/<id>` WebSocket). Page lifecycle operations

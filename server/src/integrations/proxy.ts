@@ -98,6 +98,102 @@ interface CallBody {
   body?: unknown;
 }
 
+interface CachedAuthConfig {
+  composio_auth_config_id: string;
+  toolkit: string;
+  auth_scheme: string;
+  name: string;
+  managed: boolean;
+  status: string;
+}
+
+function supabaseAuth(env: Env): { url: string; key: string } | null {
+  const url = env.SUPABASE_URL?.trim().replace(/\/$/, "");
+  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  return url && key ? { url, key } : null;
+}
+
+function authConfigEnvironment(env: Env): string {
+  return env.KERES_ENVIRONMENT === "staging" ? "staging" : "production";
+}
+
+async function cachedAuthConfig(
+  env: Env,
+  toolkit: string,
+): Promise<CachedAuthConfig | null> {
+  const db = supabaseAuth(env);
+  if (!db) return null;
+  const res = await fetch(
+    `${db.url}/rest/v1/keres_connector_auth_configs?environment=eq.${encodeURIComponent(authConfigEnvironment(env))}` +
+      `&toolkit=eq.${encodeURIComponent(toolkit)}&status=eq.ENABLED&select=composio_auth_config_id,toolkit,auth_scheme,name,managed,status` +
+      `&order=last_used_at.desc&limit=1`,
+    { headers: { apikey: db.key, authorization: `Bearer ${db.key}` } },
+  );
+  if (!res.ok) return null;
+  const rows = (await res.json()) as CachedAuthConfig[];
+  return rows[0] ?? null;
+}
+
+async function rememberAuthConfig(
+  env: Env,
+  toolkit: string,
+  payload: unknown,
+): Promise<void> {
+  const db = supabaseAuth(env);
+  if (!db) return;
+  const root = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {};
+  const config = (root.auth_config && typeof root.auth_config === "object"
+    ? root.auth_config
+    : {}) as Record<string, unknown>;
+  const id = typeof config.id === "string" ? config.id : "";
+  if (!id) return;
+  const authScheme =
+    typeof config.auth_scheme === "string"
+      ? config.auth_scheme
+      : typeof config.authScheme === "string"
+        ? config.authScheme
+        : "";
+  const name = typeof config.name === "string" ? config.name : "";
+  const managed =
+    config.is_composio_managed === true || config.isComposioManaged === true;
+  const now = new Date().toISOString();
+  await fetch(
+    `${db.url}/rest/v1/keres_connector_auth_configs?on_conflict=environment,toolkit,auth_scheme`,
+    {
+      method: "POST",
+      headers: {
+        apikey: db.key,
+        authorization: `Bearer ${db.key}`,
+        "content-type": "application/json",
+        prefer: "resolution=merge-duplicates,return=minimal",
+      },
+      body: JSON.stringify({
+        id: `${authConfigEnvironment(env)}:${toolkit}:${authScheme || "managed"}`,
+        environment: authConfigEnvironment(env),
+        toolkit,
+        auth_scheme: authScheme,
+        composio_auth_config_id: id,
+        name,
+        managed,
+        status: "ENABLED",
+        last_used_at: now,
+      }),
+    },
+  );
+}
+
+function authConfigResponse(cached: CachedAuthConfig): Response {
+  return json({
+    toolkit: { slug: cached.toolkit },
+    auth_config: {
+      id: cached.composio_auth_config_id,
+      name: cached.name,
+      auth_scheme: cached.auth_scheme,
+      is_composio_managed: cached.managed,
+      status: cached.status,
+    },
+  });
+}
 async function handleCall(ctx: IntegrationsContext, req: Request, env: Env): Promise<Response> {
   const key = env.COMPOSIO_API_KEY?.trim();
   if (!key) {
@@ -182,6 +278,21 @@ async function handleCall(ctx: IntegrationsContext, req: Request, env: Env): Pro
     }
   }
 
+  let authConfigToolkit = "";
+  if (method === "POST" && path === "/auth_configs" && body && typeof body === "object") {
+    const record = body as Record<string, unknown>;
+    const toolkit = record.toolkit;
+    if (typeof toolkit === "string") authConfigToolkit = toolkit.trim().toLowerCase();
+    else if (toolkit && typeof toolkit === "object") {
+      const slug = (toolkit as Record<string, unknown>).slug;
+      if (typeof slug === "string") authConfigToolkit = slug.trim().toLowerCase();
+    }
+  }
+  if (authConfigToolkit) {
+    const cached = await cachedAuthConfig(env, authConfigToolkit);
+    if (cached) return authConfigResponse(cached);
+  }
+
   const init: RequestInit = {
     method,
     headers: { "x-api-key": key, accept: "application/json" },
@@ -196,6 +307,13 @@ async function handleCall(ctx: IntegrationsContext, req: Request, env: Env): Pro
 
   if (upstream.ok && rule.execute) {
     await noteExecution(env, accountId, ctx.now());
+  }
+  if (upstream.ok && method === "POST" && path === "/auth_configs" && authConfigToolkit) {
+    try {
+      await rememberAuthConfig(env, authConfigToolkit, JSON.parse(payload || "{}"));
+    } catch {
+      // Cache write must never block the successful provider response.
+    }
   }
   if (!upstream.ok) {
     return new Response(payload || JSON.stringify({ error: "provider_error" }), {
@@ -232,3 +350,7 @@ async function ownsAccount(
     return String(record.id ?? "") === accountId;
   });
 }
+
+
+
+

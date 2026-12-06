@@ -4,8 +4,8 @@
 //! browser. Every operation passes through the same pipeline:
 //!
 //! ```text
-//! Request â†’ Session validation â†’ Permission â†’ Capability â†’ Input validation
-//!   â†’ Execution â†’ Result normalization â†’ Event/Audit â†’ Response
+//! Request → Session validation → Permission → Capability → Input validation
+//!   → Execution → Result normalization → Event/Audit → Response
 //! ```
 //!
 //! The manager talks only to the session's [`AutomationBackend`]; CDP and BiDi

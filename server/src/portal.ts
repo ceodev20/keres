@@ -328,7 +328,7 @@ export function adminPage(): string {
     `if(x.status===200){loadBroadcasts();}else{err("Delete failed.");}});};}` +
     `});};` +
     `document.getElementById('unlock').onclick=function(){` +
-    `KEY=document.getElementById('key').value;err("");` +
+    `KEY=document.getElementById('key').value.trim();err("");` +
     `api('/v1/admin/accounts?limit=1').then(function(r){` +
     `if(r.status===200){document.getElementById('app').hidden=false;document.getElementById('unlockRow').hidden=true;loadOverview();loadList("");}` +
     `else if(r.status===503){err("The operator console is disabled on this backend (no key configured).");}` +
@@ -420,8 +420,9 @@ export function adminPage(): string {
     `(anomalies?"<h1>Anomalies</h1><p>"+anomalies+"</p>":"")+` +
     `(alerts?"<p>"+alerts+"</p>":"")+` +
     `"<h1>"+planLine+"</h1>"+` +
-    `'<div class="row"><input id="pdays" type="text" placeholder="Pro days, e.g. 30 (blank = no expiry)">'+` +
-    `'<button id="pgrant">Grant Pro</button><button id="prevoke">Set Free</button></div>'+` +
+    `'<div class="row"><select id="pplan"><option value="pro">Pro</option><option value="agency">Agency</option></select>'+` +
+    `'<input id="pdays" type="text" placeholder="Days, e.g. 30 (blank = no expiry)">'+` +
+    `'<button id="pgrant">Grant plan</button><button id="prevoke">Set Free</button></div>'+` +
     `'<div class="row"><button class="danger" id="adelete">Delete account</button></div>'+` +
     `'<div class="row"><input id="reason" type="text" placeholder="Suspension reason (required, for your records)">'+` +
     `'<input id="umsg" type="text" placeholder="Message the user sees in the app (optional)">'+` +
@@ -444,10 +445,11 @@ export function adminPage(): string {
     `if(pg){pg.onclick=function(){` +
     `var raw=document.getElementById('pdays').value.trim();` +
     `var days=raw===""?0:parseInt(raw,10);` +
+    `var plan=document.getElementById('pplan').value;` +
     `if(!isFinite(days)||days<0||days>3650){err("Days must be blank or 0 - 3650.");return;}` +
     `var label=days>0?days+" days":"no expiry";` +
-    `if(!confirm("Grant Pro to "+a.id+" for "+label+"?"))return;` +
-    `api('/v1/admin/accounts/'+encodeURIComponent(a.id)+'/plan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({plan:"pro",days:days})}).then(function(x){` +
+    `if(!confirm("Grant "+plan+" to "+a.id+" for "+label+"?"))return;` +
+    `api('/v1/admin/accounts/'+encodeURIComponent(a.id)+'/plan',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({plan:plan,days:days})}).then(function(x){` +
     `if(x.status===200){loadDetail(a.id);loadList(document.getElementById('q').value);}else{err((x.body&&x.body.message)||"Grant failed.");}});};}` +
     `var pr=document.getElementById('prevoke');` +
     `if(pr){pr.onclick=function(){` +

@@ -3,6 +3,7 @@
 //! The desktop never talks to Fly or the provider. It presents the user's
 //! Keres session token to the backend, which owns machine/job orchestration.
 
+use std::path::Path;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,19 @@ pub struct ControlClient {
     agent: ureq::Agent,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LatestBundleDto {
+    pub bundle_id: String,
+    pub profile_group_id: String,
+    pub source: String,
+    pub revision: u64,
+    pub sha256: String,
+    pub bytes: u64,
+    pub created_at_ms: u64,
+    pub download_path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudMachineSpecsDto {
@@ -23,6 +37,10 @@ pub struct CloudMachineSpecsDto {
     pub memory_mb: u64,
     pub storage_gb: u64,
     pub region: String,
+}
+
+fn default_connection_mode() -> String {
+    "automatic".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,8 +54,18 @@ pub struct CloudMachineDto {
     #[serde(default)]
     pub volume_gb: u64,
     pub key_mode: String,
+    #[serde(default = "default_connection_mode")]
+    pub connection_mode: String,
+    #[serde(default)]
+    pub fixed_ip: String,
     pub state: String,
     pub image_version: String,
+    #[serde(default)]
+    pub runner_version: String,
+    #[serde(default)]
+    pub task_schema_version: u32,
+    #[serde(default)]
+    pub ready_at_ms: u64,
     #[serde(default)]
     pub last_wake_at_ms: u64,
     #[serde(default)]
@@ -177,11 +205,15 @@ pub struct CloudStatusDto {
 #[serde(rename_all = "camelCase")]
 pub struct EnableCloudRequest {
     pub mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     pub profile_group_id: String,
     pub region: String,
     pub size: String,
     pub cloud_pack: String,
     pub key_mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -190,6 +222,8 @@ struct RunNowRequest<'a> {
     task_id: &'a str,
     task_name: &'a str,
     profile_group_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -204,6 +238,8 @@ pub struct CloudEnrollDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SyncTaskCatalogRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<&'a str>,
     tasks: Vec<SyncTaskCatalogEntry<'a>>,
 }
 
@@ -218,6 +254,8 @@ struct SyncTaskCatalogEntry<'a> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SyncProfileCatalogRequest<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<&'a str>,
     profiles: Vec<SyncProfileCatalogEntry<'a>>,
 }
 
@@ -259,7 +297,13 @@ struct RemotePasskeyList {
 pub struct RemoteLoginDto {
     pub session_id: String,
     #[serde(default)]
+    pub profile_id: String,
+    #[serde(default)]
     pub websocket_url: String,
+    #[serde(default)]
+    pub ws_url: String,
+    #[serde(default)]
+    pub control_url: String,
     pub view_url: String,
     pub token: String,
     pub expires_at_ms: u64,
@@ -269,12 +313,17 @@ pub struct RemoteLoginDto {
 #[serde(rename_all = "camelCase")]
 struct SyncBundleRequest<'a> {
     profile_group_id: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<&'a str>,
     revision: u64,
     sha256: &'a str,
     bytes: u64,
     key_mode: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     data_key_b64: Option<&'a str>,
+    source: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    base_bundle_id: &'a str,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +401,8 @@ pub struct CloudScheduleDefinitionDto {
 #[serde(rename_all = "camelCase")]
 pub struct SyncScheduleRequest<'a> {
     pub task_id: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub workspace_id: &'a str,
     pub task_name: &'a str,
     pub schedule_label: &'a str,
     pub profile_group_id: &'a str,
@@ -438,23 +489,29 @@ impl ControlClient {
     /// control plane can wrap it with the escrow secret (ADR-061).
     pub fn sync_bundle(
         &self,
+        workspace_id: Option<&str>,
         profile_group_id: &str,
         revision: u64,
         sha256: &str,
         bytes: u64,
         key_mode: &str,
         data_key_b64: Option<&str>,
+        base_bundle_id: &str,
+        source: &str,
         bundle_bytes: &[u8],
     ) -> Result<String, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/profiles/sync")
             .send_json(SyncBundleRequest {
                 profile_group_id,
+                workspace_id: workspace_id.filter(|id| !id.is_empty()),
                 revision,
                 sha256,
                 bytes,
                 key_mode,
                 data_key_b64,
+                source,
+                base_bundle_id,
             })
             .map_err(transport)?;
         let synced: SyncedBundleResponse = response
@@ -551,6 +608,7 @@ impl ControlClient {
     }
     pub fn sync_task_catalog(
         &self,
+        workspace_id: Option<&str>,
         profile_group_id: &str,
         tasks: &[(String, String)],
     ) -> Result<u64, KeresError> {
@@ -565,7 +623,10 @@ impl ControlClient {
             .collect();
         let response = self
             .request("POST", "/v1/cloud/tasks/sync")
-            .send_json(SyncTaskCatalogRequest { tasks: entries })
+            .send_json(SyncTaskCatalogRequest {
+                workspace_id: workspace_id.filter(|id| !id.is_empty()),
+                tasks: entries,
+            })
             .map_err(transport)?;
         let body: serde_json::Value = response
             .into_json()
@@ -578,6 +639,7 @@ impl ControlClient {
 
     pub fn sync_profile_catalog(
         &self,
+        workspace_id: Option<&str>,
         profiles: &[(String, String, String)],
     ) -> Result<u64, KeresError> {
         let entries = profiles
@@ -593,7 +655,10 @@ impl ControlClient {
             .collect();
         let response = self
             .request("POST", "/v1/cloud/profiles/catalog/sync")
-            .send_json(SyncProfileCatalogRequest { profiles: entries })
+            .send_json(SyncProfileCatalogRequest {
+                workspace_id: workspace_id.filter(|id| !id.is_empty()),
+                profiles: entries,
+            })
             .map_err(transport)?;
         let body: serde_json::Value = response
             .into_json()
@@ -610,10 +675,17 @@ impl ControlClient {
             .map_err(transport)?;
         Ok(())
     }
-    pub fn enroll_byo(&self, profile_group_id: &str) -> Result<CloudEnrollDto, KeresError> {
+    pub fn enroll_byo(
+        &self,
+        profile_group_id: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<CloudEnrollDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/enroll")
-            .send_json(serde_json::json!({ "profileGroupId": profile_group_id }))
+            .send_json(serde_json::json!({
+                "profileGroupId": profile_group_id,
+                "workspaceId": workspace_id.filter(|id| !id.is_empty())
+            }))
             .map_err(transport)?;
         response
             .into_json()
@@ -625,15 +697,24 @@ impl ControlClient {
             "POST",
             &format!("/v1/cloud/remote-login/{session_id}/close"),
         )
+        .timeout(Duration::from_secs(90))
         .send_json(serde_json::json!({}))
         .map_err(transport)?;
         Ok(())
     }
-    pub fn list_cloud_files(&self, path: &str) -> Result<CloudFilesListDto, KeresError> {
+    pub fn list_cloud_files(
+        &self,
+        workspace_id: &str,
+        path: &str,
+    ) -> Result<CloudFilesListDto, KeresError> {
         let response = self
             .request(
                 "GET",
-                &format!("/v1/cloud/files?path={}", encode_query(path)),
+                &format!(
+                    "/v1/cloud/files?path={}&workspaceId={}",
+                    encode_query(path),
+                    encode_query(workspace_id)
+                ),
             )
             .call()
             .map_err(transport)?;
@@ -644,6 +725,7 @@ impl ControlClient {
 
     pub fn upload_cloud_file(
         &self,
+        workspace_id: &str,
         path: &str,
         local_path: &str,
     ) -> Result<CloudFileEntryDto, KeresError> {
@@ -652,7 +734,11 @@ impl ControlClient {
         let response = self
             .request(
                 "POST",
-                &format!("/v1/cloud/files/upload?path={}", encode_query(path)),
+                &format!(
+                    "/v1/cloud/files/upload?path={}&workspaceId={}",
+                    encode_query(path),
+                    encode_query(workspace_id)
+                ),
             )
             .timeout(Duration::from_secs(300))
             .set("content-type", "application/octet-stream")
@@ -663,7 +749,62 @@ impl ControlClient {
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
 
-    pub fn download_cloud_file(&self, path: &str, destination: &str) -> Result<u64, KeresError> {
+    /// Latest encrypted profile bundle for a profile group, if one exists.
+    pub fn latest_bundle(
+        &self,
+        workspace_id: &str,
+        profile_group_id: &str,
+    ) -> Result<LatestBundleDto, KeresError> {
+        self.latest_bundle_optional(workspace_id, profile_group_id)?
+            .ok_or_else(|| cloud_error("CLOUD_JOB_NOT_FOUND", "No cloud profile state exists yet."))
+    }
+
+    /// Latest bundle, treating HTTP 404 as "this profile has no cloud state"
+    /// instead of a transport failure. Launch sync uses this to stay local-first.
+    pub fn latest_bundle_optional(
+        &self,
+        workspace_id: &str,
+        profile_group_id: &str,
+    ) -> Result<Option<LatestBundleDto>, KeresError> {
+        let response = self
+            .request(
+                "GET",
+                &format!(
+                    "/v1/cloud/profiles/{}/latest?workspaceId={}",
+                    encode_query(profile_group_id),
+                    encode_query(workspace_id)
+                ),
+            )
+            .call();
+        match response {
+            Ok(response) => response
+                .into_json()
+                .map(Some)
+                .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string())),
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(error) => Err(transport(error)),
+        }
+    }
+
+    pub fn download_bundle(&self, path: &str, destination: &Path) -> Result<(), KeresError> {
+        let response = self
+            .request("GET", path)
+            .timeout(Duration::from_secs(300))
+            .call()
+            .map_err(transport)?;
+        let mut reader = response.into_reader();
+        let mut file = std::fs::File::create(destination)
+            .map_err(|error| KeresError::io("unable to create cloud bundle", error))?;
+        std::io::copy(&mut reader, &mut file)
+            .map_err(|error| KeresError::io("unable to write cloud bundle", error))?;
+        Ok(())
+    }
+    pub fn download_cloud_file(
+        &self,
+        workspace_id: &str,
+        path: &str,
+        destination: &str,
+    ) -> Result<u64, KeresError> {
         if destination.trim().is_empty() {
             return Err(cloud_error(
                 "CLOUD_INVALID_REQUEST",
@@ -673,7 +814,11 @@ impl ControlClient {
         let response = self
             .request(
                 "GET",
-                &format!("/v1/cloud/files/download?path={}", encode_query(path)),
+                &format!(
+                    "/v1/cloud/files/download?path={}&workspaceId={}",
+                    encode_query(path),
+                    encode_query(workspace_id)
+                ),
             )
             .timeout(Duration::from_secs(300))
             .call()
@@ -686,36 +831,62 @@ impl ControlClient {
         Ok(bytes)
     }
 
-    pub fn delete_cloud_path(&self, path: &str) -> Result<(), KeresError> {
+    pub fn delete_cloud_path(&self, workspace_id: &str, path: &str) -> Result<(), KeresError> {
         self.request(
             "DELETE",
-            &format!("/v1/cloud/files?path={}", encode_query(path)),
+            &format!(
+                "/v1/cloud/files?path={}&workspaceId={}",
+                encode_query(path),
+                encode_query(workspace_id)
+            ),
         )
         .call()
         .map_err(transport)?;
         Ok(())
     }
 
-    pub fn create_cloud_folder(&self, path: &str) -> Result<CloudFileEntryDto, KeresError> {
+    pub fn create_cloud_folder(
+        &self,
+        workspace_id: &str,
+        path: &str,
+    ) -> Result<CloudFileEntryDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/files/folder")
-            .send_json(serde_json::json!({ "path": path }))
+            .send_json(serde_json::json!({ "path": path, "workspaceId": workspace_id }))
             .map_err(transport)?;
         response
             .into_json()
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
 
-    pub fn copy_cloud_path(&self, from: &str, to: &str) -> Result<(), KeresError> {
+    pub fn copy_cloud_path(
+        &self,
+        workspace_id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<(), KeresError> {
         self.request("POST", "/v1/cloud/files/copy")
-            .send_json(serde_json::json!({ "from": from, "to": to }))
+            .send_json(serde_json::json!({
+                "from": from,
+                "to": to,
+                "workspaceId": workspace_id,
+            }))
             .map_err(transport)?;
         Ok(())
     }
 
-    pub fn move_cloud_path(&self, from: &str, to: &str) -> Result<(), KeresError> {
+    pub fn move_cloud_path(
+        &self,
+        workspace_id: &str,
+        from: &str,
+        to: &str,
+    ) -> Result<(), KeresError> {
         self.request("POST", "/v1/cloud/files/move")
-            .send_json(serde_json::json!({ "from": from, "to": to }))
+            .send_json(serde_json::json!({
+                "from": from,
+                "to": to,
+                "workspaceId": workspace_id,
+            }))
             .map_err(transport)?;
         Ok(())
     }
@@ -730,7 +901,12 @@ impl ControlClient {
             .request("POST", "/v1/billing/checkout")
             .send_json(serde_json::json!({
                 "accountId": account_id,
-                "productKey": product_key,
+                "sku": match product_key {
+                    "base" => "plan_pro",
+                    "compute" | "compute_once" => "pack_60k",
+                    "storage" | "storage_once" => "pack_10k",
+                    _ => "plan_pro",
+                },
                 "quantity": quantity,
             }))
             .map_err(transport)?;
@@ -824,11 +1000,14 @@ impl ControlClient {
             .unwrap_or(0))
     }
 
-    pub fn status(&self) -> Result<CloudStatusDto, KeresError> {
-        let response = self
-            .request("GET", "/v1/cloud/status")
-            .call()
-            .map_err(transport)?;
+    pub fn status(&self, workspace_id: Option<&str>) -> Result<CloudStatusDto, KeresError> {
+        let path = match workspace_id {
+            Some(id) if !id.is_empty() => {
+                format!("/v1/cloud/status?workspaceId={}", encode_query(id))
+            }
+            _ => "/v1/cloud/status".to_string(),
+        };
+        let response = self.request("GET", &path).call().map_err(transport)?;
         response
             .into_json()
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
@@ -863,6 +1042,7 @@ impl ControlClient {
         task_id: &str,
         task_name: &str,
         profile_group_id: &str,
+        workspace_id: Option<&str>,
     ) -> Result<CloudJobDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/run-now")
@@ -870,6 +1050,7 @@ impl ControlClient {
                 task_id,
                 task_name,
                 profile_group_id,
+                workspace_id: workspace_id.filter(|id| !id.is_empty()),
             })
             .map_err(transport)?;
         response

@@ -23,6 +23,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("../stores/profileStore", () => ({
+  useProfileStore: {
+    getState: () => ({ profiles: [{ id: "profile_1" }] }),
+  },
+}));
 vi.mock("./task", () => ({
   duplicateTask: mocks.duplicateTask,
   listTasks: mocks.listTasks,
@@ -31,7 +36,11 @@ vi.mock("./task", () => ({
   pauseSchedule: mocks.pauseSchedule,
 }));
 
-import { copyTaskToCloud, startCloudScheduleOnServer } from "./cloud";
+import {
+  copyTaskToCloud,
+  moveScheduleToCloudAndStart,
+  startCloudScheduleOnServer,
+} from "./cloud";
 
 function task(overrides: Partial<TaskDefinition> = {}): TaskDefinition {
   return {
@@ -79,7 +88,7 @@ beforeEach(() => {
   mocks.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     if (command === "cloud_status") {
       return {
-        machines: [{ machineId: "m1", profileGroupId: "pg_main" }],
+        machines: [{ machineId: "m1", profileGroupId: "profile_1" }],
         schedules: mocks.statusSchedules,
         jobs: [],
       };
@@ -94,7 +103,7 @@ beforeEach(() => {
           taskId,
           scheduleId: "cs_1",
           state: "queued",
-          profileGroupId: "pg_main",
+          profileGroupId: "profile_1",
           taskName: "Daily report (Cloud)",
           runAtMs: 0,
           recurrence: "daily",
@@ -154,7 +163,51 @@ describe("cloud copy orchestration", () => {
     });
     expect(mocks.invoke).toHaveBeenCalledWith("cloud_run_now", {
       taskId: "copy_1",
-      profileGroupId: "pg_main",
+      profileGroupId: "profile_1",
+      workspaceId: "",
     });
+  });
+
+  it("moves and starts a schedule atomically before disabling the local one", async () => {
+    mocks.duplicateTask.mockResolvedValue(
+      task({ id: "copy_1", name: "Daily report (Cloud)", executionTarget: "cloud" }),
+    );
+
+    const copy = await moveScheduleToCloudAndStart(task());
+
+    expect(copy.id).toBe("copy_1");
+    expect(mocks.invoke).toHaveBeenCalledWith("cloud_schedule_action", {
+      scheduleId: "cs_1",
+      action: "resume",
+    });
+    expect(mocks.invoke).toHaveBeenCalledWith("cloud_run_now", {
+      taskId: "copy_1",
+      profileGroupId: "profile_1",
+      workspaceId: "",
+    });
+    expect(mocks.pauseSchedule).toHaveBeenCalledWith("task_src");
+  });
+
+  it("removes a newly created cloud copy when the move cannot start", async () => {
+    mocks.duplicateTask.mockResolvedValue(
+      task({ id: "copy_1", name: "Daily report (Cloud)", executionTarget: "cloud" }),
+    );
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "cloud_status") {
+        return { machines: [{ machineId: "m1", taskSchemaVersion: 4 }], schedules: [], jobs: [] };
+      }
+      if (command === "cloud_sync_schedule") return undefined;
+      if (command === "cloud_sync_profile") return {};
+      if (command === "cloud_sync_task_catalog") return 0;
+      if (command === "cloud_task_delete") return undefined;
+      return undefined;
+    });
+
+    await expect(moveScheduleToCloudAndStart(task())).rejects.toThrow(
+      "Cloud did not create the schedule",
+    );
+    expect(mocks.invoke).toHaveBeenCalledWith("cloud_task_delete", { taskId: "copy_1" });
+    expect(mocks.deleteTask).toHaveBeenCalledWith("copy_1");
+    expect(mocks.pauseSchedule).not.toHaveBeenCalled();
   });
 });

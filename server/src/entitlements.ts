@@ -4,7 +4,7 @@
 // (does the build implement it yet?) is a separate desktop concern — the
 // backend only reports entitlement.
 
-import { CLOUD_PACKS } from "./cloud/packs.js";
+import { CLOUD_PACKS, PLAN_CLOUD_FILES_BYTES } from "./cloud/packs.js";
 import { FREE_PROFILE_CAP } from "./security.js";
 import type { BackendEntitlement, Plan } from "./types.js";
 
@@ -22,7 +22,7 @@ export function entitlementForPlan(plan: Plan): BackendEntitlement {
       cloudPack: "balanced",
       computeMinutesLimit: CLOUD_PACKS.balanced.computeMinutes,
       volumeGb: CLOUD_PACKS.balanced.volumeGb,
-      cloudFilesQuotaBytes: CLOUD_PACKS.balanced.cloudFilesBytes,
+      cloudFilesQuotaBytes: PLAN_CLOUD_FILES_BYTES,
       addonComputeQuantity: 0,
       addonStorageActive: false,
       addonStorageQuantity: 0,

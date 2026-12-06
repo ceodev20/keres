@@ -59,10 +59,13 @@ pub struct ComposioManager {
     remote_override: std::sync::RwLock<Option<RemoteConfig>>,
     /// Entitlement gate installed by the runtime (desktop + CLI). `None` in
     /// unit tests, which bypass by construction; both production runtimes
-    /// install it, so every `execute` �?" IPC, recorder, CLI �?" passes through
+    /// install it, so every `execute` —?" IPC, recorder, CLI —?" passes through
     /// the Pro-or-grandfathered check exactly once, inside the enterprise
     /// audit of the calling command.
     auth_gate: std::sync::RwLock<Option<Arc<crate::auth::AuthManager>>>,
+    /// Serializes on-demand auth-config creation so two clicks cannot create
+    /// duplicate project-level configs.
+    auth_config_lock: std::sync::Mutex<()>,
 }
 
 impl ComposioManager {
@@ -82,6 +85,7 @@ impl ComposioManager {
             mode: std::sync::RwLock::new(IntegrationMode::Byo),
             remote_override: std::sync::RwLock::new(None),
             auth_gate: std::sync::RwLock::new(None),
+            auth_config_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -519,6 +523,7 @@ impl ComposioManager {
     /// when creation fails (e.g. API-key-scheme services, scoped keys
     /// without config permissions), the caller falls back to guidance.
     pub fn ensure_auth_config_for(&self, toolkit: &str) -> Result<AuthConfig, KeresError> {
+        let _guard = self.auth_config_lock.lock().ok();
         if let Some(config) = self.default_auth_config_for(toolkit)? {
             return Ok(config);
         }

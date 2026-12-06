@@ -1,8 +1,8 @@
 //! Update manager (Stage 17).
 //!
-//! Owns the check â†’ download â†’ verify â†’ stage â†’ install pipeline. The
+//! Owns the check → download → verify → stage → install pipeline. The
 //! fetcher and installer are injected seams (ADR-017 D3), so every failure
-//! path â€” including signature refusal and oversize artifacts â€” is provable
+//! path — including signature refusal and oversize artifacts — is provable
 //! hermetically.
 
 use std::path::PathBuf;

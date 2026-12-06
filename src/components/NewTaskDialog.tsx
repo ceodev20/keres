@@ -21,6 +21,7 @@ export function NewTaskDialog({
   onRecordNew,
   startScheduled = false,
   initialRecordingId = "",
+  allowSchedule = true,
 }: {
   open: boolean;
   onClose: () => void;
@@ -30,6 +31,8 @@ export function NewTaskDialog({
   onRecordNew: () => void;
   /** Opened from Schedules: start with scheduling enabled. */
   startScheduled?: boolean;
+  /** When false, scheduling is deferred until after the task exists. */
+  allowSchedule?: boolean;
   /** Preselect a task flow when scheduling from an existing recording. */
   initialRecordingId?: string;
 }) {
@@ -205,13 +208,13 @@ export function NewTaskDialog({
                 </Button>
               </div>
             </Field>
-            {!startScheduled ? (
+            {!startScheduled && allowSchedule ? (
               <div className="flex items-center gap-3">
                 <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
                 <span className="text-sm text-text">Run on a schedule</span>
               </div>
             ) : null}
-            {scheduled ? (
+            {scheduled && allowSchedule ? (
               <div className="space-y-3">
                 <div>
                   <p className="mb-1 block text-xs font-medium text-muted">When</p>

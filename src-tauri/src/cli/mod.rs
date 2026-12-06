@@ -8,7 +8,7 @@
 //! Design notes (see `docs/core/CLI_ARCHITECTURE.md` and `api/CLI_API.md`):
 //!
 //! - Zero new dependencies: the argument parser below is hand-rolled and
-//!   fully unit-tested, keeping the binary small (AGENTS.md Â§26).
+//!   fully unit-tested, keeping the binary small (AGENTS.md §26).
 //! - `keres <resource> <action> [options]` is canonical; short DWIM verbs
 //!   (`open`, `run`, `stop`) are thin aliases over the same executors.
 //! - Human-readable tables by default, `--output json` for scripts.

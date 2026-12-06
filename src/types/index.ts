@@ -1,4 +1,4 @@
-﻿export type ErrorCategory =
+export type ErrorCategory =
   | "CONFIGURATION"
   | "STORAGE"
   | "RUNTIME"
@@ -2436,6 +2436,38 @@ export interface CloudMachineSpecs {
 
 export type CloudPack = "efficient" | "balanced" | "power";
 
+export type CloudConnectionMode = "automatic" | "fixed";
+
+export interface CloudLocation {
+  code: string;
+  name: string;
+  country: string;
+  geoRegion: string;
+  dataRateGroup: "standard" | "regional" | "premium";
+  requiresPaidPlan: boolean;
+}
+
+export interface CloudNetworkUsage {
+  id: string;
+  appName: string;
+  region: string;
+  kind: "fixed_ip" | "data";
+  bytes: number;
+  hours: number;
+  providerCostMicros: number;
+  credits: number;
+  periodStartMs: number;
+  periodEndMs: number;
+  createdAtMs: number;
+}
+
+export interface CloudNetworkUsageSummary {
+  entries: CloudNetworkUsage[];
+  totalCredits: number;
+  totalBytes: number;
+  totalHours: number;
+}
+
 export interface CloudMachine {
   machineId: string;
   provider: string;
@@ -2444,8 +2476,13 @@ export interface CloudMachine {
   size: string;
   volumeGb?: number;
   keyMode: "device" | "escrow";
+  connectionMode?: CloudConnectionMode;
+  fixedIp?: string;
   state: "stopped" | "waking" | "running" | "idle" | "stopping" | "error";
   imageVersion: string;
+  runnerVersion?: string;
+  taskSchemaVersion?: number;
+  readyAtMs?: number;
   lastWakeAtMs: number;
   lastSleepAtMs: number;
   specs?: CloudMachineSpecs;
@@ -2562,6 +2599,40 @@ export interface CloudSyncResult {
   keyMode: "device" | "escrow";
 }
 
+export type CloudProfileSyncState =
+  | "noCloud"
+  | "upToDate"
+  | "cloudNewer"
+  | "localNewer"
+  | "conflict"
+  | "pulled"
+  | "uploaded"
+  | "pending"
+  | "unavailable"
+  | "running";
+
+export interface CloudProfilePullResult {
+  bundleId: string;
+  source: string;
+  bytes: number;
+  createdAtMs: number;
+  applied: boolean;
+  localUpdatedAtMs: number;
+  state: CloudProfileSyncState;
+}
+
+export interface CloudProfileSyncStatus {
+  profileId: string;
+  state: CloudProfileSyncState;
+  bundleId: string | null;
+  source: string | null;
+  bytes: number;
+  createdAtMs: number;
+  localUpdatedAtMs: number;
+  pending: boolean;
+  message: string;
+}
+
 export interface CloudEnrollResult {
   machineId: string;
   token: string;
@@ -2581,8 +2652,11 @@ export interface CloudRemotePasskey {
 
 export interface CloudRemoteLogin {
   sessionId: string;
+  profileId?: string;
   viewUrl: string;
   websocketUrl?: string;
+  wsUrl?: string;
+  controlUrl?: string;
   token: string;
   expiresAtMs: number;
 }

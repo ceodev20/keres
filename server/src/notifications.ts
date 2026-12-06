@@ -1,4 +1,4 @@
-﻿// Operator broadcast notifications (Stage 31). One-to-many announcements
+// Operator broadcast notifications (Stage 31). One-to-many announcements
 // the operator composes in the admin console; every app instance shows
 // them behind a bell icon, high-priority ones as a dismissible modal.
 // Boundary: titles + short bodies only — never workspace data, never

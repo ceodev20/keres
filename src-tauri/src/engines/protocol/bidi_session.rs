@@ -1,7 +1,7 @@
-//! BiDi session adapter (Stages 9Ã¢â‚¬â€œ10).
+//! BiDi session adapter (Stages 9–10).
 //!
 //! Wraps a persistent WebDriver BiDi connection. **Shared by stock Gecko and the
-//! Camoufox variant** Ã¢â‚¬â€ both expose a BiDi endpoint at `ws://<host>:<port>/session`
+//! Camoufox variant** — both expose a BiDi endpoint at `ws://<host>:<port>/session`
 //! and are resolved through the same adapter (ADR-007: engine variants never
 //! substitute protocols silently).
 //!
@@ -70,8 +70,8 @@ pub struct BidiSession {
 type HashMap<K, V> = std::collections::HashMap<K, V>;
 
 /// Firefox's RemoteAgent occasionally stalls answering the very first
-/// `session.new` on a cold start (observed 10â€“30 s). A single 10 s response
-/// timeout therefore turned first connects into flaky failures â€” and each
+/// `session.new` on a cold start (observed 10–30 s). A single 10 s response
+/// timeout therefore turned first connects into flaky failures — and each
 /// leaked attempt consumed one of Firefox's scarce active sessions ("Maximum
 /// number of active sessions" on the next try). Retry the establishment
 /// command a bounded number of times with backoff inside a total budget
@@ -1806,7 +1806,7 @@ fn collect_bidi_contexts(value: Value, parent: Option<String>, out: &mut Vec<Fra
     }
 }
 
-/// The last path segment of a URL without query/fragment â€” the heuristic key
+/// The last path segment of a URL without query/fragment — the heuristic key
 /// that maps an `<iframe src>` to a child browsing context's URL.
 fn url_basename(url: &str) -> String {
     let without_fragment = url.split('#').next().unwrap_or("");

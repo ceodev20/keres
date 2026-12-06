@@ -1,4 +1,4 @@
-﻿import { ArrowRight, Bot, Code2, Globe2, TerminalSquare } from "lucide-react";
+import { ArrowRight, Bot, Code2, Globe2, TerminalSquare } from "lucide-react";
 import { Link } from "react-router-dom";
 import { SiteLayout } from "../components/SiteLayout";
 

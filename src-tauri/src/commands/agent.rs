@@ -125,7 +125,7 @@ pub async fn agent_create(
     reject_mock(request.provider_id).map_err(KeresErrorDto::from)?;
     // The bound profile must exist before we accept the definition.
     {
-        let profiles = state.profiles.clone();
+        let profiles = state.workspace().profiles.clone();
         let profile_id = request.profile_id.clone();
         let exists =
             tauri::async_runtime::spawn_blocking(move || profiles.get(&profile_id).is_ok())
@@ -139,8 +139,8 @@ pub async fn agent_create(
             )));
         }
     }
-    let store = state.agents.store_clone();
-    let enterprise = state.enterprise.clone();
+    let store = state.workspace().agents.store_clone();
+    let enterprise = state.workspace().enterprise.clone();
     let mut definition = AgentDefinition::from(request);
     tauri::async_runtime::spawn_blocking(move || {
         definition.id = crate::runtime::id::next_agent_id();
@@ -168,8 +168,8 @@ pub async fn agent_update(
 ) -> Result<AgentDefinition, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
     reject_mock(request.provider_id).map_err(KeresErrorDto::from)?;
-    let store = state.agents.store_clone();
-    let enterprise = state.enterprise.clone();
+    let store = state.workspace().agents.store_clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let existing = store.load(&agent_id)?;
         let mut definition = AgentDefinition::from(request);
@@ -199,13 +199,13 @@ pub async fn agent_delete(
     agent_id: String,
 ) -> Result<(), KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    if state.agents.is_agent_running(&agent_id) {
+    if state.workspace().agents.is_agent_running(&agent_id) {
         return Err(KeresErrorDto::from(KeresError::agent_already_running(
             &agent_id,
         )));
     }
-    let store = state.agents.store_clone();
-    let enterprise = state.enterprise.clone();
+    let store = state.workspace().agents.store_clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.delete",
@@ -230,7 +230,7 @@ pub async fn agent_delete(
 pub async fn agent_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::agent::model::AgentSummary>, KeresErrorDto> {
-    let store = state.agents.store_clone();
+    let store = state.workspace().agents.store_clone();
     tauri::async_runtime::spawn_blocking(move || {
         let summaries: Vec<crate::agent::model::AgentSummary> =
             store.list()?.iter().map(AgentDefinition::summary).collect();
@@ -251,7 +251,7 @@ pub async fn agent_get(
     agent_id: String,
 ) -> Result<AgentDefinition, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let store = state.agents.store_clone();
+    let store = state.workspace().agents.store_clone();
     tauri::async_runtime::spawn_blocking(move || store.load(&agent_id))
         .await
         .map_err(|error| {
@@ -269,8 +269,8 @@ pub async fn agent_run(
     goal: String,
 ) -> Result<ExecutionDescriptor, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.enforce_local(
             Permission::AgentExecute,
@@ -303,8 +303,8 @@ pub async fn agent_interpret_prompt(
             "prompt must not be empty",
         )));
     }
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.enforce_local(
             Permission::AgentExecute,
@@ -331,8 +331,8 @@ pub async fn agent_cancel(
             "execution_id must not be empty",
         )));
     }
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.enforce_local(Permission::AgentExecute, None::<(&ResourceKind, &str)>)?;
         service.cancel(&execution_id)
@@ -355,8 +355,8 @@ pub async fn agent_pause(
     execution_id: String,
 ) -> Result<(), KeresErrorDto> {
     validate_execution_id(&execution_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.pause",
@@ -382,8 +382,8 @@ pub async fn agent_resume(
     execution_id: String,
 ) -> Result<(), KeresErrorDto> {
     validate_execution_id(&execution_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.resume",
@@ -407,7 +407,7 @@ pub async fn agent_resume(
 pub async fn agent_approvals_list(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::agent::approvals::ApprovalRequest>, KeresErrorDto> {
-    let service = state.agents.clone();
+    let service = state.workspace().agents.clone();
     tauri::async_runtime::spawn_blocking(move || Ok::<_, KeresError>(service.approvals_list()))
         .await
         .map_err(|error| {
@@ -434,8 +434,8 @@ pub async fn agent_approval_decide(
     request: ApprovalDecisionRequest,
 ) -> Result<crate::agent::approvals::ApprovalRequest, KeresErrorDto> {
     validate_execution_id(&request.approval_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.approval_decide",
@@ -467,7 +467,7 @@ fn validate_execution_id(value: &str) -> Result<(), KeresErrorDto> {
 pub async fn agent_running(
     state: State<'_, AppState>,
 ) -> Result<Vec<ExecutionDescriptor>, KeresErrorDto> {
-    let service = state.agents.clone();
+    let service = state.workspace().agents.clone();
     tauri::async_runtime::spawn_blocking(move || Ok::<_, KeresError>(service.list_running()))
         .await
         .map_err(|error| {
@@ -484,7 +484,7 @@ pub async fn agent_executions(
     agent_id: String,
 ) -> Result<Vec<ExecutionRecord>, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let store = state.agents.store_clone();
+    let store = state.workspace().agents.store_clone();
     tauri::async_runtime::spawn_blocking(move || store.list_executions(&agent_id))
         .await
         .map_err(|error| {
@@ -495,7 +495,7 @@ pub async fn agent_executions(
         .map_err(Into::into)
 }
 
-/// One finished execution record (stage20.md Â§25 `getExecution`).
+/// One finished execution record (stage20.md §25 `getExecution`).
 #[tauri::command]
 pub async fn agent_execution_get(
     state: State<'_, AppState>,
@@ -503,7 +503,7 @@ pub async fn agent_execution_get(
     execution_id: String,
 ) -> Result<ExecutionRecord, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let store = state.agents.store_clone();
+    let store = state.workspace().agents.store_clone();
     tauri::async_runtime::spawn_blocking(move || store.load_execution(&agent_id, &execution_id))
         .await
         .map_err(|error| {
@@ -514,7 +514,7 @@ pub async fn agent_execution_get(
         .map_err(Into::into)
 }
 
-/// Sanitized step-level trace for one execution (stage20.md Â§25
+/// Sanitized step-level trace for one execution (stage20.md §25
 /// `getExecutionTrace`). Tolerates torn lines from crashed runs.
 #[tauri::command]
 pub async fn agent_execution_trace(
@@ -523,7 +523,7 @@ pub async fn agent_execution_trace(
     execution_id: String,
 ) -> Result<Vec<crate::agent::trace::TraceEvent>, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let store = state.agents.store_clone();
+    let store = state.workspace().agents.store_clone();
     tauri::async_runtime::spawn_blocking(move || store.read_trace(&agent_id, &execution_id))
         .await
         .map_err(|error| {
@@ -544,8 +544,8 @@ pub async fn agent_execution_delete(
 ) -> Result<bool, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
     validate_execution_id(&execution_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.execution_delete",
@@ -572,8 +572,8 @@ pub async fn agent_executions_clear(
     agent_id: String,
 ) -> Result<usize, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.executions_clear",
@@ -602,7 +602,7 @@ pub async fn agent_memory_list(
     agent_id: String,
 ) -> Result<Vec<crate::agent::memory::MemoryItem>, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let service = state.agents.clone();
+    let service = state.workspace().agents.clone();
     tauri::async_runtime::spawn_blocking(move || service.memory_list(&agent_id))
         .await
         .map_err(|error| {
@@ -631,8 +631,8 @@ pub async fn agent_memory_add(
     request: MemoryNoteRequest,
 ) -> Result<crate::agent::memory::MemoryItem, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.memory_add",
@@ -671,8 +671,8 @@ pub async fn agent_memory_delete(
             "memory_id must not be empty",
         )));
     }
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.memory_delete",
@@ -698,8 +698,8 @@ pub async fn agent_memory_clear(
     agent_id: String,
 ) -> Result<usize, KeresErrorDto> {
     validate_agent_id(&agent_id)?;
-    let service = state.agents.clone();
-    let enterprise = state.enterprise.clone();
+    let service = state.workspace().agents.clone();
+    let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
         enterprise.guarded(
             "agent.memory_clear",
@@ -724,7 +724,7 @@ pub async fn agent_memory_clear(
 pub async fn ai_provider_status(
     state: State<'_, AppState>,
 ) -> Result<Vec<crate::agent::provider::AdapterStatus>, KeresErrorDto> {
-    let agents = state.agents.clone();
+    let agents = state.workspace().agents.clone();
     tauri::async_runtime::spawn_blocking(move || Ok::<_, KeresError>(agents.provider_status()))
         .await
         .map_err(|error| {
@@ -748,7 +748,7 @@ pub async fn ai_provider_configure(
     request: ConfigureProviderRequest,
 ) -> Result<(), KeresErrorDto> {
     reject_mock(request.provider_id).map_err(KeresErrorDto::from)?;
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || {
         providers.set_credentials(request.provider_id, &request.api_key)
     })
@@ -766,7 +766,7 @@ pub async fn ai_provider_disconnect(
     state: State<'_, AppState>,
     provider_id: ProviderKind,
 ) -> Result<(), KeresErrorDto> {
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || providers.clear_credentials(provider_id))
         .await
         .map_err(|error| {
@@ -782,7 +782,7 @@ pub async fn ai_provider_test(
     state: State<'_, AppState>,
     provider_id: ProviderKind,
 ) -> Result<Vec<String>, KeresErrorDto> {
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || providers.test(provider_id))
         .await
         .map_err(|error| {
@@ -806,7 +806,7 @@ pub async fn ai_provider_set_base_url(
     state: State<'_, AppState>,
     request: BaseUrlRequest,
 ) -> Result<(), KeresErrorDto> {
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || {
         providers.set_base_url(request.provider_id, request.base_url)
     })
@@ -833,7 +833,7 @@ pub async fn ai_provider_set_default(
     state: State<'_, AppState>,
     provider_id: Option<ProviderKind>,
 ) -> Result<(), KeresErrorDto> {
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || providers.set_default_provider(provider_id))
         .await
         .map_err(|error| {
@@ -851,7 +851,7 @@ pub async fn ai_provider_set_model(
     state: State<'_, AppState>,
     request: ModelChoiceRequest,
 ) -> Result<(), KeresErrorDto> {
-    let providers = state.agents.providers();
+    let providers = state.workspace().agents.providers();
     tauri::async_runtime::spawn_blocking(move || {
         providers.set_model(request.provider_id, request.model)
     })
@@ -932,7 +932,7 @@ pub async fn sidecar_start(state: State<'_, AppState>) -> Result<String, KeresEr
                 KeresError::new(
                     "LOCAL_MODEL_NOT_INSTALLED",
                     crate::errors::ErrorCategory::Agent,
-                    "no built-in models are installed yet â€” download one first",
+                    "no built-in models are installed yet — download one first",
                 )
             })?
             .to_string();
