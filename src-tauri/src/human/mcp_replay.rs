@@ -242,6 +242,8 @@ mod tests {
 
     fn step(kind: HumanStepKind, seq: u32) -> HumanStep {
         HumanStep {
+            dynamic: None,
+            alert: None,
             seq,
             kind,
             label: None,

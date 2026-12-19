@@ -10,12 +10,12 @@ import {
   CornerDownLeft,
   Delete,
   Keyboard,
+  LogOut,
   Maximize,
   MoreHorizontal,
   RotateCw,
   Search,
   Undo2,
-  X,
 } from "lucide-react";
 
 export type CloudKey =
@@ -46,7 +46,7 @@ const statusLabel: Record<CloudBrowserBarProps["state"], string> = {
   connecting: "Connecting",
   connected: "Connected",
   reconnecting: "Reconnecting",
-  error: "Offline",
+  error: "Not connected",
 };
 
 export function CloudBrowserBar({
@@ -146,10 +146,11 @@ export function CloudBrowserBar({
           type="button"
           className="cloud-bar-btn close"
           {...activate(onClose)}
-          aria-label="Close cloud browser"
-          title="Close"
+          aria-label="Quit cloud browser"
+          title="Quit"
         >
-          <X size={17} />
+          <LogOut size={15} />
+          <span className="cloud-bar-quit-label">Quit</span>
         </button>
       </div>
 

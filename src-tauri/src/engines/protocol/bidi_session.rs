@@ -1205,6 +1205,26 @@ impl AutomationBackend for BidiSession {
         self.evaluate_value(context, script)
     }
 
+    fn evaluate_in_frame(
+        &self,
+        context: &str,
+        frame_locator: &crate::automation::model::Locator,
+        script: &str,
+    ) -> Result<Value, KeresError> {
+        let handle = self.resolve_frame_element(
+            context,
+            frame_locator,
+            &crate::automation::model::Locator::Css {
+                selector: "html".to_string(),
+            },
+        )?;
+        let (frame_id, _) = parse_element_handle(&handle);
+        let frame_id = frame_id.ok_or_else(|| {
+            KeresError::frame_not_found("could not resolve the iframe browsing context")
+        })?;
+        self.evaluate_value(frame_id, script)
+    }
+
     fn snapshot(&self, context: &str, limits: &SnapshotLimits) -> Result<PageSnapshot, KeresError> {
         let expression = js::snapshot_expression(limits);
         let value = self.evaluate_value(context, &expression)?;

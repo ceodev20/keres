@@ -19,28 +19,34 @@ function harness(start = 9_000_000) {
 }
 
 describe("credit cost math", () => {
-  it("anchors credits to raw compute cost with the 3x markup", () => {
+  it("anchors Balanced compute at 1 credit per minute (3x)", () => {
     const cost = costOf([{ kind: "compute", quantity: 60 }]);
-    expect(cost.rawUsd).toBeCloseTo(0.015, 6);
-    expect(cost.retailUsd).toBeCloseTo(0.045, 6);
-    expect(cost.credits).toBe(45);
+    expect(cost.rawUsd).toBeCloseTo(0.000333, 6);
+    expect(cost.retailUsd).toBeCloseTo(0.000999, 6);
+    expect(cost.credits).toBe(1);
   });
 
   it("prices larger machines at their credit weight", () => {
-    const efficient = costOf([{ kind: "compute", quantity: 60, weight: 0.5 }]);
-    const balanced = costOf([{ kind: "compute", quantity: 60, weight: 1 }]);
-    const power = costOf([{ kind: "compute", quantity: 60, weight: 2 }]);
-    expect(efficient.credits).toBe(23);
-    expect(balanced.credits).toBe(45);
-    expect(power.credits).toBe(90);
+    const efficient = costOf([{ kind: "compute", quantity: 600, weight: 0.5 }]);
+    const balanced = costOf([{ kind: "compute", quantity: 600, weight: 1 }]);
+    const power = costOf([{ kind: "compute", quantity: 600, weight: 2 }]);
+    expect(efficient.credits).toBe(5);
+    expect(balanced.credits).toBe(10);
+    expect(power.credits).toBe(20);
   });
 
-  it("prices cache hits far below uncached input", () => {
+  it("prices AI at the 2x pass-through markup", () => {
     const cached = costOf([{ kind: "llm_cached", quantity: 1_000_000 }]);
     const uncached = costOf([{ kind: "llm_input", quantity: 1_000_000 }]);
+    const output = costOf([{ kind: "llm_output", quantity: 1_000_000 }]);
+    const tool = costOf([{ kind: "tool", quantity: 1 }]);
     expect(cached.credits).toBeLessThan(uncached.credits);
     expect(uncached.rawUsd).toBeCloseTo(0.3, 6);
+    expect(uncached.credits).toBe(600);
     expect(cached.rawUsd).toBeCloseTo(0.006, 6);
+    expect(cached.credits).toBe(12);
+    expect(output.credits).toBe(2400);
+    expect(tool.credits).toBe(5);
   });
 
   it("returns zero for no usage", () => {
@@ -284,7 +290,7 @@ describe("cloud compute settlement integration", () => {
     });
     const wallet = await credits.wallet("org_1");
     expect(wallet.reservedCredits).toBe(0);
-    expect(wallet.balanceCredits).toBe(955);
+    expect(wallet.balanceCredits).toBe(999);
     await service.reportResult(machine, job.jobId, {
       status: "completed",
       startedAtMs: now,
@@ -292,7 +298,7 @@ describe("cloud compute settlement integration", () => {
       summary: "done",
       errorCode: null,
     });
-    expect((await credits.wallet("org_1")).balanceCredits).toBe(955);
+    expect((await credits.wallet("org_1")).balanceCredits).toBe(999);
   });
 });
 
@@ -354,7 +360,7 @@ describe("interactive browser session settlement integration", () => {
     now += 127_000;
     await service.closeRemoteLogin("acct_1", opened.session.sessionId);
     expect((await credits.wallet("org_1")).reservedCredits).toBe(0);
-    expect((await credits.wallet("org_1")).balanceCredits).toBe(897);
+    expect((await credits.wallet("org_1")).balanceCredits).toBe(997);
     const debit = (await credits.summary("org_1", "", 20)).ledger.find(
       (entry) => entry.kind === "debit",
     );
@@ -364,7 +370,7 @@ describe("interactive browser session settlement integration", () => {
     const never = await service.createRemoteLogin("acct_1", template.machineId, "prof_1", "");
     now += 60_000;
     await service.closeRemoteLogin("acct_1", never.session.sessionId);
-    expect((await credits.wallet("org_1")).balanceCredits).toBe(852);
+    expect((await credits.wallet("org_1")).balanceCredits).toBe(996);
   });
 });
 describe("credit HTTP surface", () => {

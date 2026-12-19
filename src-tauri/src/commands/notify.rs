@@ -27,10 +27,34 @@ fn effective_url(backend: &BackendInfo) -> Option<&str> {
 fn audience_for(status_signed_in: bool, plan: &str) -> &'static str {
     if !status_signed_in {
         "anonymous"
-    } else if plan == "pro" {
+    } else if (plan == "pro" || plan == "plus") {
         "pro"
     } else {
         "free"
+    }
+}
+
+fn sync_pwa_alert(auth: &crate::auth::AuthManager, workspace_id: &str, id: &str, resolve: bool) {
+    if !id.starts_with("al_") || !auth.is_signed_in() {
+        return;
+    }
+    let Some(token) = auth.personal_feed_token() else {
+        return;
+    };
+    let backend = auth.backend_info();
+    let Some(url) = effective_url(&backend) else {
+        return;
+    };
+    let Ok(client) = crate::cloud::control::ControlClient::new(url, &token) else {
+        return;
+    };
+    let result = if resolve {
+        client.resolve_pwa_alert(workspace_id, id)
+    } else {
+        client.acknowledge_pwa_alert(workspace_id, id)
+    };
+    if let Err(error) = result {
+        log::warn!("notification read sync failed for {id}: {}", error.message);
     }
 }
 
@@ -38,15 +62,88 @@ fn audience_for(status_signed_in: bool, plan: &str) -> &'static str {
 pub async fn notif_refresh(state: State<'_, AppState>) -> Result<Vec<FeedItem>, KeresErrorDto> {
     let auth = state.auth.clone();
     let notifications = state.notifications.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let workspace_id = state.workspace().workspace_id.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<Vec<FeedItem>, KeresError> {
         let status = auth.status();
         let backend = auth.backend_info();
         let token = auth.personal_feed_token();
         let url = effective_url(&backend).map(str::to_string);
-        notifications.refresh(
+        // Workflow alerts live in the same inbox as announcements on the
+        // phone. Build them first, then let NotificationManager merge the
+        // combined feed once. Appending after refresh made every alert look
+        // unread on every poll and let the announcement merge prune its state.
+        let mut extras = Vec::new();
+        if status.signed_in {
+            if let (Some(token), Some(url)) = (token.as_deref(), url.as_deref()) {
+                if let Ok(client) = crate::cloud::control::ControlClient::new(url, token) {
+                    if let Ok(feed) = client.list_pwa_alerts(&workspace_id) {
+                        if let Some(alerts) = feed.get("alerts").and_then(|value| value.as_array())
+                        {
+                            for alert in alerts {
+                                let id = alert
+                                    .get("id")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or_default();
+                                if id.is_empty() {
+                                    continue;
+                                }
+                                let state = alert
+                                    .get("state")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or("open");
+                                if state != "open" {
+                                    notifications.mark_seen(id);
+                                }
+                                if matches!(state, "resolved" | "superseded" | "expired") {
+                                    notifications.dismiss(id);
+                                }
+                                let created_at_ms = alert
+                                    .get("createdAt")
+                                    .and_then(|value| value.as_str())
+                                    .and_then(|value| {
+                                        chrono::DateTime::parse_from_rfc3339(value).ok()
+                                    })
+                                    .map(|stamp| stamp.timestamp_millis().max(0) as u64)
+                                    .unwrap_or_else(crate::runtime::model::now_millis);
+                                let severity = alert
+                                    .get("severity")
+                                    .and_then(|value| value.as_str())
+                                    .unwrap_or("info");
+                                extras.push(crate::notifications::BroadcastItem {
+                                    id: id.to_string(),
+                                    title: alert
+                                        .get("title")
+                                        .and_then(|value| value.as_str())
+                                        .unwrap_or("Keres alert")
+                                        .to_string(),
+                                    body: alert
+                                        .get("body")
+                                        .and_then(|value| value.as_str())
+                                        .unwrap_or_default()
+                                        .to_string(),
+                                    priority: if severity == "critical" || severity == "error" {
+                                        "high".to_string()
+                                    } else {
+                                        "normal".to_string()
+                                    },
+                                    audiences: Vec::new(),
+                                    link: alert
+                                        .get("deepLink")
+                                        .and_then(|value| value.as_str())
+                                        .map(str::to_string),
+                                    created_at_ms,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        notifications.refresh_with_extra(
             url.as_deref(),
             audience_for(status.signed_in, &status.plan),
             token.as_deref(),
+            extras,
         )
     })
     .await
@@ -97,8 +194,12 @@ mod tests {
 #[tauri::command]
 pub async fn notif_mark_seen(state: State<'_, AppState>, id: String) -> Result<(), KeresErrorDto> {
     let notifications = state.notifications.clone();
+    let auth = state.auth.clone();
+    let workspace_id = state.workspace().workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        notifications.mark_seen(id.trim());
+        let id = id.trim().to_string();
+        notifications.mark_seen(&id);
+        sync_pwa_alert(auth.as_ref(), &workspace_id, &id, false);
         Ok::<(), KeresError>(())
     })
     .await
@@ -116,8 +217,13 @@ pub async fn notif_mark_all_seen(
     ids: Vec<String>,
 ) -> Result<(), KeresErrorDto> {
     let notifications = state.notifications.clone();
+    let auth = state.auth.clone();
+    let workspace_id = state.workspace().workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         notifications.mark_all_seen(&ids);
+        for id in &ids {
+            sync_pwa_alert(auth.as_ref(), &workspace_id, id, false);
+        }
         Ok::<(), KeresError>(())
     })
     .await
@@ -132,8 +238,12 @@ pub async fn notif_mark_all_seen(
 #[tauri::command]
 pub async fn notif_dismiss(state: State<'_, AppState>, id: String) -> Result<(), KeresErrorDto> {
     let notifications = state.notifications.clone();
+    let auth = state.auth.clone();
+    let workspace_id = state.workspace().workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        notifications.dismiss(id.trim());
+        let id = id.trim().to_string();
+        notifications.dismiss(&id);
+        sync_pwa_alert(auth.as_ref(), &workspace_id, &id, true);
         Ok::<(), KeresError>(())
     })
     .await

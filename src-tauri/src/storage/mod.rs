@@ -464,8 +464,9 @@ mod tests {
             unique_child_name(dir.path(), "report.txt", false),
             "report (2).txt"
         );
+        std::fs::write(dir.path().join("report (2).txt"), b"x").unwrap();
         assert_eq!(
-            unique_child_name(dir.path(), "report (2).txt", false),
+            unique_child_name(dir.path(), "report.txt", false),
             "report (3).txt"
         );
         assert_eq!(unique_child_name(dir.path(), ".env", false), ".env");

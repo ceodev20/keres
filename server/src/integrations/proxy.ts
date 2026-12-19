@@ -12,6 +12,7 @@ import type { BackendEntitlement, Env } from "../types.js";
 import { bearerToken, fail, json } from "../security.js";
 import type { CloudService } from "../cloud/service.js";
 import { CloudError } from "../cloud/service.js";
+import type { CreditService } from "../billing/credits.js";
 import { noteExecution, usageFor } from "./usage.js";
 
 const COMPOSIO_BASE = "https://backend.composio.dev/api/v3.1";
@@ -23,6 +24,28 @@ export interface IntegrationsContext {
   cloud: CloudService | null;
   now: () => number;
   fetchImpl?: typeof fetch;
+  /** Credit wallet used for managed app actions on Plus/Pro. */
+  creditServiceFor: (env: Env) => CreditService;
+  orgForAccount: (env: Env, accountId: string) => Promise<string>;
+}
+
+function personalWorkspaceId(accountId: string): string {
+  return `ws_personal_${accountId.replace(/-/g, "")}`;
+}
+
+/** Best-effort provider execution id for idempotent metering. */
+function executionIdOf(payload: string): string {
+  try {
+    const body = JSON.parse(payload) as Record<string, unknown>;
+    const data = (body.data && typeof body.data === "object" ? body.data : {}) as Record<
+      string,
+      unknown
+    >;
+    const id = body.id ?? body.execution_id ?? body.executionId ?? data.id ?? data.execution_id;
+    return typeof id === "string" && id.length > 0 ? id.slice(0, 120) : "";
+  } catch {
+    return "";
+  }
 }
 
 const ALLOWED: Array<{ method: string; pattern: RegExp; execute?: boolean }> = [
@@ -272,7 +295,7 @@ async function handleCall(ctx: IntegrationsContext, req: Request, env: Env): Pro
     if (usage.quota !== null && usage.used >= usage.quota) {
       return fail(
         "INTEGRATION_QUOTA_EXHAUSTED",
-        "This month's free app actions are used up. Upgrade to Pro for unlimited actions.",
+        "This month's free app actions are used up. Upgrade to Plus or Pro, or connect your own Composio key.",
         402,
       );
     }
@@ -307,6 +330,20 @@ async function handleCall(ctx: IntegrationsContext, req: Request, env: Env): Pro
 
   if (upstream.ok && rule.execute) {
     await noteExecution(env, accountId, ctx.now());
+    const plan = entitlement?.plan ?? "free";
+    if (env.CLOUD_CREDITS_ENFORCED === "1" && plan !== "free") {
+      try {
+        const orgId = await ctx.orgForAccount(env, accountId);
+        const runId = `action:${accountId}:${executionIdOf(payload) || ctx.now()}`;
+        await ctx
+          .creditServiceFor(env)
+          .chargeUsage(orgId, personalWorkspaceId(accountId), runId, [
+            { kind: "tool", quantity: 1 },
+          ]);
+      } catch {
+        // Metering failures never break a successful provider response.
+      }
+    }
   }
   if (upstream.ok && method === "POST" && path === "/auth_configs" && authConfigToolkit) {
     try {

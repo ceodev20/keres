@@ -33,12 +33,12 @@ export function WorkspaceSummaryCard() {
   }, [orgId]);
 
   const plan =
-    billing?.plan.sku === "plan_agency"
-      ? "Agency"
-      : billing?.plan.sku === "plan_pro" || org?.org.plan === "pro"
-        ? "Pro"
+    billing?.plan.sku === "plan_pro" || org?.org.plan === "pro"
+      ? "Pro"
+      : billing?.plan.sku === "plan_plus" || org?.org.plan === "plus"
+        ? "Plus"
         : "Free";
-  const limit = billing?.plan.workspaceLimit ?? (plan === "Agency" ? 20 : plan === "Pro" ? 5 : 1);
+  const limit = billing?.plan.workspaceLimit ?? (plan === "Pro" ? -1 : plan === "Plus" ? 5 : 1);
   const count = org?.workspaces.length ?? 0;
 
   return (

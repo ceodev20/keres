@@ -1,6 +1,6 @@
 export const TOUCH_SLOP = 8;
 export const TAP_MAX_MS = 500;
-export const WHEEL_STEP = 50;
+export const WHEEL_STEP = 12;
 
 export type TouchGesture = "tap" | "swipe" | "none";
 

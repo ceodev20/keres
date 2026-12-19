@@ -22,12 +22,13 @@ import { useWorkspaceStore } from "../stores/workspaceStore";
 
 const PLAN_LABEL: Record<string, string> = {
   plan_free: "Free",
+  plan_plus: "Plus",
   plan_pro: "Pro",
   plan_agency: "Agency",
 };
 
 function planLabel(sku: string | undefined, fallback: string): string {
-  return PLAN_LABEL[sku ?? ""] ?? (fallback === "pro" ? "Pro" : "Free");
+  return PLAN_LABEL[sku ?? ""] ?? (fallback === "pro" ? "Pro" : fallback === "plus" ? "Plus" : "Free");
 }
 
 function WorkspaceRow({
@@ -50,7 +51,7 @@ function WorkspaceRow({
   const [busy, setBusy] = useState("");
 
   const paid = (planSku ?? (org.org.plan === "pro" ? "plan_pro" : "plan_free")) !== "plan_free";
-  const agency = planSku === "plan_agency";
+  const agency = planSku === "plan_pro" || planSku === "plan_agency";
   const plan = planLabel(planSku, org.org.plan);
 
   const save = async () => {
@@ -305,10 +306,12 @@ export function WorkspaceCard() {
           orgs.map((org) => {
             const wallet = credits[org.org.orgId]?.wallet;
             const summary = billing[org.org.orgId];
-            const planSku = summary?.plan.sku ?? (org.org.plan === "pro" ? "plan_pro" : "plan_free");
-            const limit = summary?.plan.workspaceLimit ?? (planSku === "plan_agency" ? 20 : planSku === "plan_pro" ? 5 : 1);
+            const planSku = summary?.plan.sku ?? (org.org.plan === "pro" ? "plan_pro" : org.org.plan === "plus" ? "plan_plus" : "plan_free");
+            const limit =
+              summary?.plan.workspaceLimit ??
+              (planSku === "plan_pro" ? -1 : planSku === "plan_plus" ? 5 : 1);
             const active = org.workspaces.length;
-            const canCreate = planSku !== "plan_free" && active < limit;
+            const canCreate = planSku !== "plan_free" && (limit < 0 || active < limit);
             return (
               <div key={org.org.orgId} className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">

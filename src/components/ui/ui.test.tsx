@@ -41,7 +41,7 @@ describe("ui primitives", () => {
     expect(screen.getByText("Running")).toBeInTheDocument();
   });
 
-  it("traps focus in modals and closes on escape and overlay click", () => {
+  it("traps focus in modals and ignores accidental backdrop clicks", () => {
     const onClose = vi.fn();
     render(
       <Modal open onClose={onClose} title="Confirm">
@@ -53,10 +53,13 @@ describe("ui primitives", () => {
     // Focus lands on the first focusable control (the header close button).
     expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
 
+    fireEvent.click(screen.getByTestId("modal-backdrop"));
+    expect(onClose).not.toHaveBeenCalled();
+
     fireEvent.keyDown(document, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 
@@ -116,7 +119,9 @@ describe("ui primitives", () => {
     );
 
     expect(screen.getByTestId("drawer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    fireEvent.click(screen.getByTestId("drawer-backdrop"));
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(onClose).toHaveBeenCalled();
   });
 

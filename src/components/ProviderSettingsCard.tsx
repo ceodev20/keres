@@ -7,6 +7,7 @@ import { catalogEntry, isProviderLive } from "../lib/providers";
 import { toKeresError } from "../lib/errors";
 import { updateWorkspaceSettings } from "../services/tenancy";
 import { useAgentStore } from "../stores/agentStore";
+import { useAuthStore } from "../stores/authStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import type { AgentProviderKind } from "../types";
 
@@ -24,6 +25,8 @@ export function ProviderSettingsCard() {
   const selectedWorkspaceId = useWorkspaceStore((state) => state.selectedWorkspaceId);
   const loadWorkspaces = useWorkspaceStore((state) => state.load);
   const loadProviders = useAgentStore((state) => state.loadProviders);
+  const authStatus = useAuthStore((state) => state.status);
+  const loadAuth = useAuthStore((state) => state.load);
 
   const [mode, setMode] = useState<AiMode>("managed");
   const [saving, setSaving] = useState(false);
@@ -56,6 +59,12 @@ export function ProviderSettingsCard() {
     if (orgs.length === 0) void loadWorkspaces();
   }, [orgs.length, loadWorkspaces]);
 
+  useEffect(() => {
+    if (!authStatus) void loadAuth();
+  }, [authStatus, loadAuth]);
+
+  const managedAvailable = Boolean(authStatus?.signedIn);
+
   const persist = async (next: AiMode) => {
     if (!workspace) return true;
     setSaving(true);
@@ -74,6 +83,10 @@ export function ProviderSettingsCard() {
   };
 
   async function choose(next: AiMode) {
+    if (next === "managed" && !managedAvailable) {
+      toast("info", "Sign in to use Managed AI. Free includes 2,000 AI credits each month.");
+      return;
+    }
     setMode(next);
     if (next === "managed") {
       await persist("managed");
@@ -92,9 +105,7 @@ export function ProviderSettingsCard() {
     setOpenManage(false);
     setInitialKind(null);
     await loadProviders();
-    const live = useAgentStore
-      .getState()
-      .providers.some((provider) => provider.configured);
+    const live = useAgentStore.getState().providers.some((provider) => provider.configured);
     if (mode === "byok" && !live) {
       setMode("managed");
       return;
@@ -137,7 +148,9 @@ export function ProviderSettingsCard() {
                 ) : null}
               </span>
               <span className="mt-1 block text-xs text-muted">
-                Included with your plan. No key needed, no setup.
+                {managedAvailable
+                  ? "Uses your plan's AI credits. No key needed, no setup."
+                  : "Sign in to use Managed AI. Free includes 2,000 AI credits each month."}
               </span>
             </button>
             <button
@@ -172,13 +185,17 @@ export function ProviderSettingsCard() {
               data-testid="ai-managed-note"
             >
               <div className="flex items-center gap-2 text-sm text-text">
-                <StatusDot state="ok" />
-                Ready with Managed AI
+                <StatusDot state={managedAvailable ? "ok" : "error"} />
+                {managedAvailable ? "Ready with Managed AI" : "Sign in to use Managed AI"}
               </div>
               <p className="mt-1 text-xs text-muted">
-                {configured.length > 0
-                  ? "Your saved provider keys stay on this device but are not used while Managed AI is selected."
-                  : "No provider key, account, or model setup is needed."}
+                {managedAvailable
+                  ? configured.length > 0
+                    ? "Your saved provider keys stay on this device but are not used while Managed AI is selected."
+                    : "No provider key, account, or model setup is needed."
+                  : authStatus?.signedIn
+                    ? "Managed AI is included on every account. Free gets 2,000 credits/month; upgrade for more."
+                    : "Sign in with a Pro account, or choose My own key."}
               </p>
             </div>
           ) : !providersLoaded ? (
@@ -213,7 +230,7 @@ export function ProviderSettingsCard() {
                           <span className="min-w-0 flex-1">
                             <span className="block text-sm font-medium text-text">{label}</span>
                             <span className="block text-xs text-muted">
-                              {live ? "Connected and ready" : provider.error ?? "Needs attention"}
+                              {live ? "Connected and ready" : (provider.error ?? "Needs attention")}
                             </span>
                           </span>
                           <Settings2 size={13} className="text-faint" aria-hidden="true" />

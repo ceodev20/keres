@@ -121,11 +121,11 @@ export function AccountCard() {
     }
   }, [signedIn, refreshEntitlements]);
 
-  // After checkout starts, watch for the payment webhook: Pro unlocks by
+  // After checkout starts, watch for the payment webhook: Plus unlocks by
   // itself, no Refresh needed. Capped (~10 min); Refresh stays manual too.
   const watches = useRef(0);
   useEffect(() => {
-    if (!signedIn || plan === "pro" || !checkoutUrl) {
+    if (!signedIn || plan !== "free" || !checkoutUrl) {
       watches.current = 0;
       return;
     }
@@ -162,8 +162,8 @@ export function AccountCard() {
           <span className="flex items-center gap-2">
             <StatusDot state={dotState} label={dotLabel} />
             {signedIn ? (
-              <Badge tone={plan === "pro" ? "brand" : "neutral"} testId="account-plan">
-                {plan === "pro" ? "Pro" : "Free"}
+              <Badge tone={plan !== "free" ? "brand" : "neutral"} testId="account-plan">
+                {plan === "pro" ? "Pro" : plan === "plus" ? "Plus" : "Free"}
               </Badge>
             ) : null}
           </span>
@@ -314,7 +314,7 @@ export function AccountCard() {
               >
                 Refresh
               </Button>
-              {plan !== "pro" ? (
+              {plan === "free" ? (
                 <Button
                   size="sm"
                   variant="secondary"
@@ -330,7 +330,7 @@ export function AccountCard() {
                   }}
                   data-testid="account-upgrade"
                 >
-                  {checkingOut ? "Opening…" : "Upgrade to Pro"}
+                  {checkingOut ? "Opening…" : "Upgrade to Plus"}
                 </Button>
               ) : null}
               <Button
@@ -351,8 +351,8 @@ export function AccountCard() {
               Signing out ends this device&apos;s account session and drops it to Free. Your
               profiles, website logins, connected integrations, and saved keys stay on this machine.
               Manage saved keys under AI and Integrations.
-              {plan !== "pro"
-                ? " After paying, Pro unlocks here by itself within a minute — or press Refresh."
+              {plan === "free"
+                ? " After paying, Plus unlocks here by itself within a minute — or press Refresh."
                 : null}
             </p>
             {checkoutUrl ? (
@@ -364,9 +364,9 @@ export function AccountCard() {
                   {linkNotice ??
                     "Your Pro checkout is ready — finish paying there, then press Refresh above."}
                 </p>
-                {plan !== "pro" ? (
+                {plan === "free" ? (
                   <p className="text-xs text-muted" data-testid="checkout-watching">
-                    Waiting for the payment — Pro unlocks here by itself once it clears.
+                    Waiting for the payment — Plus unlocks here by itself once it clears.
                   </p>
                 ) : null}
                 <p className="break-all text-xs text-faint">{checkoutUrl}</p>

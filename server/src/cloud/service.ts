@@ -56,7 +56,19 @@ export const CLOUD_WAKE_BUFFER_MS = 60 * 1000;
 export const CLOUD_MACHINE_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
 export const CLOUD_REMOTE_LOGIN_TTL_MS = 5 * 60 * 1000;
 /** Highest task schema this control plane expects the runner to load. */
-export const CLOUD_TASK_SCHEMA_VERSION = 4;
+export const CLOUD_TASK_SCHEMA_VERSION = 5;
+
+const SESSION_PHASES = new Set([
+  "booting",
+  "bundle_installed",
+  "browser_starting",
+  "browser_ready",
+  "vnc_starting",
+  "ready",
+  "connected",
+  "failed",
+  "closed",
+]);
 
 /** Failures that happen before the task can execute. None of these should bill. */
 function isPreExecutionFailure(input: { errorCode: string | null; summary: string }): boolean {
@@ -79,6 +91,8 @@ export interface EnableCloudInput {
   execution?: "persistent" | "ephemeral";
   /** Automatic uses a dynamic IP. Fixed creates a per-workspace app. */
   connectionMode?: "automatic" | "fixed";
+  /** Keep the workspace runner awake for live watches. */
+  alwaysOn?: boolean;
 }
 
 export interface CloudLocation {
@@ -233,7 +247,17 @@ export class CloudService {
       workspaceId: string,
     ) => Promise<{ blocked: boolean; reason: string }>,
     private creditHooks?: CloudCreditHooks,
+    private configuredRunnerSchema: number = CLOUD_TASK_SCHEMA_VERSION,
   ) {}
+
+  /** Highest task schema the deployed runner image is expected to support. */
+  runnerSchemaVersion(): number {
+    return this.configuredRunnerSchema;
+  }
+
+  runnerCompatible(): boolean {
+    return this.configuredRunnerSchema >= CLOUD_TASK_SCHEMA_VERSION;
+  }
 
   /** Installed by the Worker when managed credits are enforced. */
   setCreditHooks(hooks: CloudCreditHooks): void {
@@ -482,6 +506,7 @@ export class CloudService {
       volumeGb: input.volumeGb ?? packForSize(input.size).volumeGb,
       keyMode: input.keyMode,
       executionMode: "persistent",
+      alwaysOn: input.alwaysOn === true,
       connectionMode,
       fixedIp: fixed?.fixedIp ?? "",
       workspaceAppName: fixed?.appName ?? "",
@@ -498,7 +523,34 @@ export class CloudService {
       createdAtMs: now,
       updatedAtMs: now,
     };
-    return this.store.ensureMachine(machine);
+    const saved = await this.store.ensureMachine(machine);
+    if (input.alwaysOn === true) {
+      return await this.startAlwaysOn(saved);
+    }
+    return saved;
+  }
+
+  /** Starts a workspace runner for live watches and installs the latest
+   * escrow bundle. The machine never sleeps while Always-On is active. */
+  async startAlwaysOn(machine: CloudMachine): Promise<CloudMachine> {
+    if (machine.provider === "byo") return machine;
+    if (machine.state === "running" || machine.state === "waking") return machine;
+    const now = this.now();
+    const env: Record<string, string> = { KERES_MODE: "always_on" };
+    const bundle = await this.store.latestBundle(machine.accountId, machine.profileGroupId);
+    if (bundle) {
+      env.KERES_BUNDLE_ID = bundle.bundleId;
+      env.KERES_BUNDLE_DOWNLOAD_PATH = `/v1/cloud/profiles/${bundle.bundleId}/download`;
+      if (bundle.keyEnvelope.mode === "escrow" && this.escrowKeyB64) {
+        try {
+          env.KERES_BUNDLE_KEY = await unwrapDataKey(this.escrowKeyB64, bundle.keyEnvelope);
+        } catch {
+          // Runner reports needs_unlock honestly.
+        }
+      }
+    }
+    await this.wake(machine, now, env);
+    return { ...machine, state: "waking", lastWakeAtMs: now };
   }
 
   /**
@@ -508,9 +560,10 @@ export class CloudService {
    */
   async enrollByo(
     accountId: string,
-    _profileGroupId: string,
+    profileGroupId: string,
     orgId = "",
     workspaceId = "",
+    alwaysOn = false,
   ): Promise<{ machine: CloudMachine; token: string }> {
     const now = this.now();
     const existing = (await this.store.listMachines(accountId)).find(
@@ -524,9 +577,10 @@ export class CloudService {
     const machine: CloudMachine = existing
       ? {
           ...existing,
+          alwaysOn,
           state: "stopped",
           tokenHash,
-          tokenExpiresAtMs: now + 30 * 24 * 60 * 60 * 1000,
+          tokenExpiresAtMs: now + (alwaysOn ? 365 : 30) * 24 * 60 * 60 * 1000,
           updatedAtMs: now,
         }
       : {
@@ -537,19 +591,20 @@ export class CloudService {
           provider: "byo",
           providerMachineId: `byo_${newId("node")}`,
           volumeId: "",
-          profileGroupId: "",
+          profileGroupId,
           region: "self",
           size: "custom",
           volumeGb: 0,
           keyMode: "device",
           executionMode: "persistent",
+          alwaysOn,
           state: "stopped",
           imageVersion: "byo",
           runnerVersion: "",
           taskSchemaVersion: 0,
           readyAtMs: 0,
           tokenHash,
-          tokenExpiresAtMs: now + 30 * 24 * 60 * 60 * 1000,
+          tokenExpiresAtMs: now + (alwaysOn ? 365 : 30) * 24 * 60 * 60 * 1000,
           lastWakeAtMs: 0,
           lastSleepAtMs: 0,
           createdAtMs: now,
@@ -558,8 +613,39 @@ export class CloudService {
     await this.store.ensureMachine(machine);
     return { machine, token };
   }
+  /** Latest encrypted bundle for a runner that keeps its own process alive
+   * (BYO always-on). The machine authenticates with its token. */
+  async runnerBundle(machine: CloudMachine): Promise<{
+    bundleId: string;
+    downloadPath: string;
+    bundleKey: string | null;
+  } | null> {
+    const bundle = await this.store.latestBundle(machine.accountId, machine.profileGroupId);
+    if (!bundle) return null;
+    let bundleKey: string | null = null;
+    if (bundle.keyEnvelope.mode === "escrow" && this.escrowKeyB64) {
+      try {
+        bundleKey = await unwrapDataKey(this.escrowKeyB64, bundle.keyEnvelope);
+      } catch {
+        bundleKey = null;
+      }
+    }
+    return {
+      bundleId: bundle.bundleId,
+      downloadPath: `/v1/cloud/profiles/${bundle.bundleId}/download`,
+      bundleKey,
+    };
+  }
+
   async getMachine(accountId: string, machineId: string): Promise<CloudMachine | null> {
     return this.store.getMachine(accountId, machineId);
+  }
+
+  /** Managed Always-On runners currently consuming a plan slot. */
+  async alwaysOnCount(accountId: string): Promise<number> {
+    const machines = await this.store.listMachines(accountId);
+    return machines.filter((machine) => machine.alwaysOn === true && machine.provider !== "byo")
+      .length;
   }
 
   async status(accountId: string, workspaceId = ""): Promise<{
@@ -1133,6 +1219,7 @@ export class CloudService {
     loginUrl: string,
     mobile = false,
     viewport: { width: number; height: number } | null = null,
+    x11Mode = "tigervnc",
   ): Promise<{ session: CloudSession; token: string }> {
     await this.ensureAllowance(accountId);
     let machine = await this.requireMachine(accountId, machineId);
@@ -1163,16 +1250,41 @@ export class CloudService {
       KERES_PROFILE_ID: profileId,
       KERES_LOGIN_URL: loginUrl,
       ...(mobile ? { KERES_INTERACTIVE_MOBILE: "1" } : {}),
-      ...(mobile && viewport
+      ...(viewport
         ? {
             KERES_INTERACTIVE_SCREEN: `${viewport.width}x${viewport.height}`,
           }
         : {}),
+      KERES_INTERACTIVE_X11: x11Mode === "xvfb" ? "xvfb" : "tigervnc",
     };
     const bundle = await this.store.latestBundle(accountId, profileId, machine.workspaceId);
     launchEnv.KERES_WORKSPACE_ID = machine.workspaceId;
     launchEnv.KERES_SESSION_ID = sessionId;
-    if (bundle) {
+    if (machine.provider === "fly") {
+      if (!bundle) {
+        throw new CloudError(
+          "CLOUD_PROFILE_SYNC_REQUIRED",
+          "This profile has not been saved to Cloud yet. Sync it from Keres desktop before opening the Cloud browser.",
+          409,
+        );
+      }
+      if (bundle.keyEnvelope.mode !== "escrow" || !this.escrowKeyB64) {
+        throw new CloudError(
+          "CLOUD_PROFILE_SYNC_REQUIRED",
+          "This profile is not saved with Cloud escrow encryption. Sync it from Keres desktop with escrow enabled before opening the Cloud browser.",
+          409,
+        );
+      }
+      try {
+        launchEnv.KERES_BUNDLE_KEY = await unwrapDataKey(this.escrowKeyB64, bundle.keyEnvelope);
+      } catch {
+        throw new CloudError(
+          "CLOUD_PROFILE_STATE_UNREADABLE",
+          "The saved Cloud profile could not be unlocked. Sync this profile again from Keres desktop.",
+          409,
+        );
+      }
+    } else if (bundle) {
       launchEnv.KERES_BUNDLE_ID = bundle.bundleId;
       launchEnv.KERES_BUNDLE_DOWNLOAD_PATH = `/v1/cloud/profiles/${bundle.bundleId}/download`;
       if (bundle.keyEnvelope.mode === "escrow" && this.escrowKeyB64) {
@@ -1182,6 +1294,10 @@ export class CloudService {
           // Runner reports needs_unlock if the key cannot be unwrapped.
         }
       }
+    }
+    launchEnv.KERES_BUNDLE_ID = bundle?.bundleId ?? "";
+    if (bundle) {
+      launchEnv.KERES_BUNDLE_DOWNLOAD_PATH = `/v1/cloud/profiles/${bundle.bundleId}/download`;
     }
     let freshlyProvisioned = false;
     if (machine.executionMode === "ephemeral" && !machine.providerMachineId) {
@@ -1233,6 +1349,7 @@ export class CloudService {
       tokenHash: await hashToken(token),
       purpose: "remote_login",
       state: "pending",
+      phase: "booting",
       connectedAtMs: 0,
       lastSeenAtMs: 0,
       expiresAtMs: now + CLOUD_REMOTE_LOGIN_TTL_MS,
@@ -1286,6 +1403,7 @@ export class CloudService {
     const connected: CloudSession = {
       ...session,
       state: session.state === "pending" ? "active" : session.state,
+      phase: session.phase === "failed" ? session.phase : "connected",
       connectedAtMs: session.connectedAtMs > 0 ? session.connectedAtMs : now,
       lastSeenAtMs: now,
       expiresAtMs: Math.max(session.expiresAtMs, now + CLOUD_REMOTE_LOGIN_TTL_MS),
@@ -1297,8 +1415,18 @@ export class CloudService {
   /** Extends an active remote-browser session. PWA clients heartbeat while visible. */
   async heartbeatSession(sessionId: string, token: string): Promise<CloudSession> {
     const session = await this.authenticateSessionToken(sessionId, token);
-    if (session.state === "closed" || session.state === "expired") {
+    if (session.state === "expired") {
       throw new CloudError("CLOUD_SESSION_EXPIRED", "Session expired.", 401);
+    }
+    if (session.state === "closed") {
+      // Closing returns before the runner finishes saving. Clients may keep
+      // polling the same session token to learn saved/failed state. Advance
+      // durable finalization here too so polling clients also drive cleanup
+      // without relying on a long Worker waitUntil lifetime.
+      await this.finalizeClosedSession(sessionId).catch((error) => {
+        console.error("cloud_session_finalize_failed", sessionId, String(error));
+      });
+      return (await this.store.getSession(sessionId)) ?? session;
     }
     const now = this.now();
     const updated: CloudSession = {
@@ -1310,42 +1438,117 @@ export class CloudService {
     return updated;
   }
 
-  /** Waits for the runner to export/upload the interactive profile state. */
-  private async waitForStateSync(sessionId: string, timeoutMs: number): Promise<boolean> {
-    const deadline = this.now() + Math.max(0, timeoutMs);
-    while (this.now() < deadline) {
-      const current = await this.store.getSession(sessionId);
-      if (current?.stateBundleId || (current?.stateSyncedAtMs ?? 0) > 0) return true;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+  async markSessionPhase(
+    machine: CloudMachine,
+    sessionId: string,
+    phase: string,
+    errorCode = "",
+    errorMessage = "",
+  ): Promise<CloudSession> {
+    const session = await this.store.getSession(sessionId);
+    if (!session || session.machineId !== machine.machineId) {
+      throw new CloudError("CLOUD_SESSION_EXPIRED", "Session not found.", 404);
     }
-    const current = await this.store.getSession(sessionId);
-    return Boolean(current?.stateBundleId || (current?.stateSyncedAtMs ?? 0) > 0);
+    if (session.state === "closed" || session.state === "expired") {
+      return session;
+    }
+    const normalized = SESSION_PHASES.has(phase) ? phase : "booting";
+    const updated: CloudSession = {
+      ...session,
+      phase: normalized,
+      errorCode: normalized === "failed" ? errorCode.trim().slice(0, 80) : "",
+      errorMessage: normalized === "failed" ? errorMessage.trim().slice(0, 300) : "",
+    };
+    await this.store.updateSession(updated);
+    return updated;
+  }
+
+  /**
+   * Atomic save acknowledgement path used when the runner uploads a
+   * Cloud-origin bundle (handleProfileSync). The bundle metadata and the
+   * session state are written by the same request, so a dropped follow-up
+   * state-ack request can never leave a closed session stuck saving.
+   */
+  async ackSessionSaved(
+    accountId: string,
+    sessionId: string,
+    bundleId: string,
+  ): Promise<CloudSession | null> {
+    const session = await this.store.getSession(sessionId);
+    if (!session || session.accountId !== accountId) return null;
+    if (session.stateStatus === "saved") return session;
+    const now = this.now();
+    const updated: CloudSession = {
+      ...session,
+      stateBundleId: bundleId,
+      stateSyncedAtMs: now,
+      stateSavedAtMs: now,
+      stateStatus: "saved",
+      stateError: "",
+    };
+    await this.store.updateSession(updated);
+    return updated;
   }
 
   async markSessionState(
     machine: CloudMachine,
     sessionId: string,
     bundleId: string,
+    explicitStatus = "",
+    explicitError = "",
   ): Promise<CloudSession> {
     const session = await this.store.getSession(sessionId);
     if (!session || session.machineId !== machine.machineId) {
       throw new CloudError("CLOUD_SESSION_EXPIRED", "Session not found.", 404);
     }
-    const updated: CloudSession = {
-      ...session,
-      stateBundleId: bundleId,
-      stateSyncedAtMs: this.now(),
-    };
+    if (session.stateStatus === "saved" && explicitStatus !== "failed") return session;
+    const now = this.now();
+    const failed =
+      explicitStatus === "failed" || (!bundleId && explicitStatus !== "saved" && explicitStatus !== "saving");
+    const updated: CloudSession = failed
+      ? {
+          ...session,
+          stateStatus: "failed",
+          stateError:
+            explicitError.trim().slice(0, 300) ||
+            "The cloud browser could not save the latest profile state.",
+        }
+      : {
+          ...session,
+          stateBundleId: bundleId || session.stateBundleId || "",
+          stateSyncedAtMs: now,
+          stateSavedAtMs: now,
+          stateStatus: "saved",
+          stateError: "",
+        };
     await this.store.updateSession(updated);
     return updated;
   }
 
-  async closeRemoteLogin(accountId: string, sessionId: string): Promise<CloudSession> {
+  async closeRemoteLogin(
+    accountId: string,
+    sessionId: string,
+    background?: (task: Promise<void>) => void,
+  ): Promise<CloudSession> {
     const session = await this.store.getSession(sessionId);
     if (!session || session.accountId !== accountId) {
       throw new CloudError("CLOUD_SESSION_EXPIRED", "Session not found.", 404);
     }
-    const closed = { ...session, state: "closed" as const };
+    if (session.state === "closed") return session;
+    const closedAtMs = this.now();
+    const closed: CloudSession = {
+      ...session,
+      state: "closed" as const,
+      phase: "closed",
+      errorCode: "",
+      errorMessage: "",
+      closedAtMs,
+      stateStatus:
+        session.stateStatus === "saved" || session.stateStatus === "failed"
+          ? session.stateStatus
+          : "saving",
+      stateError: "",
+    };
     await this.store.updateSession(closed);
     const machine = await this.store.getMachine(accountId, session.machineId);
     if (machine) {
@@ -1367,26 +1570,15 @@ export class CloudService {
         });
       }
       if (machine.executionMode === "ephemeral") {
-        // Ask the runner to stop the profile gracefully. Its SIGTERM handler
-        // exports the updated profile (Cloudflare cookies, logins, storage)
-        // and uploads it before exiting. Only then destroy the machine.
-        try {
-          await this.provider.stopMachine(machine);
-        } catch {
-          // Destroy below still reaps the machine if graceful stop fails.
-        }
-        if (machine.provider === "fly" && machine.keyMode === "escrow") {
-          await this.waitForStateSync(session.sessionId, 60_000);
-        }
-        await this.retireEphemeral(machine, {
-          orgId: machine.orgId,
-          workspaceId: machine.workspaceId,
-          runId: `interactive:${session.sessionId}`,
-          creditWeight: packForSize(machine.size).creditWeight,
-          mode: "interactive",
-          finishedAtMs: now,
-          sessionId: session.sessionId,
-        });
+        // Signal the runner to save and exit without holding the response
+        // open. Durable finalization happens in tick()/heartbeatSession()
+        // after the saved acknowledgement arrives; a long waitUntil can be
+        // terminated before the runner's upload completes.
+        await this.signalGracefulStop(machine, background);
+        if (machine.provider === "fly") return closed;
+        const cleanup = this.finalizeClosedSession(session.sessionId);
+        if (background) background(cleanup);
+        else await cleanup;
         return closed;
       }
       if (this.creditHooks && machine.orgId && machine.provider !== "byo") {
@@ -1419,6 +1611,93 @@ export class CloudService {
       await this.updateMachine(machine, { state: "stopped", lastSleepAtMs: now });
     }
     return closed;
+  }
+
+  private async signalGracefulStop(
+    machine: CloudMachine,
+    background?: (task: Promise<void>) => void,
+  ): Promise<void> {
+    if (!machine.providerMachineId) return;
+    try {
+      if (this.provider.signalMachine) {
+        await this.provider.signalMachine(machine);
+        return;
+      }
+      const task = this.provider.stopMachine(machine).catch(() => undefined);
+      if (background) background(task);
+      else await task;
+    } catch (error) {
+      // Signal endpoint failed/missing: start a bounded stop request in the
+      // background; the durable tick retries if the machine stays alive.
+      console.warn("cloud_signal_stop_failed", machine.machineId, String(error));
+      const task = this.provider.stopMachine(machine).catch(() => undefined);
+      if (background) background(task);
+    }
+  }
+
+  /**
+   * Finalizes a closed/expired session after its runner acknowledged saved
+   * or failed profile state. Called by heartbeat polling and the cron tick so
+   * cleanup is durable and never depends on a long Worker waitUntil task.
+   */
+  private async finalizeClosedSession(sessionId: string): Promise<void> {
+    const session = await this.store.getSession(sessionId);
+    if (!session || (session.state !== "closed" && session.state !== "expired")) return;
+    const machine = await this.store.getMachine(session.accountId, session.machineId);
+    if (!machine || machine.executionMode !== "ephemeral") return;
+    const now = this.now();
+    const saveStartedAt = session.closedAtMs || session.createdAtMs;
+    let current = session;
+    if (
+      (current.stateStatus === "saving" || !current.stateStatus || current.stateStatus === "none") &&
+      now - saveStartedAt > 90_000
+    ) {
+      current = {
+        ...current,
+        stateStatus: "failed",
+        stateError: "Timed out while saving the browser profile to Cloud.",
+      };
+      await this.store.updateSession(current);
+      console.error("cloud_interactive_state_save_timeout", session.sessionId);
+    }
+    const durableSave = machine.provider === "fly";
+    if (
+      durableSave &&
+      current.stateStatus !== "saved" &&
+      current.stateStatus !== "failed"
+    ) {
+      return;
+    }
+    if (!machine.providerMachineId) return;
+    try {
+      if (machine.provider === "fly") {
+        await this.signalGracefulStop(machine);
+      }
+      await this.retireEphemeral(machine, {
+        orgId: machine.orgId,
+        workspaceId: machine.workspaceId,
+        runId: `interactive:${session.sessionId}`,
+        creditWeight: packForSize(machine.size).creditWeight,
+        mode: "interactive",
+        finishedAtMs: now,
+        sessionId: session.sessionId,
+      });
+    } catch (error) {
+      // Leave the row for the next tick retry; never hide a live machine.
+      console.error("cloud_ephemeral_finalize_failed", session.sessionId, String(error));
+    }
+  }
+
+  private async finalizeClosedSessions(): Promise<void> {
+    let sessions: CloudSession[] = [];
+    try {
+      sessions = await this.store.closingSessions(50);
+    } catch {
+      return;
+    }
+    for (const session of sessions) {
+      await this.finalizeClosedSession(session.sessionId);
+    }
   }
 
   async authenticateMachine(token: string): Promise<CloudMachine> {
@@ -1500,16 +1779,25 @@ export class CloudService {
     return { job: claimed, jobToken, bundleKey };
   }
 
-  async heartbeat(machine: CloudMachine, jobId: string, _progress: RunnerProgress): Promise<void> {
+  async heartbeat(machine: CloudMachine, jobId: string, progress: RunnerProgress): Promise<void> {
     const job = await this.store.getJob(jobId);
     if (!job || job.machineId !== machine.machineId) {
       throw new CloudError("CLOUD_JOB_NOT_FOUND", "Job not found.", 404);
     }
     const now = this.now();
+    const phase = String(progress.phase ?? "").trim().slice(0, 80);
+    const meaningfulPhase =
+      phase &&
+      phase !== "running" &&
+      phase !== "waiting_for_schedule" &&
+      phase !== "keepalive";
     await this.store.updateJob({
       ...job,
       state: job.state === "claimed" ? "running" : job.state,
       leaseExpiresAtMs: now + CLOUD_LEASE_MS,
+      ...(meaningfulPhase
+        ? { progressPhase: phase, progressUpdatedAtMs: now }
+        : {}),
     });
     if (machine.state === "waking") {
       await this.updateMachine(machine, { state: "running", lastWakeAtMs: now });
@@ -1581,6 +1869,7 @@ export class CloudService {
     }
     if (
       machine.executionMode !== "ephemeral" &&
+      machine.alwaysOn !== true &&
       this.creditHooks &&
       job.orgId &&
       machine.provider !== "byo"
@@ -1794,6 +2083,7 @@ export class CloudService {
     await this.expireOverdueJobs(now);
     await this.expireStaleJobs(now);
     await this.expireInteractiveSessions(now);
+    await this.finalizeClosedSessions();
     await this.collectNetworkUsage(now);
   }
 
@@ -1806,13 +2096,80 @@ export class CloudService {
     accountId: string,
     workspaceId: string,
     limit = 50,
-  ): Promise<{ entries: CloudNetworkUsage[]; totalCredits: number; totalBytes: number; totalHours: number }> {
+  ): Promise<{
+    entries: CloudNetworkUsage[];
+    totalCredits: number;
+    totalBytes: number;
+    totalHours: number;
+    fixedIpCredits: number;
+    dataCredits: number;
+    dataBytes: number;
+    fixedIpHours: number;
+  }> {
     const entries = await this.store.listNetworkUsage(accountId, workspaceId, limit);
+    const fixedIp = entries.filter((entry) => entry.kind === "fixed_ip");
+    const data = entries.filter((entry) => entry.kind === "data");
     return {
       entries,
       totalCredits: entries.reduce((sum, entry) => sum + entry.credits, 0),
-      totalBytes: entries.reduce((sum, entry) => sum + entry.bytes, 0),
-      totalHours: entries.reduce((sum, entry) => sum + entry.hours, 0),
+      totalBytes: data.reduce((sum, entry) => sum + entry.bytes, 0),
+      totalHours: fixedIp.reduce((sum, entry) => sum + entry.hours, 0),
+      fixedIpCredits: fixedIp.reduce((sum, entry) => sum + entry.credits, 0),
+      dataCredits: data.reduce((sum, entry) => sum + entry.credits, 0),
+      dataBytes: data.reduce((sum, entry) => sum + entry.bytes, 0),
+      fixedIpHours: fixedIp.reduce((sum, entry) => sum + entry.hours, 0),
+    };
+  }
+
+  async networkRuns(
+    accountId: string,
+    workspaceId: string,
+    limit = 10,
+  ): Promise<{
+    windowStartMs: number;
+    totalBytes: number;
+    totalRuns: number;
+    runs: Array<{ instanceId: string; machineId: string; profileGroupId: string; bytes: number }>;
+  }> {
+    if (!this.provider.usageByInstance) {
+      return { windowStartMs: 0, totalBytes: 0, totalRuns: 0, runs: [] };
+    }
+    const now = this.now();
+    const since = now - 24 * 60 * 60 * 1000;
+    const machines = (await this.store.listMachines(accountId)).filter(
+      (machine) =>
+        machine.workspaceId === workspaceId &&
+        machine.connectionMode === "fixed" &&
+        machine.workspaceAppName,
+    );
+    const byProviderId = new Map(
+      machines
+        .filter((machine) => machine.providerMachineId)
+        .map((machine) => [machine.providerMachineId, machine]),
+    );
+    const appNames = [...new Set(machines.map((machine) => machine.workspaceAppName).filter(Boolean))];
+    const rows = (
+      await Promise.all(
+        appNames.map(async (appName) => {
+          const usage = await this.provider.usageByInstance!(appName!, since);
+          return usage.map((row) => {
+            const machine = byProviderId.get(row.instance);
+            return {
+              instanceId: row.instance,
+              machineId: machine?.machineId ?? "",
+              profileGroupId: machine?.profileGroupId ?? "",
+              bytes: row.bytes,
+            };
+          });
+        }),
+      )
+    ).flat();
+    rows.sort((a, b) => b.bytes - a.bytes);
+    return {
+      windowStartMs: since,
+      totalBytes: rows.reduce((sum, row) => sum + row.bytes, 0),
+      totalRuns: rows.length,
+      runs: rows.slice(0, Math.max(1, Math.min(20, limit))),
     };
   }
 
@@ -1839,6 +2196,15 @@ export class CloudService {
           providerCostUsd,
           { kind: "fixed_ip", appName, region: machine.region, hours },
         );
+        if (credits === 0 && providerCostUsd > 0) {
+          try {
+            await this.provider.stopMachine(machine);
+            await this.updateMachine(machine, { state: "stopped", updatedAtMs: now });
+          } catch {
+            // The next tick retries.
+          }
+          continue;
+        }
         if (credits > 0) {
           const entry: CloudNetworkUsage = {
             id: `cnu_${appName}_ip_${ipStart}_${hours}`,
@@ -1898,6 +2264,15 @@ export class CloudService {
         providerCostUsd,
         { kind: "data", appName, region: machine.region, bytes: usage.bytes },
       );
+      if (credits === 0 && providerCostUsd > 0) {
+        try {
+          await this.provider.stopMachine(machine);
+          await this.updateMachine(machine, { state: "stopped", updatedAtMs: now });
+        } catch {
+          // The next tick retries.
+        }
+        continue;
+      }
       if (credits > 0) {
         const entry: CloudNetworkUsage = {
           id: `cnu_${appName}_data_${dataStart}_${usage.bytes}`,
@@ -2449,7 +2824,12 @@ export class CloudService {
           });
           continue;
         }
-        if (this.creditHooks && job.orgId && machine.provider !== "byo") {
+        if (
+          this.creditHooks &&
+          job.orgId &&
+          machine.provider !== "byo" &&
+          machine.alwaysOn !== true
+        ) {
           try {
             await this.creditHooks.release(
               job.orgId,
@@ -2508,7 +2888,17 @@ export class CloudService {
   private async expireInteractiveSessions(now: number): Promise<void> {
     const sessions = await this.store.expiredSessions(now);
     for (const session of sessions) {
-      await this.store.updateSession({ ...session, state: "expired" });
+      const expiring: CloudSession = {
+        ...session,
+        state: "expired",
+        phase: "closed",
+        closedAtMs: now,
+        stateStatus:
+          session.stateStatus === "saved" || session.stateStatus === "failed"
+            ? session.stateStatus
+            : "saving",
+      };
+      await this.store.updateSession(expiring);
       const machine = await this.store.getMachine(session.accountId, session.machineId);
       const orgId = machine?.orgId || session.orgId;
       const workspaceId = machine?.workspaceId || session.workspaceId;
@@ -2527,25 +2917,11 @@ export class CloudService {
         );
       }
       if (machine) {
-        try {
-          await this.provider.stopMachine(machine);
-        } catch {
-          // The destroy below still reaps a machine that cannot stop gracefully.
-        }
-        if (machine.provider === "fly" && machine.keyMode === "escrow") {
-          await this.waitForStateSync(session.sessionId, 15_000);
-        }
+        await this.signalGracefulStop(machine);
       }
       if (machine?.executionMode === "ephemeral") {
-        await this.retireEphemeral(machine, {
-          orgId,
-          workspaceId,
-          runId: `interactive:${session.sessionId}`,
-          creditWeight: packForSize(machine.size).creditWeight,
-          mode: "interactive",
-          finishedAtMs: now,
-          sessionId: session.sessionId,
-        });
+        // Finalized by tick()/heartbeat once the runner acknowledges saved or
+        // failed, or after the durable save timeout.
         continue;
       }
       if (this.creditHooks && orgId && (!machine || machine.provider !== "byo")) {
@@ -2770,6 +3146,13 @@ export class CloudService {
   }
 
   private ensureRunnerCompatible(machine: CloudMachine): void {
+    if (!this.runnerCompatible()) {
+      throw new CloudError(
+        "CLOUD_RUNNER_OUTDATED",
+        "The cloud runner needs an update before it can run this task.",
+        409,
+      );
+    }
     // A runner that checked in but did not report a schema is an older image.
     // The first wake before a runner checks in is allowed.
     const neverReported = machine.readyAtMs > 0 && machine.taskSchemaVersion === 0;

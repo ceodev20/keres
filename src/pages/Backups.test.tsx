@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Backups } from "./Backups";
@@ -144,7 +144,9 @@ describe("Backups", () => {
     await waitFor(() => expect(screen.getByTestId("restore-inspect")).toBeInTheDocument());
 
     // Untick one profile → only selector narrows to the other.
-    fireEvent.click(screen.getByLabelText("profile_b"));
+    fireEvent.click(
+      within(screen.getByTestId("restore-inspect")).getByLabelText("Client B"),
+    );
     fireEvent.click(screen.getByRole("button", { name: /^restore$/i }));
     await waitFor(() =>
       expect(mock.restoreBackup).toHaveBeenCalledWith(

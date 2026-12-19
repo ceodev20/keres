@@ -10,9 +10,15 @@ import {
   type LlmRouteMode,
   type LlmTool,
 } from "./llm-router.js";
-import { CreditService } from "../billing/credits.js";
+import {
+  CREDIT_USD,
+  CreditService,
+  UNIT_COSTS,
+  markupForKind,
+} from "../billing/credits.js";
+import { claimFreeAiGrant, freeAiRemaining } from "../billing/free-ai.js";
 import { fail, json } from "../security.js";
-import type { Env } from "../types.js";
+import type { BackendEntitlement, Env } from "../types.js";
 import { TenancyError, TenancyService } from "../tenancy/service.js";
 import type { TenancyStore } from "../tenancy/store.js";
 
@@ -20,6 +26,7 @@ export interface LlmGatewayDeps {
   tenancyFor: (env: Env) => TenancyStore;
   creditServiceFor: (env: Env) => CreditService;
   verifySession: (req: Request, env: Env) => Promise<string | null>;
+  entitlement?: (env: Env, accountId: string) => Promise<BackendEntitlement | null>;
   fetchImpl?: typeof fetch;
   managedProviders?: (env: Env) => Promise<ManagedProviderConfig[]>;
   now?: () => number;
@@ -36,6 +43,7 @@ async function readJson(req: Request): Promise<Record<string, unknown>> {
 function messagesOf(value: unknown): LlmMessage[] | null {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100) return null;
   const messages: LlmMessage[] = [];
+  const callIds = new Set<string>();
   for (const entry of value) {
     if (!entry || typeof entry !== "object") return null;
     const record = entry as Record<string, unknown>;
@@ -43,11 +51,57 @@ function messagesOf(value: unknown): LlmMessage[] | null {
     if (role !== "system" && role !== "user" && role !== "assistant" && role !== "tool") {
       return null;
     }
-    const content = typeof record.content === "string" ? record.content : "";
-    if (!content || content.length > 100_000) return null;
-    messages.push({ role, content });
+    let content = typeof record.content === "string" ? record.content : "";
+    if (content.length > 100_000) {
+      content = content.slice(0, 100_000) + "\n[truncated by Keres]";
+    }
+    const toolCalls: NonNullable<LlmMessage["tool_calls"]> = [];
+    if (record.tool_calls !== undefined) {
+      if (!Array.isArray(record.tool_calls) || record.tool_calls.length > 64) return null;
+      for (const call of record.tool_calls) {
+        if (!call || typeof call !== "object") return null;
+        const item = call as Record<string, unknown>;
+        const fn = item.function;
+        if (!fn || typeof fn !== "object") return null;
+        const fnRecord = fn as Record<string, unknown>;
+        if (
+          typeof item.id !== "string" ||
+          !item.id ||
+          item.id.length > 160 ||
+          typeof fnRecord.name !== "string" ||
+          !fnRecord.name ||
+          fnRecord.name.length > 160 ||
+          typeof fnRecord.arguments !== "string" ||
+          fnRecord.arguments.length > 100_000
+        ) {
+          return null;
+        }
+        toolCalls.push({
+          id: item.id,
+          type: "function",
+          function: { name: fnRecord.name, arguments: fnRecord.arguments },
+        });
+        callIds.add(item.id);
+      }
+    }
+    const toolCallId =
+      typeof record.tool_call_id === "string" ? record.tool_call_id.slice(0, 160) : undefined;
+    if (role === "tool") {
+      if (!toolCallId || !callIds.has(toolCallId)) continue;
+      messages.push({ role, content: content || "(no output)", tool_call_id: toolCallId });
+      continue;
+    }
+    if (!content) {
+      if (role === "assistant") content = toolCalls.length > 0 ? "(tool call)" : "(no text)";
+      else return null;
+    }
+    messages.push({
+      role,
+      content,
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+    });
   }
-  return messages;
+  return messages.length > 0 ? messages : null;
 }
 
 function toolsOf(value: unknown): LlmTool[] | undefined {
@@ -165,7 +219,7 @@ export function createLlmGateway(deps: LlmGatewayDeps) {
             ...(typeof byok.model === "string" ? { model: byok.model } : {}),
           }
         : undefined;
-    const maxTokens = Math.max(1, Math.min(8192, Number(body.maxTokens) || 1024));
+    let maxTokens = Math.max(1, Math.min(32_768, Number(body.maxTokens) || 1024));
     const temperature = Number.isFinite(Number(body.temperature))
       ? Math.max(0, Math.min(2, Number(body.temperature)))
       : undefined;
@@ -182,7 +236,11 @@ export function createLlmGateway(deps: LlmGatewayDeps) {
       try {
         await deps
           .creditServiceFor(env)
-          .ensureWorkspaceBudget(access.org.orgId, access.workspace.workspaceId, workspaceBudgetCredits);
+          .ensureWorkspaceBudget(
+            access.org.orgId,
+            access.workspace.workspaceId,
+            workspaceBudgetCredits,
+          );
       } catch (error) {
         const budgetError = error as { code?: string; message?: string; status?: number };
         return fail(
@@ -191,6 +249,53 @@ export function createLlmGateway(deps: LlmGatewayDeps) {
           budgetError.status ?? 402,
         );
       }
+    }
+    const plan = (await deps.entitlement?.(env, accountId))?.plan ?? "free";
+    if (env.CLOUD_CREDITS_ENFORCED === "1" && mode !== "byok") {
+      const credits = deps.creditServiceFor(env);
+      if (plan === "free") {
+        const installId = typeof body.installId === "string" ? body.installId : "";
+        try {
+          await claimFreeAiGrant(credits, {
+            orgId: access.org.orgId,
+            accountId,
+            installId,
+            nowMs: nowMs(),
+          });
+        } catch {
+          // A grant-store failure must not grant free model calls.
+        }
+        const lots = await credits.listLots(access.org.orgId);
+        if (freeAiRemaining(lots, nowMs()) <= 0) {
+          return fail(
+            "ENTITLEMENT_REQUIRED",
+            "Your free AI credits are used up. Upgrade to Plus or use your own key.",
+            402,
+          );
+        }
+      }
+      const wallet = await credits.wallet(access.org.orgId);
+      const available = Math.max(0, wallet.balanceCredits - wallet.reservedCredits);
+      if (available <= 0) {
+        return fail(
+          plan === "free" ? "ENTITLEMENT_REQUIRED" : "CLOUD_CREDITS_EXHAUSTED",
+          plan === "free"
+            ? "Your free AI credits are used up. Upgrade to Plus or use your own key."
+            : "AI credits are used up. Add credits or use your own key.",
+          402,
+        );
+      }
+      const creditsPerOutputToken =
+        (UNIT_COSTS.llm_output * markupForKind("llm_output", 3)) / CREDIT_USD;
+      const affordable = Math.floor((available * 0.8) / creditsPerOutputToken);
+      if (affordable < 16) {
+        return fail(
+          "ENTITLEMENT_REQUIRED",
+          "Not enough AI credits for a response. Upgrade or use your own key.",
+          402,
+        );
+      }
+      maxTokens = Math.min(maxTokens, affordable);
     }
     const llmRequest = {
       mode,
@@ -244,12 +349,7 @@ export function createLlmGateway(deps: LlmGatewayDeps) {
           },
         });
       }
-      const result = await chatCompletion(
-        env,
-        llmRequest,
-        deps.fetchImpl ?? fetch,
-        managed,
-      );
+      const result = await chatCompletion(env, llmRequest, deps.fetchImpl ?? fetch, managed);
       if (env.CLOUD_CREDITS_ENFORCED === "1" && mode !== "byok") {
         const usage = usageFromResponse(result.body);
         try {

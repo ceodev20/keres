@@ -740,7 +740,8 @@ try {
       const operation = request.operation || request;
       E2E.automation.push(operation);
       const page = E2E.pages.find((item) => item.pageId === operation.pageId);
-      if (operation.type === "evaluate" && String(operation.script || "").includes("events")) {
+      const script = String(operation.script || "");
+      if (operation.type === "evaluate" && script.includes("events")) {
         const events = E2E.events.splice(0);
         const commands = E2E.commands.splice(0);
         return {
@@ -753,6 +754,30 @@ try {
             url: page ? page.url : "",
             title: page ? page.title : "",
           }),
+          error: null,
+        };
+      }
+      if (operation.type === "evaluate" && script.includes("__keresContainerPickResult || null")) {
+        return {
+          status: "COMPLETED",
+          actionId: "act_container_pick_e2e",
+          data: JSON.stringify({
+            selector: "ul.feed",
+            text: "Feed",
+            itemCount: 3,
+            itemTag: "li",
+            keyAttribute: "data-id",
+            sampleKey: "item-1",
+            pageUrl: page ? page.url : "https://example.com",
+          }),
+          error: null,
+        };
+      }
+      if (operation.type === "evaluate" && script.includes("__keresContainerPickActive")) {
+        return {
+          status: "COMPLETED",
+          actionId: "act_container_pick_e2e",
+          data: script.includes("__keresContainerPickActive = true") ? "picking" : "stopped",
           error: null,
         };
       }

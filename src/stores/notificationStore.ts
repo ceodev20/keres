@@ -13,7 +13,7 @@ const POLL_MS = 10 * 60 * 1000;
 
 interface NotificationStore {
   items: BroadcastFeedItem[];
-  /** True while a poll is in flight (silent — no spinner by design). */
+  /** True while a poll is in flight (silent - no spinner by design). */
   polling: boolean;
   /** Wall-clock ms of the last completed poll (0 = never). */
   lastRefreshMs: number;
@@ -55,7 +55,7 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       set({ items, polling: false, lastRefreshMs: Date.now(), ...derive(items) });
     } catch {
       // Offline or backend hiccup: keep the last feed, retry next poll.
-      // Never toast — a failing poll is not the user's problem to solve.
+      // Never toast - a failing poll is not the user's problem to solve.
       set({ polling: false });
     }
   },
@@ -114,11 +114,19 @@ export function resetNotificationStore(): void {
   });
 }
 
-/** Starts the feed: immediate refresh, then every 10 minutes. Idempotent. */
+/** Starts the feed: immediate refresh, then every 10 minutes. Also refreshes on focus. Idempotent. */
 export function initNotificationPolling(): void {
   if (pollTimer) return;
   void useNotificationStore.getState().refresh();
   pollTimer = setInterval(() => {
     void useNotificationStore.getState().refresh();
   }, POLL_MS);
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", () => void useNotificationStore.getState().refresh());
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        void useNotificationStore.getState().refresh();
+      }
+    });
+  }
 }

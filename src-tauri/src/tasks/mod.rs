@@ -1,4 +1,4 @@
-//! Task system (Stages 23–24) — the durable unit of work.
+//! Task system (Stages 23-24) - the durable unit of work.
 //!
 //! A task describes WHAT should happen (goal + agent + constraints); it never
 //! describes WHERE it executes or WHICH authority applies. Dispatch goes
@@ -13,6 +13,7 @@
 //! - Decision records: `decisions/ADR-024-task-system.md`,
 //!   `decisions/ADR-029-scheduler.md`
 
+pub mod alert;
 pub mod delivery;
 pub mod events;
 #[cfg(test)]

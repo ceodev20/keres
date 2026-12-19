@@ -37,6 +37,8 @@ export interface CloudProvider {
     extraEnv?: Record<string, string>,
   ): Promise<void>;
   stopMachine(machine: CloudMachine): Promise<void>;
+  /** Sends SIGTERM without waiting for the machine to stop (optional). */
+  signalMachine?(machine: CloudMachine): Promise<void>;
   /** Current provider state (`started`, `stopped`, ...), or null if unknown. */
   getMachineState(machine: CloudMachine): Promise<string | null>;
   updateImage(machine: CloudMachine, imageVersion: string): Promise<void>;
@@ -51,6 +53,7 @@ export interface CloudProvider {
   egressForApp?(appName: string, region: string): Promise<{ v4: string; v6: string } | null>;
   deleteApp?(appName: string): Promise<void>;
   appUsage?(appName: string, sinceMs: number): Promise<{ bytes: number }>;
+  usageByInstance?(appName: string, sinceMs: number): Promise<Array<{ instance: string; bytes: number }>>;
   regions?(): Promise<CloudRegion[]>;
 }
 
@@ -220,6 +223,7 @@ export class FlyProvider implements CloudProvider {
               "KERES_INTERACTIVE_SCREEN",
               "KERES_BUNDLE_DOWNLOAD_PATH",
               "KERES_BUNDLE_KEY",
+              "KERES_INTERACTIVE_X11",
             ]);
             const retained = Object.fromEntries(
               Object.entries(body.config.env ?? {}).filter(([key]) => !ephemeral.has(key)),
@@ -262,15 +266,29 @@ export class FlyProvider implements CloudProvider {
     return body.state ?? null;
   }
 
+  async signalMachine(machine: CloudMachine): Promise<void> {
+    if (!machine.providerMachineId) return;
+    const res = await this.call(
+      `/apps/${encodeURIComponent(this.appFor(machine))}/machines/${encodeURIComponent(machine.providerMachineId)}/signal`,
+      {
+        method: "POST",
+        body: JSON.stringify({ signal: "SIGTERM" }),
+      },
+    );
+    if (!res.ok && res.status !== 409) {
+      throw new Error(`fly signal failed (${res.status})`);
+    }
+  }
+
   async stopMachine(machine: CloudMachine): Promise<void> {
     const res = await this.call(
       `/apps/${encodeURIComponent(this.appFor(machine))}/machines/${encodeURIComponent(machine.providerMachineId)}/stop`,
       {
         method: "POST",
-        // Give the runner time to stop Chromium normally. Chromium flushes its
-        // cookie database during a graceful exit; Fly's default short grace
-        // would SIGKILL it and lose Cloudflare/login cookies.
-        body: JSON.stringify({ signal: "SIGTERM", timeout: "45s" }),
+        // Give the runner time to export logical state, stop Chromium/Gecko
+        // normally, encrypt the profile bundle, and upload it. Fly's default
+        // short grace would SIGKILL it and lose the latest login state.
+        body: JSON.stringify({ signal: "SIGTERM", timeout: "100s" }),
       },
     );
     if (!res.ok && res.status !== 404 && res.status !== 409) {
@@ -430,6 +448,44 @@ export class FlyProvider implements CloudProvider {
     }
   }
 
+  async usageByInstance(
+    appName: string,
+    sinceMs: number,
+  ): Promise<Array<{ instance: string; bytes: number }>> {
+    const now = Date.now();
+    if (sinceMs <= 0 || sinceMs >= now) return [];
+    const seconds = Math.max(
+      60,
+      Math.min(15 * 24 * 60 * 60, Math.round((now - sinceMs) / 1000)),
+    );
+    const org = this.config.orgSlug || "personal";
+    const auth = this.config.apiToken.trim().startsWith("FlyV1 ")
+      ? this.config.apiToken.trim()
+      : `Bearer ${this.config.apiToken}`;
+    const query = `sum by (instance) (increase(fly_instance_net_sent_bytes{app="${appName.replace(/"/g, '\\"')}"}[${seconds}s]))`;
+    try {
+      const res = await fetch(
+        `https://api.fly.io/prometheus/${encodeURIComponent(org)}/api/v1/query?query=${encodeURIComponent(query)}`,
+        { headers: { authorization: auth } },
+      );
+      if (!res.ok) throw new Error(`fly metrics read failed (${res.status})`);
+      const body = (await res.json()) as {
+        data?: {
+          result?: Array<{ metric?: { instance?: string }; value?: [number, string] }>;
+        };
+      };
+      return (body.data?.result ?? [])
+        .map((row) => ({
+          instance: String(row.metric?.instance ?? ""),
+          bytes: Math.max(0, Math.round(Number(row.value?.[1]) || 0)),
+        }))
+        .filter((row) => row.instance.length > 0 && row.bytes > 0);
+    } catch (error) {
+      console.warn("fly_metrics_instance_usage_failed", String(error));
+      return [];
+    }
+  }
+
   async regions(): Promise<CloudRegion[]> {
     const res = await fetch("https://api.machines.dev/v1/platform/regions", {
       headers: { authorization: `Bearer ${this.config.apiToken}` },
@@ -503,6 +559,10 @@ export class MemoryProvider implements CloudProvider {
     this.calls.push({ op: "stop", machineId: machine.machineId });
   }
 
+  async signalMachine(machine: CloudMachine): Promise<void> {
+    this.calls.push({ op: "signal", machineId: machine.machineId });
+  }
+
   async getMachineState(_machine: CloudMachine): Promise<string | null> {
     return null;
   }
@@ -546,6 +606,10 @@ export class MemoryProvider implements CloudProvider {
 
   async appUsage(): Promise<{ bytes: number }> {
     return { bytes: 0 };
+  }
+
+  async usageByInstance(): Promise<Array<{ instance: string; bytes: number }>> {
+    return [];
   }
 
   async regions(): Promise<CloudRegion[]> {

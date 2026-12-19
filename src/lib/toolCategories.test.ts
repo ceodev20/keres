@@ -7,6 +7,7 @@ import {
   KIND_LABEL,
   LEGACY_HIDDEN_KINDS,
   LOGIC_PICKER_KINDS,
+  ROUTER_ONLY_KINDS,
   STANDARD_TOOL_KINDS,
   TOOL_KINDS,
 } from "./humanFlow";
@@ -18,7 +19,9 @@ describe("add-step tools list", () => {
     expect([...STANDARD_TOOL_KINDS, ...ADVANCED_TOOL_KINDS].sort()).toEqual([...TOOL_KINDS].sort());
     expect(STANDARD_TOOL_KINDS.filter((k) => ADVANCED_TOOL_KINDS.includes(k))).toEqual([]);
     const labeled = Object.keys(KIND_LABEL) as HumanStepKind[];
-    const expected = labeled.filter((k) => !LEGACY_HIDDEN_KINDS.includes(k));
+    const expected = labeled.filter(
+      (k) => !LEGACY_HIDDEN_KINDS.includes(k) && !ROUTER_ONLY_KINDS.includes(k),
+    );
     expect([...TOOL_KINDS].sort()).toEqual([...expected].sort());
     // The legacy file kinds stay labeled (old recordings describe fine)
     // but appear in no picker.

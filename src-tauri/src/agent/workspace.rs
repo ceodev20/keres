@@ -822,7 +822,9 @@ mod tests {
         assert_eq!(missing.code, "IPC_INVALID_ARGUMENT");
 
         let listed = list_files(&root, Some("notes")).unwrap();
-        assert_eq!(listed["entries"][0]["name"], "todo.md");
+        let entries = listed["entries"].as_array().expect("entries");
+        assert!(entries.iter().any(|entry| entry["name"] == "todo.md"));
+        assert!(entries.iter().any(|entry| entry["name"] == "todo (1).md"));
     }
 
     #[test]

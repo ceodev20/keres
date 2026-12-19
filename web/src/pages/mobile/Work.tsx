@@ -1,23 +1,32 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Cloud, Loader2, Play, RefreshCw } from "lucide-react";
+import { CalendarClock, Cloud, Loader2, Play, RefreshCw, Square } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../../lib/api";
 import { dateTime, minutes } from "../../lib/format";
+import { useSession } from "../../lib/session";
 import { useWorkspace } from "../../lib/workspace";
 import type { CloudStatus, CloudTask } from "../../lib/types";
 
 type Tab = "tasks" | "schedules" | "runs";
 
 export function MobileWork() {
+  const { session } = useSession();
   const { current } = useWorkspace();
+  const cloudEnabled = session.entitlement?.cloudEnabled === true;
   const [tab, setTab] = useState<Tab>("tasks");
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [tasks, setTasks] = useState<CloudTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
+  const [stoppingJob, setStoppingJob] = useState("");
+  const [actionError, setActionError] = useState("");
 
   const load = async () => {
+    if (!cloudEnabled) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const [cloud, catalog] = await Promise.allSettled([api.cloudStatus(current?.workspaceId), api.tasks()]);
     if (cloud.status === "fulfilled") setStatus(cloud.value);
@@ -28,17 +37,68 @@ export function MobileWork() {
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current?.workspaceId]);
+  }, [current?.workspaceId, cloudEnabled]);
+
+  const hasLiveRun = (status?.jobs ?? []).some((job) =>
+    ["queued", "claimed", "running", "waking"].includes(job.state),
+  );
+  useEffect(() => {
+    if (!hasLiveRun) return;
+    const timer = window.setInterval(() => {
+      void api
+        .cloudStatus(current?.workspaceId)
+        .then((next) => setStatus(next))
+        .catch(() => undefined);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasLiveRun, current?.workspaceId]);
 
   const run = async (task: CloudTask) => {
     setBusy(task.taskId);
+    setActionError("");
     try {
       await api.runNow(task.taskId, task.taskName, task.profileGroupId);
       await load();
+      setTab("runs");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not start the task.");
     } finally {
       setBusy("");
     }
   };
+
+  const stopJob = async (jobId: string) => {
+    setStoppingJob(jobId);
+    setActionError("");
+    try {
+      await api.cancelJob(jobId, current?.workspaceId);
+      const next = await api.cloudStatus(current?.workspaceId);
+      setStatus(next);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not stop the cloud run.");
+    } finally {
+      setStoppingJob("");
+    }
+  };
+
+  if (!cloudEnabled) {
+    return (
+      <>
+        <div>
+          <p className="kicker">Work</p>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>Tasks &amp; schedules</h1>
+          <p className="mobile-sub">Cloud tasks, schedules and runs live here.</p>
+        </div>
+        <section className="mobile-section">
+          <div className="mobile-card plan-locked-card">
+            <h3>Cloud work is part of Plus and Pro</h3>
+            <p>Upgrade to run tasks in Cloud, create schedules and see run history from this device.</p>
+            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+          </div>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>
@@ -62,6 +122,11 @@ export function MobileWork() {
       </div>
 
       <section className="mobile-section">
+        {actionError ? (
+          <p role="alert" style={{ color: "var(--red)", fontSize: 12, marginBottom: 10 }}>
+            {actionError}
+          </p>
+        ) : null}
         {loading ? (
           <div className="skeleton" style={{ height: 140 }} />
         ) : tab === "tasks" ? (
@@ -135,8 +200,35 @@ export function MobileWork() {
                     <span className="badge">{minutes(Math.max(0, Math.round(((job.finishedAtMs ?? Date.now()) - job.createdAtMs) / 60000)))}</span>
                   </div>
                   <h2 style={{ marginTop: 8, fontSize: 15 }}>{job.taskName || job.taskId}</h2>
-                  <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>{dateTime(job.createdAtMs)}</p>
+                  <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
+                    {dateTime(job.createdAtMs)}
+                    {["queued", "claimed", "running", "waking"].includes(job.state) ? " · Live" : ""}
+                  </p>
+                  {["queued", "claimed", "running", "waking"].includes(job.state) && job.progressPhase ? (
+                    <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 11 }}>
+                      Progress: {job.progressPhase.replace(/_/g, " ")}
+                    </p>
+                  ) : null}
                   {job.summary ? <p style={{ marginTop: 6, color: "var(--muted)", fontSize: 12 }}>{job.summary}</p> : null}
+                  {job.errorCode ? (
+                    <p style={{ marginTop: 4, color: "var(--red)", fontSize: 11 }}>Details: {job.errorCode}</p>
+                  ) : null}
+                  {["queued", "claimed", "running", "waking"].includes(job.state) ? (
+                    <button
+                      type="button"
+                      className="btn secondary sm"
+                      style={{ marginTop: 10 }}
+                      disabled={stoppingJob === job.jobId}
+                      onClick={() => void stopJob(job.jobId)}
+                    >
+                      {stoppingJob === job.jobId ? (
+                        <Loader2 size={14} className="spin" />
+                      ) : (
+                        <Square size={13} />
+                      )}{" "}
+                      {stoppingJob === job.jobId ? "Stopping..." : "Stop"}
+                    </button>
+                  ) : null}
                 </div>
               ))
             )}

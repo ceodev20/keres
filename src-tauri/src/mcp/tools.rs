@@ -2142,6 +2142,8 @@ mod tests {
             updated_at_ms: 2,
             duration_ms: 3,
             steps: vec![HumanStep {
+                dynamic: None,
+                alert: None,
                 seq: 1,
                 kind: HumanStepKind::Fill,
                 label: None,

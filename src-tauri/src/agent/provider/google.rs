@@ -133,7 +133,22 @@ impl GoogleAdapter {
                 // System content rides in systemInstruction; Gemini has no
                 // system role inside `contents`.
                 ChatRole::System => {}
-                ChatRole::User => push("user", serde_json::json!({"text": message.text})),
+                ChatRole::User => {
+                    for image in &message.images {
+                        push(
+                            "user",
+                            serde_json::json!({
+                                "inlineData": {
+                                    "mimeType": image.mime.clone(),
+                                    "data": image.base64.clone(),
+                                },
+                            }),
+                        );
+                    }
+                    if !message.text.is_empty() {
+                        push("user", serde_json::json!({"text": message.text}));
+                    }
+                }
                 // Assistant history replays as model text PLUS a `functionCall`
                 // part per requested call so each `functionResponse` has a
                 // matching request (Gemini rejects orphaned responses).

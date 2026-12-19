@@ -3,9 +3,19 @@ import { CalendarPlus, Pause, Play, Power, PowerOff, Trash2 } from "lucide-react
 
 import { useTaskStore } from "../stores/taskStore";
 import { scheduleSummary } from "../lib/scheduleFormat";
-import type { ScheduleRequest, TaskDefinition } from "../types";
+import type { TaskDefinition } from "../types";
 import { Button } from "./ui";
-import { WhenPicker } from "./WhenPicker";
+import { ScheduleDialog } from "./ScheduleDialog";
+
+const ACTIVE_STATUSES = new Set([
+  "queued",
+  "running",
+  "paused",
+  "cancelling",
+  "retrying",
+]);
+
+const FINISHED_STATUSES = new Set(["completed", "failed", "cancelled", "expired"]);
 
 function IconButton({
   label,
@@ -37,9 +47,10 @@ function IconButton({
 
 /**
  * The "When" control for a task row. Unscheduled tasks show a single
- * Schedule button that expands the preset picker; scheduled tasks show one
- * summary line (repeats + next run) with pause / switch-off / remove
- * actions. With `allowEdit` off (compact rows) only the summary shows.
+ * status-aware action ("Add schedule" / "Schedule again") that opens the
+ * shared schedule dialog; scheduled tasks show one summary line (repeats +
+ * next run) with pause / switch-off / change / remove actions. With
+ * `allowEdit` off (compact rows) only the summary shows.
  */
 export function ScheduleEditor({
   task,
@@ -48,53 +59,31 @@ export function ScheduleEditor({
   task: TaskDefinition;
   allowEdit?: boolean;
 }) {
-  const [editing, setEditing] = useState(false);
-  const [when, setWhen] = useState<ScheduleRequest | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   const schedule = task.schedule ?? null;
   const busy = useTaskStore((s) => s.busyId) === task.id;
+  const active = ACTIVE_STATUSES.has(task.status);
+  const finished = FINISHED_STATUSES.has(task.status);
 
   if (!schedule) {
     if (!allowEdit) return null;
-    if (!editing) {
-      return (
-        <div className="mt-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setEditing(true)}
-            data-testid={`schedule-open-${task.id}`}
-          >
-            <CalendarPlus size={13} aria-hidden="true" /> Schedule
-          </Button>
-        </div>
-      );
-    }
-    const save = async () => {
-      if (!when) return;
-      setSaving(true);
-      try {
-        const ok = await useTaskStore.getState().setSchedule(task.id, when);
-        if (ok) setEditing(false);
-      } finally {
-        setSaving(false);
-      }
-    };
+    const label = finished ? "Schedule again" : "Add schedule";
     return (
-      <div
-        className="mt-2 rounded-lg bg-surface2 px-3 py-2"
-        data-testid={`schedule-form-${task.id}`}
-      >
-        <WhenPicker onChange={setWhen} testIdPrefix={`schedule-${task.id}`} />
-        <div className="mt-2 flex gap-1.5">
-          <Button size="sm" onClick={() => void save()} disabled={!when || saving}>
-            {saving ? "Scheduling..." : "Schedule"}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-            Cancel
-          </Button>
-        </div>
+      <div className="mt-1.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setDialogOpen(true)}
+          disabled={active || busy}
+          title={active ? "Stop the task before scheduling it" : undefined}
+          data-testid={`schedule-open-${task.id}`}
+        >
+          <CalendarPlus size={13} aria-hidden="true" /> {label}
+        </Button>
+        {dialogOpen ? (
+          <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} />
+        ) : null}
       </div>
     );
   }
@@ -103,17 +92,6 @@ export function ScheduleEditor({
   const nextRun = schedule.nextRunAtMs ?? null;
   const store = useTaskStore.getState();
 
-  const saveChange = async () => {
-    if (!when) return;
-    setSaving(true);
-    try {
-      const ok = await store.setSchedule(task.id, when);
-      if (ok) setEditing(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <div
       className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-surface2 px-3 py-1.5 text-xs"
@@ -121,9 +99,9 @@ export function ScheduleEditor({
     >
       <p className="min-w-0 flex-1 font-medium text-text" title={summary ?? undefined}>
         {summary}
-        {schedule.paused ? " · paused" : ""}
-        {task.status === "disabled" ? " · switched off" : ""}
-        {task.status === "expired" ? " · ended" : ""}
+        {schedule.paused ? " - paused" : ""}
+        {task.status === "disabled" ? " - switched off" : ""}
+        {task.status === "expired" ? " - ended" : ""}
         {nextRun && task.status === "scheduled" && !schedule.paused ? (
           <span className="font-normal text-muted">
             {" "}
@@ -138,7 +116,12 @@ export function ScheduleEditor({
           </span>
         ) : null}
       </p>
-      {allowEdit && !editing ? (
+      {allowEdit && active ? (
+        <span className="shrink-0 text-faint">
+          Running - schedule actions return when it finishes
+        </span>
+      ) : null}
+      {allowEdit && !active ? (
         <div className="flex shrink-0 items-center">
           {task.status === "scheduled" && !schedule.paused ? (
             <IconButton
@@ -165,7 +148,7 @@ export function ScheduleEditor({
               <IconButton
                 label="Change schedule"
                 testId={`schedule-change-${task.id}`}
-                onClick={() => setEditing(true)}
+                onClick={() => setDialogOpen(true)}
                 disabled={busy}
               >
                 <CalendarPlus size={13} aria-hidden="true" />
@@ -190,6 +173,16 @@ export function ScheduleEditor({
               <Power size={13} aria-hidden="true" />
             </IconButton>
           ) : null}
+          {task.status === "expired" ? (
+            <IconButton
+              label="Schedule again"
+              testId={`schedule-again-${task.id}`}
+              onClick={() => setDialogOpen(true)}
+              disabled={busy}
+            >
+              <CalendarPlus size={13} aria-hidden="true" />
+            </IconButton>
+          ) : null}
           {task.status === "scheduled" ||
           task.status === "disabled" ||
           task.status === "expired" ? (
@@ -204,18 +197,8 @@ export function ScheduleEditor({
           ) : null}
         </div>
       ) : null}
-      {allowEdit && editing ? (
-        <div className="w-full" data-testid={`schedule-change-form-${task.id}`}>
-          <WhenPicker initial={schedule} onChange={setWhen} testIdPrefix={`schedule-${task.id}`} />
-          <div className="mt-2 flex gap-1.5">
-            <Button size="sm" onClick={() => void saveChange()} disabled={!when || saving}>
-              {saving ? "Saving..." : "Save"}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-              Cancel
-            </Button>
-          </div>
-        </div>
+      {dialogOpen ? (
+        <ScheduleDialog task={task} onClose={() => setDialogOpen(false)} />
       ) : null}
     </div>
   );

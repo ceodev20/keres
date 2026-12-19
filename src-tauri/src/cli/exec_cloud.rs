@@ -412,7 +412,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
         CloudCmd::Enroll { profile } => {
             let profile_group_id = profile_id(ctx, profile.as_deref())?;
             let enrolled = client
-                .enroll_byo(&profile_group_id, None)
+                .enroll_byo(&profile_group_id, None, false)
                 .map_err(CliError::from)?;
             print_success(
                 format,

@@ -107,7 +107,9 @@ use crate::errors::{ErrorCategory, KeresError};
 /// v10 (Nov-26): live browser interaction primitives - wait/click/fill/type/
 /// press/select/hover/scroll/read/back/forward. Authoring may run them live;
 /// replay runs them without model calls. Additive: v1-v9 keep their meaning.
-pub const SCRIPT_PRIMITIVES_VERSION: u32 = 10;
+/// v11 (Dec-26): fresh account-credential primitives. Unlike random_*,
+/// these use OS entropy per call so a registration loop gets new values.
+pub const SCRIPT_PRIMITIVES_VERSION: u32 = 11;
 
 /// Oldest recipe version this runtime still executes. v2 only ADDED
 /// primitives, so v1 recipes keep their exact meaning and must not be
@@ -2354,6 +2356,18 @@ fn register_documents(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
     );
     let files = Arc::clone(ctx);
     engine.register_fn(
+        "read_json",
+        move |path: &str| -> Result<Dynamic, Box<EvalAltResult>> {
+            let target = resolve_sandboxed(&files.files_root, path)
+                .map_err(|error| runtime_error(format!("unreadable path: {error}")))?;
+            let value = crate::documents::read_json(&target).map_err(|error| {
+                runtime_error(format!("unable to read '{path}': {}", error.message))
+            })?;
+            Ok(json_to_dynamic(&value))
+        },
+    );
+    let files = Arc::clone(ctx);
+    engine.register_fn(
         "write_markdown",
         move |path: &str, content: &str| -> Result<String, Box<EvalAltResult>> {
             let target = resolve_sandboxed(&files.files_root, path)
@@ -3726,6 +3740,71 @@ fn register_random(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
         ))
     });
     engine.register_fn(
+        "random_fresh_string",
+        move |len: rhai::INT| -> Result<String, Box<EvalAltResult>> {
+            if len < 0 || len as usize > SCRIPT_MAX_RANDOM_LEN {
+                return Err(runtime_error(format!(
+                    "random_fresh_string length must be 0-{SCRIPT_MAX_RANDOM_LEN}"
+                )));
+            }
+            let mut rng = rand::thread_rng();
+            const ALPHABET: &[u8] =
+                b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+            Ok((0..len)
+                .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+                .collect())
+        },
+    );
+    engine.register_fn(
+        "random_fresh_uuid",
+        || -> Result<String, Box<EvalAltResult>> {
+            let mut rng = rand::thread_rng();
+            let mut bytes = [0u8; 16];
+            rng.fill(&mut bytes);
+            bytes[6] = (bytes[6] & 0x0f) | 0x40;
+            bytes[8] = (bytes[8] & 0x3f) | 0x80;
+            Ok(format!(
+                "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+            ))
+        },
+    );
+    engine.register_fn(
+        "random_fresh_password",
+        |len: rhai::INT| -> Result<String, Box<EvalAltResult>> {
+            if len < 4 || len as usize > SCRIPT_MAX_RANDOM_LEN {
+                return Err(runtime_error(format!(
+                    "random_fresh_password length must be 4-{SCRIPT_MAX_RANDOM_LEN}"
+                )));
+            }
+            let mut rng = rand::thread_rng();
+            const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+            const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+            const DIGITS: &[u8] = b"0123456789";
+            const SYMBOLS: &[u8] = b"!@#$%^&*";
+            let mut chars: Vec<char> = [
+                LOWER[rng.gen_range(0..LOWER.len())],
+                UPPER[rng.gen_range(0..UPPER.len())],
+                DIGITS[rng.gen_range(0..DIGITS.len())],
+                SYMBOLS[rng.gen_range(0..SYMBOLS.len())],
+            ]
+            .iter()
+            .map(|byte| *byte as char)
+            .collect();
+            let all: &[u8] =
+                b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*";
+            while chars.len() < len as usize {
+                chars.push(all[rng.gen_range(0..all.len())] as char);
+            }
+            for index in (1..chars.len()).rev() {
+                let swap = rng.gen_range(0..=index);
+                chars.swap(index, swap);
+            }
+            Ok(chars.into_iter().collect())
+        },
+    );
+    engine.register_fn(
         "random_date",
         |start: &str, end: &str| -> Result<String, Box<EvalAltResult>> {
             fn parse_bound(raw: &str) -> Result<i64, Box<EvalAltResult>> {
@@ -4710,6 +4789,7 @@ const RESERVED_IDENTIFIERS: &[&str] = &[
     "read_document",
     "read_spreadsheet",
     "read_json_file",
+    "read_json",
     "write_json",
     "write_markdown",
     "write_spreadsheet",
@@ -4734,6 +4814,9 @@ const RESERVED_IDENTIFIERS: &[&str] = &[
     "random_string",
     "random_number",
     "random_uuid",
+    "random_fresh_string",
+    "random_fresh_uuid",
+    "random_fresh_password",
     "random_date",
     "write_csv",
     "append_csv",
@@ -4926,6 +5009,47 @@ pub fn source_references_identifier(source: &str, name: &str) -> bool {
     false
 }
 
+/// Unknown function calls in a draft. Distinct from unknown variable reads:
+/// this names an invented primitive such as `read_json` before execution.
+pub fn unknown_primitive_references(source: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for line in source.lines() {
+        let code = strip_literals_and_comments(line);
+        let chars: Vec<char> = code.chars().collect();
+        let mut index = 0usize;
+        while index < chars.len() {
+            let ch = chars[index];
+            if !(ch.is_alphabetic() || ch == '_') {
+                index += 1;
+                continue;
+            }
+            let start = index;
+            index += 1;
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            let word: String = chars[start..index].iter().collect();
+            let before = &chars[..start];
+            if before.last() == Some(&'.') {
+                continue;
+            }
+            let mut next = index;
+            while next < chars.len() && chars[next].is_whitespace() {
+                next += 1;
+            }
+            if chars.get(next) != Some(&'(')
+                || RESERVED_IDENTIFIERS.contains(&word.as_str())
+                || source.contains(&format!("fn {word}"))
+                || found.iter().any(|value| value == &word)
+            {
+                continue;
+            }
+            found.push(word);
+        }
+    }
+    found
+}
+
 pub fn unknown_var_references(source: &str, scope: &[String]) -> Vec<String> {
     let known: Vec<&str> = scope.iter().map(String::as_str).collect();
     let mut found: Vec<String> = Vec::new();
@@ -4946,7 +5070,12 @@ pub fn unknown_var_references(source: &str, scope: &[String]) -> Vec<String> {
             }
             let word = &code[index..end];
             let is_field = code[..index].ends_with('.');
+            // Rhai object-map keys are identifiers followed by ':'
+            // (`#{name: value}`). They are output names, not reads.
+            let after = code[end..].trim_start();
+            let is_map_key = after.starts_with(':') && !after.starts_with("::");
             if is_field
+                || is_map_key
                 || RESERVED_IDENTIFIERS.contains(&word)
                 || known.contains(&word)
                 || found.iter().any(|f| f == word)
@@ -11410,7 +11539,7 @@ Documents (read the DATA out of any file — the format is detected for you):
     kind is one of: pdf, word, spreadsheet, csv, markdown, json, html, xml, yaml, toml, text, presentation, epub, rtf.
     pdf also carries `pages`; spreadsheets/csv carry `columns` + `rows`; markdown carries `headings` + `links`; html carries `title` + `links`.
   read_spreadsheet(path[, sheet_name]) -> map (xlsx/xlsm/xls/ods/csv — header in `columns`, data in `rows`)
-  read_json_file(path) -> value (the parsed JSON, not text)
+  read_json_file(path) (alias: read_json(path)) -> value (the parsed JSON, not text)
   write_markdown(path, content) -> string
   write_spreadsheet(path, columns_array, rows_array_of_arrays) -> string (writes .xlsx when the path ends in .xlsx, else .csv)
   write_json(path, value) -> string
@@ -11524,6 +11653,8 @@ Row-shaped data cleaning (works on parse_csv maps AND read_document rows arrays)
   flatten(array_of_arrays) -> array
 Random (seeded per execution — same seed replays identically):
   random_string(len) | random_number(min, max) | random_uuid() | random_date("YYYY-MM-DD"|epoch_ms, same)
+FRESH for account registration (new value every call):
+  random_fresh_string(len) | random_fresh_uuid() | random_fresh_password(len>=4)
 CSV (escaping handled in Rust — pass rows, never hand-roll delimiters):
   write_csv(path, array_of_arrays) | append_csv(path, array_of_arrays)
   parse_csv(path) -> array of maps (FIRST ROW IS THE HEADER; read row["col"])
@@ -11879,6 +12010,18 @@ mod tests {
     }
 
     #[test]
+    fn fresh_credentials_differ_between_calls() {
+        let first = run_script("random_fresh_uuid()", &BTreeMap::new(), ctx()).unwrap();
+        let second = run_script("random_fresh_uuid()", &BTreeMap::new(), ctx()).unwrap();
+        assert_ne!(first, second);
+        let password = run_script("random_fresh_password(20)", &BTreeMap::new(), ctx()).unwrap();
+        assert!(password.len() >= 20);
+        assert!(password.chars().any(|ch| ch.is_ascii_uppercase()));
+        assert!(password.chars().any(|ch| ch.is_ascii_lowercase()));
+        assert!(password.chars().any(|ch| ch.is_ascii_digit()));
+    }
+
+    #[test]
     fn same_seed_same_randomness() {
         let first = run_script("random_uuid()", &BTreeMap::new(), ctx()).unwrap();
         let second = run_script("random_uuid()", &BTreeMap::new(), ctx()).unwrap();
@@ -11982,13 +12125,13 @@ mod tests {
         let rendered = run_script(
             r#"
             write_json("data.json", #{"name": "widget", "count": 2});
-            read_json_file("data.json").count
+            read_json_file("data.json").count + read_json("data.json").count
             "#,
             &BTreeMap::new(),
             ctx,
         )
         .unwrap();
-        assert_eq!(rendered, "2");
+        assert_eq!(rendered, "4");
     }
 
     #[test]
@@ -12215,6 +12358,44 @@ let links = parse_html(page_source, "a[href]");
             "flagged: {:?}",
             unknown_var_references(draft, &scope)
         );
+    }
+
+    #[test]
+    fn map_output_keys_are_not_variable_reads() {
+        let source = r#"
+        let user = random_fresh_string(8);
+        let pass = random_fresh_password(16);
+        let path = "accounts/" + random_fresh_uuid() + ".json";
+        #{
+            nairaland_username: user,
+            nairaland_password: pass,
+            credentials_file_path: path,
+            attempt_limit: "3"
+        }
+        "#;
+        assert!(
+            unknown_var_references(source, &[]).is_empty(),
+            "flagged: {:?}",
+            unknown_var_references(source, &[])
+        );
+        // A real missing value on the right-hand side is still reported.
+        let broken = r#"#{ username: missing_value }"#;
+        assert_eq!(unknown_var_references(broken, &[]), vec!["missing_value"]);
+    }
+
+    #[test]
+    fn unknown_primitives_are_named_separately_from_values() {
+        assert!(unknown_primitive_references(r#"read_json("x.json")"#).is_empty());
+        assert_eq!(
+            unknown_primitive_references(r#"invented_reader("x.json")"#),
+            vec!["invented_reader"]
+        );
+        // Locally defined functions are not invented primitives.
+        assert!(unknown_primitive_references(
+            "fn helper(x) { x }
+helper(1)"
+        )
+        .is_empty());
     }
 
     #[test]

@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AdapterStatus, AgentSummary } from "../types";
-import { resolveAgentForProfile, resolveRecordingOwner } from "./recordingTask";
+import {
+  resolveAgentForProfile,
+  resolveAgentRouteForProfile,
+  resolveAgentRoutePreview,
+  resolveRecordingOwner,
+} from "./recordingTask";
 
 const mock = vi.hoisted(() => ({
   agents: [] as AgentSummary[],
@@ -9,6 +14,10 @@ const mock = vi.hoisted(() => ({
   createAgent: vi.fn(),
   load: vi.fn(async () => undefined),
   loadProviders: vi.fn(async () => undefined),
+  authStatus: null as null | Record<string, unknown>,
+  orgs: [] as Array<Record<string, unknown>>,
+  selectedWorkspaceId: "",
+  authLoad: vi.fn(async () => undefined),
 }));
 
 vi.mock("./agent", () => ({
@@ -26,6 +35,18 @@ vi.mock("../stores/agentStore", () => {
   hook.getState = () => state();
   return { useAgentStore: hook };
 });
+
+vi.mock("../stores/authStore", () => ({
+  useAuthStore: {
+    getState: () => ({ status: mock.authStatus, load: mock.authLoad }),
+  },
+}));
+
+vi.mock("../stores/workspaceStore", () => ({
+  useWorkspaceStore: {
+    getState: () => ({ orgs: mock.orgs, selectedWorkspaceId: mock.selectedWorkspaceId }),
+  },
+}));
 
 vi.mock("../stores/taskStore", () => ({
   useTaskStore: { getState: () => ({}) },
@@ -74,6 +95,10 @@ describe("recording task runners", () => {
     mock.createAgent.mockReset();
     mock.load.mockClear();
     mock.loadProviders.mockClear();
+    mock.authStatus = null;
+    mock.orgs = [];
+    mock.selectedWorkspaceId = "";
+    mock.authLoad.mockClear();
   });
 
   it("binds a new Describe runner to the default provider and selected model", async () => {
@@ -91,6 +116,58 @@ describe("recording task runners", () => {
       }),
     );
   });
+
+  it.each(["free", "plus", "pro"])(
+    "resolves %s workspaces to Managed AI without a provider or model",
+    async (plan) => {
+      mock.authStatus = { signedIn: true, plan };
+      mock.orgs = [
+        {
+          org: { orgId: "org_1" },
+          workspaces: [{ workspaceId: "ws_1", llmRoutingMode: "managed" }],
+        },
+      ];
+      mock.selectedWorkspaceId = "ws_1";
+      mock.createAgent.mockResolvedValue({ id: "agent_managed" });
+
+      const route = await resolveAgentRouteForProfile("profile_1", "CSV summary");
+
+      expect(route).toMatchObject({
+        mode: "managed",
+        providerId: "managed",
+        providerLabel: "Managed AI",
+        agentId: "agent_managed",
+        available: true,
+      });
+      expect(route.model).toBeUndefined();
+      expect(mock.createAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ providerId: "managed", model: "auto" }),
+      );
+    },
+  );
+
+  it.each(["free", "plus", "pro"])(
+    "previews Managed AI as available on the %s plan",
+    async (plan) => {
+      mock.authStatus = { signedIn: true, plan };
+      mock.orgs = [
+        {
+          org: { orgId: "org_1" },
+          workspaces: [{ workspaceId: "ws_1", llmRoutingMode: "managed" }],
+        },
+      ];
+      mock.selectedWorkspaceId = "ws_1";
+
+      const route = await resolveAgentRoutePreview();
+
+      expect(route).toMatchObject({
+        mode: "managed",
+        providerId: "managed",
+        available: true,
+      });
+      expect(route.reason).toMatch(/AI credits/i);
+    },
+  );
 
   it("reuses an existing runner only when provider and model match", async () => {
     mock.agents = [

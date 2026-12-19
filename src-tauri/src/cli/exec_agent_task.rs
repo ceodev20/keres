@@ -758,6 +758,7 @@ pub fn task(ctx: &Ctx, action: &TaskCmd) -> Result<(), CliError> {
                 depends_on: Vec::new(),
                 recording_id: replay_id,
                 schedule: None,
+                watches: Vec::new(),
                 deprecated_schedule_id: None,
                 status: TaskStatus::Draft,
                 version: 0,

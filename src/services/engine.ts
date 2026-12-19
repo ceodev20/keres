@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import type {
   Engine,
   EngineDescriptor,
   EngineDiagnostics,
+  EngineInstallProgress,
   EngineInstallResult,
   EngineStatus,
   EngineUpdateInfo,
@@ -24,6 +26,20 @@ export function getEngineDiagnostics(engine: Engine): Promise<EngineDiagnostics>
 
 export function installEngine(engine: Engine): Promise<EngineInstallResult> {
   return invoke("engine_install", { engine });
+}
+
+export function pauseEngineInstall(engine: Engine): Promise<boolean> {
+  return invoke("engine_install_pause", { engine });
+}
+
+export const ENGINE_INSTALL_PROGRESS_CHANNEL = "engine-install://progress";
+
+export function subscribeEngineInstallProgress(
+  handler: (progress: EngineInstallProgress) => void,
+): Promise<() => void> {
+  return listen<EngineInstallProgress>(ENGINE_INSTALL_PROGRESS_CHANNEL, (event) =>
+    handler(event.payload),
+  );
 }
 
 /** Checks the managed runtime against the upstream feed (Stage 17). */

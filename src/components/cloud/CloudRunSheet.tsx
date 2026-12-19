@@ -6,12 +6,12 @@ import { Button, Modal } from "../ui";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 import { useProfileStore } from "../../stores/profileStore";
 import {
-  copyTaskToCloud,
   getCloudStatus,
   moveScheduleToCloudAndStart,
-  runTaskInCloudNow,
+  runTaskOnceInCloud,
 } from "../../services/cloud";
 import { toKeresError } from "../../lib/errors";
+import { toast } from "../ui";
 import type { TaskDefinition } from "../../types";
 
 export function CloudRunSheet({
@@ -75,10 +75,10 @@ export function CloudRunSheet({
       if (mode === "schedule" && task.schedule) {
         await moveScheduleToCloudAndStart(task);
       } else {
-        const copy = await copyTaskToCloud(task, "task");
-        setStep("Starting the run");
-        await runTaskInCloudNow(copy.id);
+        setStep("Queueing the Cloud run");
+        await runTaskOnceInCloud(task);
       }
+      toast("success", "Queued in Cloud. Follow progress in Cloud > Runs.");
       onComplete();
       onClose();
     } catch (cause) {
@@ -190,7 +190,11 @@ export function CloudRunSheet({
             Cloud is not set up in this workspace yet. Set it up once, then run this task.
           </p>
         ) : null}
-        {error ? <p className="text-xs text-danger">{error}</p> : null}
+        {error ? (
+          <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+            {error}
+          </p>
+        ) : null}
       </div>
     </Modal>
   );

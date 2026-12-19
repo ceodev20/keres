@@ -53,6 +53,8 @@ struct QueuedEntry {
     queued_at_ms: u64,
     /// Present when a schedule occurrence (not a manual run) queued this.
     trigger: Option<ScheduledOccurrence>,
+    watch: Option<crate::watch::model::WatchEvent>,
+    replay_target: Option<crate::tasks::model::ReplayTarget>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +92,10 @@ pub struct TaskManager {
     inner: Mutex<Inner>,
     shutdown: AtomicBool,
     scheduler_enabled: AtomicBool,
+    /// Gates scheduled-occurrence scanning only. Always-On runners disable
+    /// this so cloud schedules stay owned by the control plane while
+    /// watch-triggered queue entries still dispatch locally.
+    schedule_scan_enabled: AtomicBool,
     dispatcher: Mutex<Option<std::thread::JoinHandle<()>>>,
     /// Suspension enforcement (ADR-041 D2g): `queue` (manual runs, CLI
     /// included) and `tick_at` (schedule scans, retries, dispatch) refuse
@@ -116,6 +122,7 @@ impl TaskManager {
             inner: Mutex::new(Inner::default()),
             shutdown: AtomicBool::new(false),
             scheduler_enabled: AtomicBool::new(true),
+            schedule_scan_enabled: AtomicBool::new(true),
             dispatcher: Mutex::new(None),
             auth_gate: RwLock::new(None),
         })
@@ -138,6 +145,18 @@ impl TaskManager {
 
     pub fn scheduler_enabled(&self) -> bool {
         self.scheduler_enabled
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Disables only the due-schedule scan. Queue dispatch and retries keep
+    /// running, which is what a live-watch runner needs.
+    pub fn set_schedule_scan_enabled(&self, enabled: bool) {
+        self.schedule_scan_enabled
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn schedule_scan_enabled(&self) -> bool {
+        self.schedule_scan_enabled
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
@@ -252,6 +271,7 @@ impl TaskManager {
         // Definition edits never touch the schedule: WHEN is managed through
         // the dedicated schedule API so occurrences stay explainable.
         updated.schedule = existing.schedule;
+        updated.watches = existing.watches;
         updated.deprecated_schedule_id = None;
         let saved = self.store.save(updated)?;
         self.events.publish(TaskEvent::Updated {
@@ -376,10 +396,143 @@ impl TaskManager {
                     priority: definition.priority,
                     queued_at_ms: crate::runtime::model::now_millis(),
                     trigger,
+                    watch: None,
+                    replay_target: None,
                 },
             );
         }
         self.set_status(&mut definition, TaskStatus::Queued)?;
+        Ok(definition)
+    }
+
+    pub fn queue_watch(
+        &self,
+        task_id: &str,
+        event: crate::watch::model::WatchEvent,
+        target: crate::tasks::model::ReplayTarget,
+    ) -> Result<TaskDefinition, KeresError> {
+        self.deny_if_suspended()?;
+        let mut definition = self.store.load(task_id)?;
+        if definition.watches.is_empty() {
+            return Err(KeresError::task_invalid(
+                "this task has no live watch configured",
+            ));
+        }
+        match definition.status {
+            TaskStatus::Draft => {
+                return Err(KeresError::task_validation_failed(&[
+                    "activate the task before starting its watch".to_string(),
+                ]));
+            }
+            TaskStatus::Disabled | TaskStatus::Expired => {
+                return Err(KeresError::task_state_invalid(
+                    definition.status.as_str(),
+                    TaskStatus::Queued.as_str(),
+                ));
+            }
+            TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled => {
+                definition = self.rearm(task_id)?;
+            }
+            TaskStatus::Queued
+            | TaskStatus::Running
+            | TaskStatus::Paused
+            | TaskStatus::Cancelling
+            | TaskStatus::Retrying => {
+                return Err(KeresError::task_already_queued(task_id));
+            }
+            _ => {}
+        }
+        preflight_for_dispatch(&definition, self.runner.as_ref())?;
+        let attempt_number = self.next_attempt_number(task_id);
+        {
+            let mut inner = self.lock();
+            Self::enqueue(
+                &mut inner,
+                QueuedEntry {
+                    task_id: task_id.to_string(),
+                    attempt_number,
+                    priority: definition.priority,
+                    queued_at_ms: crate::runtime::model::now_millis(),
+                    trigger: None,
+                    watch: Some(event),
+                    replay_target: Some(target),
+                },
+            );
+        }
+        self.set_status(&mut definition, TaskStatus::Queued)?;
+        Ok(definition)
+    }
+
+    /// Changes where this task runs. Used when a watch moves to the
+    /// Always-On cloud runner; the local watch must be disarmed separately.
+    pub fn set_execution_target(
+        &self,
+        task_id: &str,
+        target: crate::tasks::model::ExecutionTarget,
+    ) -> Result<TaskDefinition, KeresError> {
+        let mut definition = self.store.load(task_id)?;
+        if definition.execution_target == target {
+            return Ok(definition);
+        }
+        definition.execution_target = target;
+        definition.version = definition.version.saturating_add(1);
+        definition.updated_at_ms = crate::runtime::model::now_millis();
+        self.store.save(definition.clone())?;
+        self.events.publish(TaskEvent::Updated {
+            task_id: task_id.to_string(),
+            version: definition.version,
+        });
+        Ok(definition)
+    }
+
+    pub fn set_watches(
+        &self,
+        task_id: &str,
+        watches: Vec<crate::watch::model::WatchTrigger>,
+    ) -> Result<TaskDefinition, KeresError> {
+        let mut definition = self.store.load(task_id)?;
+        if watches.len() > 8 {
+            return Err(KeresError::task_invalid("at most 8 watched areas per task"));
+        }
+        let mut watcher_ids = std::collections::HashSet::new();
+        for watch in &watches {
+            watch.validate()?;
+            if !watcher_ids.insert(crate::watch::model::watcher_id_for(task_id, watch)) {
+                return Err(KeresError::task_invalid(
+                    "watched areas must have unique ids",
+                ));
+            }
+            if definition.workflow_id.is_none() && definition.recording_id.is_none() {
+                return Err(KeresError::task_invalid(
+                    "a live watch needs a recorded workflow to run",
+                ));
+            }
+        }
+        if let Some(first) = watches.first() {
+            for watch in &watches {
+                if watch.profile_id != first.profile_id
+                    || watch.page_url != first.page_url
+                    || watch.target.frame_selector != first.target.frame_selector
+                {
+                    return Err(KeresError::task_invalid(
+                        "all watched areas must use the same profile, page, and frame",
+                    ));
+                }
+            }
+        }
+        definition.watches = watches;
+        if !definition.watches.is_empty() {
+            definition.retry.max_attempts = 1;
+            let delivery = definition.delivery.get_or_insert_with(Default::default);
+            delivery.remote = true;
+        }
+        definition.version = definition.version.saturating_add(1);
+        definition.updated_at_ms = crate::runtime::model::now_millis();
+        self.store.save(definition.clone())?;
+        self.events.publish(TaskEvent::Updated {
+            task_id: task_id.to_string(),
+            version: definition.version,
+        });
         Ok(definition)
     }
 
@@ -571,6 +724,7 @@ impl TaskManager {
             } else {
                 None
             },
+            watches: Vec::new(),
             deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
@@ -599,23 +753,38 @@ impl TaskManager {
     // --- schedules (Stage 24) ----------------------------------------------------
 
     /// Attaches (or replaces) a task's schedule and arms it: READY (or an
-    /// already-scheduled/disabled task) → SCHEDULED. The schedule is
-    /// validated before anything persists; failures name the problem in
-    /// human terms and persist nothing.
+    /// already-scheduled/disabled task) -> SCHEDULED. Drafts activate through
+    /// validation and finished/expired tasks re-open through the sanctioned
+    /// RE-ARM path, so scheduling never dead-ends on a saved draft or a task
+    /// that already ran. Active attempts are refused with a clear message.
+    /// The schedule is validated before it persists; failures name the problem
+    /// in human terms and persist nothing.
     pub fn set_schedule(
         &self,
         task_id: &str,
         mut schedule: Schedule,
     ) -> Result<TaskDefinition, KeresError> {
         let mut definition = self.store.load(task_id)?;
-        if !matches!(
-            definition.status,
-            TaskStatus::Ready | TaskStatus::Scheduled | TaskStatus::Disabled
-        ) {
-            return Err(KeresError::task_state_invalid(
-                definition.status.as_str(),
-                TaskStatus::Scheduled.as_str(),
-            ));
+        match definition.status {
+            TaskStatus::Draft => {
+                definition = self.activate(task_id)?;
+            }
+            TaskStatus::Completed
+            | TaskStatus::Failed
+            | TaskStatus::Cancelled
+            | TaskStatus::Expired => {
+                definition = self.rearm(task_id)?;
+            }
+            TaskStatus::Ready | TaskStatus::Scheduled | TaskStatus::Disabled => {}
+            TaskStatus::Queued
+            | TaskStatus::Running
+            | TaskStatus::Paused
+            | TaskStatus::Cancelling
+            | TaskStatus::Retrying => {
+                return Err(KeresError::schedule_state_invalid(
+                    "stop the task before scheduling it",
+                ));
+            }
         }
         schedule.sanitized_kind_params();
         schedule.schema_version = crate::tasks::schedule::SCHEDULE_SCHEMA_VERSION;
@@ -659,10 +828,12 @@ impl TaskManager {
     /// Removes the schedule: SCHEDULED/DISABLED → READY. History is kept.
     pub fn clear_schedule(&self, task_id: &str) -> Result<TaskDefinition, KeresError> {
         let mut definition = self.store.load(task_id)?;
-        if !matches!(
-            definition.status,
-            TaskStatus::Scheduled | TaskStatus::Disabled
-        ) {
+        if definition.schedule.is_none()
+            || !matches!(
+                definition.status,
+                TaskStatus::Scheduled | TaskStatus::Disabled | TaskStatus::Ready
+            )
+        {
             return Err(KeresError::schedule_state_invalid(
                 "this task has no schedule to remove",
             ));
@@ -671,7 +842,9 @@ impl TaskManager {
         definition.version += 1;
         definition.updated_at_ms = crate::runtime::model::now_millis();
         self.store.save(definition.clone())?;
-        self.set_status(&mut definition, TaskStatus::Ready)?;
+        if definition.status != TaskStatus::Ready {
+            self.set_status(&mut definition, TaskStatus::Ready)?;
+        }
         self.events.publish(TaskEvent::ScheduleCleared {
             task_id: definition.id.clone(),
         });
@@ -1041,7 +1214,7 @@ impl TaskManager {
                     false
                 }
             };
-            if due_scan {
+            if due_scan && self.schedule_scan_enabled() {
                 if let Err(error) = self.scan_schedules(now) {
                     log::warn!("schedule scan failed: {error}");
                 }
@@ -1078,6 +1251,8 @@ impl TaskManager {
                             // scheduled occurrence (if any) travels from the
                             // failed attempt's trigger stamp.
                             trigger: retry_trigger_for(&task_id, &self.store),
+                            watch: None,
+                            replay_target: None,
                         },
                     );
                 }
@@ -1178,11 +1353,52 @@ impl TaskManager {
         } else {
             Some(definition.agent_id.as_str())
         };
+        let watch_profile = definition
+            .watches
+            .first()
+            .map(|watch| watch.profile_id.as_str());
+        let mut watch_vars = entry
+            .watch
+            .as_ref()
+            .map(|event| event.seed_vars())
+            .unwrap_or_default();
+        if !definition.watches.is_empty() && entry.watch.is_none() {
+            // "Run now" on a watch task is a manual preview, not a live
+            // trigger. Dynamic item steps use the current first item instead
+            // of requiring an event key that does not exist.
+            watch_vars.insert("event_manual".to_string(), "1".to_string());
+        }
+        if !definition.watches.is_empty() {
+            // Alerts need a stable task identity for their inbox row and
+            // dedupe key. The watch event itself only carries event_* values.
+            watch_vars.insert("task_id".to_string(), definition.id.clone());
+            watch_vars.insert("task_name".to_string(), definition.name.clone());
+        }
         let started = if let Some(workflow_id) = workflow_id {
-            self.runner.start_workflow(workflow_id, None, replay_agent)
+            if !definition.watches.is_empty() {
+                self.runner.start_workflow_with_vars(
+                    workflow_id,
+                    watch_profile,
+                    replay_agent,
+                    &watch_vars,
+                    entry.replay_target.as_ref(),
+                )
+            } else {
+                self.runner.start_workflow(workflow_id, None, replay_agent)
+            }
         } else if let Some(recording_id) = recording_id {
-            self.runner
-                .start_recording(recording_id, None, replay_agent)
+            if !definition.watches.is_empty() {
+                self.runner.start_recording_with_vars(
+                    recording_id,
+                    watch_profile,
+                    replay_agent,
+                    &watch_vars,
+                    entry.replay_target.as_ref(),
+                )
+            } else {
+                self.runner
+                    .start_recording(recording_id, None, replay_agent)
+            }
         } else {
             self.runner.start(&definition.agent_id, &prompt)
         };
@@ -1349,6 +1565,19 @@ impl TaskManager {
                 self.decide_after_failure(&mut definition, &record)?;
             }
             AttemptStatus::Running => unreachable!("finalized attempts are terminal"),
+        }
+        if !definition.watches.is_empty() {
+            // A watch attempt on a scheduled task must return to SCHEDULED,
+            // not clobber the schedule by forcing READY. Manual-only watch
+            // tasks still return to READY.
+            let after = if definition.schedule.is_some() {
+                TaskStatus::Scheduled
+            } else {
+                TaskStatus::Ready
+            };
+            if definition.status != after && definition.status != TaskStatus::Retrying {
+                self.set_status(&mut definition, after)?;
+            }
         }
         // Stage 25 delivery: decoupled by construction. The task status above
         // is already decided; delivery runs on a detached worker and can only
@@ -1540,6 +1769,8 @@ impl TaskManager {
                             .schedule
                             .as_ref()
                             .and_then(|schedule| schedule.pending_occurrence.clone()),
+                        watch: None,
+                        replay_target: None,
                     },
                 );
             }
@@ -1822,23 +2053,39 @@ fn retry_trigger_for(task_id: &str, store: &TaskStore) -> Option<ScheduledOccurr
             }),
             _ => None,
         },
-        TriggerSource::Manual => None,
+        TriggerSource::Manual | TriggerSource::Watch => None,
     }
 }
 
 /// Stamps an attempt with its origin: the scheduled occurrence that queued
 /// it, or an explicit manual run. Manual runs never shift `next_run_at`.
 fn trigger_for_entry(entry: &QueuedEntry) -> Option<AttemptTrigger> {
+    if let Some(event) = entry.watch.as_ref() {
+        return Some(AttemptTrigger {
+            source: TriggerSource::Watch,
+            scheduled_for_ms: None,
+            occurrence_id: None,
+            watcher_id: Some(event.watcher_id.clone()),
+            watch_event_key: Some(event.key.clone()),
+            watch_event_type: Some(event.event.as_str().to_string()),
+        });
+    }
     match entry.trigger.as_ref() {
         Some(occurrence) => Some(AttemptTrigger {
             source: TriggerSource::Scheduled,
             scheduled_for_ms: Some(occurrence.scheduled_for_ms),
             occurrence_id: Some(occurrence.occurrence_id.clone()),
+            watcher_id: None,
+            watch_event_key: None,
+            watch_event_type: None,
         }),
         None => Some(AttemptTrigger {
             source: TriggerSource::Manual,
             scheduled_for_ms: None,
             occurrence_id: None,
+            watcher_id: None,
+            watch_event_key: None,
+            watch_event_type: None,
         }),
     }
 }
@@ -2194,6 +2441,7 @@ mod tests {
             depends_on: Vec::new(),
             recording_id: None,
             schedule: None,
+            watches: Vec::new(),
             deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
@@ -2209,6 +2457,19 @@ mod tests {
         harness.manager.activate(&task.id).unwrap();
         harness.manager.queue(&task.id).unwrap();
         task.id
+    }
+
+    #[test]
+    fn disabling_schedule_scan_still_dispatches_queued_watch_work() {
+        let h = harness("watch-dispatch");
+        let task_id = queue_ready(&h, "agent_1");
+
+        // Always-On runners disable the due-schedule scan so the control
+        // plane never double-fires schedules. Watch events still land in the
+        // queue and must dispatch on the same machine.
+        h.manager.set_schedule_scan_enabled(false);
+        h.manager.tick().unwrap();
+        assert_eq!(h.manager.get(&task_id).unwrap().status, TaskStatus::Running);
     }
 
     #[test]
@@ -3025,6 +3286,67 @@ mod tests {
         let def = h.manager.get(&task_id).unwrap();
         assert_eq!(def.status, TaskStatus::Ready);
         assert!(def.schedule.is_none());
+    }
+
+    #[test]
+    fn scheduling_a_draft_task_activates_and_arms_it() {
+        use crate::tasks::schedule::ScheduleKind;
+        let h = harness("sched-draft");
+        let task = h.manager.create(sample_request("agent_1")).unwrap();
+        assert_eq!(task.status, TaskStatus::Draft);
+        let armed = h
+            .manager
+            .set_schedule(&task.id, schedule_request(ScheduleKind::Daily))
+            .unwrap();
+        assert_eq!(armed.status, TaskStatus::Scheduled);
+        assert!(armed.schedule.is_some());
+        let stored = h.manager.get(&task.id).unwrap();
+        assert_eq!(stored.status, TaskStatus::Scheduled);
+    }
+
+    #[test]
+    fn scheduling_a_finished_task_rearms_and_arms_it_again() {
+        use crate::tasks::schedule::ScheduleKind;
+        let h = harness("sched-rearm");
+        let task_id = queue_ready(&h, "agent_1");
+        h.manager.tick().unwrap();
+        let execution_id = live_execution_id(&h, &task_id);
+        h.runner.finish(
+            &execution_id,
+            exec_record(&execution_id, ExecutionStatus::Completed, Some("done")),
+        );
+        h.manager.tick().unwrap();
+        h.manager.tick().unwrap();
+        assert_eq!(
+            h.manager.get(&task_id).unwrap().status,
+            TaskStatus::Completed
+        );
+        let armed = h
+            .manager
+            .set_schedule(&task_id, schedule_request(ScheduleKind::Daily))
+            .unwrap();
+        assert_eq!(armed.status, TaskStatus::Scheduled);
+        assert!(armed.schedule.is_some());
+    }
+
+    #[test]
+    fn scheduling_an_active_task_is_refused_clearly() {
+        use crate::tasks::schedule::ScheduleKind;
+        let h = harness("sched-active");
+        let task_id = queue_ready(&h, "agent_1");
+        let error = h
+            .manager
+            .set_schedule(&task_id, schedule_request(ScheduleKind::Daily))
+            .unwrap_err();
+        assert_eq!(error.code, "SCHEDULE_STATE_INVALID");
+        assert!(error.message.contains("stop the task"), "{}", error.message);
+        h.manager.tick().unwrap();
+        assert_eq!(h.manager.get(&task_id).unwrap().status, TaskStatus::Running);
+        let error = h
+            .manager
+            .set_schedule(&task_id, schedule_request(ScheduleKind::Daily))
+            .unwrap_err();
+        assert_eq!(error.code, "SCHEDULE_STATE_INVALID");
     }
 
     #[test]

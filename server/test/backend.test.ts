@@ -61,17 +61,27 @@ describe("entitlement matrix (ADR-031 D4)", () => {
   it("free carries the 3-profile cap, CLI included, no other premium flags", () => {
     expect(entitlementForPlan("free")).toEqual({
       plan: "free",
-      planVersion: 1,
+      planVersion: 2,
       profileCap: 3,
       syncEnabled: false,
       cliEnabled: true,
       cloudEnabled: false,
+      alwaysOnIncluded: 0,
+      addonAlwaysOnQuantity: 0,
+      alwaysOnSlots: 0,
     });
   });
 
-  it("pro is unlimited with all flags", () => {
+  it("pro is unlimited with all flags and one Always-On slot", () => {
     expect(entitlementForPlan("pro").profileCap).toBeNull();
     expect(entitlementForPlan("pro").syncEnabled).toBe(true);
+    expect(entitlementForPlan("pro").cloudEnabled).toBe(true);
+    expect(entitlementForPlan("pro").alwaysOnSlots).toBe(1);
+  });
+
+  it("plus is paid-cloud without an included Always-On slot", () => {
+    expect(entitlementForPlan("plus").cloudEnabled).toBe(true);
+    expect(entitlementForPlan("plus").alwaysOnSlots).toBe(0);
   });
 
   it("rejects unknown plans", () => {

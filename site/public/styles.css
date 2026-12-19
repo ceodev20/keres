@@ -712,12 +712,31 @@ h2.title {
 /* ---------- pricing ---------- */
 .pricing {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 20px;
-  margin-top: 48px;
-  max-width: 860px;
+  margin-top: 36px;
+  max-width: 1080px;
   margin-left: auto;
   margin-right: auto;
+}
+.guest-strip {
+  margin: 28px auto 0;
+  max-width: 760px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+.guest-strip strong {
+  color: var(--text);
+}
+@media (max-width: 860px) {
+  .pricing {
+    grid-template-columns: 1fr;
+  }
 }
 .price-card {
   background: #fff;
@@ -1127,4 +1146,14 @@ footer {
     gap: 16px;
     border-bottom: 1px solid var(--line);
   }
+}
+
+.price-card .included {
+  margin: -8px 0 10px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand-strong);
+}
+.price-card.pro .included {
+  color: #ffe9c7;
 }

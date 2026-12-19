@@ -120,6 +120,17 @@ impl RuntimeProvider for ChromiumProvider {
                 user_data_dir.display()
             ))
         })?;
+        if let Some(downloads) = config.downloads_dir.as_deref() {
+            crate::engines::common::browser_downloads::write_chromium_download_prefs(
+                &user_data_dir,
+                downloads,
+            )
+            .map_err(|error| {
+                KeresError::engine_startup_failed(format!(
+                    "unable to set the Downloads folder: {error}"
+                ))
+            })?;
+        }
 
         let port = launcher::pick_free_port()?;
         let proxy = self.resolve_launch_proxy(&config.runtime_id, &config.proxy_url)?;
@@ -154,8 +165,12 @@ impl RuntimeProvider for ChromiumProvider {
         // running browser. Readiness means the devtools endpoint answers.
         // Polling is adaptive (Stage 15): fast early checks, historical cadence
         // as a cap.
-        let deadline =
-            Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let startup_timeout = std::env::var("KERES_INTERACTIVE_STARTUP_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(config.resource_limits.startup_timeout_ms);
+        let deadline = Instant::now() + Duration::from_millis(startup_timeout);
         let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {
@@ -242,6 +257,7 @@ mod tests {
             headless: false,
             startup_url: None,
             environment: None,
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         }
     }

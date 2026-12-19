@@ -34,6 +34,8 @@ export interface CloudMachine {
   volumeGb: number;
   keyMode: "device" | "escrow";
   executionMode: "persistent" | "ephemeral";
+  /** Workspace runner kept awake for live watches (monthly add-on or BYO). */
+  alwaysOn?: boolean;
   /** User-facing connection choice: automatic (dynamic IP) or fixed IP. */
   connectionMode?: CloudConnectionMode;
   /** Static egress IPv4 assigned to this workspace app, when fixed. */
@@ -136,6 +138,9 @@ export interface CloudJob {
   finishedAtMs: number | null;
   errorCode: string | null;
   summary: string;
+  /** Latest durable runner phase reported with a heartbeat. */
+  progressPhase?: string;
+  progressUpdatedAtMs?: number;
 }
 
 export interface CloudUsageEntry {
@@ -218,6 +223,17 @@ export interface CloudSession {
   /** Bundle uploaded by the runner when this interactive session closed. */
   stateBundleId?: string;
   stateSyncedAtMs?: number;
+  /** Explicit profile-state save lifecycle for interactive sessions. */
+  stateStatus?: "none" | "saving" | "saved" | "failed";
+  stateError?: string;
+  stateSavedAtMs?: number;
+  /** When the user closed/expired the session; drives save timeout/cleanup. */
+  closedAtMs?: number;
+  /** Startup progress reported by the runner (`booting`, `browser_ready`, ...). */
+  phase?: string;
+  /** Safe failure code/message reported by the runner. */
+  errorCode?: string;
+  errorMessage?: string;
   createdAtMs: number;
 }
 

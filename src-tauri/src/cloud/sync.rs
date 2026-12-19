@@ -3,8 +3,8 @@
 //! Bundle format (v1): a JSON envelope containing an Argon2id salt, an
 //! AES-256-GCM nonce, the ciphertext hash, and base64 ciphertext of a ZIP
 //! payload. The ZIP contains only workspace definitions and profile data:
-//! `profiles/`, `tasks/`, `agents/`, `recordings/`, `human_recordings/`,
-//! `ai_files/`.
+//! `profiles/`, `workflows/`, `tasks/`, `agents/`, `recordings/`,
+//! `human_recordings/`, `ai_files/`.
 //!
 //! The runner never extracts absolute paths, parent traversal, or files
 //! outside that allowlist. AI provider keys (escrow mode only) travel inside
@@ -23,7 +23,9 @@ use crate::session_vault::crypto;
 use crate::storage::StoragePaths;
 
 pub const BUNDLE_FORMAT: &str = "keres-cloud-bundle";
-pub const BUNDLE_VERSION: u32 = 1;
+pub const BUNDLE_VERSION: u32 = 2;
+const BUNDLE_MAGIC_V2: &[u8; 8] = b"KRBNDL02";
+const BUNDLE_V2_HEADER_BYTES: usize = 8 + 12;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -64,8 +66,8 @@ pub struct CreatedBundle {
 /// Builds an encrypted workspace bundle for upload.
 ///
 /// The archive contains only workspace definitions and profile data:
-/// `profiles/`, `tasks/`, `agents/`, `recordings/`, `human_recordings/`,
-/// `ai_files/`. When `provider_keys` is non-empty (escrow mode), it also
+/// `profiles/`, `workflows/`, `tasks/`, `agents/`, `recordings/`,
+/// `human_recordings/`, `ai_files/`. When `provider_keys` is non-empty (escrow mode), it also
 /// carries `secrets/provider_keys.json` inside the same encrypted envelope so
 /// an unattended runner can use the user's configured AI providers. Secrets
 /// never leave the encrypted bundle and are never stored by the control plane.
@@ -112,9 +114,11 @@ fn create_bundle_internal(
         let mut writer = zip::ZipWriter::new(&mut buffer);
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(1))
             .unix_permissions(0o644);
         for (name, root) in [
             ("profiles", &storage.profiles_dir),
+            ("workflows", &storage.workflows_dir),
             ("tasks", &storage.tasks_dir),
             ("agents", &storage.agents_dir),
             ("recordings", &storage.recordings_dir),
@@ -149,6 +153,30 @@ fn create_bundle_internal(
                 MAX_ARCHIVE_BYTES,
             )?;
         }
+        if let Some(profile_id) = profile_id {
+            if let Some(portable) = super::portable_state::state_path(storage, profile_id) {
+                if portable.is_file() {
+                    let metadata = std::fs::metadata(&portable).map_err(|error| {
+                        KeresError::io("unable to read portable login state", error)
+                    })?;
+                    total = total.saturating_add(metadata.len());
+                    if total > MAX_ARCHIVE_BYTES {
+                        return Err(cloud_error(
+                            "CLOUD_BUNDLE_TOO_LARGE",
+                            "profile login state is too large for a cloud bundle",
+                        ));
+                    }
+                    writer
+                        .start_file(format!("portable-state/{profile_id}.json"), options)
+                        .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+                    let bytes = std::fs::read(&portable).map_err(|error| {
+                        KeresError::io("unable to read portable login state", error)
+                    })?;
+                    std::io::Write::write_all(&mut writer, &bytes)
+                        .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
+                }
+            }
+        }
         if !provider_keys.is_empty() {
             let map: std::collections::BTreeMap<&str, &str> = provider_keys
                 .iter()
@@ -174,23 +202,16 @@ fn create_bundle_internal(
             .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
     }
     let archive = buffer.into_inner();
-    let (salt_b64, nonce_b64, ciphertext_b64, sha256) =
-        crypto::encrypt_session(passphrase.as_bytes(), &archive)?;
-    let ciphertext = decode_b64(&ciphertext_b64)?;
-    let envelope = BundleEnvelope {
-        format: BUNDLE_FORMAT.to_string(),
-        version: BUNDLE_VERSION,
-        salt_b64,
-        nonce_b64,
-        sha256: sha256.clone(),
-        ciphertext_b64,
-    };
-    let json = serde_json::to_vec(&envelope)
-        .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
-    crate::storage::atomic_write(output, &json)?;
+    let (nonce, ciphertext, sha256) = crypto::encrypt_bundle_fast(passphrase.as_bytes(), &archive)?;
+    let mut payload = Vec::with_capacity(BUNDLE_V2_HEADER_BYTES + ciphertext.len());
+    payload.extend_from_slice(BUNDLE_MAGIC_V2);
+    payload.extend_from_slice(&nonce);
+    payload.extend_from_slice(&ciphertext);
+    let bytes = payload.len() as u64;
+    crate::storage::atomic_write(output, &payload)?;
     Ok(CreatedBundle {
         sha256,
-        bytes: ciphertext.len() as u64,
+        bytes,
         archive_bytes: archive.len() as u64,
     })
 }
@@ -321,20 +342,30 @@ fn decode_payload(
         return Ok(bytes.to_vec());
     }
 
-    let envelope: BundleEnvelope = serde_json::from_slice(bytes)
-        .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "invalid bundle envelope"))?;
-    if envelope.format != BUNDLE_FORMAT || envelope.version != BUNDLE_VERSION {
-        return Err(cloud_error(
-            "CLOUD_DECRYPT_FAILED",
-            "unsupported bundle version",
-        ));
-    }
     let passphrase = passphrase.ok_or_else(|| {
         cloud_error(
             "CLOUD_NEEDS_UNLOCK",
             "this bundle needs KERES_BUNDLE_KEY on the runner",
         )
     })?;
+    if bytes.starts_with(BUNDLE_MAGIC_V2) {
+        if bytes.len() <= BUNDLE_V2_HEADER_BYTES + 16 {
+            return Err(cloud_error("CLOUD_DECRYPT_FAILED", "bundle is truncated"));
+        }
+        let nonce = &bytes[8..8 + 12];
+        let ciphertext = &bytes[BUNDLE_V2_HEADER_BYTES..];
+        return crypto::decrypt_bundle_fast(passphrase.as_bytes(), nonce, ciphertext)
+            .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "bundle decryption failed"));
+    }
+    // Legacy v1 JSON envelope (Argon2id KDF), retained for existing bundles.
+    let envelope: BundleEnvelope = serde_json::from_slice(bytes)
+        .map_err(|_| cloud_error("CLOUD_DECRYPT_FAILED", "invalid bundle envelope"))?;
+    if envelope.format != BUNDLE_FORMAT || envelope.version != 1 {
+        return Err(cloud_error(
+            "CLOUD_DECRYPT_FAILED",
+            "unsupported bundle version",
+        ));
+    }
 
     // Ciphertext hash is checked before any KDF work (bounded failure cost).
     let ciphertext = decode_b64(&envelope.ciphertext_b64)?;
@@ -403,6 +434,15 @@ fn extract_zip(
                     continue;
                 }
             }
+            if first.as_deref() == Some("portable-state") {
+                let second = parts
+                    .next()
+                    .and_then(component_text)
+                    .map(|part| part.trim_end_matches(".json").to_string());
+                if second.as_deref() != Some(profile_id) {
+                    continue;
+                }
+            }
         }
         let Some(target) = map_target(paths, &relative) else {
             continue;
@@ -465,8 +505,13 @@ fn sanitize_relative(path: &Path) -> Result<PathBuf, KeresError> {
 
 fn map_target(paths: &StoragePaths, relative: &Path) -> Option<PathBuf> {
     let first = relative.components().next().and_then(component_text)?;
+    if first == "portable-state" {
+        let rest = relative.strip_prefix(first).ok()?;
+        return Some(paths.data_dir.join("portable-state").join(rest));
+    }
     let root = match first.as_str() {
         "profiles" => &paths.profiles_dir,
+        "workflows" => &paths.workflows_dir,
         "tasks" => &paths.tasks_dir,
         "agents" => &paths.agents_dir,
         "recordings" => &paths.recordings_dir,
@@ -546,14 +591,30 @@ mod tests {
         )
         .unwrap();
         std::fs::write(storage.tasks_dir.join("task.json"), b"{\"id\":\"t1\"}").unwrap();
+        std::fs::write(
+            storage.workflows_dir.join("wf_1.json"),
+            b"{\"workflowId\":\"wf_1\"}",
+        )
+        .unwrap();
         let passphrase = Zeroizing::new("bundle-test-key".to_string());
         let output = base.path().join("bundle.json");
         let created = create_bundle(&storage, &passphrase, &[], &output).unwrap();
         assert!(created.bytes > 0);
         assert!(created.archive_bytes > 0);
-        let report = install_bundle_at(&output, Some(&passphrase), &storage).unwrap();
-        assert!(report.files_written >= 2);
-        assert!(storage.tasks_dir.join("task.json").exists());
+        let target = StoragePaths::from_base(
+            base.path().join("target"),
+            base.path().join("cache-target"),
+            base.path().join("logs-target"),
+            base.path().join("temp-target"),
+        );
+        target.ensure_dirs().unwrap();
+        let report = install_bundle_at(&output, Some(&passphrase), &target).unwrap();
+        assert!(report.files_written >= 3);
+        assert!(target.tasks_dir.join("task.json").exists());
+        assert_eq!(
+            std::fs::read(target.workflows_dir.join("wf_1.json")).unwrap(),
+            b"{\"workflowId\":\"wf_1\"}"
+        );
     }
 
     #[test]

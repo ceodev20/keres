@@ -11,10 +11,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api } from "../../lib/api";
 import { countdown, dateTime, dayName } from "../../lib/format";
 import { useLiveRefresh } from "../../lib/live";
+import { useSession } from "../../lib/session";
 import { useWorkspace } from "../../lib/workspace";
 import type { CloudJob, CloudSchedule, CloudStatus, CloudTask } from "../../lib/types";
 
@@ -88,6 +89,8 @@ function scheduleLabel(
 
 export function MobileSchedules() {
   const { scheduleId } = useParams();
+  const { session } = useSession();
+  const cloudEnabled = session.entitlement?.cloudEnabled === true;
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [tasks, setTasks] = useState<CloudTask[]>([]);
   const [loading, setLoading] = useState(true);
@@ -98,6 +101,10 @@ export function MobileSchedules() {
   const [creating, setCreating] = useState(false);
 
   const load = async (quiet = false) => {
+    if (!cloudEnabled) {
+      setLoading(false);
+      return;
+    }
     if (!quiet) setLoading(true);
     setError("");
     const [cloud, catalog] = await Promise.allSettled([api.cloudStatus(), api.tasks()]);
@@ -117,7 +124,7 @@ export function MobileSchedules() {
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [cloudEnabled]);
   useLiveRefresh(() => load(true));
 
   const machine = status?.machines[0];
@@ -143,6 +150,25 @@ export function MobileSchedules() {
       setClearing(false);
     }
   };
+
+  if (!cloudEnabled) {
+    return (
+      <>
+        <div>
+          <p className="kicker">Schedules</p>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>Cloud schedules</h1>
+          <p className="mobile-sub">Create and manage scheduled cloud work.</p>
+        </div>
+        <section className="mobile-section">
+          <div className="mobile-card plan-locked-card">
+            <h3>Cloud schedules are part of Plus and Pro</h3>
+            <p>Upgrade to schedule tasks, receive alerts and manage cloud runs from this device.</p>
+            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+          </div>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>

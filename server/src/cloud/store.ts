@@ -61,6 +61,7 @@ export interface CloudStore {
   activeSessionsForMachine(machineId: string, nowMs: number): Promise<CloudSession[]>;
   updateSession(session: CloudSession): Promise<void>;
   expiredSessions(nowMs: number): Promise<CloudSession[]>;
+  closingSessions(limit?: number): Promise<CloudSession[]>;
 
   saveNetworkUsage(entry: CloudNetworkUsage): Promise<void>;
   latestNetworkUsage(accountId: string, appName: string, kind: CloudNetworkUsage["kind"]): Promise<CloudNetworkUsage | null>;
@@ -364,6 +365,13 @@ export class MemoryCloudStore implements CloudStore {
       .map(clone);
   }
 
+  async closingSessions(limit = 50): Promise<CloudSession[]> {
+    return [...this.sessions.values()]
+      .filter((session) => session.state === "closed" || session.state === "expired")
+      .slice(0, Math.max(1, Math.min(limit, 100)))
+      .map(clone);
+  }
+
   async saveNetworkUsage(entry: CloudNetworkUsage): Promise<void> {
     if (this.networkUsage.some((item) => item.id === entry.id)) return;
     this.networkUsage.push(clone(entry));
@@ -441,6 +449,7 @@ function machineFromRow(row: Row): CloudMachine {
     volumeGb: Number(row.volume_gb) || 10,
     keyMode: row.key_mode === "escrow" ? "escrow" : "device",
     executionMode: row.execution_mode === "ephemeral" ? "ephemeral" : "persistent",
+    alwaysOn: row.always_on === true,
     connectionMode: row.connection_mode === "fixed" ? "fixed" : "automatic",
     fixedIp: String(row.fixed_ip ?? ""),
     workspaceAppName: String(row.workspace_app_name ?? ""),
@@ -512,6 +521,7 @@ function machineRow(machine: CloudMachine): Row {
     volume_gb: machine.volumeGb,
     key_mode: machine.keyMode,
     execution_mode: machine.executionMode,
+    always_on: machine.alwaysOn === true,
     connection_mode: machine.connectionMode ?? "automatic",
     fixed_ip: machine.fixedIp ?? "",
     workspace_app_name: machine.workspaceAppName ?? "",
@@ -536,7 +546,7 @@ function scheduleFromRow(row: Row): CloudSchedule {
     accountId: String(row.account_id),
     orgId: String(row.org_id ?? ""),
     workspaceId: String(row.workspace_id ?? ""),
-    machineId: String(row.machine_id),
+    machineId: String(row.machine_id ?? ""),
     taskId: String(row.task_id),
     taskName: String(row.task_name ?? ""),
     scheduleLabel: String(row.schedule_label ?? ""),
@@ -600,7 +610,7 @@ function jobFromRow(row: Row): CloudJob {
     accountId: String(row.account_id),
     orgId: String(row.org_id ?? ""),
     workspaceId: String(row.workspace_id ?? ""),
-    machineId: String(row.machine_id),
+    machineId: String(row.machine_id ?? ""),
     taskId: String(row.task_id),
     taskName: String(row.task_name ?? ""),
     scheduleLabel: String(row.schedule_label ?? ""),
@@ -617,6 +627,8 @@ function jobFromRow(row: Row): CloudJob {
     finishedAtMs: row.finished_at ? ms(row.finished_at) : null,
     errorCode: row.error_code ? String(row.error_code) : null,
     summary: String(row.summary ?? ""),
+    progressPhase: String(row.progress_phase ?? ""),
+    progressUpdatedAtMs: row.progress_updated_at ? ms(row.progress_updated_at) : 0,
   };
 }
 
@@ -626,7 +638,7 @@ function jobRow(job: CloudJob): Row {
     account_id: job.accountId,
     org_id: job.orgId,
     workspace_id: job.workspaceId,
-    machine_id: job.machineId,
+    machine_id: job.machineId || null,
     task_id: job.taskId,
     task_name: job.taskName,
     schedule_label: job.scheduleLabel,
@@ -643,6 +655,8 @@ function jobRow(job: CloudJob): Row {
     finished_at: job.finishedAtMs ? iso(job.finishedAtMs) : null,
     error_code: job.errorCode,
     summary: job.summary,
+    progress_phase: job.progressPhase ?? "",
+    progress_updated_at: job.progressUpdatedAtMs ? iso(job.progressUpdatedAtMs) : null,
   };
 }
 
@@ -699,6 +713,13 @@ function sessionFromRow(row: Row): CloudSession {
     expiresAtMs: ms(row.expires_at),
     stateBundleId: String(row.state_bundle_id ?? ""),
     stateSyncedAtMs: row.state_synced_at ? ms(row.state_synced_at) : 0,
+    stateStatus: (String(row.state_status ?? "none") as CloudSession["stateStatus"]) ?? "none",
+    stateError: String(row.state_error ?? ""),
+    stateSavedAtMs: row.state_saved_at ? ms(row.state_saved_at) : 0,
+    closedAtMs: row.closed_at ? ms(row.closed_at) : 0,
+    phase: String(row.phase ?? ""),
+    errorCode: String(row.error_code ?? ""),
+    errorMessage: String(row.error_message ?? ""),
     createdAtMs: ms(row.created_at),
   };
 }
@@ -718,6 +739,13 @@ function sessionRow(session: CloudSession): Row {
     expires_at: iso(session.expiresAtMs),
     state_bundle_id: session.stateBundleId ?? "",
     state_synced_at: session.stateSyncedAtMs ? iso(session.stateSyncedAtMs) : null,
+    state_status: session.stateStatus ?? "none",
+    state_error: session.stateError ?? "",
+    state_saved_at: session.stateSavedAtMs ? iso(session.stateSavedAtMs) : null,
+    closed_at: session.closedAtMs ? iso(session.closedAtMs) : null,
+    phase: session.phase ?? "",
+    error_code: session.errorCode ?? "",
+    error_message: session.errorMessage ?? "",
     created_at: iso(session.createdAtMs),
   };
 }
@@ -1109,6 +1137,14 @@ export class SupabaseCloudStore implements CloudStore {
   async expiredSessions(nowMs: number): Promise<CloudSession[]> {
     const rows = await this.rows(
       `/keres_cloud_sessions?state=in.(pending,active)&expires_at=lte.${encodeURIComponent(new Date(nowMs).toISOString())}&limit=100`,
+    );
+    return rows.map(sessionFromRow);
+  }
+
+  /** Closed sessions whose ephemeral machine still needs save/finalize work. */
+  async closingSessions(limit = 50): Promise<CloudSession[]> {
+    const rows = await this.rows(
+      `/keres_cloud_sessions?state=in.(closed,expired)&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 100))}`,
     );
     return rows.map(sessionFromRow);
   }

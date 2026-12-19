@@ -6,6 +6,8 @@
 import type { BackendEntitlement, Env } from "../types.js";
 import { bearerToken, fail, json } from "../security.js";
 import { updateCloudPack } from "../supabase.js";
+import { createAlert } from "../pwa/store.js";
+import { notifyAccount } from "../pwa/push.js";
 import { CLOUD_PACKS, COMPUTE_ADDON_MINUTES, STORAGE_ADDON_GB, isCloudPack } from "./packs.js";
 import {
   CloudError,
@@ -45,6 +47,8 @@ export interface CloudRequestContext {
     requested?: string,
     permission?: "cloud.read" | "cloud.run" | "cloud.manage",
   ) => Promise<{ orgId: string; workspaceId: string }>;
+  /** Keeps background cleanup alive after a response (Workers waitUntil). */
+  waitUntil?: (task: Promise<unknown>) => void;
   now: () => number;
 }
 
@@ -66,6 +70,31 @@ export function publicOrigin(req: Request, env: Env): string {
   if (configured && /^https:\/\//i.test(configured)) return configured;
   return new URL(req.url).origin;
 }
+const INSTALL_SCRIPT = `#!/usr/bin/env bash
+set -euo pipefail
+TOKEN=""
+MODE="byo"
+CONTROL_URL="https://api.keresruntime.com"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --token) TOKEN="$2"; shift 2 ;;
+    --mode) MODE="$2"; shift 2 ;;
+    --control-url) CONTROL_URL="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -z "$TOKEN" ]; then echo "missing enrollment token" >&2; exit 1; fi
+if ! command -v docker >/dev/null 2>&1; then
+  curl -fsSL https://get.docker.com | sh
+  systemctl enable --now docker
+fi
+docker pull ghcr.io/tunagy/keres-runner@sha256:3543cf367df7d9cdd1c75d3e5436f13734b6261d7a6801b56bf10bcf0c8c0c93
+docker rm -f keres-runner >/dev/null 2>&1 || true
+docker run -d --name keres-runner --restart unless-stopped \
+  -e KERES_CONTROL_URL="$CONTROL_URL" -e KERES_ENROLL_TOKEN="$TOKEN" -e KERES_MODE="$MODE" \
+  -v keres-data:/data ghcr.io/tunagy/keres-runner@sha256:3543cf367df7d9cdd1c75d3e5436f13734b6261d7a6801b56bf10bcf0c8c0c93
+echo "Keres runner started."
+`;
 export async function handleCloudRequest(
   ctx: CloudRequestContext,
   req: Request,
@@ -328,8 +357,22 @@ export async function handleCloudRequest(
     if (req.method === "POST" && path === "/v1/cloud/run-now") {
       return await handleRunNow(ctx, service, req, env);
     }
+    if (req.method === "GET" && path === "/v1/cloud/install") {
+      return new Response(INSTALL_SCRIPT, {
+        headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "public, max-age=300" },
+      });
+    }
+
     if (req.method === "POST" && path === "/v1/cloud/enroll") {
       const accountId = await cloudAccount(ctx, req, env);
+      const entitlement = await ctx.entitlement(env, accountId);
+      if (!entitlement?.cloudEnabled) {
+        return fail(
+          "UPGRADE_REQUIRED",
+          "Cloud is available on Plus and Pro. Upgrade to use your own server with Keres.",
+          403,
+        );
+      }
       const body = await readJson(req);
       const scope = await workspaceScope(
         ctx,
@@ -342,14 +385,16 @@ export async function handleCloudRequest(
         requiredId(body.profileGroupId),
         scope.orgId,
         scope.workspaceId,
+        body.alwaysOn === true,
       );
       return json({
         machineId: enrolled.machine.machineId,
         token: enrolled.token,
         controlUrl: publicOrigin(req, env),
         runCommand:
-          `docker run -d --name keres-runner -e KERES_CONTROL_URL=${publicOrigin(req, env)} ` +
-          `-e KERES_ENROLL_TOKEN=${enrolled.token} -v keres-data:/data keres/runner:latest`,
+          `curl -fsSL ${publicOrigin(req, env)}/v1/cloud/install | sudo bash -s -- ` +
+          `--token ${enrolled.token} --control-url ${publicOrigin(req, env)}` +
+          (body.alwaysOn === true ? ` --mode always_on` : ""),
       });
     }
     if (req.method === "POST" && path === "/v1/cloud/profiles/sync") {
@@ -395,6 +440,16 @@ export async function handleCloudRequest(
       const limit = Math.max(1, Math.min(100, Number(url.searchParams.get("limit")) || 50));
       return json(await service.networkUsage(accountId, scope.workspaceId, limit));
     }
+    if (req.method === "GET" && path === "/v1/cloud/network-runs") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const scope = await workspaceScope(
+        ctx,
+        accountId,
+        url.searchParams.get("workspaceId") ?? "",
+        "cloud.read",
+      );
+      return json(await service.networkRuns(accountId, scope.workspaceId));
+    }
 
     const jobDelete = /^\/v1\/cloud\/jobs\/([^/]+)\/?$/.exec(path);
     if (jobDelete && req.method === "DELETE") {
@@ -431,7 +486,12 @@ export async function handleCloudRequest(
     const close = /^\/v1\/cloud\/remote-login\/([^/]+)\/close\/?$/.exec(path);
     if (close && req.method === "POST") {
       const accountId = await sessionAccount(ctx, req, env);
-      return json(publicSession(await service.closeRemoteLogin(accountId, decode(close[1]))));
+      const background = ctx.waitUntil
+        ? (task: Promise<void>) => ctx.waitUntil?.(task)
+        : undefined;
+      return json(
+        publicSession(await service.closeRemoteLogin(accountId, decode(close[1]), background)),
+      );
     }
 
     const vnc = /^\/v1\/cloud\/sessions\/([^/]+)\/vnc(\/.*)?$/.exec(path);
@@ -537,8 +597,66 @@ export async function handleCloudRequest(
       const machine = await machineFromRequest(service, req);
       const body = await readJson(req);
       const bundleId = typeof body.bundleId === "string" ? body.bundleId.slice(0, 128) : "";
-      await service.markSessionState(machine, decode(stateSync[1]), bundleId);
+      const status = optionalText(body.status, 20);
+      const stateError = optionalText(body.errorMessage ?? body.error, 300);
+      await service.markSessionState(machine, decode(stateSync[1]), bundleId, status, stateError);
       return json({ ok: true });
+    }
+
+    const sessionPhase = /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/phase\/?$/.exec(path);
+    if (sessionPhase && req.method === "POST") {
+      const machine = await machineFromRequest(service, req);
+      const body = await readJson(req);
+      await service.markSessionPhase(
+        machine,
+        decode(sessionPhase[1]),
+        optionalText(body.phase, 40),
+        optionalText(body.errorCode, 80),
+        optionalText(body.errorMessage, 300),
+      );
+      return json({ ok: true });
+    }
+
+    if (req.method === "POST" && path === "/v1/cloud/notifications") {
+      const machine = await machineFromRequest(service, req);
+      const body = await readJson(req);
+      const title = String(body.title ?? "").trim().slice(0, 200);
+      const message = String(body.body ?? "").trim().slice(0, 2_000);
+      if (!title || !message) {
+        return fail("CLOUD_INVALID_REQUEST", "Alert title and body are required.", 400);
+      }
+      const taskId = String(body.taskId ?? "").slice(0, 128);
+      const stepSeq = Math.max(0, Number(body.stepSeq) || 0);
+      const severity = body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
+      const alert = await createAlert(env, {
+        accountId: machine.accountId,
+        workspaceId: machine.workspaceId,
+        kind: "workflow_alert",
+        severity,
+        taskId,
+        title,
+        body: message,
+        deepLink: "/mobile/alerts",
+        dedupeKey: `cloud-alert:${machine.machineId}:${taskId}:${stepSeq}:${title.slice(0, 80)}`,
+      });
+      if (!alert) return fail("ALERT_NOT_RECORDED", "The alert could not be recorded.", 502);
+      await notifyAccount(env, machine.accountId, {
+        data: {
+          type: "alert",
+          id: alert.id,
+          title: alert.title,
+          body: alert.body,
+          severity: alert.severity,
+          url: "/mobile/alerts",
+        },
+        options: { ttl: 86_400, urgency: severity === "critical" ? "high" : "normal", topic: `keres-alert-${taskId || alert.id}` },
+      });
+      return json({ ok: true, alertId: alert.id });
+    }
+
+    if (req.method === "GET" && path === "/v1/cloud/runner/bundle") {
+      const machine = await machineFromRequest(service, req);
+      return json({ bundle: await service.runnerBundle(machine) });
     }
 
     if (req.method === "POST" && path === "/v1/cloud/jobs/claim") {
@@ -744,7 +862,7 @@ async function handleEnable(
   if (!entitlement?.cloudEnabled) {
     return fail(
       "UPGRADE_REQUIRED",
-      "Keres Cloud is available on Pro. Upgrade to enable scheduled cloud runs.",
+      "Keres Cloud is available on Plus and Pro. Upgrade to enable scheduled cloud runs.",
       403,
     );
   }
@@ -764,6 +882,25 @@ async function handleEnable(
   const pack = requestedPack ?? entitlement.cloudPack ?? "balanced";
   const size = CLOUD_PACKS[pack].machineSize;
   const keyMode = body.keyMode === "escrow" ? "escrow" : "device";
+  const alwaysOn = body.execution === "always_on";
+  if (alwaysOn) {
+    const slots = Math.max(0, Number(entitlement.alwaysOnSlots) || 0);
+    const existingHere = (await service.status(accountId, scope.workspaceId)).machines.some(
+      (machine) => machine.alwaysOn === true,
+    );
+    if (!existingHere) {
+      const used = await service.alwaysOnCount(accountId);
+      if (slots <= 0 || used >= slots) {
+        return fail(
+          "UPGRADE_REQUIRED",
+          slots <= 0
+            ? "Always-On workspaces need the monthly add-on. Add an Always-On workspace to keep watches running 24/7."
+            : `Your plan includes ${slots} Always-On workspace${slots === 1 ? "" : "s"}. Add another for $19/mo, or use your own server.`,
+          403,
+        );
+      }
+    }
+  }
   const machine = await service.enable(accountId, {
     mode: "managed",
     orgId: scope.orgId,
@@ -771,9 +908,12 @@ async function handleEnable(
     // Managed Cloud is ephemeral-only in production (ADR-080). Tests and
     // legacy callers may still request persistent explicitly.
     execution:
-      env.CLOUD_EPHEMERAL_ONLY === "1" || body.execution === "ephemeral"
-        ? "ephemeral"
-        : "persistent",
+      alwaysOn
+        ? "persistent"
+        : env.CLOUD_EPHEMERAL_ONLY === "1" || body.execution === "ephemeral"
+          ? "ephemeral"
+          : "persistent",
+    alwaysOn,
     profileGroupId,
     region,
     size,
@@ -832,6 +972,8 @@ async function handleStatus(
     },
     periodStartMs: status.periodStartMs,
     caps: status.caps,
+    runnerSchemaVersion: service.runnerSchemaVersion(),
+    runnerCompatible: service.runnerCompatible(),
     addons: {
       pack,
       includedComputeMinutes,
@@ -1029,6 +1171,10 @@ async function handleBundleUpload(
     customMetadata: { sha256: bundle.sha256, revision: String(bundle.revision) },
   });
   await service.completeBundleUpload(accountId, bundleId, key, length);
+  const uploadSessionId = new URL(req.url).searchParams.get("sessionId") ?? "";
+  if (uploadSessionId) {
+    await service.ackSessionSaved(accountId, uploadSessionId, bundleId);
+  }
   return json({ ok: true, bytes: length });
 }
 
@@ -1112,6 +1258,10 @@ async function handleBundleUploadComplete(
   const object = await upload.complete(normalized);
   const key = bundleKey(accountId, bundleId);
   await service.completeBundleUpload(accountId, bundleId, key, object.size);
+  const uploadSessionId = new URL(req.url).searchParams.get("sessionId") ?? "";
+  if (uploadSessionId) {
+    await service.ackSessionSaved(accountId, uploadSessionId, bundleId);
+  }
   return json({ ok: true, bytes: object.size });
 }
 
@@ -1140,13 +1290,17 @@ async function handleBundleDownload(
   });
 }
 
-function mobileViewport(body: Record<string, unknown>): { width: number; height: number } | null {
+function mobileViewport(
+  body: Record<string, unknown>,
+  maxWidth = 1024,
+  maxHeight = 1200,
+): { width: number; height: number } | null {
   const width = Number(body.viewportWidth);
   const height = Number(body.viewportHeight);
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
   return {
-    width: Math.round(Math.min(1024, Math.max(320, width))),
-    height: Math.round(Math.min(1200, Math.max(360, height))),
+    width: Math.round(Math.min(maxWidth, Math.max(320, width))),
+    height: Math.round(Math.min(maxHeight, Math.max(360, height))),
   };
 }
 
@@ -1176,21 +1330,13 @@ async function handleRemoteLogin(
   if (!/^https?:\/\//i.test(loginUrl) && loginUrl !== "about:blank") {
     return fail("CLOUD_INVALID_REQUEST", "loginUrl must be an http(s) URL.", 400);
   }
-  let viewport = mobile ? mobileViewport(body) : null;
-  if (viewport) {
-    const profiles = await profileCatalog(env, accountId, machine.workspaceId);
-    const engine = profiles.find((entry) => entry.profileId === profileId)?.engine ?? "";
-    // Firefox/Camoufox refuse to shrink below their desktop minimum. Render
-    // at a safe Gecko width with the same aspect ratio; noVNC scales it into
-    // the phone frame so the browser menu is never cropped away.
-    // Firefox's minimum visible window is ~500px; a smaller X screen crops
-    // the menu and makes the phone view feel like a broken desktop window.
-    const geckoWidth = engine.includes("camoufox") ? 512 : 500;
-    if ((engine.includes("gecko") || engine.includes("camoufox")) && viewport.width < geckoWidth) {
-      const height = Math.round((viewport.height * geckoWidth) / viewport.width);
-      viewport = { width: geckoWidth, height: Math.min(1200, height) };
-    }
-  }
+  const viewport = mobile
+    ? mobileViewport(body)
+    : mobileViewport(body, 2560, 1600);
+  const profiles = await profileCatalog(env, accountId, machine.workspaceId);
+  const engine = profiles.find((entry) => entry.profileId === profileId)?.engine ?? "";
+  const x11Mode =
+    engine.includes("gecko") || engine.includes("camoufox") ? "xvfb" : "tigervnc";
   const created = await service.createRemoteLogin(
     accountId,
     machineId,
@@ -1198,6 +1344,7 @@ async function handleRemoteLogin(
     loginUrl,
     mobile,
     viewport,
+    x11Mode,
   );
   const sessionId = encodeURIComponent(created.session.sessionId);
   const cloudToken = encodeURIComponent(created.token);
@@ -1363,6 +1510,7 @@ function publicMachine(machine: CloudMachine, volumeGb = 3): Record<string, unkn
     connectionMode: machine.connectionMode ?? "automatic",
     fixedIp: machine.fixedIp ?? "",
     state: machine.state,
+    alwaysOn: machine.alwaysOn === true,
     imageVersion: machine.imageVersion,
     runnerVersion: machine.runnerVersion,
     taskSchemaVersion: machine.taskSchemaVersion,
@@ -1471,6 +1619,8 @@ function publicJob(job: CloudJob): Record<string, unknown> {
     finishedAtMs: job.finishedAtMs,
     errorCode: job.errorCode,
     summary: job.summary,
+    progressPhase: job.progressPhase ?? "",
+    progressUpdatedAtMs: job.progressUpdatedAtMs ?? 0,
   };
 }
 
@@ -1480,13 +1630,25 @@ function publicSession(session: {
   expiresAtMs: number;
   stateBundleId?: string;
   stateSyncedAtMs?: number;
+  stateStatus?: string;
+  stateError?: string;
+  stateSavedAtMs?: number;
+  phase?: string;
+  errorCode?: string;
+  errorMessage?: string;
 }) {
   return {
     sessionId: session.sessionId,
     state: session.state,
+    phase: session.phase ?? "",
+    errorCode: session.errorCode ?? "",
+    errorMessage: session.errorMessage ?? "",
     expiresAtMs: session.expiresAtMs,
     stateBundleId: session.stateBundleId ?? "",
     stateSyncedAtMs: session.stateSyncedAtMs ?? 0,
+    stateStatus: session.stateStatus ?? "none",
+    stateError: session.stateError ?? "",
+    stateSavedAtMs: session.stateSavedAtMs ?? 0,
   };
 }
 
@@ -1571,4 +1733,3 @@ function decode(value: string): string {
     return value;
   }
 }
-

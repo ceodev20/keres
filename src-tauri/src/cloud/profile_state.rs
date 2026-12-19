@@ -97,12 +97,44 @@ pub fn mark_pending(metadata: &mut CloudProfileSyncMetadata, now_ms: u64) {
     }
 }
 
+/// Volatile browser files excluded from Cloud bundles. Their writes must
+/// never make a profile look locally changed and force a full upload.
+fn is_volatile_name(name: &str) -> bool {
+    matches!(
+        name,
+        "Cache"
+            | "Code Cache"
+            | "GPUCache"
+            | "DawnCache"
+            | "DawnGraphiteCache"
+            | "DawnWebGPUCache"
+            | "ShaderCache"
+            | "GrShaderCache"
+            | "GraphiteDawnCache"
+            | "Service Worker"
+            | "logs"
+            | "tmp"
+            | ".tmp"
+            | "crashes"
+            | "minidumps"
+            | "lock"
+            | "LOCK"
+            | "SingletonLock"
+            | "SingletonSocket"
+            | "SingletonCookie"
+    )
+}
+
 pub fn latest_modified_ms(root: &Path) -> u64 {
     let Ok(entries) = std::fs::read_dir(root) else {
         return 0;
     };
     let mut latest = 0;
     for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_volatile_name(&name) {
+            continue;
+        }
         let path = entry.path();
         let Ok(metadata) = entry.metadata() else {
             continue;
@@ -229,6 +261,23 @@ mod tests {
             ),
             ProfileSyncState::Conflict
         );
+    }
+
+    #[test]
+    fn volatile_browser_cache_writes_do_not_count_as_local_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let profile = temp.path().join("profile");
+        std::fs::create_dir_all(profile.join("Cache").join("nested")).unwrap();
+        std::fs::create_dir_all(profile.join("GPUCache")).unwrap();
+        std::fs::write(profile.join("Cookies"), b"state").unwrap();
+        let baseline = latest_modified_ms(&profile);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(profile.join("Cache").join("nested").join("entry"), b"cache").unwrap();
+        std::fs::write(profile.join("GPUCache").join("data_0"), b"cache").unwrap();
+        assert_eq!(latest_modified_ms(&profile), baseline);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(profile.join("Cookies"), b"changed").unwrap();
+        assert!(latest_modified_ms(&profile) > baseline);
     }
 
     #[test]

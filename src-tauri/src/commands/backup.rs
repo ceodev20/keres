@@ -98,7 +98,7 @@ pub fn backup_create(
     };
     let dest = ensure_extension(request.output_path.trim());
     let backup_manager = manager(&state);
-    let is_pro = state.auth.status().plan == "pro";
+    let is_pro = matches!(state.auth.status().plan.as_str(), "plus" | "pro");
     backup_manager
         .check_free_backup_allowed(is_pro)
         .map_err(KeresErrorDto::from)?;
@@ -140,7 +140,7 @@ pub struct BackupUsageDto {
 
 #[tauri::command]
 pub fn backup_usage(state: State<'_, AppState>) -> Result<BackupUsageDto, KeresErrorDto> {
-    let is_pro = state.auth.status().plan == "pro";
+    let is_pro = matches!(state.auth.status().plan.as_str(), "plus" | "pro");
     let created = manager(&state)
         .created_count()
         .map_err(KeresErrorDto::from)?;

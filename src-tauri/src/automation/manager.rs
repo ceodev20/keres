@@ -559,6 +559,10 @@ impl AutomationManager {
                 let value = backend.evaluate(page, script)?;
                 Ok(Some(value))
             }
+            AutomationOperation::EvaluateInFrame { frame, script, .. } => {
+                let value = backend.evaluate_in_frame(page, frame, script)?;
+                Ok(Some(value))
+            }
             AutomationOperation::Snapshot { limits, .. } => {
                 let limits = limits.unwrap_or_default();
                 let mut snapshot: PageSnapshot = backend.snapshot(page, &limits)?;
@@ -1387,6 +1391,7 @@ fn operation_name(operation: &AutomationOperation) -> &'static str {
         AutomationOperation::WaitForFunction { .. } => "wait_for_function",
         AutomationOperation::WaitForTimeout { .. } => "wait_for_timeout",
         AutomationOperation::Evaluate { .. } => "evaluate",
+        AutomationOperation::EvaluateInFrame { .. } => "evaluate_in_frame",
         AutomationOperation::Snapshot { .. } => "snapshot",
         AutomationOperation::Screenshot { .. } => "screenshot",
         AutomationOperation::ScreenshotElement { .. } => "screenshot_element",
@@ -1458,6 +1463,7 @@ impl AutomationOperation {
             | AutomationOperation::WaitForFunction { page_id, .. }
             | AutomationOperation::WaitForTimeout { page_id, .. }
             | AutomationOperation::Evaluate { page_id, .. }
+            | AutomationOperation::EvaluateInFrame { page_id, .. }
             | AutomationOperation::Snapshot { page_id, .. }
             | AutomationOperation::Screenshot { page_id, .. }
             | AutomationOperation::ScreenshotElement { page_id, .. }
@@ -1544,7 +1550,9 @@ impl AutomationOperation {
             | AutomationOperation::WaitForSelector { .. }
             | AutomationOperation::WaitForFunction { .. }
             | AutomationOperation::ListFrames { .. } => SessionPermission::AutomationSnapshot,
-            AutomationOperation::Evaluate { .. } => SessionPermission::AutomationEvaluate,
+            AutomationOperation::Evaluate { .. } | AutomationOperation::EvaluateInFrame { .. } => {
+                SessionPermission::AutomationEvaluate
+            }
             AutomationOperation::GetCookies { .. }
             | AutomationOperation::SetCookie { .. }
             | AutomationOperation::DeleteCookie { .. }
@@ -1608,7 +1616,9 @@ impl AutomationOperation {
             | AutomationOperation::WaitForLoadState { .. }
             | AutomationOperation::WaitForFunction { .. }
             | AutomationOperation::WaitForTimeout { .. } => caps::AUT_CAP_WAITS,
-            AutomationOperation::Evaluate { .. } => caps::AUT_CAP_EVALUATION,
+            AutomationOperation::Evaluate { .. } | AutomationOperation::EvaluateInFrame { .. } => {
+                caps::AUT_CAP_EVALUATION
+            }
             AutomationOperation::Snapshot { .. } => caps::AUT_CAP_SNAPSHOTS,
             AutomationOperation::Screenshot { .. }
             | AutomationOperation::ScreenshotElement { .. } => caps::AUT_CAP_SCREENSHOTS,
@@ -1854,6 +1864,14 @@ mod tests {
         ) -> Result<(), KeresError> {
             Ok(())
         }
+        fn evaluate_in_frame(
+            &self,
+            _native_page_id: &str,
+            frame: &crate::automation::model::Locator,
+            script: &str,
+        ) -> Result<Value, KeresError> {
+            Ok(Value::String(format!("frame:{frame:?}:{script}")))
+        }
         fn evaluate(&self, _native_page_id: &str, script: &str) -> Result<Value, KeresError> {
             if script.contains("location.href") {
                 return Ok(Value::String(self.url().to_string()));
@@ -2088,6 +2106,25 @@ mod tests {
             .unwrap();
         assert_eq!(action.status, ActionStatus::Failed);
         assert_eq!(action.error.as_ref().unwrap().code, "INVALID_URL");
+        h.shutdown();
+    }
+
+    #[test]
+    fn evaluate_in_frame_is_routed_to_the_frame_context() {
+        let h = harness();
+        let result = h
+            .execute(AutomationOperation::EvaluateInFrame {
+                page_id: h.page_id.clone(),
+                frame: crate::automation::model::Locator::Css {
+                    selector: "#frame".to_string(),
+                },
+                script: "document.title".to_string(),
+            })
+            .unwrap();
+        assert_eq!(result.status, ActionStatus::Completed);
+        let data = result.data.unwrap();
+        assert!(data.as_str().unwrap().contains("frame:Css"));
+        assert!(data.as_str().unwrap().contains("document.title"));
         h.shutdown();
     }
 

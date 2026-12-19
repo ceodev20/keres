@@ -6,37 +6,57 @@ import {
   checkEngineUpdate,
   discoverEngines,
   installEngine,
+  pauseEngineInstall,
   rollbackEngine,
+  subscribeEngineInstallProgress,
 } from "../services/engine";
-import type { Engine, EngineDescriptor, EngineInstallResult, EngineUpdateInfo } from "../types";
+import type {
+  Engine,
+  EngineDescriptor,
+  EngineInstallProgress,
+  EngineInstallResult,
+  EngineUpdateInfo,
+} from "../types";
 
 interface EngineStore {
   descriptors: Partial<Record<Engine, EngineDescriptor>>;
   loading: boolean;
   installing: Engine | null;
+  installProgress: Partial<Record<Engine, EngineInstallProgress>>;
+  installErrors: Partial<Record<Engine, string>>;
+  pausing: Partial<Record<Engine, boolean>>;
   error: string | null;
   /** Last update-check result per engine (Stage 17). */
   updates: Partial<Record<Engine, EngineUpdateInfo>>;
   checking: Partial<Record<Engine, boolean>>;
+  updatesChecked: Partial<Record<Engine, boolean>>;
   rollingBack: Partial<Record<Engine, boolean>>;
   /** Force a fresh discovery (used after install/rollback). */
   loadAll: (force?: boolean) => Promise<void>;
   install: (engine: Engine) => Promise<EngineInstallResult | null>;
-  checkUpdate: (engine: Engine) => Promise<boolean>;
+  pauseInstall: (engine: Engine) => Promise<boolean>;
+  refreshUpdates: (force?: boolean) => Promise<void>;
+  initEvents: () => Promise<void>;
+  checkUpdate: (engine: Engine, quiet?: boolean) => Promise<boolean>;
   rollback: (engine: Engine) => Promise<boolean>;
   clearError: () => void;
   clearUpdate: (engine: Engine) => void;
 }
 
 let discoveredOnce = false;
+let engineEventsInitialized = false;
 
 export const useEngineStore = create<EngineStore>((set, get) => ({
   descriptors: {},
   loading: false,
   installing: null,
+  installProgress: {},
+  installErrors: {},
+  pausing: {},
   error: null,
   updates: {},
   checking: {},
+  updatesChecked: {},
   rollingBack: {},
 
   loadAll: async (force = false) => {
@@ -59,39 +79,121 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
   },
 
   install: async (engine) => {
-    set({ error: null, installing: engine });
+    const descriptor = get().descriptors[engine];
+    const partial = descriptor?.download;
+    set({
+      error: null,
+      installing: engine,
+      pausing: { ...get().pausing, [engine]: false },
+      installErrors: { ...get().installErrors, [engine]: undefined },
+      installProgress: {
+        ...get().installProgress,
+        [engine]: {
+          engine,
+          stage: "preparing",
+          message: "Checking the latest version",
+          version: partial?.version ?? null,
+          downloadedBytes: partial?.downloadedBytes ?? 0,
+          totalBytes: partial?.totalBytes ?? null,
+          resumedFromBytes: partial?.downloadedBytes ?? 0,
+        },
+      },
+    });
     try {
       const result = await installEngine(engine);
       await get().loadAll(true);
-      // A successful install lands on the latest version, so any previous
-      // update-check result for this engine is stale.
       const updates = { ...get().updates };
-      delete updates[engine];
-      set({ updates });
+      updates[engine] = {
+        engine,
+        currentVersion: result.version,
+        latestVersion: result.version,
+        updateAvailable: false,
+      };
+      const installProgress = { ...get().installProgress };
+      delete installProgress[engine];
+      const installErrors = { ...get().installErrors };
+      delete installErrors[engine];
+      set({
+        updates,
+        updatesChecked: { ...get().updatesChecked, [engine]: true },
+        installProgress,
+        installErrors,
+      });
       return result;
     } catch (cause) {
-      // Only the Camoufox install is plan-gated, so a plan refusal here can
-      // only mean that — the upgrade moment beats an error line.
-      if (!openUpgradeForEntitlement(cause, "Camoufox hardened browser")) {
-        set({ error: toKeresError(cause).message });
+      const error = toKeresError(cause);
+      if (error.code !== "ENGINE_INSTALL_PAUSED") {
+        if (!openUpgradeForEntitlement(cause, "Camoufox hardened browser")) {
+          set({
+            installErrors: { ...get().installErrors, [engine]: error.message },
+          });
+        }
       }
       return null;
     } finally {
-      set({ installing: null });
+      set({
+        installing: null,
+        pausing: { ...get().pausing, [engine]: false },
+      });
     }
   },
 
-  checkUpdate: async (engine) => {
-    set({ checking: { ...get().checking, [engine]: true }, error: null });
+  pauseInstall: async (engine) => {
+    set({ pausing: { ...get().pausing, [engine]: true } });
+    try {
+      const paused = await pauseEngineInstall(engine);
+      if (!paused) {
+        set({ pausing: { ...get().pausing, [engine]: false } });
+      }
+      return paused;
+    } catch {
+      set({ pausing: { ...get().pausing, [engine]: false } });
+      return false;
+    }
+  },
+
+  refreshUpdates: async (force = false) => {
+    const engines = Object.values(get().descriptors)
+      .filter((descriptor): descriptor is EngineDescriptor => Boolean(descriptor))
+      .filter((descriptor) => descriptor.source === "managed")
+      .map((descriptor) => descriptor.engine);
+    await Promise.all(
+      engines.map(async (engine) => {
+        if (!force && get().updatesChecked[engine]) return;
+        await get().checkUpdate(engine, true);
+      }),
+    );
+  },
+
+  initEvents: async () => {
+    if (engineEventsInitialized) return;
+    engineEventsInitialized = true;
+    await subscribeEngineInstallProgress((progress) => {
+      set({
+        installProgress: { ...get().installProgress, [progress.engine]: progress },
+      });
+    });
+  },
+
+  checkUpdate: async (engine, quiet = false) => {
+    set({
+      checking: { ...get().checking, [engine]: true },
+      ...(quiet ? {} : { error: null }),
+    });
     try {
       const info = await checkEngineUpdate(engine);
       set({
         updates: { ...get().updates, [engine]: info },
+        updatesChecked: { ...get().updatesChecked, [engine]: true },
         checking: { ...get().checking, [engine]: false },
       });
       return true;
     } catch (cause) {
-      set({ error: toKeresError(cause).message, checking: { ...get().checking, [engine]: false } });
+      set({
+        ...(quiet ? {} : { error: toKeresError(cause).message }),
+        updatesChecked: { ...get().updatesChecked, [engine]: true },
+        checking: { ...get().checking, [engine]: false },
+      });
       return false;
     }
   },

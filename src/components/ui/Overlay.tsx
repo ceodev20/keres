@@ -69,9 +69,19 @@ export interface ModalProps {
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** Off by default: forms should not be dismissed by an accidental click. */
+  dismissOnBackdrop?: boolean;
 }
 
-export function Modal({ open, onClose, title, children, footer, wide }: ModalProps) {
+export function Modal({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  wide,
+  dismissOnBackdrop = false,
+}: ModalProps) {
   const ref = useFocusTrap(open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
@@ -81,11 +91,11 @@ export function Modal({ open, onClose, title, children, footer, wide }: ModalPro
       aria-modal="true"
       data-testid="modal"
     >
-      <button
-        type="button"
-        aria-label="Close dialog"
+      <div
+        aria-hidden="true"
+        data-testid="modal-backdrop"
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={dismissOnBackdrop ? onClose : undefined}
       />
       <div
         ref={ref}
@@ -123,18 +133,27 @@ export interface DrawerProps {
   title: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  /** Off by default: forms should not be dismissed by an accidental click. */
+  dismissOnBackdrop?: boolean;
 }
 
-export function Drawer({ open, onClose, title, children, footer }: DrawerProps) {
+export function Drawer({
+  open,
+  onClose,
+  title,
+  children,
+  footer,
+  dismissOnBackdrop = false,
+}: DrawerProps) {
   const ref = useFocusTrap(open, onClose);
   if (!open || typeof document === "undefined") return null;
   return createPortal(
     <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" data-testid="drawer">
-      <button
-        type="button"
-        aria-label="Close panel"
+      <div
+        aria-hidden="true"
+        data-testid="drawer-backdrop"
         className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-        onClick={onClose}
+        onClick={dismissOnBackdrop ? onClose : undefined}
       />
       <div
         ref={ref}

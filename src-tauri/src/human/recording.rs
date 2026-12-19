@@ -159,6 +159,102 @@ impl StepResilience {
 /// help. `None` (old recordings) means the default.
 pub const DEFAULT_AI_FIX_BUDGET: u32 = 5;
 
+/// How a dynamic target matches the item that triggered a live watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DynamicMatchMode {
+    /// Match an attribute (href, data-id, …) against the resolved value.
+    #[default]
+    Attribute,
+    /// Match the item's trimmed text exactly.
+    Text,
+    /// Match when the item's text contains the resolved value.
+    Contains,
+}
+
+impl DynamicMatchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DynamicMatchMode::Attribute => "attribute",
+            DynamicMatchMode::Text => "text",
+            DynamicMatchMode::Contains => "contains",
+        }
+    }
+}
+
+fn default_dynamic_key_attribute() -> String {
+    "href".to_string()
+}
+
+fn default_dynamic_value() -> String {
+    "{{event_key}}".to_string()
+}
+
+/// A target that is chosen at replay time from the item that triggered a
+/// live watch. The recorded selector stays as the fallback record; this
+/// structure finds the fresh item in the watched container instead of
+/// clicking the item that happened to exist while recording.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DynamicTarget {
+    /// Container whose children are the changing items.
+    pub container_selector: String,
+    /// Optional selector for one item inside the container. Empty = direct
+    /// children, which covers the common list/table/feed shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_selector: Option<String>,
+    /// Attribute compared in `attribute` mode. Defaults to `href`.
+    #[serde(default = "default_dynamic_key_attribute")]
+    pub key_attribute: String,
+    /// Template resolved with run variables. Defaults to `{{event_key}}`.
+    #[serde(default = "default_dynamic_value")]
+    pub value: String,
+    /// Optional descendant inside the matched item to act on (e.g. Reply).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_selector: Option<String>,
+    #[serde(default)]
+    pub match_mode: DynamicMatchMode,
+}
+
+impl DynamicTarget {
+    pub fn validate(&self) -> Result<(), KeresError> {
+        let container = self.container_selector.trim();
+        if container.is_empty() {
+            return Err(KeresError::invalid_argument(
+                "a dynamic target needs the area that contains the changing items",
+            ));
+        }
+        if container.chars().count() > 2_000 {
+            return Err(KeresError::invalid_argument(
+                "the dynamic target container selector is too long",
+            ));
+        }
+        if let Some(item) = self.item_selector.as_deref().map(str::trim) {
+            if item.chars().count() > 2_000 {
+                return Err(KeresError::invalid_argument(
+                    "the dynamic target item selector is too long",
+                ));
+            }
+        }
+        if self.value.trim().is_empty() {
+            return Err(KeresError::invalid_argument(
+                "a dynamic target needs the watch value to match",
+            ));
+        }
+        if self.value.chars().count() > 1_000 {
+            return Err(KeresError::invalid_argument(
+                "the dynamic target value is too long",
+            ));
+        }
+        if self.match_mode == DynamicMatchMode::Attribute && self.key_attribute.trim().is_empty() {
+            return Err(KeresError::invalid_argument(
+                "a dynamic target needs the item attribute to match",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One step in a human recording.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -233,6 +329,13 @@ pub struct HumanStep {
     /// Additive — old recordings replay unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_recording: Option<RunRecordingSpec>,
+    /// Resolve the click target from the item that triggered a live watch.
+    /// `None` = the recorded selector, exactly as before. Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic: Option<DynamicTarget>,
+    /// Alert-step config (`None` everywhere except Notify steps). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert: Option<crate::tasks::alert::AlertStep>,
 }
 
 /// Explicit sub-flow call: run another saved recording inline on the
@@ -323,6 +426,9 @@ pub enum HumanStepKind {
     /// inside the target are refused — see the playback arm.
     #[serde(alias = "runRecording")]
     RunRecording,
+    /// Send a deterministic alert to Keres or a connected app.
+    #[serde(alias = "alert")]
+    Notify,
 }
 
 /// The human recording — one captured human session that can be replayed.
@@ -539,7 +645,9 @@ fn step_requires_live_page_inner(
         | HumanStepKind::SetVariable
         | HumanStepKind::Transform
         | HumanStepKind::Wait
-        | HumanStepKind::EndLoop => false,
+        | HumanStepKind::EndLoop
+        | HumanStepKind::App
+        | HumanStepKind::Notify => false,
         HumanStepKind::Read => step.meta.get("source").map(String::as_str) != Some("file"),
         HumanStepKind::Loop => step
             .condition
@@ -896,6 +1004,8 @@ mod tests {
             warnings: Vec::new(),
             steps: vec![
                 HumanStep {
+                    dynamic: None,
+                    alert: None,
                     seq: 1,
                     kind: HumanStepKind::Extract,
                     label: None,
@@ -920,6 +1030,8 @@ mod tests {
                     run_recording: None,
                 },
                 HumanStep {
+                    dynamic: None,
+                    alert: None,
                     seq: 2,
                     kind: HumanStepKind::Fill,
                     label: None,
@@ -954,6 +1066,8 @@ mod tests {
         let store = HumanRecordingStore::new(dir.path().join("human_recordings"));
         let mut r = HumanRecording::new("my flow", "profile_1");
         r.steps.push(HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Navigate,
             label: Some("Go to site".into()),
@@ -1002,6 +1116,8 @@ mod tests {
 
     fn hstep(seq: u32, kind: HumanStepKind) -> HumanStep {
         HumanStep {
+            dynamic: None,
+            alert: None,
             seq,
             kind,
             label: None,
@@ -1099,6 +1215,39 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_target_is_optional_and_validated() {
+        let old: HumanStep = serde_json::from_str(r#"{"seq":1,"kind":"click","meta":{}}"#).unwrap();
+        assert!(old.dynamic.is_none());
+
+        let target = DynamicTarget {
+            container_selector: "ul.feed".into(),
+            action_selector: None,
+            item_selector: None,
+            key_attribute: "href".into(),
+            value: "{{event_key}}".into(),
+            match_mode: DynamicMatchMode::Attribute,
+        };
+        target.validate().unwrap();
+
+        let empty = DynamicTarget {
+            container_selector: "  ".into(),
+            action_selector: None,
+            ..target.clone()
+        };
+        assert!(empty.validate().is_err());
+        let no_value = DynamicTarget {
+            value: " ".into(),
+            ..target.clone()
+        };
+        assert!(no_value.validate().is_err());
+        let no_key = DynamicTarget {
+            key_attribute: " ".into(),
+            ..target
+        };
+        assert!(no_key.validate().is_err());
+    }
+
+    #[test]
     fn condition_camel_case_aliases_parse() {
         // The UI sends pageUrl/notContains; the wire stays snake_case.
         // A missing alias made every If with a "not" operator fail to load.
@@ -1148,6 +1297,14 @@ mod tests {
             ai,
         ]);
         assert!(!recording_requires_live_page(&recording, &|_| None));
+    }
+
+    #[test]
+    fn app_and_notify_steps_do_not_require_a_browser() {
+        for kind in [HumanStepKind::App, HumanStepKind::Notify] {
+            let step = hstep(1, kind);
+            assert!(!step_requires_live_page(&step, &|_| None));
+        }
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TasksPanel } from "./TasksPanel";
@@ -100,7 +101,7 @@ vi.mock("../stores/taskStore", () => {
 });
 
 function renderPanel() {
-  return render(<TasksPanel agents={[mock.agent]} />);
+  return render(<MemoryRouter><TasksPanel agents={[mock.agent]} /></MemoryRouter>);
 }
 
 describe("TasksPanel", () => {
@@ -134,12 +135,54 @@ describe("TasksPanel", () => {
     expect(within(row).queryByText(/Research Assistant/i)).toBeNull();
   });
 
+  it("shows when each task was created", () => {
+    mock.state.tasks = [
+      mock.task({ id: "task_time", createdAtMs: Date.UTC(2026, 8, 4, 10, 42) }),
+      mock.task({ id: "task_unknown", createdAtMs: 0 }),
+    ];
+    renderPanel();
+    const timed = screen.getByTestId("task-row-task_time");
+    expect(within(timed).getByText(/Created /)).toBeInTheDocument();
+    const unknown = screen.getByTestId("task-row-task_unknown");
+    expect(within(unknown).getByText(/Creation time unavailable/)).toBeInTheDocument();
+  });
+
+  it("shows Live watch only on tasks with a watcher", () => {
+    mock.state.tasks = [
+      mock.task({ id: "task_plain" }),
+      mock.task({
+        id: "task_watch",
+        watches: [
+          {
+            watcherId: "watch_1",
+            profileId: "profile_1",
+            pageUrl: "https://example.com/",
+            target: { selector: "#feed" },
+            event: "child_added",
+            cooldownMs: 1500,
+            alertIncludeText: true,
+            health: { reloadAfterMinutes: 5, watchdogMinutes: 0 },
+            attribute: "class",
+            itemKeyAttribute: "href",
+            openMode: "same_tab",
+            itemSelector: null,
+            listEdge: "any",
+            ignoreScrollMs: 0,
+          },
+        ],
+      }),
+    ];
+    render(<MemoryRouter><TasksPanel agents={[mock.agent]} scope="all" /></MemoryRouter>);
+    expect(within(screen.getByTestId("task-row-task_watch")).getByTestId("task-watch-task_watch")).toBeInTheDocument();
+    expect(within(screen.getByTestId("task-row-task_plain")).queryByTestId("task-watch-task_plain")).toBeNull();
+  });
+
   it("filters by agent when filterAgentId is set", () => {
     mock.state.tasks = [
       mock.task({ id: "t1", agentId: "agent_1" }),
       mock.task({ id: "t2", agentId: "agent_2" }),
     ];
-    render(<TasksPanel agents={[mock.agent]} filterAgentId="agent_1" />);
+    render(<MemoryRouter><TasksPanel agents={[mock.agent]} filterAgentId="agent_1" /></MemoryRouter>);
     expect(screen.getByTestId("task-row-t1")).toBeInTheDocument();
     expect(screen.queryByTestId("task-row-t2")).toBeNull();
   });

@@ -102,6 +102,11 @@ export async function fetchEntitlement(
     sync_enabled: boolean;
     cli_enabled: boolean;
     cloud_enabled: boolean;
+    addon_always_on_active?: boolean | null;
+    addon_always_on_quantity?: number | null;
+    addon_always_on_period_end_ms?: number | null;
+    always_on_included?: number | null;
+    always_on_slots?: number | null;
     pro_expires_at_ms?: number | null;
     cloud_pack?: string | null;
     addon_compute_quantity?: number | null;
@@ -120,7 +125,7 @@ export async function fetchEntitlement(
   // Operator grant window (migration 0008): past the window the lease
   // reads Free — no cron, evaluated on every read. The row itself is
   // left for the console (and the next grant) to see.
-  if (plan === "pro" && expiresAtMs > 0 && Date.now() >= expiresAtMs) {
+  if (plan !== "free" && expiresAtMs > 0 && Date.now() >= expiresAtMs) {
     return { ...entitlementForPlan("free"), planVersion: row.plan_version, proExpiresAtMs: 0 };
   }
   const base = entitlementForPlan(plan);
@@ -146,6 +151,18 @@ export async function fetchEntitlement(
     addonComputeOnceMinutes,
     addonStorageOnceActive,
   );
+  const alwaysOnIncluded = Math.max(
+    0,
+    Number(row.always_on_included) || (plan === "pro" ? 1 : 0),
+  );
+  const addonAlwaysOnQuantity = Math.max(
+    0,
+    Number(row.addon_always_on_quantity) || (row.addon_always_on_active === true ? 1 : 0),
+  );
+  const alwaysOnSlots = Math.max(
+    alwaysOnIncluded + addonAlwaysOnQuantity,
+    Number(row.always_on_slots) || 0,
+  );
   return {
     ...base,
     planVersion: row.plan_version,
@@ -153,6 +170,11 @@ export async function fetchEntitlement(
     syncEnabled: row.sync_enabled,
     cliEnabled: row.cli_enabled,
     cloudEnabled: row.cloud_enabled,
+    alwaysOnIncluded,
+    addonAlwaysOnQuantity,
+    alwaysOnSlots,
+    alwaysOnActive: alwaysOnSlots > 0,
+    addonAlwaysOnPeriodEndMs: Number(row.addon_always_on_period_end_ms) || 0,
     cloudPack,
     addonComputeQuantity,
     addonStorageActive,

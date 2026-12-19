@@ -16,6 +16,11 @@ export interface LlmMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
   tool_call_id?: string;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>;
 }
 
 export interface LlmTool {
@@ -65,6 +70,7 @@ interface ProviderAttempt {
   url: string;
   headers: Record<string, string>;
   body: Record<string, unknown>;
+  timeoutMs?: number;
 }
 
 const DEEPSEEK_BASE = "https://api.deepseek.com";
@@ -109,7 +115,8 @@ export function routeAttempts(
     for (const provider of managed) {
       if (request.mode === "zdr" && !provider.supportsZdr) continue;
       attempts.push({
-        provider: provider.id === "deepseek" || provider.id === "openrouter" ? provider.id : "custom",
+        provider:
+          provider.id === "deepseek" || provider.id === "openrouter" ? provider.id : "custom",
         url: `${trimBase(provider.baseUrl)}/chat/completions`,
         headers: {
           authorization: `Bearer ${provider.apiKey}`,
@@ -121,9 +128,13 @@ export function routeAttempts(
               }
             : {}),
           ...(provider.baseUrl.includes("opencode.ai")
-            ? { "x-opencode-session": request.requestId ?? `keres-${provider.id}` }
+            ? {
+                "x-opencode-session": request.requestId ?? `keres-${provider.id}`,
+                "x-opencode-client": "keres",
+              }
             : {}),
         },
+        timeoutMs: provider.timeoutMs,
         body: {
           ...common,
           model: provider.model?.trim() || common.model,
@@ -191,42 +202,82 @@ export function routeAttempts(
     });
   }
   if (attempts.length === 0) {
-    throw new LlmRouteError(
-      "LLM_NOT_CONFIGURED",
-      "No managed LLM provider is configured.",
-      503,
-      0,
-    );
+    throw new LlmRouteError("LLM_NOT_CONFIGURED", "No managed LLM provider is configured.", 503, 0);
   }
   return attempts;
 }
 
 const RETRYABLE = new Set([402, 403, 408, 425, 429, 500, 502, 503, 504]);
 
+/** Keep the server response below the edge's ~100s request limit. */
+const DEFAULT_REQUEST_BUDGET_MS = 80_000;
+const MAX_PROVIDER_ATTEMPT_MS = 70_000;
+const MIN_PROVIDER_ATTEMPT_MS = 5_000;
+const FAILOVER_RESERVE_MS = 18_000;
+
+export interface CompletionOptions {
+  now?: () => number;
+  budgetMs?: number;
+}
+
+function requestBudgetMs(env: Env): number {
+  const configured = Number(env.KERES_LLM_REQUEST_BUDGET_MS);
+  if (!Number.isFinite(configured) || configured <= 0) return DEFAULT_REQUEST_BUDGET_MS;
+  return Math.max(20_000, Math.min(95_000, configured));
+}
+
+function attemptTimeoutMs(
+  attempt: ProviderAttempt,
+  remainingMs: number,
+  remainingAttempts: number,
+): number {
+  const configured = Math.max(
+    MIN_PROVIDER_ATTEMPT_MS,
+    Math.min(attempt.timeoutMs || 60_000, MAX_PROVIDER_ATTEMPT_MS),
+  );
+  const reserved = remainingAttempts * FAILOVER_RESERVE_MS;
+  return Math.max(MIN_PROVIDER_ATTEMPT_MS, Math.min(configured, remainingMs - reserved));
+}
+
 /**
  * Executes a chat completion with failover. Only provider status and a
  * normalized message leave this function; authorization headers never do.
+ * Provider attempts share an overall deadline below the Worker edge timeout.
  */
 export async function chatCompletion(
   env: Env,
   request: LlmChatRequest,
   fetchImpl: typeof fetch = fetch,
   managed?: ManagedProviderConfig[],
+  options: CompletionOptions = {},
 ): Promise<LlmChatResult> {
   const attempts = routeAttempts(env, request, managed);
+  const now = options.now ?? Date.now;
+  const deadline = now() + Math.max(5_000, options.budgetMs ?? requestBudgetMs(env));
   let lastStatus = 0;
   let lastCode = "LLM_UNAVAILABLE";
-  for (const attempt of attempts) {
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    const remaining = deadline - now();
+    const remainingAttempts = attempts.length - index - 1;
+    if (remaining <= MIN_PROVIDER_ATTEMPT_MS) {
+      lastStatus = 0;
+      lastCode = "LLM_TIMEOUT";
+      break;
+    }
+    const timeoutMs = attemptTimeoutMs(attempt, remaining, remainingAttempts);
     let response: Response;
     try {
       response = await fetchImpl(attempt.url, {
         method: "POST",
         headers: attempt.headers,
         body: JSON.stringify(attempt.body),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
+    } catch (error) {
       lastStatus = 0;
-      lastCode = "LLM_NETWORK";
+      lastCode =
+        error instanceof Error && error.name === "TimeoutError" ? "LLM_TIMEOUT" : "LLM_NETWORK";
       continue;
     }
     if (!response.ok) {
@@ -235,7 +286,12 @@ export async function chatCompletion(
       if (RETRYABLE.has(response.status) || response.status === 401 || response.status === 403) {
         continue;
       }
-      throw new LlmRouteError(lastCode, "The model provider rejected the request.", response.status, 1);
+      throw new LlmRouteError(
+        lastCode,
+        "The model provider rejected the request.",
+        response.status,
+        1,
+      );
     }
     let body: unknown = null;
     try {
@@ -252,8 +308,12 @@ export async function chatCompletion(
   }
   throw new LlmRouteError(
     lastCode,
-    lastStatus > 0 ? "The model provider is unavailable." : "Could not reach the model provider.",
-    lastStatus || 503,
+    lastCode === "LLM_TIMEOUT"
+      ? "The model provider took too long to answer."
+      : lastStatus > 0
+        ? "The model provider is unavailable."
+        : "Could not reach the model provider.",
+    lastCode === "LLM_TIMEOUT" ? 504 : lastStatus || 503,
     attempts.length,
   );
 }
@@ -264,21 +324,35 @@ export async function streamCompletion(
   request: LlmChatRequest,
   fetchImpl: typeof fetch = fetch,
   managed?: ManagedProviderConfig[],
+  options: CompletionOptions = {},
 ): Promise<{ provider: LlmProviderId; model: string; response: Response }> {
   const attempts = routeAttempts(env, { ...request, stream: true }, managed);
+  const now = options.now ?? Date.now;
+  const deadline = now() + Math.max(5_000, options.budgetMs ?? requestBudgetMs(env));
   let lastStatus = 0;
   let lastCode = "LLM_UNAVAILABLE";
-  for (const attempt of attempts) {
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    const remaining = deadline - now();
+    const remainingAttempts = attempts.length - index - 1;
+    if (remaining <= MIN_PROVIDER_ATTEMPT_MS) {
+      lastStatus = 0;
+      lastCode = "LLM_TIMEOUT";
+      break;
+    }
+    const timeoutMs = attemptTimeoutMs(attempt, remaining, remainingAttempts);
     let response: Response;
     try {
       response = await fetchImpl(attempt.url, {
         method: "POST",
         headers: { ...attempt.headers, accept: "text/event-stream" },
         body: JSON.stringify({ ...attempt.body, stream: true }),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-    } catch {
+    } catch (error) {
       lastStatus = 0;
-      lastCode = "LLM_NETWORK";
+      lastCode =
+        error instanceof Error && error.name === "TimeoutError" ? "LLM_TIMEOUT" : "LLM_NETWORK";
       continue;
     }
     if (!response.ok || !response.body) {
@@ -294,8 +368,12 @@ export async function streamCompletion(
   }
   throw new LlmRouteError(
     lastCode,
-    lastStatus > 0 ? "The model provider is unavailable." : "Could not reach the model provider.",
-    lastStatus || 503,
+    lastCode === "LLM_TIMEOUT"
+      ? "The model provider took too long to answer."
+      : lastStatus > 0
+        ? "The model provider is unavailable."
+        : "Could not reach the model provider.",
+    lastCode === "LLM_TIMEOUT" ? 504 : lastStatus || 503,
     attempts.length,
   );
 }

@@ -14,6 +14,7 @@ pub mod anthropic;
 pub mod google;
 #[cfg(test)]
 mod live;
+pub mod managed;
 #[cfg(test)]
 pub mod mock;
 pub mod openai_compat;
@@ -54,10 +55,20 @@ pub enum ChatRole {
 }
 
 /// One conversation entry in Keres' normalized form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatImage {
+    /// MIME type, e.g. image/png.
+    pub mime: String,
+    /// Base64 payload only (no data: URL prefix).
+    pub base64: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatMessage {
     pub role: ChatRole,
     pub text: String,
+    /// Optional image attachments for vision-capable models.
+    pub images: Vec<ChatImage>,
     /// Tool-call id for [`ChatRole::ToolResult`] entries.
     pub tool_call_id: Option<String>,
     /// Tool name for [`ChatRole::ToolResult`] entries (required by Gemini).
@@ -74,6 +85,7 @@ impl ChatMessage {
         Self {
             role: ChatRole::System,
             text: text.into(),
+            images: Vec::new(),
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -84,6 +96,7 @@ impl ChatMessage {
         Self {
             role: ChatRole::User,
             text: text.into(),
+            images: Vec::new(),
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -94,6 +107,7 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             text: text.into(),
+            images: Vec::new(),
             tool_call_id: None,
             tool_name: None,
             tool_calls: Vec::new(),
@@ -110,6 +124,7 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             text: text.into(),
+            images: Vec::new(),
             tool_call_id: None,
             tool_name: None,
             tool_calls: calls,
@@ -124,8 +139,24 @@ impl ChatMessage {
         Self {
             role: ChatRole::ToolResult,
             text: text.into(),
+            images: Vec::new(),
             tool_call_id: Some(id.into()),
             tool_name: Some(name.into()),
+            tool_calls: Vec::new(),
+        }
+    }
+}
+
+impl ChatMessage {
+    /// User turn with optional images. Images are only sent by callers that
+    /// already verified the selected model advertises vision.
+    pub fn user_with_images(text: impl Into<String>, images: Vec<ChatImage>) -> Self {
+        Self {
+            role: ChatRole::User,
+            text: text.into(),
+            images,
+            tool_call_id: None,
+            tool_name: None,
             tool_calls: Vec::new(),
         }
     }
@@ -149,6 +180,9 @@ pub struct ChatResponse {
     pub tool_calls: Vec<NormalizedToolCall>,
     pub input_tokens: Option<u64>,
     pub output_tokens: Option<u64>,
+    /// Provider stop reason ("stop", "length", "tool_calls", ...). Used by
+    /// authoring to distinguish truncation from malformed output.
+    pub finish_reason: Option<String>,
 }
 
 impl ChatResponse {
@@ -320,12 +354,18 @@ fn sanitize_detail(url: &str, detail: &str) -> String {
 }
 
 pub(crate) fn invalid_response(detail: impl Into<String>) -> KeresError {
+    let detail = detail.into();
+    let message = if detail.trim().is_empty() {
+        "the AI provider response could not be understood".to_string()
+    } else {
+        format!("the AI provider response could not be understood: {detail}")
+    };
     KeresError::new(
         "PROVIDER_INVALID_RESPONSE",
         crate::errors::ErrorCategory::Agent,
-        "the AI provider response could not be understood",
+        message,
     )
-    .with_context(detail.into())
+    .with_context(detail)
 }
 
 /// Maps HTTP status (+ optional provider error body) onto Keres codes

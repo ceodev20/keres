@@ -35,6 +35,7 @@ pub struct WorkspaceCore {
     pub recordings: Arc<crate::agent::recording::RecordingStore>,
     pub compiled: Arc<crate::agent::compiler::CompiledStore>,
     pub human_recordings: Arc<crate::human::recording::HumanRecordingStore>,
+    pub watches: Arc<crate::watch::WatchManager>,
     pub replay_cancels: Arc<std::sync::Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
     pub promote_stash:
         Arc<std::sync::Mutex<HashMap<String, Vec<crate::human::promote::PromotedCandidate>>>>,

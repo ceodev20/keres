@@ -67,7 +67,7 @@ import type { Env, PollResponse, SignInLinkResponse } from "./types.js";
 import { handleCloudRequest } from "./cloud/handlers.js";
 import { handleIntegrationsRequest } from "./integrations/proxy.js";
 import { FlyProvider } from "./cloud/provider.js";
-import { CloudService } from "./cloud/service.js";
+import { CLOUD_TASK_SCHEMA_VERSION, CloudService } from "./cloud/service.js";
 import { DEFAULT_CAPS } from "./cloud/model.js";
 import { SupabaseCloudStore } from "./cloud/store.js";
 import { createPwaGateway, pwaAccountId } from "./pwa/handlers.js";
@@ -95,7 +95,8 @@ import {
   MemoryCreditStore,
   SupabaseCreditStore,
   DEFAULT_MARKUP,
-  BOOT_ALLOWANCE_SECONDS,
+  PASS_THROUGH_MARKUP,
+  computeHoldCredits,
   type CreditStore,
 } from "./billing/credits.js";
 import { createCreditGateway } from "./billing/credits-handlers.js";
@@ -125,8 +126,9 @@ import {
   revokeOrgPlan,
   reorderAiProviders,
   saveAiProvider,
-  setRuntimeSetting,
+  setAiRoute,
   testAiProvider,
+  testAiProviderTools,
   testVault,
   vaultCatalog,
 } from "./admin-console.js";
@@ -162,10 +164,7 @@ function productionCloudService(env: Env): CloudService | null {
       return {
         computeMinutes: entitlement?.computeMinutesLimit ?? caps.monthlyMinutes,
         volumeGb: entitlement?.volumeGb ?? 7,
-        cloudFilesBytes: Math.max(
-          entitlement?.cloudFilesQuotaBytes ?? 0,
-          PLAN_CLOUD_FILES_BYTES,
-        ),
+        cloudFilesBytes: Math.max(entitlement?.cloudFilesQuotaBytes ?? 0, PLAN_CLOUD_FILES_BYTES),
         periodStartMs:
           entitlement?.cloudPeriodStartMs ||
           Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
@@ -175,6 +174,9 @@ function productionCloudService(env: Env): CloudService | null {
       onRunStarted: (input) => onRunStarted(env, input),
       onRunTerminal: (input) => onRunTerminal(env, input),
     },
+    undefined,
+    undefined,
+    Number(env.KERES_CLOUD_RUNNER_SCHEMA) || CLOUD_TASK_SCHEMA_VERSION,
   );
 }
 
@@ -241,7 +243,9 @@ export function createApp(deps?: {
     verifyCaller,
     entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
     planSku: async (env: Env, accountId: string) => {
-      const orgId = await new BillingService(env, creditServiceFor(env), now).orgForAccount(accountId);
+      const orgId = await new BillingService(env, creditServiceFor(env), now).orgForAccount(
+        accountId,
+      );
       const summary = await new BillingService(env, creditServiceFor(env), now).summary(orgId);
       return summary.plan.sku;
     },
@@ -275,11 +279,7 @@ export function createApp(deps?: {
     deps?.clientAccess ??
     (configured(env) ? new SupabaseClientAccessStore(env) : memoryClientAccess);
   const clientServiceFor = (env: Env): ClientAccessService =>
-    new ClientAccessService(
-      clientAccessFor(env),
-      new TenancyService(tenancyFor(env), now),
-      now,
-    );
+    new ClientAccessService(clientAccessFor(env), new TenancyService(tenancyFor(env), now), now);
   const clientAccess = createClientAccessGateway({
     serviceFor: clientServiceFor,
     cloudFor: (env: Env) => cloudFor(env),
@@ -306,11 +306,7 @@ export function createApp(deps?: {
   const creditStoreFor = (env: Env): CreditStore =>
     deps?.credits ?? (configured(env) ? new SupabaseCreditStore(env) : memoryCredits);
   const creditServiceFor = (env: Env): CreditService =>
-    new CreditService(
-      creditStoreFor(env),
-      now,
-      Number(env.CLOUD_CREDIT_MARKUP) || DEFAULT_MARKUP,
-    );
+    new CreditService(creditStoreFor(env), now, Number(env.CLOUD_CREDIT_MARKUP) || DEFAULT_MARKUP);
   const installCreditHooks = (service: CloudService, env: Env): void => {
     if (env.CLOUD_CREDITS_ENFORCED !== "1") return;
     const credits = creditServiceFor(env);
@@ -329,10 +325,7 @@ export function createApp(deps?: {
           // No workspace metadata: fall back to the org wallet only.
         }
         const maxJobMinutes = Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes;
-        const holdCredits =
-          Math.ceil(45 * maxJobMinutes * creditWeight) +
-          Math.ceil((45 * BOOT_ALLOWANCE_SECONDS * creditWeight) / 60) +
-          50;
+        const holdCredits = computeHoldCredits(maxJobMinutes, creditWeight);
         await credits.reserve({
           orgId,
           workspaceId,
@@ -360,6 +353,7 @@ export function createApp(deps?: {
           idempotencyKey: `network:${orgId}:${runId}`,
           providerCostUsd,
           breakdown,
+          markup: PASS_THROUGH_MARKUP,
         });
         return result.chargedCredits;
       },
@@ -382,6 +376,7 @@ export function createApp(deps?: {
     tenancyFor,
     creditServiceFor,
     verifySession: sessionAccount,
+    entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
     fetchImpl: deps?.llmFetch,
     managedProviders: loadManagedProviders,
     now,
@@ -393,18 +388,14 @@ export function createApp(deps?: {
     if (!service) return null;
     service.setExecutionGate(async (orgId, workspaceId) => {
       if (!workspaceId) return { blocked: false, reason: "" };
-      const workspace = await new TenancyService(tenancyFor(env), now).workspaceById(
-        workspaceId,
-      );
+      const workspace = await new TenancyService(tenancyFor(env), now).workspaceById(workspaceId);
       if (orgId && workspace.org.orgId !== orgId) {
         return { blocked: true, reason: "Workspace not found." };
       }
       const state = availabilityState(workspace.workspace, now());
       return {
         blocked: state.executionBlocked,
-        reason: state.executionBlocked
-          ? "Workspace execution is paused by the agency."
-          : "",
+        reason: state.executionBlocked ? "Workspace execution is paused by the agency." : "",
       };
     });
     installCreditHooks(service, env);
@@ -1264,31 +1255,21 @@ export function createApp(deps?: {
     }
     const fields = (body ?? {}) as Record<string, unknown>;
     const plan =
-      fields.plan === "agency"
-        ? "agency"
+      fields.plan === "plus"
+        ? "plus"
         : fields.plan === "pro"
           ? "pro"
           : fields.plan === "free"
             ? "free"
             : null;
     if (!plan) {
-      return fail("AUTH_INVALID_REQUEST", 'plan must be "free", "pro", or "agency".', 400);
+      return fail("AUTH_INVALID_REQUEST", 'plan must be "free", "plus", or "pro".', 400);
     }
     const days = typeof fields.days === "number" ? Math.floor(fields.days) : 0;
     if (!Number.isFinite(days) || days < 0 || days > 3650) {
-      return fail(
-        "AUTH_INVALID_REQUEST",
-        "days must be 0—3650 (0 = no expiry).",
-        400,
-      );
+      return fail("AUTH_INVALID_REQUEST", "days must be 0—3650 (0 = no expiry).", 400);
     }
-    const applied = await setAccountPlan(
-      env,
-      accountId,
-      plan === "free" ? "free" : "pro",
-      days,
-      now(),
-    );
+    const applied = await setAccountPlan(env, accountId, plan, days, now());
     if (!applied) {
       return fail("INTERNAL_ERROR", "Could not update the plan.", 500);
     }
@@ -1298,12 +1279,12 @@ export function createApp(deps?: {
         env,
         creditServiceFor(env),
         orgId,
-        plan === "agency" ? "plan_agency" : "plan_pro",
+        plan === "pro" ? "plan_pro" : "plan_plus",
         days,
         now(),
       );
     } else {
-                await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
+      await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
     }
     return json({ accountId, orgId, plan, days });
   }
@@ -1506,7 +1487,11 @@ export function createApp(deps?: {
     return new Response(null, { status: 204 });
   }
 
-  return async function fetchHandler(req: Request, env: Env): Promise<Response> {
+  return async function fetchHandler(
+    req: Request,
+    env: Env,
+    executionCtx?: { waitUntil(task: Promise<unknown>): void },
+  ): Promise<Response> {
     const url = new URL(req.url);
     const path = url.pathname;
     try {
@@ -1575,11 +1560,10 @@ export function createApp(deps?: {
             const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
             const sku = typeof body.sku === "string" ? body.sku : "plan_pro";
             if (
+              sku !== "plan_plus" &&
               sku !== "plan_pro" &&
-              sku !== "plan_agency" &&
               sku !== "pack_10k" &&
-              sku !== "pack_60k" &&
-              sku !== "pack_150k"
+              sku !== "addon_always_on"
             ) {
               return fail("BILLING_INVALID_SKU", "Unknown plan or pack.", 400);
             }
@@ -1649,10 +1633,10 @@ export function createApp(deps?: {
           try {
             if (orgMatch[2] === "plan") {
               if (body.sku === "plan_free") {
-      await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
+                await revokeOrgPlan(env, creditServiceFor(env), orgId, now());
                 return json({ orgId, plan: "free" });
               }
-              const sku = body.sku === "plan_agency" ? "plan_agency" : "plan_pro";
+              const sku = body.sku === "plan_plus" ? "plan_plus" : "plan_pro";
               const days = Math.max(0, Math.min(3650, Math.floor(Number(body.days) || 0)));
               return json(await grantOrgPlan(env, creditServiceFor(env), orgId, sku, days, now()));
             }
@@ -1714,10 +1698,11 @@ export function createApp(deps?: {
           }
           if (req.method === "PUT" || req.method === "POST") {
             const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-            const mode = body.mode === "pinned" ? "pinned" : "auto";
-            const providerId = typeof body.providerId === "string" ? body.providerId : "";
-            await setRuntimeSetting(env, "ai_route", { mode, providerId });
-            return json({ route: { mode, providerId } });
+            const route = await setAiRoute(env, {
+              mode: body.mode,
+              providerId: body.providerId,
+            });
+            return json({ route });
           }
         } catch (error) {
           if (error instanceof AdminConfigError) {
@@ -1772,11 +1757,9 @@ export function createApp(deps?: {
               supportsZdr: body.supportsZdr === true,
               timeoutMs: Number(body.timeoutMs) || 60_000,
             });
-            const models = await discoverAiModels(
-              env,
-              providerId,
-              deps?.llmFetch ?? fetch,
-            ).catch(() => null);
+            const models = await discoverAiModels(env, providerId, deps?.llmFetch ?? fetch).catch(
+              () => null,
+            );
             return json({ provider: saved, models: models?.models ?? [] });
           } catch (error) {
             if (error instanceof AdminConfigError) {
@@ -1788,7 +1771,8 @@ export function createApp(deps?: {
       }
 
       {
-        const providerMatch = /^\/v1\/admin\/ai\/providers\/([^/]+)(\/test|\/models)?\/?$/.exec(path);
+        const providerMatch =
+          /^\/v1\/admin\/ai\/providers\/([^/]+)(\/test|\/tools-test|\/models)?\/?$/.exec(path);
         if (providerMatch) {
           const denied = adminGate(req, env);
           if (denied) return denied;
@@ -1797,10 +1781,19 @@ export function createApp(deps?: {
             if (providerMatch[2] === "/test" && req.method === "POST") {
               return json(await testAiProvider(env, providerId, deps?.llmFetch ?? fetch));
             }
-            if (providerMatch[2] === "/models" && req.method === "POST") {
+            if (providerMatch[2] === "/tools-test" && req.method === "POST") {
+              const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
               return json(
-                await discoverAiModels(env, providerId, deps?.llmFetch ?? fetch),
+                await testAiProviderTools(
+                  env,
+                  providerId,
+                  { baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : undefined },
+                  deps?.llmFetch ?? fetch,
+                ),
               );
+            }
+            if (providerMatch[2] === "/models" && req.method === "POST") {
+              return json(await discoverAiModels(env, providerId, deps?.llmFetch ?? fetch));
             }
             if (req.method === "PUT") {
               const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
@@ -1982,7 +1975,11 @@ export function createApp(deps?: {
         const pwaResponse = await pwa(req, env, path, url);
         if (pwaResponse) return pwaResponse;
       }
-      if (path.startsWith("/v1/billing/") || path.startsWith("/v1/orgs/") && path.endsWith("/billing") || path === "/v1/webhooks/billing/freemius") {
+      if (
+        path.startsWith("/v1/billing/") ||
+        (path.startsWith("/v1/orgs/") && path.endsWith("/billing")) ||
+        path === "/v1/webhooks/billing/freemius"
+      ) {
         const billingResponse = await billingGateway(req, env, path, url);
         if (billingResponse) return billingResponse;
       }
@@ -2005,7 +2002,10 @@ export function createApp(deps?: {
         const announcementResponse = await announcements(req, env, path, url);
         if (announcementResponse) return announcementResponse;
       }
-      if (path.startsWith("/v1/client") || /^\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/(access-keys|seats|messages)/.test(path)) {
+      if (
+        path.startsWith("/v1/client") ||
+        /^\/v1\/orgs\/[^/]+\/workspaces\/[^/]+\/(access-keys|seats|messages)/.test(path)
+      ) {
         const clientResponse = await clientAccess(req, env, path, url);
         if (clientResponse) return clientResponse;
       }
@@ -2039,6 +2039,9 @@ export function createApp(deps?: {
                 workspaceId: access.workspace.workspaceId,
               };
             },
+            waitUntil: executionCtx
+              ? (task) => executionCtx.waitUntil(task)
+              : undefined,
             now,
           },
           req,
@@ -2060,6 +2063,11 @@ export function createApp(deps?: {
             entitlement: deps?.cloudEntitlement ?? fetchEntitlement,
             now,
             fetchImpl: deps?.integrationsFetch,
+            creditServiceFor,
+            orgForAccount: async (workerEnv, accountId) =>
+              new BillingService(workerEnv, creditServiceFor(workerEnv), now).orgForAccount(
+                accountId,
+              ),
           },
           req,
           env,
@@ -2079,12 +2087,12 @@ const app = createApp();
 // Deployed environments always have the LINKS binding (wrangler.toml); the
 // module-level app keeps a memory store for tests and binding-less dev.
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const effective = await materializeVaultEnv(env);
     if (effective.LINKS) {
-      return createApp({ links: createKvLinkStore(effective.LINKS) })(req, effective);
+      return createApp({ links: createKvLinkStore(effective.LINKS) })(req, effective, ctx);
     }
-    return app(req, effective);
+    return app(req, effective, ctx);
   },
   /**
    * Cron trigger (every minute): wake due machines, queue overlapping jobs,
@@ -2094,9 +2102,7 @@ export default {
     const effective = await materializeVaultEnv(env);
     const cloud = productionCloudService(effective);
     if (!cloud) return;
-    const tenancyStore = configured(env)
-      ? new SupabaseTenancyStore(env)
-      : new MemoryTenancyStore();
+    const tenancyStore = configured(env) ? new SupabaseTenancyStore(env) : new MemoryTenancyStore();
     const tenancyService = new TenancyService(tenancyStore, Date.now);
     cloud.setExecutionGate(async (orgId, workspaceId) => {
       if (!workspaceId) return { blocked: false, reason: "" };
@@ -2107,9 +2113,7 @@ export default {
       const state = availabilityState(workspace.workspace, Date.now());
       return {
         blocked: state.executionBlocked,
-        reason: state.executionBlocked
-          ? "Workspace execution is paused by the agency."
-          : "",
+        reason: state.executionBlocked ? "Workspace execution is paused by the agency." : "",
       };
     });
     if (env.CLOUD_CREDITS_ENFORCED === "1") {
@@ -2131,10 +2135,7 @@ export default {
             // No workspace metadata: fall back to the org wallet only.
           }
           const maxJobMinutes = Number(env.CLOUD_MAX_JOB_MINUTES) || DEFAULT_CAPS.maxJobMinutes;
-          const holdCredits =
-          Math.ceil(45 * maxJobMinutes * creditWeight) +
-          Math.ceil((45 * BOOT_ALLOWANCE_SECONDS * creditWeight) / 60) +
-          50;
+          const holdCredits = computeHoldCredits(maxJobMinutes, creditWeight);
           await credits.reserve({
             orgId,
             workspaceId,
@@ -2171,8 +2172,3 @@ export default {
     await cloud.tick();
   },
 };
-
-
-
-
-

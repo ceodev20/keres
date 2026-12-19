@@ -30,6 +30,7 @@ import {
 import { notifyAccount, pushConfigured, validPushEndpoint } from "./push.js";
 import {
   accountDisplayLabel,
+  createAlert,
   createDevicePasskey,
   createSession,
   clearPastAlerts,
@@ -829,7 +830,7 @@ export function createPwaGateway(deps: PwaDeps) {
     }
 
     if (req.method === "GET" && path === "/v1/pwa/alerts") {
-      const ctx = await sessionContext(req, env, deps);
+      const ctx = await accountContext(req, env, deps, true);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to view alerts.", 401);
       const view = url.searchParams.get("view") === "past" ? "past" : "current";
       const workspaceId = url.searchParams.get("workspaceId") ?? "";
@@ -839,7 +840,8 @@ export function createPwaGateway(deps: PwaDeps) {
         readBroadcasts(env, ctx.accountId),
         deps.entitlement(env, ctx.accountId),
       ]);
-      const slice = entitlement?.plan === "pro" ? "pro" : "free";
+      const slice =
+        entitlement?.plan === "pro" || entitlement?.plan === "plus" ? "pro" : "free";
       const visibleBroadcasts = broadcasts.filter(
         (item) =>
           (item.accountIds ?? []).includes(ctx.accountId) ||
@@ -859,7 +861,7 @@ export function createPwaGateway(deps: PwaDeps) {
     {
       const match = /^\/v1\/pwa\/alerts\/([^/]+)\/(acknowledge|resolve)\/?$/.exec(path);
       if (match && req.method === "POST") {
-        const ctx = await sessionContext(req, env, deps);
+        const ctx = await accountContext(req, env, deps, true);
         if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
         const alertId = decodeURIComponent(match[1]);
         const action = match[2];
@@ -880,7 +882,7 @@ export function createPwaGateway(deps: PwaDeps) {
     {
       const match = /^\/v1\/pwa\/alerts\/([^/]+)\/read\/?$/.exec(path);
       if (match && req.method === "POST") {
-        const ctx = await sessionContext(req, env, deps);
+        const ctx = await accountContext(req, env, deps, true);
         if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
         await markBroadcastRead(env, ctx.accountId, decodeURIComponent(match[1]));
         return json({ ok: true });
@@ -888,7 +890,7 @@ export function createPwaGateway(deps: PwaDeps) {
     }
 
     if (req.method === "POST" && path === "/v1/pwa/alerts/clear-past") {
-      const ctx = await sessionContext(req, env, deps);
+      const ctx = await accountContext(req, env, deps, true);
       if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
       await clearPastAlerts(
         env,
@@ -900,12 +902,64 @@ export function createPwaGateway(deps: PwaDeps) {
     {
       const match = /^\/v1\/pwa\/schedules\/([^/]+)\/alerts\/archive-run\/?$/.exec(path);
       if (match && req.method === "POST") {
-        const ctx = await sessionContext(req, env, deps);
+        const ctx = await accountContext(req, env, deps, true);
         if (!ctx) return fail("AUTH_REQUIRED", "Sign in to manage alerts.", 401);
         const scheduleId = decodeURIComponent(match[1]);
         await clearRunAlerts(env, ctx.accountId, scheduleId);
         return json({ ok: true });
       }
+    }
+
+    if (req.method === "POST" && path === "/v1/pwa/notifications") {
+      const ctx = await accountContext(req, env, deps, true);
+      if (!ctx) return fail("AUTH_REQUIRED", "Sign in to send Keres alerts.", 401);
+      let body: Record<string, unknown>;
+      try {
+        body = await readJson(req);
+      } catch (error) {
+        return fail("AUTH_INVALID_REQUEST", (error as Error).message, 400);
+      }
+      const title = text(body.title, 200);
+      const message = text(body.body, 2_000);
+      if (!title || !message) {
+        return fail("AUTH_INVALID_REQUEST", "Alert title and body are required.", 400);
+      }
+      const taskId = text(body.taskId, 128);
+      const stepSeq = Math.max(0, Number(body.stepSeq) || 0);
+      const severity = body.severity === "critical" || body.severity === "warning" ? body.severity : "info";
+      const dedupeKey =
+        text(body.dedupeKey, 160) ||
+        `workflow-alert:${ctx.accountId}:${taskId}:${stepSeq}:${title.slice(0, 80)}`;
+      const alert = await createAlert(env, {
+        accountId: ctx.accountId,
+        workspaceId: text(body.workspaceId, 128),
+        kind: "workflow_alert",
+        severity,
+        taskId,
+        title,
+        body: message,
+        deepLink: "/mobile/alerts",
+        dedupeKey,
+      });
+      if (!alert) {
+        return fail("ALERT_NOT_RECORDED", "The alert could not be recorded.", 502);
+      }
+      await notifyAccount(env, ctx.accountId, {
+        data: {
+          type: "alert",
+          id: alert.id,
+          title: alert.title,
+          body: alert.body,
+          severity: alert.severity,
+          url: "/mobile/alerts",
+        },
+        options: {
+          ttl: 86_400,
+          urgency: severity === "critical" ? "high" : "normal",
+          topic: `keres-alert-${taskId || alert.id}`,
+        },
+      });
+      return json({ ok: true, alertId: alert.id });
     }
 
     if (req.method === "POST" && path === "/v1/pwa/events") {
@@ -928,11 +982,13 @@ export function createPwaGateway(deps: PwaDeps) {
       const policy = parseAlertPolicy(body.alertPolicy);
       const input = {
         accountId: ctx.accountId,
+        workspaceId: text(body.workspaceId, 128),
         scheduleId,
         taskId,
         taskName,
         runId,
         runNumber,
+        summary: text(body.summary, 500),
         policy,
       };
       if (body.event === "run_started") {

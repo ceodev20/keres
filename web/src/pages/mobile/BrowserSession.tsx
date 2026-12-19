@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
+import type {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import { Power, RefreshCw } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -72,6 +75,35 @@ const MACROS: Record<CloudMacro, { keysym: number; code: string; mods: CloudModi
   forward: { keysym: 0xff53, code: "ArrowRight", mods: ["alt"] },
 };
 
+function canvasHasPainted(canvas: HTMLCanvasElement | null): boolean {
+  if (!canvas || canvas.width <= 0 || canvas.height <= 0) return false;
+  try {
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return false;
+    let nonBlack = 0;
+    let sum = 0;
+    let sumSq = 0;
+    let samples = 0;
+    for (let gy = 0; gy < 12; gy += 1) {
+      for (let gx = 0; gx < 12; gx += 1) {
+        const x = Math.min(canvas.width - 1, Math.floor(((gx + 0.5) / 12) * canvas.width));
+        const y = Math.min(canvas.height - 1, Math.floor(((gy + 0.5) / 12) * canvas.height));
+        const pixel = ctx.getImageData(x, y, 1, 1).data;
+        const value = (pixel[0] + pixel[1] + pixel[2]) / 3;
+        if (value > 8) nonBlack += 1;
+        sum += value;
+        sumSq += value * value;
+        samples += 1;
+      }
+    }
+    const mean = sum / Math.max(1, samples);
+    const stddev = Math.sqrt(Math.max(0, sumSq / Math.max(1, samples) - mean * mean));
+    return nonBlack / Math.max(1, samples) > 0.01 || stddev > 0.01;
+  } catch {
+    return false;
+  }
+}
+
 const EMPTY_MODIFIERS: Record<CloudModifier, boolean> = {
   ctrl: false,
   shift: false,
@@ -112,11 +144,14 @@ export function BrowserSession() {
   const lastKeyAtRef = useRef(0);
   const chromeTextRef = useRef("");
   const [login, setLogin] = useState<RemoteLogin | null>(null);
-  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
   const staleCloseRef = useRef<Promise<void>>(Promise.resolve());
   const [state, setState] = useState<State>("starting");
+  const [phase, setPhase] = useState("");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const [closing, setClosing] = useState(false);
+  const [closingMessage, setClosingMessage] = useState("");
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [modifiers, setModifiers] = useState({ ...EMPTY_MODIFIERS });
@@ -134,7 +169,6 @@ export function BrowserSession() {
     () => localStorage.getItem("keres.cloud.guide.v1") !== "1",
   );
   const [dontShowGuide, setDontShowGuide] = useState(false);
-  const focusMissRef = useRef(0);
   const selectionBoxRef = useRef<{
     from: { x: number; y: number };
     to: { x: number; y: number };
@@ -168,28 +202,37 @@ export function BrowserSession() {
   }, []);
 
   useEffect(() => {
-    const baseline = { width: window.innerWidth, height: window.innerHeight };
     const viewport = window.visualViewport;
+    let frame = 0;
     const update = () => {
-      if (Math.abs(window.innerWidth - baseline.width) > 80) {
-        baseline.width = window.innerWidth;
-        baseline.height = window.innerHeight;
-      }
-      const layoutShrunk = window.innerHeight < baseline.height - 80;
-      const visibleHeight = viewport?.height ?? window.innerHeight;
-      const offsetTop = viewport?.offsetTop ?? 0;
-      const inset = layoutShrunk ? 0 : Math.max(0, baseline.height - visibleHeight - offsetTop);
-      setKeyboardInset(inset);
-      setKeyboardOpen(layoutShrunk || inset > 80);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const height = viewport?.height ?? window.innerHeight;
+        const top = viewport?.offsetTop ?? 0;
+        const inset = Math.max(0, window.innerHeight - height - top);
+        setKeyboardInset(inset);
+        const root = rootRef.current;
+        if (root) {
+          root.style.setProperty("--vv-height", `${Math.round(height)}px`);
+          root.style.setProperty("--vv-top", `${Math.round(top)}px`);
+          root.style.setProperty("--keyboard-inset", `${Math.round(inset)}px`);
+        }
+        if (document.activeElement === keyboardInputRef.current) {
+          setKeyboardOpen(true);
+        }
+      });
     };
     update();
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
     return () => {
+      cancelAnimationFrame(frame);
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
     };
   }, []);
 
@@ -234,6 +277,39 @@ export function BrowserSession() {
       window.removeEventListener("beforeunload", closeOnPageHide);
     };
   }, []);
+
+  useEffect(() => {
+    if (!login || state === "connected" || state === "error") return;
+    let cancelled = false;
+    let timer = 0;
+    const poll = async () => {
+      try {
+        const status = await api.heartbeatRemoteLogin(login.sessionId, login.token);
+        if (cancelled) return;
+        setPhase(status.phase ?? "");
+        if (status.phase === "failed") {
+          const detail =
+            status.errorMessage || "The cloud browser could not start. Quit and try again.";
+          setError(status.errorCode ? `${status.errorCode}: ${detail}` : detail);
+          setState("error");
+          return;
+        }
+        if (status.state === "closed") {
+          setError("This cloud browser session was closed.");
+          setState("error");
+          return;
+        }
+      } catch {
+        // Keep retrying the connection; transient status errors can happen while booting.
+      }
+      if (!cancelled) timer = window.setTimeout(() => void poll(), 1200);
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [login, state]);
 
   useEffect(() => {
     if (!login) return;
@@ -471,6 +547,8 @@ export function BrowserSession() {
     let urls: string[] = [];
     let resizeObserver: ResizeObserver | null = null;
     let controlTimer = 0;
+    let renderTimer = 0;
+    let slowRenderTimer = 0;
     let controlSocket: WebSocket | null = null;
     let hadConnected = false;
     let connected = false;
@@ -633,33 +711,64 @@ export function BrowserSession() {
         if (cancelled || myGeneration !== generation) return;
         window.clearTimeout(attemptTimer);
         attemptTimer = 0;
-        connected = true;
-        hadConnected = true;
-        retryCount = 0;
-        failedConnects = 0;
-        needsRefresh = false;
-        offlineSince = 0;
-        setState("connected");
-        applyDesktopScale();
-        const keyboard = (
-          rfb as unknown as {
-            _keyboard?: {
-              _target: EventTarget | null;
-              ungrab: () => void;
-              grab: () => void;
-            };
+        const paintStarted = Date.now();
+        window.clearTimeout(slowRenderTimer);
+        slowRenderTimer = window.setTimeout(() => {
+          if (!cancelled && myGeneration === generation && !connected) {
+            setState("reconnecting");
           }
-        )._keyboard;
-        const input = keyboardInputRef.current;
-        if (keyboard && input) {
-          keyboard.ungrab();
-          keyboard._target = input;
-          keyboard.grab();
-        }
+        }, 1_500);
+        const finishConnected = () => {
+          window.clearTimeout(slowRenderTimer);
+          connected = true;
+          hadConnected = true;
+          retryCount = 0;
+          failedConnects = 0;
+          needsRefresh = false;
+          offlineSince = 0;
+          setState("connected");
+          applyDesktopScale();
+          const keyboard = (
+            rfb as unknown as {
+              _keyboard?: {
+                _target: EventTarget | null;
+                ungrab: () => void;
+                grab: () => void;
+              };
+            }
+          )._keyboard;
+          const input = keyboardInputRef.current;
+          if (keyboard && input) {
+            keyboard.ungrab();
+            keyboard._target = input;
+            keyboard.grab();
+          }
+        };
+        const checkPaint = () => {
+          if (cancelled || myGeneration !== generation || connected) return;
+          const canvas = screenRef.current?.querySelector("canvas") as HTMLCanvasElement | null;
+          if (canvasHasPainted(canvas)) {
+            finishConnected();
+            return;
+          }
+          if (Date.now() - paintStarted > 20_000) {
+            window.clearTimeout(slowRenderTimer);
+            try {
+              rfb.disconnect();
+            } catch {
+              // Already disconnected.
+            }
+            return;
+          }
+          renderTimer = window.setTimeout(checkPaint, 120);
+        };
+        checkPaint();
       });
       rfb.addEventListener("disconnect", () => {
         if (cancelled || myGeneration !== generation) return;
         window.clearTimeout(attemptTimer);
+        window.clearTimeout(renderTimer);
+        window.clearTimeout(slowRenderTimer);
         attemptTimer = 0;
         connected = false;
         releaseModifiers();
@@ -769,6 +878,8 @@ export function BrowserSession() {
       generation += 1;
       window.clearTimeout(timer);
       window.clearTimeout(controlTimer);
+      window.clearTimeout(renderTimer);
+      window.clearTimeout(slowRenderTimer);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", onOffline);
       controlReadyRef.current = false;
@@ -823,17 +934,7 @@ export function BrowserSession() {
         };
         scrollInfoRef.current = next;
         setScrollInfo(next);
-        if (keyboardSourceRef.current === "auto") {
-          if (response.editable === false) {
-            focusMissRef.current += 1;
-            if (focusMissRef.current >= 2) {
-              focusMissRef.current = 0;
-              closeKeyboardInput();
-            }
-          } else {
-            focusMissRef.current = 0;
-          }
-        }
+
       }
     };
     void poll();
@@ -1162,23 +1263,18 @@ export function BrowserSession() {
             openKeyboardInput("chrome");
             void controlRequest("key", 1_600, { key: "ctrl+l" });
           } else if (editable) {
+            // Focus synchronously inside the touch/pointer gesture so mobile
+            // browsers keep the virtual keyboard open without flicker.
             openKeyboardInput("auto");
-            if (!alreadyWanted) {
-              window.setTimeout(async () => {
-                const focus = await controlRequest("focus");
-                if (focus?.ok && focus.editable === false && keyboardSourceRef.current === "auto") {
-                  closeKeyboardInput();
-                }
-              }, 420);
-            }
-          } else {
-            closeKeyboardInput();
-            if (!IS_IOS) {
-              window.setTimeout(async () => {
-                const focus = await controlRequest("focus");
-                if (focus?.ok && focus.editable) openKeyboardInput("auto");
-              }, 220);
-            }
+          } else if (!alreadyWanted && !IS_IOS) {
+            // If focus metadata was stale (for example just after a page
+            // navigation), open once the remote focus confirms an editable.
+            window.setTimeout(async () => {
+              const focus = await controlRequest("focus");
+              if (focus?.ok && focus.editable && !keyboardWantedRef.current) {
+                openKeyboardInput("auto");
+              }
+            }, 180);
           }
         }
       } else {
@@ -1218,7 +1314,6 @@ export function BrowserSession() {
       event.preventDefault();
     };
     const onDragStart = (event: DragEvent) => event.preventDefault();
-
     layer.addEventListener("pointerdown", onDown);
     layer.addEventListener("pointermove", onMove);
     layer.addEventListener("pointerup", onUp);
@@ -1226,6 +1321,10 @@ export function BrowserSession() {
     layer.addEventListener("lostpointercapture", onLostPointerCapture);
     layer.addEventListener("contextmenu", onContextMenu);
     layer.addEventListener("dragstart", onDragStart);
+    
+    
+    
+    
     return () => {
       layer.removeEventListener("pointerdown", onDown);
       layer.removeEventListener("pointermove", onMove);
@@ -1256,7 +1355,6 @@ export function BrowserSession() {
       const value = text.slice(0, MAX_CLIPBOARD);
       rfb.clipboardPasteFrom(value);
       if (paste) {
-        rfb.focus();
         window.setTimeout(() => sendChord(0x76, "KeyV", ["ctrl"]), 220);
       }
     },
@@ -1529,20 +1627,54 @@ export function BrowserSession() {
   };
 
   const close = async () => {
-    if (closing) return;
-    setClosing(true);
+    if (closingRef.current) return;
+    closingRef.current = true;
     const current = loginRef.current;
-    try {
-      if (current) {
-        await api.closeRemoteLogin(current.sessionId);
-        loginRef.current = null;
-      }
+    if (!current) {
       localStorage.removeItem(SESSION_KEY);
       navigate("/mobile/cloud");
-    } catch {
-      showToast("Could not save the cloud browser yet. Try closing again.");
-    } finally {
+      return;
+    }
+    setClosing(true);
+    setClosingMessage("Saving your browser profile...");
+    setError("");
+    try {
+      await api.closeRemoteLogin(current.sessionId);
+      let saved = false;
+      let failure = "";
+      for (let attempt = 0; attempt < 90; attempt += 1) {
+        const status = await api
+          .heartbeatRemoteLogin(current.sessionId, current.token)
+          .catch(() => null);
+        if (status?.stateStatus === "saved") {
+          saved = true;
+          break;
+        }
+        if (status?.stateStatus === "failed") {
+          failure = status.stateError || "Cloud could not save your browser profile.";
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 300));
+      }
+      if (!saved) {
+        closingRef.current = false;
+        setClosing(false);
+        const message =
+          failure ||
+          "Cloud did not confirm that your profile was saved. Stay here and try Quit again.";
+        setError(message);
+        showToast(message);
+        return;
+      }
+      loginRef.current = null;
+      localStorage.removeItem(SESSION_KEY);
+      navigate("/mobile/cloud");
+    } catch (cause) {
+      closingRef.current = false;
       setClosing(false);
+      const message = cause instanceof Error ? cause.message : "Could not save and quit.";
+      setError(message);
+      showToast(message);
     }
   };
 
@@ -1665,7 +1797,11 @@ export function BrowserSession() {
                     ? online
                       ? "Reconnecting..."
                       : "Waiting for internet"
-                    : "Starting your cloud browser"}
+                    : phase === "browser_starting"
+                      ? "Starting the browser"
+                      : phase === "browser_ready" || phase === "vnc_starting"
+                        ? "Preparing the screen"
+                        : "Preparing your Cloud browser"}
               </p>
               <p style={{ marginTop: 6, color: "rgba(255,255,255,.7)", fontSize: 12 }}>
                 {state === "error"
@@ -1674,7 +1810,13 @@ export function BrowserSession() {
                     ? online
                       ? "The connection was interrupted. Retrying automatically."
                       : "Your connection is unavailable. We will reconnect automatically."
-                    : "Waking the machine and restoring the mobile profile."}
+                    : phase === "browser_starting"
+                      ? "Opening your saved profile in the browser."
+                      : phase === "bundle_installed" ||
+                          phase === "bundle_downloaded" ||
+                          phase === "core_ready"
+                        ? "Loading your saved profile and sign-ins."
+                        : "Getting your saved profile ready."}
               </p>
               {state === "error" ? (
                 <div className="inline" style={{ justifyContent: "center", marginTop: 14 }}>
@@ -1692,7 +1834,7 @@ export function BrowserSession() {
                     </a>
                   ) : null}
                   <button className="btn ghost sm" onClick={() => void close()}>
-                    <Power size={13} /> Close
+                    <Power size={13} /> Quit
                   </button>
                 </div>
               ) : null}
@@ -1749,8 +1891,27 @@ export function BrowserSession() {
           }
           sendUnicode(value);
         }}
-        onFocus={() => setKeyboardOpen(true)}
-        onBlur={() => setKeyboardOpen(false)}
+        onFocus={() => {
+          if (keyboardWantedRef.current) setKeyboardOpen(true);
+        }}
+        onBlur={() => {
+          if (!keyboardWantedRef.current) {
+            setKeyboardOpen(false);
+            return;
+          }
+          // Toolbar/pointer handlers preventDefault so they do not blur the
+          // hidden input. If a browser still moves focus, restore it while
+          // the user explicitly wants the remote keyboard.
+          window.setTimeout(() => {
+            if (
+              keyboardWantedRef.current &&
+              document.activeElement !== keyboardInputRef.current &&
+              loginRef.current
+            ) {
+              keyboardInputRef.current?.focus({ preventScroll: true });
+            }
+          }, 0);
+        }}
       />
 
       <CloudBrowserBar
@@ -1768,6 +1929,16 @@ export function BrowserSession() {
         onFullscreen={() => rootRef.current?.requestFullscreen?.()}
         onClose={() => void close()}
       />
+
+      {closing ? (
+        <div className="session-saving-overlay" role="status" aria-live="polite">
+          <div className="spinner" />
+          <p>{closingMessage}</p>
+          <p className="session-saving-note">
+            Keep this screen open. The next launch will use this saved profile.
+          </p>
+        </div>
+      ) : null}
 
       {clipboardOpen ? (
         <div className="sheet-backdrop" onClick={() => setClipboardOpen(false)}>

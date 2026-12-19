@@ -1021,17 +1021,27 @@ fn live_record_replay_contract() {
         runtime.runtime_id
     );
 
-    let sess = sessions
-        .create_session_with_permissions(
-            &runtime.runtime_id,
-            SessionOwner::Agent {
-                id: "smoke_contract".into(),
-            },
-            crate::agent::permissions::session_permissions(
-                crate::config::McpAccessPreset::FullyAutomate,
-            ),
-        )
-        .expect("session");
+    let sess = {
+        let mut attempt = 0;
+        loop {
+            match sessions.create_session_with_permissions(
+                &runtime.runtime_id,
+                SessionOwner::Agent {
+                    id: "smoke_contract".into(),
+                },
+                crate::agent::permissions::session_permissions(
+                    crate::config::McpAccessPreset::FullyAutomate,
+                ),
+            ) {
+                Ok(session) => break session,
+                Err(error) if error.code == "SESSION_START_FAILED" && attempt < 2 => {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                Err(error) => panic!("session: {error:?}"),
+            }
+        }
+    };
     let exec = |op: AutomationOperation| {
         automation
             .execute(crate::automation::model::AutomationRequest {
@@ -1261,6 +1271,7 @@ fn live_record_replay_contract() {
           if (!root) return JSON.stringify([]);
           const click = (id) => { const el = root.getElementById(id); if (el) el.click(); };
           click("keres-pill-add");
+          click("keres-pill-watch");
           click("keres-pill-pause");
           click("keres-pill-pause");
           click("keres-pill-done");
@@ -1277,7 +1288,7 @@ fn live_record_replay_contract() {
                 .collect()
         })
         .unwrap_or_default();
-    for expected in ["add_step", "pause", "resume", "finish"] {
+    for expected in ["watch_area", "pause", "resume", "finish"] {
         assert!(
             command_types.iter().any(|kind| kind == expected),
             "[contract:{engine_name}] pill button did not queue {expected}: {command_types:?}"
@@ -1309,6 +1320,8 @@ fn live_record_replay_contract() {
                 selector: Option<&str>,
                 locator: Option<Locator>,
                 value: Option<&str>| HumanStep {
+        dynamic: None,
+        alert: None,
         seq,
         kind,
         label: None,
@@ -1388,6 +1401,8 @@ fn live_record_replay_contract() {
     {
         use crate::human::recording::{ConditionOperator, ConditionSource, HumanCondition};
         let set_flag = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::SetVariable,
             label: None,
@@ -1412,6 +1427,8 @@ fn live_record_replay_contract() {
             run_recording: None,
         };
         let restart = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 2,
             kind: HumanStepKind::Restart,
             label: None,
@@ -1436,6 +1453,8 @@ fn live_record_replay_contract() {
             run_recording: None,
         };
         recording.steps.push(HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 7,
             kind: HumanStepKind::If,
             label: None,
@@ -1543,6 +1562,125 @@ fn live_record_replay_contract() {
     );
     assert_eq!(result.restarts, 1, "then-do restart executed once");
     println!("[contract:{engine_name}] replay OK (6/6, effects + restart verified)");
+
+    // Dynamic watch target: install the SAME supervisor the product uses,
+    // append a new feed item, drain its event, then replay a click whose
+    // dynamic target resolves from that event key.
+    let feed = r#"<ul id="feed"><li data-id="a" onclick="location.hash='a'">Alpha</li></ul>"#;
+    let feed_ready = eval_json(
+        &replay_page,
+        &format!(
+            "(() => {{ document.open(); document.write({}); document.close(); return document.getElementById(\"feed\") ? \"wrote\" : \"missing\"; }})()",
+            serde_json::to_string(feed).unwrap_or_default()
+        ),
+    );
+    assert_eq!(feed_ready.as_str(), Some("wrote"), "feed DOM installed");
+    let watch = crate::watch::model::WatchTrigger {
+        watcher_id: "watch_live_dynamic".into(),
+        profile_id: created.id.clone(),
+        page_url: "about:blank".into(),
+        target: crate::watch::model::WatchTarget {
+            selector: "#feed".into(),
+            locator: None,
+            frame_selector: None,
+        },
+        event: crate::watch::model::WatchEventKind::ChildAdded,
+        filter: None,
+        cooldown_ms: 300,
+        alert_include_text: true,
+        health: Default::default(),
+        attribute: "class".into(),
+        item_key_attribute: "data-id".into(),
+        open_mode: crate::watch::model::WatchOpenMode::SameTab,
+        item_selector: None,
+        list_edge: crate::watch::model::WatchListEdge::Any,
+        ignore_scroll_ms: 0,
+        fields: Vec::new(),
+    };
+    let installed = eval_json(
+        &replay_page,
+        &crate::watch::supervisor::install_script("task_live_dynamic", &watch),
+    );
+    println!("[contract:{engine_name}] watch install: {installed}");
+    let appended = eval_json(
+        &replay_page,
+        r#"(() => {
+  const li = document.createElement("li");
+  li.dataset.id = "b";
+  li.textContent = "Beta";
+  li.addEventListener("click", () => { location.hash = "b"; });
+  document.getElementById("feed").appendChild(li);
+  return "appended";
+})()"#,
+    );
+    assert_eq!(appended.as_str(), Some("appended"));
+    std::thread::sleep(Duration::from_millis(350));
+    let drained = eval_json(&replay_page, crate::watch::supervisor::drain_script());
+    let event_value = match &drained {
+        serde_json::Value::Array(items) => items.first().cloned(),
+        serde_json::Value::String(text) => serde_json::from_str::<serde_json::Value>(text)
+            .ok()
+            .and_then(|value| value.as_array().and_then(|items| items.first().cloned())),
+        _ => None,
+    }
+    .unwrap_or_else(|| panic!("no watch event drained: {drained}"));
+    let event: crate::watch::model::WatchEvent =
+        serde_json::from_value(event_value).expect("watch event shape");
+    assert_eq!(event.key, "b", "new item key");
+    let mut watch_vars = event.seed_vars();
+    let dynamic_step = super::recording::HumanStep {
+        alert: None,
+        dynamic: Some(super::recording::DynamicTarget {
+            container_selector: "#feed".into(),
+            action_selector: None,
+            item_selector: None,
+            key_attribute: "data-id".into(),
+            value: "{{event_key}}".into(),
+            match_mode: super::recording::DynamicMatchMode::Attribute,
+        }),
+        seq: 1,
+        kind: super::recording::HumanStepKind::Click,
+        label: None,
+        selector: Some("#feed > li:nth-of-type(1)".into()),
+        locator: None,
+        tag: Some("li".into()),
+        role: None,
+        name: None,
+        text: None,
+        value: None,
+        url: None,
+        variable: None,
+        attribute: None,
+        key: None,
+        condition: None,
+        resilience: None,
+        page_url: None,
+        frame_selector: None,
+        meta: Default::default(),
+        transform: None,
+        script: None,
+        run_recording: None,
+    };
+    let mut stack = Vec::new();
+    super::playback::execute_step(
+        &automation,
+        &sessions,
+        &sess.session_id,
+        &replay_page,
+        &dynamic_step,
+        &mut watch_vars,
+        None,
+        None,
+        &mut stack,
+    )
+    .expect("dynamic click replay");
+    let dynamic_hash = eval_json(&replay_page, "location.hash");
+    assert_eq!(
+        dynamic_hash.as_str(),
+        Some("#b"),
+        "dynamic target clicked the fresh item, not the recorded item"
+    );
+    println!("[contract:{engine_name}] dynamic watch target OK (event key -> fresh item)");
 
     let _ = sessions.close_session(&sess.session_id);
     let _ = runtime_manager.stop_runtime(&runtime.runtime_id);
@@ -2092,6 +2230,8 @@ fn live_extract_email_body() {
         frame_body.len()
     );
     let extract_step = crate::human::recording::HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 1,
         kind: crate::human::recording::HumanStepKind::Extract,
         label: None,
@@ -2141,6 +2281,8 @@ fn live_extract_email_body() {
     // And the robust no-selector path: whole-page extract must now include
     // the same-origin frame text a reader sees.
     let whole_step = crate::human::recording::HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 2,
         kind: crate::human::recording::HumanStepKind::Extract,
         label: None,
@@ -3707,6 +3849,7 @@ fn live_task8_services_replay() {
         None,
         &[],
         &options,
+        None,
     );
     // Diagnostic: which reddit/scraper/runner actions exist at all? (The
     // model invents slugs when discovery fails — this print shows whether
@@ -4212,6 +4355,8 @@ fn live_copy_condition_frame_smoke() {
     let mut meta = std::collections::BTreeMap::new();
     meta.insert("copySource".to_string(), "element".to_string());
     let copy_step = HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 20,
         kind: HumanStepKind::ClipboardCopy,
         label: None,
@@ -4392,6 +4537,8 @@ fn live_copy_condition_frame_smoke() {
     // 7. Full If integration on the challenge page with a 1s budget: the
     // run stops at the If naming it, instead of running otherwise-actions.
     let if_step = HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 1,
         kind: HumanStepKind::If,
         label: None,
@@ -4483,6 +4630,8 @@ fn live_copy_condition_frame_smoke() {
         .to_string(),
     });
     let poll_step = HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 1,
         kind: HumanStepKind::If,
         label: None,
@@ -4763,6 +4912,8 @@ fn live_browser_inspection_nairaland_google() {
     let page_id = pages[0].page_id.clone();
 
     let make_step = |seq: u32, source: &str, variable: &str| HumanStep {
+        dynamic: None,
+        alert: None,
         seq,
         kind: HumanStepKind::Script,
         label: None,

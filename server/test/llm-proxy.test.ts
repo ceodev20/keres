@@ -15,7 +15,7 @@ const ENV = {
   KERES_LLM_MODEL: "deepseek-v4.1-flash",
 };
 
-function harness(fetchImpl: typeof fetch) {
+function harness(fetchImpl: typeof fetch, plan: "free" | "plus" | "pro" = "pro") {
   const tenancy = new MemoryTenancyStore();
   const credits = new MemoryCreditStore();
   const app = createApp({
@@ -23,6 +23,14 @@ function harness(fetchImpl: typeof fetch) {
     credits,
     tenancySession: async (req) => req.headers.get("x-account"),
     cloudSession: async (req) => req.headers.get("x-account"),
+    cloudEntitlement: async () => ({
+      plan,
+      planVersion: 2,
+      profileCap: plan === "free" ? 3 : null,
+      syncEnabled: plan !== "free",
+      cliEnabled: true,
+      cloudEnabled: plan !== "free",
+    }),
     llmFetch: fetchImpl,
     now: () => 2_000_000,
   });
@@ -61,7 +69,11 @@ function okResponse(model = "deepseek-v4.1-flash"): Response {
   return Response.json({
     model,
     choices: [{ message: { role: "assistant", content: "hello" } }],
-    usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 80 } },
+    usage: {
+      prompt_tokens: 100,
+      completion_tokens: 20,
+      prompt_tokens_details: { cached_tokens: 80 },
+    },
   });
 }
 
@@ -109,6 +121,7 @@ describe("managed LLM proxy", () => {
       return okResponse("openrouter/model");
     }) as typeof fetch);
     const ids = await seed(h);
+    await topUp(h, ids.orgId);
     const patch = await h.call(
       new Request(`https://backend/v1/orgs/${ids.orgId}/workspaces/${ids.workspaceId}`, {
         method: "PATCH",
@@ -158,6 +171,94 @@ describe("managed LLM proxy", () => {
     expect(res.status).toBe(200);
     expect(auth).toBe("Bearer user-key");
     expect((await h.credits.getWallet(ids.orgId))!.balanceCredits).toBe(100);
+  });
+
+  it("preserves assistant tool calls and tool results", async () => {
+    let routedBody: Record<string, unknown> = {};
+    const h = harness((async (_url: string | URL | Request, init?: RequestInit) => {
+      routedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return okResponse();
+    }) as typeof fetch);
+    const ids = await seed(h);
+    await topUp(h, ids.orgId);
+
+    const res = await h.call(
+      new Request("https://backend/v1/llm/chat", {
+        method: "POST",
+        headers: h.as("owner_1"),
+        body: JSON.stringify({
+          workspaceId: ids.workspaceId,
+          messages: [
+            { role: "user", content: "check the site" },
+            {
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_1",
+                  type: "function",
+                  function: { name: "navigate", arguments: '{"url":"https://example.com"}' },
+                },
+              ],
+            },
+            { role: "tool", tool_call_id: "call_1", content: '{"ok":true}' },
+          ],
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const messages = routedBody.messages as Array<Record<string, unknown>>;
+    expect(messages[1].tool_calls).toEqual([
+      {
+        id: "call_1",
+        type: "function",
+        function: { name: "navigate", arguments: '{"url":"https://example.com"}' },
+      },
+    ]);
+    expect(messages[2].tool_call_id).toBe("call_1");
+  });
+
+  it("normalizes empty tool results and drops orphan tool messages", async () => {
+    let routedBody: Record<string, unknown> = {};
+    const h = harness((async (_url: string | URL | Request, init?: RequestInit) => {
+      routedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return okResponse();
+    }) as typeof fetch);
+    const ids = await seed(h);
+    await topUp(h, ids.orgId);
+    const res = await h.call(
+      new Request("https://backend/v1/llm/chat", {
+        method: "POST",
+        headers: h.as("owner_1"),
+        body: JSON.stringify({
+          workspaceId: ids.workspaceId,
+          messages: [
+            { role: "user", content: "check the site" },
+            {
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "call_1",
+                  type: "function",
+                  function: { name: "navigate", arguments: '{"url":"https://example.com"}' },
+                },
+              ],
+            },
+            { role: "tool", tool_call_id: "call_1", content: "" },
+            { role: "tool", tool_call_id: "orphan", content: "ignored" },
+          ],
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const messages = routedBody.messages as Array<Record<string, unknown>>;
+    expect(messages).toHaveLength(3);
+    expect(messages[2]).toMatchObject({
+      role: "tool",
+      tool_call_id: "call_1",
+      content: "(no output)",
+    });
   });
 
   it("denies a workspace the caller cannot access", async () => {
@@ -253,7 +354,70 @@ describe("LLM streaming and workspace budgets", () => {
     );
     expect(second.status).toBe(402);
   });
+
+  it("gives a Free account 2,000 AI credits, install-bound", async () => {
+    let providerCalls = 0;
+    const h = harness((async () => {
+      providerCalls += 1;
+      return okResponse();
+    }) as typeof fetch, "free");
+    const ids = await seed(h);
+    const body = (installId?: string) =>
+      JSON.stringify({
+        workspaceId: ids.workspaceId,
+        ...(installId ? { installId } : {}),
+        messages: [{ role: "user", content: "hello" }],
+        maxTokens: 100,
+      });
+
+    const missingInstall = await h.call(
+      new Request("https://backend/v1/llm/chat", {
+        method: "POST",
+        headers: h.as("owner_1"),
+        body: body(),
+      }),
+    );
+    expect(missingInstall.status).toBe(402);
+    expect(providerCalls).toBe(0);
+
+    const first = await h.call(
+      new Request("https://backend/v1/llm/chat", {
+        method: "POST",
+        headers: h.as("owner_1"),
+        body: body("install_free_1"),
+      }),
+    );
+    expect(first.status).toBe(200);
+    expect(providerCalls).toBe(1);
+    const lots = await h.credits.listLots(ids.orgId);
+    const free = lots.find((lot) => lot.sourceKind === "free_ai");
+    expect(free?.creditsTotal).toBe(2_000);
+    expect(free?.restrictedTo).toBe("ai");
+    expect((free?.creditsRemaining ?? 0)).toBeLessThan(2_000);
+
+    const created = await h.call(
+      new Request("https://backend/v1/orgs", {
+        method: "POST",
+        headers: h.as("owner_2"),
+        body: JSON.stringify({ name: "Second" }),
+      }),
+    );
+    const secondOrg = (await created.json()) as {
+      workspaces: Array<{ workspaceId: string }>;
+    };
+    const reusedInstall = await h.call(
+      new Request("https://backend/v1/llm/chat", {
+        method: "POST",
+        headers: h.as("owner_2"),
+        body: JSON.stringify({
+          workspaceId: secondOrg.workspaces[0].workspaceId,
+          installId: "install_free_1",
+          messages: [{ role: "user", content: "hello" }],
+          maxTokens: 100,
+        }),
+      }),
+    );
+    expect(reusedInstall.status).toBe(402);
+    expect(providerCalls).toBe(1);
+  });
 });
-
-
-

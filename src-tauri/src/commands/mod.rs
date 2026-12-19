@@ -1,3 +1,4 @@
+pub mod alert;
 pub mod app;
 pub mod automation;
 pub mod backup;
@@ -25,6 +26,7 @@ pub mod agent;
 pub mod auth;
 // Stage 23 module (kept separate for a focused review diff).
 pub mod task;
+pub mod watch;
 // Recording/playback stage module.
 pub mod human;
 pub mod integrations;

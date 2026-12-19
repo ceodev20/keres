@@ -1,5 +1,5 @@
 /* Keres Remote service worker: shell offline, push alerts, no API caching. */
-const VERSION = "keres-remote-v41";
+const VERSION = "keres-remote-v52";
 const SHELL = ["/mobile", "/mobile/", "/index.html", "/icon.svg", "/mobile/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -141,3 +141,4 @@ self.addEventListener("notificationclick", (event) => {
     }),
   );
 });
+

@@ -143,10 +143,10 @@ export function createClientAccessGateway(deps: ClientAccessDeps) {
         if (!id && req.method === "POST") {
           if (deps.planSkuFor) {
             const sku = await deps.planSkuFor(env, orgId);
-            if (sku !== "plan_agency") {
+            if (sku !== "plan_pro" && sku !== "plan_agency") {
               return fail(
-                "CLIENT_ACCESS_REQUIRES_AGENCY",
-                "Client access keys are available on the Agency plan.",
+                "CLIENT_ACCESS_REQUIRES_PRO",
+                "Client access keys are available on the Pro plan.",
                 403,
               );
             }

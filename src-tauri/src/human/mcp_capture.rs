@@ -245,6 +245,8 @@ fn base_step(kind: HumanStepKind) -> HumanStep {
     let mut meta = BTreeMap::new();
     meta.insert("origin".to_string(), "mcp".to_string());
     HumanStep {
+        dynamic: None,
+        alert: None,
         seq: 0,
         kind,
         label: None,
@@ -555,6 +557,7 @@ fn op_label(op: &AutomationOperation) -> &'static str {
         AutomationOperation::WaitForFunction { .. } => "waitForFunction",
         AutomationOperation::WaitForTimeout { .. } => "wait",
         AutomationOperation::Evaluate { .. } => "evaluate",
+        AutomationOperation::EvaluateInFrame { .. } => "evaluate_in_frame",
         AutomationOperation::Snapshot { .. } => "snapshot",
         AutomationOperation::Screenshot { .. } => "screenshot",
         AutomationOperation::ScreenshotElement { .. } => "screenshotElement",
@@ -616,6 +619,7 @@ fn mutates_state(op: &AutomationOperation) -> bool {
         | AutomationOperation::MouseDown { .. }
         | AutomationOperation::MouseUp { .. }
         | AutomationOperation::Evaluate { .. }
+        | AutomationOperation::EvaluateInFrame { .. }
         | AutomationOperation::Batch { .. }
         // History moves and scroll-into-view change page state; when they
         // have no honest step (unknown URL) that loss must be declared.

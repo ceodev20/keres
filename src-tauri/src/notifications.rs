@@ -122,6 +122,21 @@ impl NotificationManager {
         audience: &str,
         session_token: Option<&str>,
     ) -> Result<Vec<FeedItem>, KeresError> {
+        self.refresh_with_extra(backend_url, audience, session_token, Vec::new())
+    }
+
+    /// Same as [`Self::refresh`], but merges server alerts (workflow/watch
+    /// notifications) through the same local seen/dismissed state as public
+    /// announcements. Keeping one merge is essential: the old command merged
+    /// announcements first, then appended alert copies that were always
+    /// `seen: false` (and could be pruned on the next poll).
+    pub fn refresh_with_extra(
+        &self,
+        backend_url: Option<&str>,
+        audience: &str,
+        session_token: Option<&str>,
+        extra: Vec<BroadcastItem>,
+    ) -> Result<Vec<FeedItem>, KeresError> {
         let Some(base) = backend_url else {
             return Ok(Vec::new());
         };
@@ -146,9 +161,14 @@ impl NotificationManager {
                         items.push(entry);
                     }
                 }
-                items.sort_by_key(|entry| std::cmp::Reverse(entry.created_at_ms));
             }
         }
+        for entry in extra {
+            if !items.iter().any(|existing| existing.id == entry.id) {
+                items.push(entry);
+            }
+        }
+        items.sort_by_key(|entry| std::cmp::Reverse(entry.created_at_ms));
         let merged = {
             let mut state = self.state.lock().expect("notification state lock");
             let merged = Self::merge_locked(&mut state, items);

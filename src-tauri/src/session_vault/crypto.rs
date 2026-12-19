@@ -95,6 +95,49 @@ pub fn encrypt_session(
 
 /// Decrypts vault ciphertext. Any failure — wrong password, tampered bytes,
 /// truncated input — surfaces as the single ambiguous decrypt error.
+fn fast_bundle_key(password: &[u8]) -> [u8; KEY_BYTES] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"keres-cloud-bundle-v2\0");
+    hasher.update(password);
+    let digest = hasher.finalize();
+    let mut key = [0u8; KEY_BYTES];
+    key.copy_from_slice(&digest);
+    key
+}
+
+/// Fast v2 Cloud bundle encryption for random high-entropy data keys.
+pub fn encrypt_bundle_fast(
+    password: &[u8],
+    plaintext: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>, String), crate::errors::KeresError> {
+    let key = fast_bundle_key(password);
+    let mut nonce_bytes = [0u8; NONCE_BYTES];
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| crate::errors::KeresError::internal("bundle cipher init failed"))?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce_bytes), plaintext)
+        .map_err(|_| crate::errors::KeresError::internal("bundle encryption failed"))?;
+    let sha = sha256_hex(&ciphertext);
+    Ok((nonce_bytes.to_vec(), ciphertext, sha))
+}
+
+pub fn decrypt_bundle_fast(
+    password: &[u8],
+    nonce: &[u8],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>, crate::errors::KeresError> {
+    if nonce.len() != NONCE_BYTES {
+        return Err(crate::errors::KeresError::session_vault_decrypt_failed());
+    }
+    let key = fast_bundle_key(password);
+    let cipher = Aes256Gcm::new_from_slice(&key)
+        .map_err(|_| crate::errors::KeresError::session_vault_decrypt_failed())?;
+    cipher
+        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .map_err(|_| crate::errors::KeresError::session_vault_decrypt_failed())
+}
+
 pub fn decrypt_session(
     password: &[u8],
     salt_b64: &str,

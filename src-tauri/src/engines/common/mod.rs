@@ -5,6 +5,7 @@
 //! extraction, free-port reservation, version probing, test scaffolding).
 
 pub mod archive;
+pub mod browser_downloads;
 pub mod download;
 pub mod integrity;
 pub mod ports;

@@ -156,6 +156,7 @@ fn soak_keeps_concurrent_runtimes_stable() {
             headless: true,
             startup_url: None,
             environment: None,
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         };
         match provider.spawn(&config) {

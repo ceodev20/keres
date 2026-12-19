@@ -33,6 +33,7 @@ pub struct RuntimeManager {
     /// is presentation, this is enforcement). `None` only in tests, which
     /// assert both states explicitly; production always wires it.
     auth_gate: RwLock<Option<Arc<AuthManager>>>,
+    downloads_dir: RwLock<Option<std::path::PathBuf>>,
 }
 
 impl RuntimeManager {
@@ -51,6 +52,7 @@ impl RuntimeManager {
             health_thread: Mutex::new(None),
             limits,
             auth_gate: RwLock::new(None),
+            downloads_dir: RwLock::new(None),
         })
     }
 
@@ -60,6 +62,18 @@ impl RuntimeManager {
         if let Ok(mut gate) = self.auth_gate.write() {
             *gate = Some(auth);
         }
+    }
+
+    /// Sets the one workspace Downloads folder used by every engine.
+    pub fn set_downloads_dir(&self, dir: std::path::PathBuf) {
+        crate::engines::common::browser_downloads::set_downloads_dir(dir.clone());
+        if let Ok(mut slot) = self.downloads_dir.write() {
+            *slot = Some(dir);
+        }
+    }
+
+    fn downloads_dir(&self) -> Option<std::path::PathBuf> {
+        self.downloads_dir.read().ok().and_then(|slot| slot.clone())
     }
 
     fn deny_if_suspended(&self) -> Result<(), KeresError> {
@@ -181,6 +195,7 @@ impl RuntimeManager {
             headless: runtime.headless,
             startup_url: runtime.startup_url.clone(),
             environment: runtime.environment.clone(),
+            downloads_dir: self.downloads_dir(),
             resource_limits: runtime.limits,
         };
 

@@ -49,7 +49,7 @@ export function CloudAccountCard() {
         actions={
           entitlement?.cloudEnabled ? (
             <Badge tone={machine ? "success" : "neutral"}>
-              {machine ? "Set up" : "Included with Pro"}
+              {machine ? "Set up" : "Included with Plus/Pro"}
             </Badge>
           ) : undefined
         }
@@ -81,7 +81,7 @@ export function CloudAccountCard() {
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm text-muted">
-                Cloud execution is included with Pro. Enable it and choose a profile to run
+                Cloud execution is included with Plus and Pro. Enable it and choose a profile to run
                 scheduled tasks without keeping this device awake.
               </p>
               <Link to="/cloud">
@@ -92,7 +92,7 @@ export function CloudAccountCard() {
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-sm text-muted">
-              Cloud execution is part of Keres Pro. Keep schedules running while this device is
+              Cloud execution is part of Keres Plus and Pro. Keep schedules running while this device is
               asleep, with usage tracked in this account.
             </p>
             <div className="flex gap-2">
@@ -103,7 +103,7 @@ export function CloudAccountCard() {
                   void checkout();
                 }}
               >
-                Upgrade to Pro
+                See plans
               </Button>
               <Link to="/cloud">
                 <Button size="sm" variant="ghost">

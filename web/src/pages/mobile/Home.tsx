@@ -13,7 +13,7 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { ProfilePicker } from "../../components/ProfilePicker";
-import { ago, countdown, creditMoney, dateTime } from "../../lib/format";
+import { ago, countdown, formatCredits, dateTime } from "../../lib/format";
 import type { AlertItem, CloudStatus } from "../../lib/types";
 import { useSession } from "../../lib/session";
 import { useLiveRefresh } from "../../lib/live";
@@ -22,6 +22,7 @@ import { useWorkspace } from "../../lib/workspace";
 export function MobileHome() {
   const navigate = useNavigate();
   const { session } = useSession();
+  const cloudEnabled = session.entitlement?.cloudEnabled === true;
   const { current } = useWorkspace();
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
@@ -92,7 +93,14 @@ export function MobileHome() {
       </div>
 
       <section className="mobile-section">
-        {status?.enabled && machine ? (
+        {!cloudEnabled ? (
+          <div className="mobile-card plan-locked-card">
+            <div className="badge amber">Keres Cloud</div>
+            <h2 style={{ marginTop: 10, fontSize: 16 }}>Unlock Keres Cloud with Plus or Pro</h2>
+            <p>Run tasks and open a cloud browser on a workspace runner. Upgrade to unlock Cloud, credits and Always-On workspaces.</p>
+            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 8, justifySelf: "start" }}>See plans</Link>
+          </div>
+        ) : status?.enabled && machine ? (
           <div className="hero-card">
             <p className="label">Cloud browser</p>
             <p className="big">
@@ -103,7 +111,7 @@ export function MobileHome() {
               {machine.specs
                 ? `${machine.specs.cpu} · ${machine.specs.memoryMb} MB RAM`
                 : "Cloud machine"}{" "}
-              - {credits !== null ? `${creditMoney(credits)} usage` : "Pro cloud"}
+              - {credits !== null ? `${formatCredits(credits)} credits` : "Cloud credits"}
             </p>
             <div className="actions">
               <button className="btn light" onClick={() => setPicker(true)}>
@@ -161,8 +169,8 @@ export function MobileHome() {
           </div>
           <div className="stat-tile">
             <p className="label">Usage balance</p>
-            <p className="value">{credits !== null ? creditMoney(credits) : "—"}</p>
-            <p className="detail">{credits !== null ? `${credits.toLocaleString()} credits` : "for cloud runs and managed AI"}</p>
+            <p className="value">{credits !== null ? `${formatCredits(credits)} credits` : "—"}</p>
+            <p className="detail">{credits !== null ? "for cloud runs and managed AI" : "for cloud runs and managed AI"}</p>
           </div>
         </div>
       </section>
@@ -247,7 +255,11 @@ export function MobileHome() {
           </p>
           <p style={{ marginTop: 8, color: "var(--faint)", fontSize: 11 }}>
             Signed in as {session.displayLabel} -{" "}
-            {session.entitlement?.plan === "pro" ? "Pro" : "Free"}
+            {session.entitlement?.plan === "pro"
+              ? "Pro"
+              : session.entitlement?.plan === "plus"
+                ? "Plus"
+                : "Free"}
           </p>
         </div>
       </section>

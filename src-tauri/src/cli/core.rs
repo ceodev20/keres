@@ -59,6 +59,7 @@ pub struct CliCore {
     pub enterprise: Arc<EnterpriseManager>,
     pub agents: Arc<agent::AgentService>,
     pub tasks: Arc<crate::tasks::TaskManager>,
+    pub watches: Arc<crate::watch::WatchManager>,
     pub recordings: Arc<agent::recording::RecordingStore>,
     pub compiled: Arc<agent::compiler::CompiledStore>,
     pub human_recordings: Arc<human::recording::HumanRecordingStore>,
@@ -147,6 +148,12 @@ impl CliCore {
 
         let engines = Arc::new(EngineRegistry::new(storage.runtime_dir.clone()));
         let runtime = build_runtime(None, &engines);
+        let downloads_dir = storage.ai_files_dir.join("Downloads");
+        std::fs::create_dir_all(&downloads_dir).map_err(|error| {
+            KeresError::storage("unable to create the Downloads folder")
+                .with_context(error.to_string())
+        })?;
+        runtime.set_downloads_dir(downloads_dir);
         let sessions = build_sessions(None, &runtime);
         let automation = build_automation(None, &sessions);
         let human_recordings = Arc::new(human::recording::HumanRecordingStore::new(
@@ -265,6 +272,7 @@ impl CliCore {
             &enterprise,
             &sidecar,
             Arc::clone(&credentials),
+            &auth,
         )?;
         agents.runtime.attach_connectors(Arc::clone(&composio));
 
@@ -278,6 +286,7 @@ impl CliCore {
         // human recordings). The CLI skips it deliberately: capture is a
         // best-effort observation hook, and automation runs identically
         // without it.
+        let promote_stash = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
         let tasks = build_tasks(
             None,
             storage.tasks_dir.clone(),
@@ -289,12 +298,57 @@ impl CliCore {
             &automation,
             &human_recordings,
             &storage,
+            &auth,
+            &promote_stash,
         )?;
         // Delivery runs in the CLI/cloud runner too. Without this, a cloud
         // schedule could finish and alert Keres Remote while Gmail/Slack/
         // Discord never received the result.
         tasks.attach_delivery_executor(
             Arc::clone(&composio) as Arc<dyn crate::tasks::delivery::DeliveryExecutor>
+        );
+        let watch_events = Arc::new(crate::watch::WatchEventBus::new());
+        if let (Ok(control), Ok(token)) = (
+            std::env::var("KERES_CONTROL_URL"),
+            std::env::var("KERES_MACHINE_TOKEN"),
+        ) {
+            if !control.trim().is_empty() && !token.trim().is_empty() {
+                let machine_id = std::env::var("KERES_MACHINE_ID").unwrap_or_default();
+                watch_events.subscribe(Box::new(move |event| {
+                    let crate::watch::WatchEventPayload::Triggered {
+                        task_id,
+                        watcher_id,
+                        event_type,
+                        key,
+                        summary,
+                    } = event
+                    else {
+                        return;
+                    };
+                    let config = crate::cloud::client::CloudClientConfig {
+                        control_url: control.clone(),
+                        machine_token: token.clone(),
+                        machine_id: machine_id.clone(),
+                    };
+                    if let Ok(client) = crate::cloud::client::CloudClient::new(config) {
+                        let _ = client.send_notification(serde_json::json!({
+                            "title": "Keres watch started",
+                            "body": summary,
+                            "taskId": task_id,
+                            "severity": "info",
+                            "dedupeKey": format!("watch:{watcher_id}:{key}:{}", event_type.as_str()),
+                        }));
+                    }
+                }));
+            }
+        }
+        let watches = crate::watch::WatchManager::new(
+            storage.tasks_dir.clone(),
+            Arc::clone(&sessions),
+            Arc::clone(&automation),
+            Arc::clone(&tasks),
+            Arc::clone(&profiles),
+            watch_events,
         );
         // Same ghost-healing adoption as the desktop: tasks on disk
         // without registry entries become deletable again. Best-effort.
@@ -341,6 +395,7 @@ impl CliCore {
             enterprise,
             agents,
             tasks,
+            watches,
             recordings,
             compiled,
             human_recordings,
@@ -354,7 +409,33 @@ impl CliCore {
     /// Ordered shutdown mirroring the Desktop `ExitRequested` handler:
     /// interfaces first, then tasks (so attempts persist), agents, sidecar,
     /// sessions, and finally the browser runtimes.
+    /// Starts the live-watch supervisor and arms every task that carries
+    /// watches. Used by `KERES_MODE=always_on` (managed or BYO runner).
+    pub fn start_watches(&self) -> Result<usize, KeresError> {
+        self.watches.set_cloud_mode(true);
+        // Keep queue dispatch alive for watch-triggered work; only stop the
+        // control plane's schedules from firing twice on this machine.
+        self.tasks.set_schedule_scan_enabled(false);
+        self.watches.start();
+        let mut armed = 0usize;
+        for task in self.tasks.list()? {
+            if task.watches.is_empty() {
+                continue;
+            }
+            match self.watches.arm(&task.id) {
+                Ok(_) => armed += 1,
+                Err(error) => log::warn!(
+                    "always-on watch could not arm {}: {}",
+                    task.id,
+                    error.message
+                ),
+            }
+        }
+        Ok(armed)
+    }
+
     pub fn shutdown(&self) {
+        self.watches.shutdown_all();
         self.mcp.stop();
         self.gateway.stop();
         self.tasks.shutdown_all();

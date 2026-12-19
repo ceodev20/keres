@@ -1,4 +1,4 @@
-import type { HumanStep, HumanStepKind, Locator } from "../types";
+import type { DynamicTarget, HumanStep, HumanStepKind, Locator } from "../types";
 
 export type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
 
@@ -78,6 +78,7 @@ export const KIND_LABEL: Record<HumanStepKind, string> = {
   transform: "Transform",
   script: "Smart step",
   runRecording: "Run another recording",
+  notify: "Send an alert",
 };
 
 /**
@@ -194,6 +195,10 @@ export const LOGIC_PICKER_KINDS: HumanStepKind[] = TOOL_KINDS.filter(
  * but old recordings containing them still replay and edit. */
 export const LEGACY_HIDDEN_KINDS: HumanStepKind[] = ["read", "write", "delete", "app"];
 
+/** Steps that have a dedicated router card and never appear in the generic
+ * manual picker (their fields are not expressible as a plain form). */
+export const ROUTER_ONLY_KINDS: HumanStepKind[] = ["notify"];
+
 /**
  * Every variable name a recording makes available: step variables plus
  * everything mapped inside read/write/loop file maps (columnMap, jsonMap),
@@ -232,6 +237,36 @@ export function collectStepVariables(
     add(meta["rowVar"]);
   }
   return Array.from(set);
+}
+
+/**
+ * Placeholders used before any earlier step produces them. Task Studio blocks
+ * Run on these so a missing Smart step never burns a live AI run.
+ */
+export function findUnresolvedStepVariables(
+  steps: HumanStep[],
+): Array<{ seq: number; name: string }> {
+  const produced = new Set<string>();
+  const missing: Array<{ seq: number; name: string }> = [];
+  for (const step of steps) {
+    const own = new Set(
+      (step.variable ?? "")
+        .split(",")
+        .map((name) => name.trim())
+        .filter(Boolean),
+    );
+    const texts = [step.value, step.url, step.key, step.selector, step.alert?.title, step.alert?.message]
+      .filter((value): value is string => typeof value === "string" && value.length > 0)
+      .join("\n");
+    for (const match of texts.matchAll(/\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g)) {
+      const name = match[1];
+      if (!produced.has(name) && !own.has(name)) {
+        missing.push({ seq: step.seq, name });
+      }
+    }
+    for (const name of own) produced.add(name);
+  }
+  return missing;
 }
 
 export interface SemanticSource {
@@ -520,6 +555,15 @@ export type DrainedPageItem = {
   ev: Record<string, unknown>;
 };
 
+/** The watched container that the next click should follow. */
+export type DynamicClickBinding = Pick<
+  DynamicTarget,
+  "containerSelector" | "keyAttribute" | "itemSelector"
+> & {
+  frameSelector?: string | null;
+  matchMode?: DynamicTarget["matchMode"];
+};
+
 // Pure step-building from drained page events. The recorder follows the page the
 // BROWSER reports as visible (source of truth) — not a heuristic from event order —
 // so first new tab, second new tab and manual switches all follow correctly. A
@@ -529,12 +573,14 @@ export function processDrainedEvents(
   items: DrainedPageItem[],
   activePageId: string | null,
   tabNames: Record<string, string>,
-): { built: DraftStep[]; followedPageId: string | null } {
+  dynamicBinding?: DynamicClickBinding | null,
+): { built: DraftStep[]; followedPageId: string | null; usedDynamic: boolean } {
   const sorted = [...items].sort((a, b) => Number(a.ev["ts"] ?? 0) - Number(b.ev["ts"] ?? 0));
   const visiblePageId = items.find((i) => i.visible)?.pageId ?? null;
   const built: DraftStep[] = [];
   let currentPageId = activePageId;
   let followedChanged = false;
+  let usedDynamic = false;
   const pushSwitch = (pageId: string) => {
     const info = items.find((i) => i.pageId === pageId);
     const tabName =
@@ -604,6 +650,19 @@ export function processDrainedEvents(
           ...(modifiers ? { modifiers } : {}),
         },
       });
+      if (dynamicBinding && !usedDynamic) {
+        step.dynamic = {
+          containerSelector: dynamicBinding.containerSelector,
+          itemSelector: dynamicBinding.itemSelector ?? null,
+          keyAttribute: dynamicBinding.keyAttribute,
+          value: "{{event_key}}",
+          matchMode:
+            dynamicBinding.matchMode ??
+            (dynamicBinding.keyAttribute === "text" ? "text" : "attribute"),
+        };
+        if (dynamicBinding.frameSelector) step.frameSelector = dynamicBinding.frameSelector;
+        usedDynamic = true;
+      }
     } else if (kind === "doubleClick") {
       step = newStep("doubleClick", { selector, tag, role, text: textVal, pageUrl });
     } else if (kind === "fill")
@@ -631,7 +690,7 @@ export function processDrainedEvents(
     }
     built.push(step);
   }
-  return { built, followedPageId: followedChanged ? currentPageId : null };
+  return { built, followedPageId: followedChanged ? currentPageId : null, usedDynamic };
 }
 
 /** Short badge for steps with non-default resilience ("optional", "strict",

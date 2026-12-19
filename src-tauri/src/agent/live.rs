@@ -178,6 +178,8 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                 }],
                 input_tokens: Some(10),
                 output_tokens: Some(4),
+
+                finish_reason: None,
             },
             crate::agent::provider::ChatResponse {
                 text: None,
@@ -188,6 +190,8 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                 }],
                 input_tokens: Some(12),
                 output_tokens: Some(4),
+
+                finish_reason: None,
             },
             crate::agent::provider::ChatResponse {
                 text: None,
@@ -201,6 +205,8 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                 }],
                 input_tokens: Some(14),
                 output_tokens: Some(6),
+
+                finish_reason: None,
             },
         ])) as Arc<dyn crate::agent::provider::ProviderAdapter>,
     );
@@ -414,6 +420,8 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
                 }],
                 input_tokens: None,
                 output_tokens: None,
+
+                finish_reason: None,
             },
             crate::agent::provider::ChatResponse {
                 text: None,
@@ -427,6 +435,8 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
                 }],
                 input_tokens: None,
                 output_tokens: None,
+
+                finish_reason: None,
             },
         ])) as Arc<dyn crate::agent::provider::ProviderAdapter>,
     );
@@ -1032,6 +1042,8 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
             }],
             input_tokens: Some(10),
             output_tokens: Some(4),
+
+            finish_reason: None,
         }
     };
     adapters.insert(
@@ -1331,6 +1343,8 @@ fn agent_approval_flow_over_real_chromium() {
             }],
             input_tokens: Some(10),
             output_tokens: Some(4),
+
+            finish_reason: None,
         }
     };
     let click_turn = tool_turn(

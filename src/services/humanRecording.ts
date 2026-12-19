@@ -111,6 +111,8 @@ export function overlayStateScript(state: {
   recording: boolean;
   paused: boolean;
   steps: number;
+  tokens?: Array<{ label: string; token: string }>;
+  channels?: import("../types").DeliveryChannel[];
 }): string {
   return `(() => { window.__keresRecorderState = ${JSON.stringify(state)}; try { if (window.__keresOverlayUpdate) window.__keresOverlayUpdate(); } catch (_) {} return "ok"; })()`;
 }

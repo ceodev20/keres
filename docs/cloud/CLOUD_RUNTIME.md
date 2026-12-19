@@ -2234,10 +2234,19 @@ The runner now supports `KERES_MODE=interactive`:
 - Downloads and installs the latest bundle when `KERES_BUNDLE_DOWNLOAD_PATH`
   and `KERES_BUNDLE_KEY` are present.
 - Starts the virtual display on `DISPLAY` (the image's `DISPLAY` variable
-  alone is not a server), the selected profile through the normal Core, and
-  websockify serving `/usr/share/novnc` on port 6080. Interactive sessions use
-  TigerVNC's `Xtigervnc` so the RFB clipboard supports UTF-8 extended
-  clipboard; Xvfb + x11vnc remains the fallback and the scheduled-job display.
+  alone is not a server), the selected profile through the normal Core with a
+  forced headed launch, and websockify serving `/usr/share/novnc` on port 6080.
+  Interactive sessions use TigerVNC's `Xtigervnc` so the RFB clipboard supports
+  UTF-8 extended clipboard; Xvfb + x11vnc remains the fallback and the
+  scheduled-job display. Interactive engine startup uses a 90-second window
+  (`KERES_INTERACTIVE_STARTUP_TIMEOUT_MS`) rather than the 30-second default.
+- The runner reports startup phases and safe failures (`booting`,
+  `bundle_installed`, `browser_starting`, `browser_ready`, `vnc_starting`,
+  `ready`, `failed`) through `/v1/cloud/runner/sessions/:id/phase`; desktop and
+  PWA poll the session heartbeat and show the failure instead of a black screen.
+- Closing marks the session closed immediately and returns; runner stop, bounded
+  state-sync wait, and ephemeral retirement continue in the background. Cloud
+  bundles include `workflows/` so workflow-backed tasks resolve on the runner.
 - `KERES_INTERACTIVE_SCREEN=WIDTHxHEIGHT` selects the exact interactive
   resolution (PWA measures its visible stage; desktop defaults to 1920x1080).
   The runner clamps it to 320..2560 x 360..1600.
@@ -2316,3 +2325,19 @@ a WebSocket `open` against `/websockify`.
   failure before its replacement outcome is known.
 - A remote-login close must not stop a machine while another active session
   still owns it. PWA pagehide sends a keepalive close request.
+## Stage 33 Addendum - Always-On Watchers
+
+- `cloud_enable` accepts `execution: "always_on"`. Managed runners require the
+  monthly `addon_always_on` entitlement; BYO runners are included with Pro.
+- Always-On machines are persistent, restart-always, and start with
+  `KERES_MODE=always_on`. They install the latest escrow bundle, start
+  `WatchManager`, and never sleep after a watch-triggered run.
+- Always-On disables only the due-schedule scan. Queue dispatch and retries
+  stay enabled so watch-triggered work still runs locally, while the control
+  plane remains the sole owner of scheduled cloud jobs.
+- BYO setup is one paste: the generated command downloads/serves the install
+  script, installs Docker when needed, pulls the runner image, and starts it
+  with `--restart unless-stopped`.
+- `GET /v1/cloud/runner/bundle` lets a BYO runner fetch the latest bundle and
+  escrow key. `POST /v1/cloud/notifications` delivers Keres alerts with the
+  machine token.

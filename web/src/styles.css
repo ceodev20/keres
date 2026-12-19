@@ -1391,10 +1391,10 @@ p {
 }
 .session-screen {
   position: fixed;
-  top: 0;
+  top: var(--vv-top, 0px);
   left: 0;
   right: 0;
-  height: 100dvh;
+  height: var(--vv-height, 100dvh);
   z-index: 70;
   display: flex;
   flex-direction: column;
@@ -1420,11 +1420,28 @@ p {
   border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 .cloud-bar.keyboard-open {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: var(--keyboard-inset, 0px);
+  position: relative;
   padding-bottom: 6px;
+}
+.session-saving-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(5, 4, 5, 0.9);
+  color: #fff;
+}
+.session-saving-note {
+  max-width: 280px;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .cloud-bar-pinned {
   display: flex;
@@ -1503,9 +1520,14 @@ p {
   opacity: 0.4;
 }
 .cloud-bar-btn.close {
-  padding: 0;
+  gap: 5px;
+  padding: 0 9px;
   color: #ffb4b4;
   border-color: rgba(255, 180, 180, 0.28);
+}
+.cloud-bar-quit-label {
+  font-size: 12px;
+  font-weight: 600;
 }
 .cloud-bar-btn:active {
   transform: translateY(1px);
@@ -1527,6 +1549,7 @@ p {
   -webkit-touch-callout: none;
 }
 .session-scroll-rail {
+  display: none !important;
   position: absolute;
   z-index: 15;
   touch-action: none;
@@ -1596,8 +1619,7 @@ p {
 .session-canvas canvas {
   display: block;
   max-width: none;
-}
-.session-tools {
+}.session-tools {
   display: flex;
   gap: 6px;
   padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
@@ -2251,4 +2273,117 @@ p {
 @keyframes workspace-pulse {
   from { opacity: 0.35; transform: scale(0.85); }
   to { opacity: 1; transform: scale(1); }
+}
+
+.btn.secondary {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--surface) 82%, var(--brand-soft));
+  color: var(--ink);
+  box-shadow: 0 6px 16px -14px rgba(60, 40, 48, 0.55);
+}
+.btn.secondary:hover {
+  border-color: var(--brand);
+}
+.plan-option {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.plan-option.featured {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--brand-soft) 45%, var(--surface)), var(--surface));
+}
+.plan-option-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.plan-option-name {
+  font-size: 15px;
+  font-weight: 750;
+}
+.plan-price {
+  margin-top: 8px;
+  font-size: 27px;
+  line-height: 1.1;
+  font-weight: 780;
+  letter-spacing: -0.02em;
+}
+.plan-price small {
+  margin-left: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.plan-included {
+  margin-top: 6px;
+  color: var(--brand-strong);
+  font-size: 12px;
+  font-weight: 700;
+}
+.plan-features {
+  display: grid;
+  gap: 7px;
+  margin: 13px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.plan-features li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.plan-features svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--brand-strong);
+}
+.plan-cta {
+  width: 100%;
+  margin-top: 15px;
+  min-height: 44px;
+  border-radius: 12px;
+  justify-content: center;
+}
+.plan-balance {
+  margin-top: 6px;
+  font-size: 20px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+.plan-summary-copy {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.plan-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 14px 2px 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.plan-locked-card {
+  display: grid;
+  gap: 8px;
+}
+.plan-locked-card h3 {
+  font-size: 16px;
+}
+.plan-locked-card p {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
 }

@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 import { toKeresError } from "../lib/errors";
 import * as api from "../services/task";
+import { useNotificationStore } from "./notificationStore";
 import type {
   AttemptRecord,
   DeliveryRecord,
@@ -10,6 +11,7 @@ import type {
   TaskDefinition,
   TaskDelivery,
   TaskEventPayload,
+  WatchTrigger,
 } from "../types";
 
 interface TaskStore {
@@ -55,6 +57,7 @@ interface TaskStore {
     recordingId: string;
     schedule: ScheduleRequest;
     delivery?: TaskDelivery | null;
+    watches?: WatchTrigger[];
   }) => Promise<TaskDefinition | null>;
   /**
    * Creates an LLM-free replay task for a human recording without a schedule:
@@ -65,6 +68,7 @@ interface TaskStore {
     name: string;
     agentId: string;
     recordingId: string;
+    watches?: WatchTrigger[];
   }) => Promise<TaskDefinition | null>;
   /**
    * Creates a canonical workflow task (ADR-074) and arms it for manual runs.
@@ -76,6 +80,7 @@ interface TaskStore {
     workflowId: string;
     workflowRevision?: number | null;
     goal?: string;
+    watches?: WatchTrigger[];
   }) => Promise<TaskDefinition | null>;
   loadAttempts: (taskId: string, force?: boolean) => Promise<void>;
   loadDeliveries: (taskId: string, force?: boolean) => Promise<void>;
@@ -314,7 +319,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
-  scheduleRecordingReplay: async ({ name, agentId, recordingId, schedule, delivery }) => {
+  scheduleRecordingReplay: async ({ name, agentId, recordingId, schedule, delivery, watches }) => {
     set({ busyId: "new", error: null });
     try {
       const task = await api.createTask({
@@ -326,6 +331,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         executionTarget: "recording",
         delivery: delivery ?? null,
         recordingId,
+        ...(watches && watches.length ? { watches } : {}),
       });
       // Draft → Ready (arming), then attach the schedule. No run is queued.
       await api.activateTask(task.id);
@@ -339,7 +345,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
-  createRecordingReplay: async ({ name, agentId, recordingId }) => {
+  createRecordingReplay: async ({ name, agentId, recordingId, watches }) => {
     set({ busyId: "new", error: null });
     try {
       const task = await api.createTask({
@@ -350,6 +356,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         instructions: "",
         executionTarget: "recording",
         recordingId,
+        ...(watches && watches.length ? { watches } : {}),
       });
       // Draft or captured task, ready to arm. No schedule and no run queued.
       await api.activateTask(task.id);
@@ -362,7 +369,7 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
     }
   },
 
-  createWorkflowTask: async ({ name, workflowId, workflowRevision, goal }) => {
+  createWorkflowTask: async ({ name, workflowId, workflowRevision, goal, watches }) => {
     set({ busyId: "new", error: null });
     try {
       const task = await api.createTask({
@@ -374,6 +381,9 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
         executionTarget: "workflow",
         workflowId,
         workflowRevision: workflowRevision ?? 1,
+        ...(watches && watches.length
+          ? { watches, retry: { maxAttempts: 1, backoffMs: 5000 } }
+          : {}),
       });
       await api.activateTask(task.id);
       await get().load();
@@ -528,10 +538,13 @@ export const useTaskStore = create<TaskStore>((set, get) => ({
           void get().load();
           break;
         case "ATTEMPT_FINISHED":
-          // Refresh history for an expanded task view.
+          // Refresh history for an expanded task view and pull the alert that
+          // the replay just wrote to the server. Waiting for the ten-minute
+          // poll made watch notifications feel missing.
           if (get().attemptsByTask[event.taskId]) {
             void get().loadAttempts(event.taskId, true);
           }
+          void useNotificationStore.getState().refresh();
           break;
         case "DELIVERY_FINISHED":
           // Delivery never moves task status; refresh delivery history only.

@@ -6,7 +6,10 @@
 //! Keeping this behind a trait means a future engine (and the test-only mock)
 //! plugs in without touching the registry or shared layers.
 
-use crate::engines::{EngineInstallResult, EngineStatus, ResolvedExecutable};
+use crate::engines::{
+    EngineInstallContext, EngineInstallResult, EnginePartialDownload, EngineStatus,
+    ResolvedExecutable,
+};
 use crate::errors::KeresError;
 use crate::runtime::model::Engine;
 
@@ -30,6 +33,20 @@ pub trait EngineManager: Send + Sync {
     /// Installs (or upgrades) the managed runtime for this engine. Blocking;
     /// callers run it off the UI thread.
     fn install(&self) -> Result<EngineInstallResult, KeresError>;
+
+    /// Installs with cooperative progress and pause controls. Engines that do
+    /// not report progress fall back to the plain install path.
+    fn install_with_context(
+        &self,
+        _context: &EngineInstallContext,
+    ) -> Result<EngineInstallResult, KeresError> {
+        self.install()
+    }
+
+    /// Reports a resumable partial download, when one exists.
+    fn partial_download(&self) -> Option<EnginePartialDownload> {
+        None
+    }
 
     /// The latest upstream version from this engine's acquisition feed
     /// (Stage 17 update check). Read-only; engines without a feed return a

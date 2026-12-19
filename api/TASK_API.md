@@ -89,7 +89,8 @@ All requests/responses use camelCase; errors serialize as `KeresErrorDto`
   "constraints": { "timeoutMs": 600000, "requiredEngine": "chromium" },
   "retry": { "maxAttempts": 3, "backoffMs": 5000 },
   "dependsOn": [],                     // validated, non-gating this stage
-  "delivery": { "channels": [...] }    // Stage 25; absent = Keres-only
+  "delivery": { "channels": [...] },   // Stage 25; absent = Keres-only
+  "watches": [{ "event": "child_added", ... }] // optional live triggers (ADR-088)
 }
 ```
 
@@ -238,3 +239,55 @@ controls require `task.update`; cancel/pause/resume and run require
 `task.cancel` / `task.create` respectively (Member-role compatible set from
 Stage 18). Schedule preview and all reads are unguarded. Every guarded
 operation lands in the enterprise audit log with its actual outcome.
+
+---
+
+## 6. Live watch (ADR-088)
+
+A task may carry one or more `watches` triggers. They may coexist with a
+schedule. All watched areas currently share the same profile, page, and
+optional frame; each watch requires a workflow/recording task and
+`retry.maxAttempts = 1`. Each trigger carries `openMode`: `same_tab`,
+`new_tab`, or `new_tab_close_after`.
+
+Commands:
+
+- `watch_configure(taskId, { watch })` � save or clear the trigger.
+- `watch_arm(taskId)` / `watch_disarm(taskId)` � start/stop watching.
+- `watch_pause(taskId)` / `watch_resume(taskId)` � mute/unmute detection.
+- `watch_status(taskId)` / `watch_list()` � live status.
+- `watch_history(taskId, limit)` � recent in-memory events.
+- `watch_test(taskId)` � synthetic event, no workflow run.
+- `watch_pick_area(profileId, pageUrl)` � point-and-click selector picker.
+- `watch_release_target(taskId)` � release a prepared picker target.
+
+Events use `watch://event`: `ARMED`, `DISARMED`, `PAUSED`, `RESUMED`,
+`TRIGGERED`, `QUEUED`, `NEEDS_ATTENTION`.
+
+A triggered workflow receives `event_type`, `event_text`, `event_match`,
+`event_key`, `event_href`, `event_url`,
+(`event.text`, `event.type`, `event.match`, `event.key`, `event.url`).
+
+A step may bind its click target to the event item:
+
+```jsonc
+{
+  "seq": 2,
+  "kind": "click",
+  "selector": "a.item[data-id=recorded]",
+  "dynamic": {
+    "containerSelector": "ul.feed",
+    "itemSelector": null,       // null/omitted = direct children
+    "keyAttribute": "href",     // or data-testid, data-id, text, ...
+    "value": "{{event_key}}",   // any run-variable template
+    "matchMode": "attribute",   // attribute | text | contains
+    "actionSelector": null      // optional descendant of the matched item to click
+  }
+}
+```
+
+Replay resolves the item at run time and never persists the fresh selector.
+If `actionSelector` is set, the action is resolved inside the matched item
+(comment reply buttons, "open" links) instead of on the item itself.
+Zero matches wait for the normal target timeout; multiple matches fail with
+`DYNAMIC_TARGET_FAILED` rather than guessing.

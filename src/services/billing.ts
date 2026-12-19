@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export interface BillingProduct {
   sku: string;
-  kind: "plan" | "pack";
+  kind: "plan" | "pack" | "addon";
   name: string;
   priceCents: number;
   currency: string;
@@ -10,6 +10,7 @@ export interface BillingProduct {
   period: string;
   workspaceLimit: number;
   bonusPercent: number;
+  alwaysOnIncluded?: number;
 }
 
 export interface BillingCatalog {
@@ -20,7 +21,7 @@ export interface BillingCatalog {
 
 export interface BillingSummary {
   plan: {
-    sku: "plan_free" | "plan_pro" | "plan_agency";
+    sku: "plan_free" | "plan_plus" | "plan_pro";
     status: string;
     periodEndMs: number;
     workspaceLimit: number;

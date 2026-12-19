@@ -61,6 +61,12 @@ pub enum ProviderKind {
     /// Ollama's hosted inference (https://ollama.com) — same keyless-local
     /// catalog, no local install.
     OllamaCloud,
+    /// OpenCode Go subscription (OpenCode Zen Go), OpenAI-compatible.
+    #[serde(rename = "opencode_go")]
+    OpenCodeGo,
+    /// Keres-managed inference for signed-in plans. The concrete upstream
+    /// provider/model is never exposed to the client.
+    Managed,
     // --- Local runtimes (URL pre-filled; no API key required) ---------------
     OllamaLocal,
     LmStudio,
@@ -90,6 +96,8 @@ impl ProviderKind {
             ProviderKind::Together => "together",
             ProviderKind::Fireworks => "fireworks",
             ProviderKind::OllamaCloud => "ollama_cloud",
+            ProviderKind::OpenCodeGo => "opencode_go",
+            ProviderKind::Managed => "managed",
             ProviderKind::OllamaLocal => "ollama_local",
             ProviderKind::LmStudio => "lm_studio",
             ProviderKind::Vllm => "vllm",
@@ -113,6 +121,8 @@ impl ProviderKind {
             ProviderKind::Together => "Together AI",
             ProviderKind::Fireworks => "Fireworks AI",
             ProviderKind::OllamaCloud => "Ollama Cloud",
+            ProviderKind::OpenCodeGo => "OpenCode Go",
+            ProviderKind::Managed => "Managed AI",
             ProviderKind::OllamaLocal => "Ollama (this machine)",
             ProviderKind::LmStudio => "LM Studio (this machine)",
             ProviderKind::Vllm => "vLLM (this machine)",
@@ -136,6 +146,8 @@ impl ProviderKind {
             ProviderKind::Together => Some("https://api.together.xyz/v1"),
             ProviderKind::Fireworks => Some("https://api.fireworks.ai/inference/v1"),
             ProviderKind::OllamaCloud => Some("https://ollama.com/v1"),
+            ProviderKind::OpenCodeGo => Some("https://opencode.ai/zen/go/v1"),
+            ProviderKind::Managed => None,
             ProviderKind::OllamaLocal => Some("http://localhost:11434/v1"),
             ProviderKind::LmStudio => Some("http://localhost:1234/v1"),
             ProviderKind::Vllm => Some("http://localhost:8000/v1"),
@@ -163,7 +175,7 @@ impl ProviderKind {
     /// model retired by ADR-027 — cloud/self-hosted providers only, to remove
     /// a second LLM-quality friction surface). Single source of truth for the
     /// adapter registry and status listing.
-    pub const USER_SELECTABLE: [ProviderKind; 15] = [
+    pub const USER_SELECTABLE: [ProviderKind; 16] = [
         ProviderKind::Openai,
         ProviderKind::Anthropic,
         ProviderKind::Google,
@@ -175,6 +187,7 @@ impl ProviderKind {
         ProviderKind::Together,
         ProviderKind::Fireworks,
         ProviderKind::OllamaCloud,
+        ProviderKind::OpenCodeGo,
         ProviderKind::OllamaLocal,
         ProviderKind::LmStudio,
         ProviderKind::Vllm,
@@ -189,7 +202,7 @@ impl ProviderKind {
 
     /// Kinds served by one shared OpenAI-compatible adapter shape (one
     /// instance per kind, carrying its built-in default base URL).
-    pub const OPENAI_COMPAT_KINDS: [ProviderKind; 14] = [
+    pub const OPENAI_COMPAT_KINDS: [ProviderKind; 15] = [
         ProviderKind::OpenAiCompatible,
         ProviderKind::Openai,
         ProviderKind::Openrouter,
@@ -200,6 +213,7 @@ impl ProviderKind {
         ProviderKind::Together,
         ProviderKind::Fireworks,
         ProviderKind::OllamaCloud,
+        ProviderKind::OpenCodeGo,
         ProviderKind::OllamaLocal,
         ProviderKind::LmStudio,
         ProviderKind::Vllm,

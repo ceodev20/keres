@@ -37,12 +37,14 @@ pub struct AgentTool {
 }
 
 fn target_schema() -> serde_json::Value {
+    // A flat target shape is accepted by every OpenAI-compatible provider.
+    // The runtime still validates that ref or selector is present.
     serde_json::json!({
         "type": "object",
-        "oneOf": [
-            {"type": "object", "properties": {"ref": {"type": "string"}}, "required": ["ref"]},
-            {"type": "object", "properties": {"selector": {"type": "string"}}, "required": ["selector"]}
-        ]
+        "properties": {
+            "ref": {"type": "string"},
+            "selector": {"type": "string"}
+        }
     })
 }
 
@@ -987,6 +989,9 @@ mod tests {
                 || is_tab_tool(tool.name)
                 || is_wait_tool(tool.name)
                 || is_find_tool(tool.name)
+                // rhai_step is an agent-level compound tool; it is handled
+                // by the agent loop, not build_operation.
+                || tool.name == RHAI_STEP_TOOL
             {
                 continue;
             }
@@ -1242,7 +1247,8 @@ mod tests {
         // target_schema oneOf branches survive structurally (ref/selector).
         let click = find("click").unwrap();
         let click_stripped = lite_parameters(&click.parameters);
-        assert!(click_stripped["properties"]["target"]["oneOf"].is_array());
+        assert_eq!(click_stripped["properties"]["target"]["type"], "object");
+        assert!(click_stripped["properties"]["target"]["properties"]["ref"].is_object());
     }
 
     #[test]

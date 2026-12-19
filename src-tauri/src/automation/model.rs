@@ -588,6 +588,14 @@ pub enum AutomationOperation {
         page_id: String,
         script: String,
     },
+    /// Evaluate a script inside an iframe's own document. Unlike the
+    /// frame-aware element actions, this works cross-origin because the
+    /// engine executes it in the child frame's JS context.
+    EvaluateInFrame {
+        page_id: String,
+        frame: Locator,
+        script: String,
+    },
     Snapshot {
         page_id: String,
         limits: Option<SnapshotLimits>,

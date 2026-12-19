@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { CalendarClock, Cloud, ListPlus, Play, Trash2 } from "lucide-react";
+import { CalendarClock, Cloud, ListPlus, Play, Square, Trash2 } from "lucide-react";
 
 import { formatRun, scheduleSummary } from "../lib/scheduleFormat";
 import { useTaskStore } from "../stores/taskStore";
@@ -7,13 +7,13 @@ import { cloudCopyFor, moveScheduleToCloudAndStart } from "../services/cloud";
 import type { TaskDefinition } from "../types";
 import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
-import { ScheduleEditor } from "./ScheduleEditor";
+import { ScheduleDialog } from "./ScheduleDialog";
 
 /**
  * Schedules view: every task that runs on a schedule, one row each. This is a
- * projection over tasks (schedules live inside their task) — no separate
- * schedule objects, and nothing here jumps to another tab: editing happens
- * inline in the row, and creating starts the task dialog in place.
+ * projection over tasks (schedules live inside their task) - no separate
+ * schedule objects, and nothing here jumps to another tab: editing opens the
+ * shared schedule dialog in place, and creating starts the task dialog here.
  */
 export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
   const tasks = useTaskStore((state) => state.tasks);
@@ -30,7 +30,7 @@ export function SchedulesTab({ onNewTask }: { onNewTask: () => void }) {
       <EmptyState
         icon={<CalendarClock size={20} aria-hidden="true" />}
         title="No scheduled tasks yet"
-        description="Create a task with a schedule — daily, weekly, or once — right here."
+        description="Create a task with a schedule - daily, weekly, or once - right here."
         action={
           <Button size="sm" variant="secondary" onClick={onNewTask}>
             <ListPlus size={12} aria-hidden="true" /> New scheduled task
@@ -92,6 +92,7 @@ function ScheduleRow({
   const store = useTaskStore.getState();
   const allTasks = useTaskStore((state) => state.tasks);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const inCloud =
     task.executionTarget === "cloud" || cloudCopyFor(allTasks, task.id, "schedule") !== undefined;
   const copyCloud = async () => {
@@ -112,12 +113,14 @@ function ScheduleRow({
       setCloudBusy(false);
     }
   };
-  const [editing, setEditing] = useState(false);
   const paused = task.schedule?.paused ?? false;
+  const ended = task.status === "expired";
+  const off = paused || task.status === "disabled";
   const nextRun = task.schedule?.nextRunAtMs ?? null;
 
   const toggle = () => {
-    if (paused) void store.resumeSchedule(task.id);
+    if (task.status === "disabled") void store.enableSchedule(task.id);
+    else if (paused) void store.resumeSchedule(task.id);
     else void store.pauseSchedule(task.id);
   };
 
@@ -128,23 +131,52 @@ function ScheduleRow({
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <p className="truncate text-sm font-medium text-text">{task.name}</p>
-              {paused ? <Badge tone="neutral">Off</Badge> : <Badge tone="success">On</Badge>}
+              {ended ? (
+                <Badge tone="neutral">Ended</Badge>
+              ) : off ? (
+                <Badge tone="neutral">Off</Badge>
+              ) : (
+                <Badge tone="success">On</Badge>
+              )}
             </div>
             <p className="mt-1 truncate text-xs text-muted">
               {scheduleSummary(task) ?? "Custom schedule"}
-              {nextRun && !paused ? ` · next ${formatRun(nextRun)}` : ""}
+              {nextRun && !paused && task.status === "scheduled"
+                ? ` · next ${formatRun(nextRun)}`
+                : ended
+                  ? " · ended"
+                  : ""}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {["queued", "running", "paused", "retrying", "cancelling"].includes(task.status) ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy || task.status === "cancelling"}
+                onClick={() => void store.cancel(task.id)}
+                data-testid={`schedule-stop-${task.id}`}
+                title="Stop this active run"
+              >
+                <Square size={12} aria-hidden="true" />{" "}
+                {task.status === "cancelling" ? "Stopping..." : "Stop"}
+              </Button>
+            ) : null}
             <Button
               variant="secondary"
               size="sm"
-              disabled={busy}
+              disabled={busy || ended}
               onClick={toggle}
               data-testid={`schedule-toggle-${task.id}`}
-              title={paused ? "Switch this schedule back on" : "Switch this schedule off"}
+              title={
+                ended
+                  ? "This schedule has ended"
+                  : off
+                    ? "Switch this schedule back on"
+                    : "Switch this schedule off"
+              }
             >
-              {paused ? "Switch on" : "Switch off"}
+              {ended ? "Ended" : off ? "Switch on" : "Switch off"}
             </Button>
             <Button
               variant="secondary"
@@ -173,12 +205,12 @@ function ScheduleRow({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setEditing((value) => !value)}
-              aria-expanded={editing}
+              onClick={() => setEditing(true)}
               data-testid={`schedule-edit-${task.id}`}
               title="Change when this runs, right here"
             >
-              <CalendarClock size={12} aria-hidden="true" /> {editing ? "Done" : "Change"}
+              <CalendarClock size={12} aria-hidden="true" />{" "}
+              {ended ? "Schedule again" : "Change"}
             </Button>
             <Button
               variant="ghost"
@@ -193,16 +225,9 @@ function ScheduleRow({
           </div>
         </div>
         {editing ? (
-          <div
-            className="border-t border-line px-4 py-3"
-            data-testid={`schedule-editor-${task.id}`}
-          >
-            <ScheduleEditor task={task} />
-          </div>
+          <ScheduleDialog task={task} onClose={() => setEditing(false)} />
         ) : null}
       </Card>
     </li>
   );
 }
-
-

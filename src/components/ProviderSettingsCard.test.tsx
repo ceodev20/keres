@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProviderSettingsCard } from "./ProviderSettingsCard";
 import { useAgentStore } from "../stores/agentStore";
+import { useAuthStore } from "../stores/authStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import type { TenancyOrg } from "../services/tenancy";
 
@@ -33,6 +34,16 @@ const ORG: TenancyOrg = {
 beforeEach(() => {
   useWorkspaceStore.setState({ orgs: [ORG], selectedWorkspaceId: "ws_1", loading: false });
   useAgentStore.setState({ providers: [], providersLoaded: true });
+  useAuthStore.setState({
+    status: {
+      signedIn: true,
+      plan: "pro",
+      stale: false,
+      deviceCount: 1,
+      syncAvailable: true,
+      cliAvailable: true,
+    },
+  });
 });
 
 describe("ProviderSettingsCard", () => {

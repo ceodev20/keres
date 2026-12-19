@@ -25,7 +25,9 @@ dist-ssr
 
 # Scratch / session input
 opencode_input.txt
+opencode_input_bk.txt
 vallid_smtp.txt
+artifacts/
 
 # Local opencode config containing a personal API key — never pushed
 opencode.json

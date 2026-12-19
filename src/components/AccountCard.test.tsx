@@ -146,7 +146,7 @@ describe("AccountCard", () => {
     expect(await screen.findByTestId("signin-waiting")).toHaveTextContent(/still waiting/i);
   });
 
-  it("offers Upgrade to Pro when free and connected", async () => {
+  it("offers Upgrade to Plus when free and connected", async () => {
     mock.authStatus.mockResolvedValue(SIGNED_IN_FREE);
     mock.authBackend.mockResolvedValue(BACKEND_CONNECTED_DEFAULT);
     mock.authCheckout.mockResolvedValue({ url: "https://checkout.test/pro" });

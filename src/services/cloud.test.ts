@@ -194,7 +194,7 @@ describe("cloud copy orchestration", () => {
     );
     mocks.invoke.mockImplementation(async (command: string) => {
       if (command === "cloud_status") {
-        return { machines: [{ machineId: "m1", taskSchemaVersion: 4 }], schedules: [], jobs: [] };
+        return { machines: [{ machineId: "m1", taskSchemaVersion: 5 }], schedules: [], jobs: [] };
       }
       if (command === "cloud_sync_schedule") return undefined;
       if (command === "cloud_sync_profile") return {};

@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "./components/AppShell";
 import { useDeveloperMode } from "./hooks/useDeveloperMode";
+import { useWatchStore } from "./stores/watchStore";
 
 const AgentDetail = lazy(() => import("./pages/AgentDetail").then((m) => ({ default: m.AgentDetail })));
 const Agents = lazy(() => import("./pages/Agents").then((m) => ({ default: m.Agents })));
@@ -38,6 +39,11 @@ export default function App() {
     window.setTimeout(() => splash.remove(), 220);
   }, []);
 
+  useEffect(() => {
+    void useWatchStore.getState().initEvents();
+    void useWatchStore.getState().loadAll();
+  }, []);
+
   return (
     <Suspense fallback={<div className="grid min-h-[50vh] place-items-center text-sm text-muted">Loading Keres…</div>}>
       <Routes>
@@ -49,6 +55,7 @@ export default function App() {
         <Route path="agents" element={<Agents />} />
         <Route path="agents/:agentId" element={<AgentDetail />} />
         <Route path="create" element={<TaskStudio />} />
+        <Route path="tasks/:taskId/studio" element={<TaskStudio />} />
         <Route path="tasks/new" element={<Navigate to="/create" replace />} />
         <Route path="tasks" element={<Navigate to="/agents" replace />} />
         <Route path="backups" element={<Backups />} />

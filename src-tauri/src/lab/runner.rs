@@ -101,6 +101,7 @@ impl LabProvider {
             headless: true,
             startup_url: None,
             environment: Some(manifest.clone()),
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         };
         let spawned = match self {

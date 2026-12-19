@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ChevronDown,
   ChevronRight,
   CircleCheck,
   CircleX,
   Cloud,
+  Eye,
   Plus,
   Copy,
   ListChecks,
@@ -12,11 +14,15 @@ import {
   Pause,
   Play,
   Square,
+  SquarePen,
   Trash2,
 } from "lucide-react";
 
 import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
 import { EmptyState } from "./EmptyState";
+import { LiveWatchSheet } from "./LiveWatchSheet";
+import { WatchStatusBadge } from "./WatchStatusBadge";
+import { useWatchStore } from "../stores/watchStore";
 import { RunCost } from "./RunCost";
 import { useTaskStore } from "../stores/taskStore";
 import { CloudRunSheet } from "./cloud/CloudRunSheet";
@@ -56,6 +62,17 @@ const STATUS_TONES: Record<TaskStatus, "neutral" | "brand" | "success" | "warnin
   cancelled: "neutral",
 };
 
+function formatTaskCreated(ms: number | null | undefined): string {
+  if (!ms || ms <= 0) return "Creation time unavailable";
+  return new Date(ms).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 function isActive(status: TaskStatus): boolean {
   return (
     status === "queued" ||
@@ -91,11 +108,17 @@ export function TasksPanel({
   const [deleteTarget, setDeleteTarget] = useState<TaskDefinition | null>(null);
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
   const [cloudTask, setCloudTask] = useState<TaskDefinition | null>(null);
+  const [watchTask, setWatchTask] = useState<TaskDefinition | null>(null);
+  const watchStatuses = useWatchStore((state) => state.statuses);
+  const loadWatches = useWatchStore((state) => state.loadAll);
+  const initWatchEvents = useWatchStore((state) => state.initEvents);
 
   useEffect(() => {
     void initTaskEvents();
     void load();
-  }, [initTaskEvents, load]);
+    void initWatchEvents();
+    void loadWatches();
+  }, [initTaskEvents, load, initWatchEvents, loadWatches]);
 
   const visible = useMemo(() => {
     const scoped = filterAgentId ? tasks.filter((t) => t.agentId === filterAgentId) : tasks;
@@ -139,7 +162,7 @@ export function TasksPanel({
       {filterAgentId ? null : (
         <p className="px-1 text-xs text-muted">
           {scope === "all"
-            ? "Every local task. Run it now, stop it, or adjust its schedule inline. Schedules is the focused view."
+            ? "Every local task. Run it now, adjust its schedule, or manage its live watch. Schedules is the focused view."
             : "Your tasks and their latest run. Scheduled work lives in Schedules."}
         </p>
       )}
@@ -172,6 +195,8 @@ export function TasksPanel({
                 }
                 onDelete={() => setDeleteTarget(task)}
                 onCloud={() => setCloudTask(task)}
+                onWatch={() => setWatchTask(task)}
+                watchStatus={watchStatuses[task.id]}
                 compact={compact}
                 historyOnly={scope !== "all"}
               />
@@ -255,6 +280,11 @@ export function TasksPanel({
         onClose={() => setCloudTask(null)}
         onComplete={() => void useTaskStore.getState().load()}
       />
+      <LiveWatchSheet
+        task={watchTask}
+        open={watchTask !== null}
+        onClose={() => setWatchTask(null)}
+      />
     </div>
   );
 }
@@ -264,6 +294,8 @@ function TaskRow({
   agentName,
   onDelete,
   onCloud,
+  onWatch,
+  watchStatus,
   compact = false,
   historyOnly = false,
 }: {
@@ -271,10 +303,13 @@ function TaskRow({
   agentName: string;
   onDelete: () => void;
   onCloud: () => void;
+  onWatch: () => void;
+  watchStatus?: import("../types").WatchStatus;
   compact?: boolean;
   historyOnly?: boolean;
 }) {
   const busy = useTaskStore((state) => state.busyId) === task.id;
+  const navigate = useNavigate();
   const attempts = useTaskStore((state) => state.attemptsByTask[task.id]);
   const loadAttempts = useTaskStore((state) => state.loadAttempts);
   const [expanded, setExpanded] = useState(false);
@@ -289,6 +324,7 @@ function TaskRow({
     task.status === "expired";
 
   const isReplay = task.executionTarget === "recording" || task.executionTarget === "workflow";
+  const watchOnly = Boolean(task.watches?.length && task.name.startsWith("Watch:"));
   const runningNow = ["queued", "running", "retrying", "cancelling"].includes(task.status);
   return (
     <li>
@@ -300,7 +336,12 @@ function TaskRow({
                 <Badge tone={STATUS_TONES[task.status]} testId={`task-status-${task.id}`}>
                   {STATUS_LABELS[task.status]}
                 </Badge>
-                {isReplay ? <Badge tone="neutral">Recorded task</Badge> : null}
+                {watchOnly ? (
+                  <Badge tone="brand">Watching</Badge>
+                ) : isReplay ? (
+                  <Badge tone="neutral">Recorded task</Badge>
+                ) : null}
+                <WatchStatusBadge status={watchStatus} onClick={onWatch} />
                 <p className="truncate text-sm font-medium text-text">{task.name}</p>
               </div>
               <p
@@ -309,9 +350,12 @@ function TaskRow({
               >
                 {/* Replay runners are invisible by design — the row is the
                     recording, not whoever owns it under the hood. */}
-                {isReplay ? "Recorded task" : agentName}
+                {watchOnly ? "Watching this page" : isReplay ? "Recorded task" : agentName}
                 {task.instructions ? " · with instructions" : ""}
                 {task.retry.maxAttempts > 1 ? ` · up to ${task.retry.maxAttempts} attempts` : ""}
+              </p>
+              <p className="mt-0.5 text-[11px] text-faint">
+                Created {formatTaskCreated(task.createdAtMs)}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1">
@@ -338,50 +382,41 @@ function TaskRow({
                   {/* Replays run synchronously start-to-finish — pause/resume
                   only exist for agent runs, so they stay hidden here instead
                   of erroring. Cancel still works while queued. */}
-                  {task.status === "running" && !isReplay ? (
-                    <>
-                      <IconAction
-                        label="Pause"
-                        onClick={() => void useTaskStore.getState().pause(task.id)}
-                        disabled={busy}
-                      >
-                        <Pause size={14} aria-hidden="true" />
-                      </IconAction>
-                      <IconAction
-                        label="Cancel"
-                        onClick={() => void useTaskStore.getState().cancel(task.id)}
-                        disabled={busy}
-                      >
-                        <Square size={14} aria-hidden="true" />
-                      </IconAction>
-                    </>
-                  ) : null}
-                  {task.status === "running" && isReplay ? (
+                  <IconAction
+                    label="Open in Studio"
+                    onClick={() => navigate(`/tasks/${task.id}/studio`)}
+                    disabled={busy}
+                    testId={`task-studio-${task.id}`}
+                  >
+                    <SquarePen size={14} aria-hidden="true" />
+                  </IconAction>
+                  {isActive(task.status) ? (
                     <IconAction
-                      label="Cancel"
+                      label={task.status === "cancelling" ? "Stopping..." : "Stop"}
                       onClick={() => void useTaskStore.getState().cancel(task.id)}
-                      disabled={busy}
+                      disabled={busy || task.status === "cancelling"}
+                      testId={`task-stop-${task.id}`}
                     >
                       <Square size={14} aria-hidden="true" />
                     </IconAction>
                   ) : null}
+                  {task.status === "running" && !isReplay ? (
+                    <IconAction
+                      label="Pause"
+                      onClick={() => void useTaskStore.getState().pause(task.id)}
+                      disabled={busy}
+                    >
+                      <Pause size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
                   {task.status === "paused" ? (
-                    <>
-                      <IconAction
-                        label="Resume"
-                        onClick={() => void useTaskStore.getState().resume(task.id)}
-                        disabled={busy}
-                      >
-                        <Play size={14} aria-hidden="true" />
-                      </IconAction>
-                      <IconAction
-                        label="Cancel"
-                        onClick={() => void useTaskStore.getState().cancel(task.id)}
-                        disabled={busy}
-                      >
-                        <Square size={14} aria-hidden="true" />
-                      </IconAction>
-                    </>
+                    <IconAction
+                      label="Resume"
+                      onClick={() => void useTaskStore.getState().resume(task.id)}
+                      disabled={busy}
+                    >
+                      <Play size={14} aria-hidden="true" />
+                    </IconAction>
                   ) : null}
                   {runningNow ? (
                     <IconAction
@@ -401,6 +436,16 @@ function TaskRow({
                       disabled={busy}
                     >
                       <Play size={14} aria-hidden="true" />
+                    </IconAction>
+                  ) : null}
+                  {(task.watches?.length ?? 0) > 0 ? (
+                    <IconAction
+                      label="Live watch"
+                      onClick={onWatch}
+                      disabled={busy}
+                      testId={`task-watch-${task.id}`}
+                    >
+                      <Eye size={14} aria-hidden="true" />
                     </IconAction>
                   ) : null}
                   <IconAction
@@ -491,7 +536,7 @@ function TaskRow({
                             usage={attempt.usage}
                             costMicroUsd={attempt.costMicroUsd}
                             costExact={attempt.costExact}
-                            model={attempt.model}
+                            model={attempt.model === "auto" ? undefined : attempt.model}
                           />
                         ) : null}
                       </p>
@@ -559,4 +604,3 @@ function IconAction({
     </button>
   );
 }
-

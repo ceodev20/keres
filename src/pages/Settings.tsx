@@ -86,7 +86,7 @@ export function Settings() {
         <Card>
           <CardHeader
             title="Your phone passkey"
-            description="Connect Keres Remote on a phone or tablet. One passkey connects one device; Pro enables cloud runs inside the app."
+            description="Connect Keres Remote on a phone or tablet. One passkey connects one device; Plus and Pro enable cloud runs inside the app."
           />
           <CardBody>
             {signedIn ? (
@@ -105,7 +105,7 @@ export function Settings() {
         <ProviderSettingsCard />
       </section>
 
-      <section data-testid="account-section">
+      <section data-testid="account-section" id="account-section">
         <SectionTitle icon={CircleUserRound}>Account &amp; devices</SectionTitle>
         <AccountCard />
       </section>

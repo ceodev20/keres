@@ -140,6 +140,12 @@ impl AiProviderManager {
         kind: ProviderKind,
         model: &str,
     ) -> Result<ProviderConnection, KeresError> {
+        if kind == ProviderKind::Managed {
+            return Ok(ProviderConnection {
+                api_key: String::new(),
+                base_url: None,
+            });
+        }
         if kind != ProviderKind::KeresLocal {
             return self.resolve_connection(kind);
         }
@@ -154,6 +160,9 @@ impl AiProviderManager {
     /// every cloud/external runtime; installed artifacts for the built-in
     /// sidecar (a placeholder key alone never counts as ready).
     pub fn ready_for_run(&self, kind: ProviderKind, model: &str) -> Result<(), KeresError> {
+        if kind == ProviderKind::Managed {
+            return Ok(());
+        }
         if kind != ProviderKind::KeresLocal {
             if self.has_credentials(kind) {
                 return Ok(());
@@ -218,7 +227,7 @@ impl AiProviderManager {
         preferred: ProviderKind,
         preferred_model: &str,
     ) -> Result<(ProviderKind, String), KeresError> {
-        if preferred == ProviderKind::Mock {
+        if matches!(preferred, ProviderKind::Mock | ProviderKind::Managed) {
             return Ok((preferred, preferred_model.to_string()));
         }
         let settings = self.store.load_provider_settings()?;
@@ -334,11 +343,24 @@ impl AiProviderManager {
 
     fn base_url(&self, kind: ProviderKind) -> Result<Option<String>, KeresError> {
         let settings = self.store.load_provider_settings()?;
-        Ok(settings
+        let url = settings
             .base_urls
             .get(kind.as_str())
             .filter(|url| !url.trim().is_empty())
-            .cloned())
+            .cloned();
+        // Older OpenCode BYOK setups used the Zen pay-as-you-go inference
+        // path. A Go subscription key is only valid on /zen/go/v1.
+        if kind == ProviderKind::OpenAiCompatible {
+            if let Some(url) = url.as_deref() {
+                if url.contains("opencode.ai/inference/openai") {
+                    log::info!(
+                        "normalizing legacy OpenCode endpoint to the Go subscription base URL"
+                    );
+                    return Ok(Some("https://opencode.ai/zen/go/v1".to_string()));
+                }
+            }
+        }
+        Ok(url)
     }
 
     /// Persists a non-secret base URL override (local/self-hosted endpoints).

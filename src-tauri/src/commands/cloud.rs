@@ -14,14 +14,59 @@ use crate::cloud::control::SyncScheduleRequest;
 use crate::cloud::control::{
     CloudEnrollDto, CloudFileEntryDto, CloudFilesListDto, CloudJobDto, CloudMachineDto,
     CloudScheduleDefinitionDto, CloudStatusDto, ControlClient, EnableCloudRequest, LatestBundleDto,
-    RemoteLoginDto, RemotePasskeyDto,
+    RemoteLoginDto, RemoteLoginStatusDto, RemotePasskeyDto,
 };
+use crate::cloud::portable_state;
 use crate::cloud::profile_state::{self, CloudProfileSyncMetadata, ProfileSyncState};
 use crate::cloud::sync;
 use crate::errors::{ErrorCategory, KeresError, KeresErrorDto};
 use crate::network::credential_store::{CredentialStore, KeyringCredentialStore};
 use crate::state::AppState;
 use crate::storage::StoragePaths;
+
+fn task_profile_group_id(
+    storage: &StoragePaths,
+    human: &crate::human::recording::HumanRecordingStore,
+    task: &crate::tasks::model::TaskDefinition,
+    fallback: &str,
+) -> String {
+    if let Some(workflow_id) = task.workflow_id.as_deref() {
+        let store = crate::workflows::store::WorkflowStore::new(storage.workflows_dir.clone());
+        if let Ok(workflow) = store.load(workflow_id) {
+            if let Some(profile_id) = workflow
+                .default_profile_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                return profile_id.to_string();
+            }
+        }
+        if let Ok(recording) = human.load(workflow_id) {
+            let profile_id = recording.profile_id.trim();
+            if !profile_id.is_empty() {
+                return profile_id.to_string();
+            }
+        }
+    }
+    if let Some(recording_id) = task.recording_id.as_deref() {
+        if let Ok(recording) = human.load(recording_id) {
+            let profile_id = recording.profile_id.trim();
+            if !profile_id.is_empty() {
+                return profile_id.to_string();
+            }
+        }
+    }
+    if let Some(profile_id) = task
+        .watches
+        .first()
+        .map(|watch| watch.profile_id.trim())
+        .filter(|id| !id.is_empty())
+    {
+        return profile_id.to_string();
+    }
+    fallback.to_string()
+}
 
 fn client(auth: &AuthManager) -> Result<ControlClient, KeresError> {
     if !auth.is_signed_in() {
@@ -263,9 +308,15 @@ fn apply_profile_bundle(
     auth: &AuthManager,
     storage: &StoragePaths,
     profiles: &crate::profile::ProfileManager,
+    runtime: &crate::runtime::manager::RuntimeManager,
+    sessions: &crate::session::manager::SessionManager,
+    automation: &crate::automation::manager::AutomationManager,
     profile_id: &str,
     latest: &LatestBundleDto,
 ) -> Result<CloudProfilePullResult, KeresError> {
+    // Portable login state is applied lazily on the next local profile launch;
+    // launching a hidden browser here made Quit unnecessarily slow.
+    let _ = (runtime, sessions, automation);
     let data_key = cloud_data_key()?;
     let passphrase = Zeroizing::new(data_key);
     let _ = profiles.stop(profile_id);
@@ -581,38 +632,63 @@ pub async fn task_report_remote_alert(
     task_id: String,
     status: String,
     error_code: Option<String>,
+    summary: Option<String>,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
     let tasks = state.workspace().tasks.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<(), KeresError> {
         let definition = tasks.get(&task_id)?;
-        let remote = definition.delivery.as_ref().map(|item| item.remote).unwrap_or(false);
-        if !remote || definition.schedule.is_none() {
+        let remote = definition
+            .delivery
+            .as_ref()
+            .map(|item| item.remote)
+            .unwrap_or(false);
+        let watching = !definition.watches.is_empty();
+        if !remote || (definition.schedule.is_none() && !watching) {
             return Ok(());
         }
-        if matches!(definition.execution_target, crate::tasks::model::ExecutionTarget::Cloud) {
+        if matches!(
+            definition.execution_target,
+            crate::tasks::model::ExecutionTarget::Cloud
+        ) {
+            return Ok(());
+        }
+        // Local watches own their alert step. No synthetic started/completed
+        // notification: the terminal event archived "started" almost
+        // immediately, producing a stale badge and a misleading phone push.
+        if watching && matches!(status.as_str(), "started" | "triggered" | "completed") {
             return Ok(());
         }
         let attempts = tasks.attempts(&task_id)?;
         let last = attempts.last();
-        if status != "missed" && status != "started" {
-            let scheduled = last
+        if status != "missed" && status != "started" && status != "triggered" {
+            let expected = if watching {
+                crate::tasks::model::TriggerSource::Watch
+            } else {
+                crate::tasks::model::TriggerSource::Scheduled
+            };
+            let matched = last
                 .and_then(|attempt| attempt.trigger.as_ref())
-                .map(|trigger| matches!(trigger.source, crate::tasks::model::TriggerSource::Scheduled))
+                .map(|trigger| trigger.source == expected)
                 .unwrap_or(false);
-            if !scheduled {
+            if !matched {
                 return Ok(());
             }
         }
-        let summary = last
-            .and_then(|attempt| {
-                attempt
-                    .error
-                    .as_ref()
-                    .map(|error| error.message.clone())
-                    .or_else(|| attempt.result_summary.clone())
+        let summary = summary
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                last.and_then(|attempt| {
+                    attempt
+                        .error
+                        .as_ref()
+                        .map(|error| error.message.clone())
+                        .or_else(|| attempt.result_summary.clone())
+                })
             })
             .unwrap_or_default();
+        let summary: String = summary.chars().take(1_000).collect();
         let run_id = last
             .map(|attempt| attempt.attempt_id.clone())
             .unwrap_or_else(|| format!("local:{task_id}"));
@@ -620,21 +696,50 @@ pub async fn task_report_remote_alert(
         let code = error_code
             .or_else(|| last.and_then(|attempt| attempt.error.as_ref()?.code.clone()))
             .unwrap_or_default();
-        let effective_status = if status == "failed" {
+        let requested = if status == "triggered" {
+            "started".to_string()
+        } else {
+            status.clone()
+        };
+        let effective_status = if requested == "failed" {
             let lowered = code.to_ascii_lowercase();
             if lowered.contains("unlock") {
                 "needs_unlock".to_string()
             } else if lowered.contains("login") || lowered.contains("auth") {
                 "needs_login".to_string()
             } else {
-                status.clone()
+                requested.clone()
             }
         } else {
-            status.clone()
+            requested.clone()
+        };
+        // A local watch already has a purposeful alert step. Its synthetic
+        // "started" alert was the badge that appeared and was immediately
+        // archived on the next terminal event; the custom watch message is
+        // the only user-facing notification. Keep failure-class alerts as a
+        // safety net if the workflow itself cannot reach its alert step.
+        let events = if watching {
+            vec![
+                "failed",
+                "missed",
+                "needs_login",
+                "needs_unlock",
+                "recovered",
+            ]
+        } else {
+            vec![
+                "completed",
+                "failed",
+                "missed",
+                "needs_login",
+                "needs_unlock",
+                "recovered",
+            ]
         };
         let body = serde_json::json!({
             "event": if effective_status == "started" { "run_started" } else { "run_terminal" },
             "status": effective_status,
+            "workspaceId": workspace_id,
             "taskId": definition.id,
             "taskName": definition.name,
             "scheduleId": definition.id,
@@ -643,7 +748,7 @@ pub async fn task_report_remote_alert(
             "errorCode": code,
             "summary": summary,
             "alertPolicy": {
-                "events": ["completed", "failed", "missed", "needs_login", "needs_unlock", "recovered"],
+                "events": events,
                 "destinations": ["keres_remote"],
                 "autoArchive": "next_run"
             }
@@ -688,6 +793,25 @@ pub async fn cloud_network_usage(
 }
 
 #[tauri::command]
+pub async fn cloud_network_runs(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let workspace_id = workspace_id.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = format!(
+            "/v1/cloud/network-runs?workspaceId={}",
+            workspace_id.replace('%', "%25")
+        );
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn cloud_sync_profile(
     state: State<'_, AppState>,
     profile_group_id: String,
@@ -698,9 +822,29 @@ pub async fn cloud_sync_profile(
     let workspace_id = storage.workspace_id.clone();
     let tasks = state.workspace().tasks.clone();
     let profiles = state.workspace().profiles.clone();
+    let human = state.workspace().human_recordings.clone();
     let composio = state.composio.clone();
+    let runtime = state.runtime.clone();
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<CloudSyncResult, KeresError> {
         let key_mode = key_mode.unwrap_or_else(|| "escrow".to_string());
+        // Capture logical login state from a running local browser so a
+        // login made on this computer can be applied on another OS/engine.
+        if runtime
+            .find_active_runtime_for_profile(&profile_group_id)
+            .is_some()
+        {
+            match portable_state::capture(&runtime, &sessions, &automation, &profile_group_id) {
+                Ok(Some(state)) => {
+                    if let Err(error) = portable_state::save(&storage, &profile_group_id, &state) {
+                        log::warn!("cloud_portable_state_save_failed {}", error.message);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => log::warn!("cloud_portable_state_capture_failed {}", error.message),
+            }
+        }
         let result = upload_profile_bundle(
             &auth,
             &storage,
@@ -723,7 +867,7 @@ pub async fn cloud_sync_profile(
         }
         let client = client(&auth)?;
         if let Ok(definitions) = tasks.list() {
-            let catalog: Vec<(String, String)> = definitions
+            let catalog: Vec<(String, String, String)> = definitions
                 .iter()
                 .filter(|task| {
                     matches!(
@@ -731,10 +875,15 @@ pub async fn cloud_sync_profile(
                         crate::tasks::model::ExecutionTarget::Cloud
                     ) && task.schedule.is_none()
                 })
-                .map(|task| (task.id.clone(), task.name.clone()))
+                .map(|task| {
+                    (
+                        task.id.clone(),
+                        task.name.clone(),
+                        task_profile_group_id(&storage, &human, task, &profile_group_id),
+                    )
+                })
                 .collect();
-            let _ =
-                client.sync_task_catalog(Some(workspace_id.as_str()), &profile_group_id, &catalog);
+            let _ = client.sync_task_catalog(Some(workspace_id.as_str()), &catalog);
         }
         let profile_catalog: Vec<(String, String, String)> = profiles
             .list()
@@ -765,6 +914,9 @@ pub async fn cloud_pull_profile(
     let auth = state.auth.clone();
     let storage = state.workspace().storage.clone();
     let profiles = state.workspace().profiles.clone();
+    let runtime = state.runtime.clone();
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<CloudProfilePullResult, KeresError> {
         profiles.get(&profile_id)?;
         let workspace_id = storage.workspace_id.clone();
@@ -790,7 +942,16 @@ pub async fn cloud_pull_profile(
                 state: sync_state_name(state).to_string(),
             });
         }
-        apply_profile_bundle(&auth, &storage, &profiles, &profile_id, &latest)
+        apply_profile_bundle(
+            &auth,
+            &storage,
+            &profiles,
+            &runtime,
+            &sessions,
+            &automation,
+            &profile_id,
+            &latest,
+        )
     })
     .await
     .map_err(join_error)?
@@ -808,6 +969,9 @@ pub async fn cloud_profile_launch_plan(
     let auth = state.auth.clone();
     let storage = state.workspace().storage.clone();
     let profiles = state.workspace().profiles.clone();
+    let runtime = state.runtime.clone();
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<CloudProfileSyncStatus, KeresError> {
         let descriptor = profiles.get(&profile_id)?;
         let local_updated_at_ms =
@@ -870,7 +1034,16 @@ pub async fn cloud_profile_launch_plan(
                     sync_state_message(ProfileSyncState::NoCloud),
                 ));
             };
-            return match apply_profile_bundle(&auth, &storage, &profiles, &profile_id, &latest) {
+            return match apply_profile_bundle(
+                &auth,
+                &storage,
+                &profiles,
+                &runtime,
+                &sessions,
+                &automation,
+                &profile_id,
+                &latest,
+            ) {
                 Ok(result) => Ok(sync_status(
                     &profile_id,
                     "pulled",
@@ -1029,11 +1202,14 @@ pub async fn cloud_sync_task_catalog(
     profile_group_id: String,
 ) -> Result<u64, KeresErrorDto> {
     let auth = state.auth.clone();
-    let workspace_id = state.workspace().storage.workspace_id.clone();
+    let storage = state.workspace().storage.clone();
+    let storage_for_catalog = storage.clone();
+    let workspace_id = storage.workspace_id.clone();
     let tasks = state.workspace().tasks.clone();
+    let human = state.workspace().human_recordings.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let definitions = tasks.list()?;
-        let catalog: Vec<(String, String)> = definitions
+        let catalog: Vec<(String, String, String)> = definitions
             .into_iter()
             .filter(|task| {
                 matches!(
@@ -1041,9 +1217,13 @@ pub async fn cloud_sync_task_catalog(
                     crate::tasks::model::ExecutionTarget::Cloud
                 ) && task.schedule.is_none()
             })
-            .map(|task| (task.id, task.name))
+            .map(|task| {
+                let profile =
+                    task_profile_group_id(&storage_for_catalog, &human, &task, &profile_group_id);
+                (task.id, task.name, profile)
+            })
             .collect();
-        client(&auth)?.sync_task_catalog(Some(workspace_id.as_str()), &profile_group_id, &catalog)
+        client(&auth)?.sync_task_catalog(Some(workspace_id.as_str()), &catalog)
     })
     .await
     .map_err(join_error)?
@@ -1150,7 +1330,9 @@ pub async fn cloud_sync_schedule(
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
     let tasks = state.workspace().tasks.clone();
-    let workspace_id = state.workspace().storage.workspace_id.clone();
+    let storage = state.workspace().storage.clone();
+    let human = state.workspace().human_recordings.clone();
+    let workspace_id = storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let definition = tasks.get(&task_id)?;
         let schedule = definition.schedule.clone().ok_or_else(|| {
@@ -1216,12 +1398,14 @@ pub async fn cloud_sync_schedule(
                 "autoArchive": "next_run"
             })
         });
+        let profile_group_id =
+            task_profile_group_id(&storage, &human, &definition, &machine.profile_group_id);
         client.sync_schedule(&SyncScheduleRequest {
             task_id: &task_id,
             workspace_id: workspace_id.as_str(),
             task_name: &definition.name,
             schedule_label: &schedule_label,
-            profile_group_id: &machine.profile_group_id,
+            profile_group_id: &profile_group_id,
             recurrence: &recurrence,
             period_ms,
             run_at_ms,
@@ -1240,11 +1424,30 @@ pub async fn cloud_sync_schedule(
 pub async fn cloud_enroll_server(
     state: State<'_, AppState>,
     profile_group_id: String,
+    always_on: Option<bool>,
 ) -> Result<CloudEnrollDto, KeresErrorDto> {
     let auth = state.auth.clone();
     let workspace_id = state.workspace().storage.workspace_id.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.enroll_byo(&profile_group_id, Some(workspace_id.as_str()))
+        client(&auth)?.enroll_byo(
+            &profile_group_id,
+            Some(workspace_id.as_str()),
+            always_on.unwrap_or(false),
+        )
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+#[tauri::command]
+pub async fn cloud_remote_login_status(
+    state: State<'_, AppState>,
+    session_id: String,
+    token: String,
+) -> Result<RemoteLoginStatusDto, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.remote_login_status(&session_id, &token)
     })
     .await
     .map_err(join_error)?
@@ -1627,6 +1830,45 @@ pub async fn cloud_enable(
 }
 
 #[tauri::command]
+pub async fn cloud_sync_watch(
+    state: State<'_, AppState>,
+    task_id: String,
+) -> Result<crate::tasks::model::TaskDefinition, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let tasks = state.workspace().tasks.clone();
+    let watches = state.workspace().watches.clone();
+    let workspace_id = state.workspace().storage.workspace_id.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let task = tasks.get(&task_id)?;
+        if task.watches.is_empty() {
+            return Err(KeresError::task_invalid(
+                "this task has no live watch configured",
+            ));
+        }
+        let status = client(&auth)?.status(Some(workspace_id.as_str()))?;
+        let machine = status.machines.first().ok_or_else(|| {
+            KeresError::new(
+                "CLOUD_NOT_CONFIGURED",
+                ErrorCategory::Cloud,
+                "Turn on Always-On first.".to_string(),
+            )
+        })?;
+        if !machine.always_on {
+            return Err(KeresError::new(
+                "CLOUD_ALWAYS_ON_REQUIRED",
+                ErrorCategory::Cloud,
+                "Turn on Always-On Watchers before moving this watch to Cloud.".to_string(),
+            ));
+        }
+        let _ = watches.disarm(&task_id);
+        tasks.set_execution_target(&task_id, crate::tasks::model::ExecutionTarget::Cloud)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn cloud_disable(
     state: State<'_, AppState>,
     machine_id: String,
@@ -1682,11 +1924,19 @@ pub async fn cloud_remote_login(
     machine_id: String,
     profile_id: String,
     login_url: Option<String>,
+    viewport_width: Option<u32>,
+    viewport_height: Option<u32>,
 ) -> Result<RemoteLoginDto, KeresErrorDto> {
     let auth = state.auth.clone();
     let login_url = login_url.unwrap_or_else(|| "about:blank".to_string());
     tauri::async_runtime::spawn_blocking(move || {
-        client(&auth)?.remote_login(&machine_id, &profile_id, &login_url)
+        client(&auth)?.remote_login_with_viewport(
+            &machine_id,
+            &profile_id,
+            &login_url,
+            viewport_width,
+            viewport_height,
+        )
     })
     .await
     .map_err(join_error)?

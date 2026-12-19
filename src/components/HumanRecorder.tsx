@@ -16,6 +16,7 @@ import {
   Eye,
   FolderOpen,
   GripVertical,
+  Bell,
   Layers,
   Loader2,
   MousePointer2,
@@ -75,8 +76,10 @@ import {
 } from "./ScriptStepEditor";
 import { ReplayProgressLog } from "./ReplayProgressLog";
 import { StepRouterDialog } from "./StepRouterDialog";
+import { AlertStepDialog } from "./AlertStepDialog";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { providerStatus as fetchProviderStatus } from "../services/agent";
+import { testAlert } from "../services/alert";
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
 import {
@@ -88,7 +91,13 @@ import {
   refinePlan,
 } from "../services/stepAuthoring";
 import type { AuthoringPreview, AuthoringRequest, AuthoringTurn } from "../services/stepAuthoring";
-import { pickElement, type PickedElement } from "../services/pagePicker";
+import {
+  pickContainer,
+  pickElement,
+  type PickedContainer,
+  type PickedElement,
+} from "../services/pagePicker";
+import { WatchAreaDialog } from "./WatchAreaDialog";
 import {
   ADD_PICKER_KINDS,
   ADVANCED_TOOL_KINDS,
@@ -121,6 +130,7 @@ import type {
   ActionResult,
   AdapterStatus,
   AutomationOperation,
+  DeliveryChannel,
   ElementTarget,
   HumanCondition,
   HumanRecording,
@@ -162,6 +172,7 @@ const KIND_ICON: Record<HumanStepKind, LucideIcon> = {
   transform: Wrench,
   script: ScrollText,
   runRecording: Layers,
+  notify: Bell,
 };
 
 /** One-line preview for the step list — newlines become ⏎, long text cuts. */
@@ -171,6 +182,9 @@ function oneLine(raw: string, max = 60): string {
 }
 
 function toDisplayValue(step: DraftStep): string {
+  if (step.dynamic) {
+    return "Follow each new item in the watched area";
+  }
   if ((step.kind === "extract" || step.kind === "read") && step.variable) {
     const scope = step.meta["scope"] || step.meta["source"] || "";
     if (step.kind === "read" && step.meta["source"] === "file") {
@@ -799,15 +813,26 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
     const [showAdd, setShowAdd] = useState(false);
     const [showAgent, setShowAgent] = useState(false);
     const [showRouter, setShowRouter] = useState(false);
+    const [showAlert, setShowAlert] = useState(false);
+    const [pillWatchArea, setPillWatchArea] = useState<PickedContainer | null>(null);
     const [showAi, setShowAi] = useState(false);
     const [showExtract, setShowExtract] = useState(false);
     /** Any editor sheet pauses capture draining so inserted AI/Smart steps keep
      * their exact place in the timeline; page events queue and land after. */
     const sheetOpen =
-      showLogic || showExport || showAdd || showAgent || showAi || showExtract || showRouter;
+      showLogic ||
+      showExport ||
+      showAdd ||
+      showAgent ||
+      showAi ||
+      showExtract ||
+      showRouter ||
+      showAlert ||
+      pillWatchArea !== null;
     const pollRef = useRef<number | null>(null);
     const overlaySeenRef = useRef<Set<string>>(new Set());
     const eventsSeenRef = useRef<Set<string>>(new Set());
+    const watchAreaRef = useRef<(() => Promise<void>) | null>(null);
     const [activePageIdState, setActivePageIdState] = useState<string | null>(
       draft.activePageId ?? pageId,
     );
@@ -883,10 +908,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         } catch {
           /* working page still moves; the browser just didn't come forward */
         }
-        toast(
-          "success",
-          `Working on “${known ?? title ?? "tab"}” — no step added.`,
-        );
+        toast("success", `Working on “${known ?? title ?? "tab"}” — no step added.`);
       },
       [sessionId, activePageId, setActivePageId, draft, workingTabs],
     );
@@ -913,6 +935,31 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           );
         } catch {
           /* panel status is best-effort */
+        }
+      },
+      [sessionId],
+    );
+
+    const alertReply = useCallback(
+      async (payload: Record<string, unknown>) => {
+        if (!sessionId) return;
+        try {
+          const pages = await listPages(sessionId);
+          const script =
+            "(() => { try { if (window.__keresAlertUpdate) window.__keresAlertUpdate(" +
+            JSON.stringify(payload) +
+            '); } catch (_) {} return "ok"; })()';
+          await Promise.all(
+            pages.map((page) =>
+              runAutomationSoon(
+                sessionId,
+                { type: "evaluate", pageId: page.pageId, script },
+                5000,
+              ).catch(() => undefined),
+            ),
+          );
+        } catch {
+          /* alert status is best-effort */
         }
       },
       [sessionId],
@@ -1050,9 +1097,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         if (!requestId) return;
         const stored = composerRequestsRef.current.get(requestId);
         if (!stored) return;
-        const history = [
-          ...(stored.history ?? [{ preview: stored.preview, chat: stored.chat }]),
-        ];
+        const history = [...(stored.history ?? [{ preview: stored.preview, chat: stored.chat }])];
         history.pop();
         const previous = history[history.length - 1];
         if (!previous) {
@@ -1155,6 +1200,78 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         });
       },
       [addStepRaw, composerReply],
+    );
+
+    const addAlertFromPage = useCallback(
+      (command: Record<string, unknown>) => {
+        const title = String(command.title ?? "").trim();
+        const message = String(command.message ?? "").trim();
+        if (!message) return;
+        const channels = Array.isArray(command.channels)
+          ? (command.channels as DeliveryChannel[]).filter((channel) => channel?.toolSlug)
+          : [];
+        try {
+          localStorage.setItem("keres_alert_channels", JSON.stringify(channels));
+        } catch {
+          /* memory is optional */
+        }
+        const values = Array.isArray(command.values)
+          ? (command.values as Array<{ name?: string; label?: string; selector?: string; attribute?: string }>)
+              .filter((value) => value?.name && value?.selector)
+          : [];
+        for (const value of values) {
+          addStepRaw(
+            newStep("extract", {
+              label: `Read ${value.label || value.name}`,
+              selector: value.selector!,
+              variable: value.name!,
+              attribute: value.attribute || "text",
+            }),
+          );
+        }
+        addStepRaw(
+          newStep("notify", {
+            label:
+              channels.length > 0
+                ? `Alert via ${channels[0].toolkit ?? channels[0].toolSlug}`
+                : "Alert me in Keres",
+            alert: {
+              title,
+              message,
+              remote: command.remote !== false,
+              channels,
+              stopOnFailure: Boolean(command.stopOnFailure),
+            },
+          }),
+        );
+        toast("success", "Alert added to the recording.");
+      },
+      [addStepRaw],
+    );
+
+    const testAlertFromPage = useCallback(
+      async (command: Record<string, unknown>) => {
+        const title = String(command.title ?? "").trim();
+        const message = String(command.message ?? "").trim();
+        const channels = Array.isArray(command.channels)
+          ? (command.channels as DeliveryChannel[]).filter((channel) => channel?.toolSlug)
+          : [];
+        try {
+          await testAlert({
+            title,
+            message,
+            remote: command.remote !== false,
+            channels,
+            stopOnFailure: Boolean(command.stopOnFailure),
+          });
+          await alertReply({ message: "Test alert sent." });
+          toast("success", "Test alert sent.");
+        } catch (cause) {
+          const error = cause instanceof Error ? cause.message : "Could not send the test alert.";
+          await alertReply({ message: error });
+        }
+      },
+      [alertReply],
     );
 
     const [showConfirmClear, setShowConfirmClear] = useState(false);
@@ -1278,6 +1395,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
     const tabOrderRef = useRef<string[]>([]);
     const tabsInitializedRef = useRef(false);
     const tabOpenTimersRef = useRef(new Map<string, number>());
+    const navigationTimersRef = useRef(new Map<string, number>());
     const tabRefreshTimerRef = useRef<number | null>(null);
     const clickOpenedPagesRef = useRef(new Set<string>());
     const tabOpenWithUrlRef = useRef(new Map<string, string>());
@@ -1287,6 +1405,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
     >([]);
     const isRecordingRef = useRef(isRecording);
     const isPausedRef = useRef(isPaused);
+    const sheetOpenRef = useRef(false);
     const activePageIdRef = useRef<string | null>(activePageId);
     const injectCaptureRef = useRef<(() => Promise<void>) | null>(null);
     const composerRequestsRef = useRef<
@@ -1303,7 +1422,15 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
 
     useEffect(() => {
       isPausedRef.current = isPaused;
-    }, [isPaused]);
+      sheetOpenRef.current = sheetOpen;
+      if (isPaused || sheetOpen) {
+        for (const timer of tabOpenTimersRef.current.values()) window.clearTimeout(timer);
+        tabOpenTimersRef.current.clear();
+        for (const timer of navigationTimersRef.current.values()) window.clearTimeout(timer);
+        navigationTimersRef.current.clear();
+        recentClicksRef.current = [];
+      }
+    }, [isPaused, sheetOpen]);
 
     useEffect(() => {
       isRecordingRef.current = isRecording;
@@ -1334,6 +1461,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
     const reconcileTabs = useCallback(
       (pages: PageModel[]) => {
         if (!isRecordingRef.current) return;
+        const canRecord = !isPausedRef.current && !sheetOpenRef.current;
         const liveIds = new Set(pages.map((page) => page.pageId));
         for (const [pageId, info] of [...knownTabsRef.current.entries()]) {
           if (liveIds.has(pageId)) continue;
@@ -1347,7 +1475,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
             window.clearTimeout(timer);
             tabOpenTimersRef.current.delete(pageId);
           }
-          if (tabsInitializedRef.current) {
+          if (tabsInitializedRef.current && canRecord) {
             addStepRaw(
               newStep("tabClose", {
                 value: info.name,
@@ -1391,9 +1519,10 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
             }
             if (tabsInitializedRef.current) {
               openedPagesRef.current.add(page.pageId);
+              if (!canRecord) continue;
               const timer = window.setTimeout(() => {
                 tabOpenTimersRef.current.delete(page.pageId);
-                if (!isRecordingRef.current || !knownTabsRef.current.has(page.pageId)) return;
+                if (!isRecordingRef.current || isPausedRef.current || sheetOpenRef.current || !knownTabsRef.current.has(page.pageId)) return;
                 const clicked = recentClicksRef.current.some(
                   (click) =>
                     Date.now() - click.at < 1800 &&
@@ -1428,9 +1557,10 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
             const previousUrl = known.url;
             known.url = page.url;
             known.title = page.title ?? known.title;
-            if (previousUrl && tabsInitializedRef.current) {
-              window.setTimeout(() => {
-                if (!isRecordingRef.current || !knownTabsRef.current.has(page.pageId)) return;
+            if (previousUrl && tabsInitializedRef.current && canRecord) {
+              const navigationTimer = window.setTimeout(() => {
+                navigationTimersRef.current.delete(page.pageId);
+                if (!isRecordingRef.current || isPausedRef.current || sheetOpenRef.current || !knownTabsRef.current.has(page.pageId)) return;
                 if (clickOpenedPagesRef.current.delete(page.pageId)) return;
                 if (tabOpenWithUrlRef.current.get(page.pageId) === page.url) {
                   tabOpenWithUrlRef.current.delete(page.pageId);
@@ -1449,6 +1579,7 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
                   }),
                 );
               }, 950);
+              navigationTimersRef.current.set(page.pageId, navigationTimer);
             }
           } else {
             known.url = page.url || known.url;
@@ -1573,6 +1704,8 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           else if (type === "undo_compose_step") void undoBrowserStep(command);
           else if (type === "add_composed_step") void addBrowserStep(command);
           else if (type === "pick_element") void pickBrowserStep(command);
+          else if (type === "add_alert_from_page") addAlertFromPage(command);
+          else if (type === "test_alert_from_page") void testAlertFromPage(command);
         }
       },
       [
@@ -1581,6 +1714,8 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         refineBrowserStep,
         undoBrowserStep,
         addBrowserStep,
+        addAlertFromPage,
+        testAlertFromPage,
         pickBrowserStep,
       ],
     );
@@ -1731,7 +1866,23 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
               );
               const failure = evaluateFailure(res, null);
               if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
-              else installed.set(p.pageId, p.url);
+              else {
+                installed.set(p.pageId, p.url);
+                // A page opened while the recorder is paused must still show the
+                // pill, and it must start paused so its gap-era clicks never land.
+                if (isPausedRef.current) {
+                  try {
+                    const pause = await getPauseScript();
+                    await runAutomationSoon(
+                      sessionId,
+                      { type: "evaluate", pageId: p.pageId, script: pause },
+                      8000,
+                    );
+                  } catch {
+                    /* the next attach cycle retries */
+                  }
+                }
+              }
             } catch (e) {
               const failure = evaluateFailure(null, e);
               if (failure) issues.push({ pageId: p.pageId, reason: `couldn't attach: ${failure}` });
@@ -1980,11 +2131,30 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           })),
           tabNames: draftRef.current.tabNames,
         });
-        const { built, followedPageId } = processDrainedEvents(
+        const watchDraft = draftRef.current.watchDraft;
+        const dynamicBinding =
+          draftRef.current.dynamicNextClick && watchDraft
+            ? {
+                containerSelector: watchDraft.target.selector,
+                itemSelector: watchDraft.itemSelector ?? null,
+                keyAttribute: watchDraft.itemKeyAttribute || "href",
+                matchMode:
+                  watchDraft.itemKeyAttribute === "text"
+                    ? ("text" as const)
+                    : ("attribute" as const),
+                frameSelector: watchDraft.target.frameSelector ?? null,
+              }
+            : null;
+        const { built, followedPageId, usedDynamic } = processDrainedEvents(
           fresh,
           effectiveActive,
           draftRef.current.tabNames,
+          dynamicBinding,
         );
+        if (usedDynamic) {
+          draftRef.current.setDynamicNextClick(false);
+          toast("success", "This click will follow each new item in the watched area.");
+        }
         if (built.length || followedPageId)
           console.log("[HumanRecorder drain result]", {
             built: built.map((s) => `${s.kind}:${s.value ?? s.selector ?? ""}`),
@@ -2067,30 +2237,75 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
       return () => window.clearInterval(id);
     }, [isRecording, isPaused, drainCommandsOnly]);
 
+    // Pill attachment is independent of draining. Paused/dialog-open tabs must
+    // still receive the pill on navigation, otherwise the recorder looks gone.
+    useEffect(() => {
+      if (!isRecording) return;
+      void injectCapture();
+      const id = window.setInterval(() => void injectCapture(), 1000);
+      return () => window.clearInterval(id);
+    }, [isRecording, injectCapture]);
+
     useEffect(() => {
       if (!isRecording || isPaused || sheetOpen) {
         if (pollRef.current) window.clearInterval(pollRef.current);
         pollRef.current = null;
         return;
       }
-      void injectCapture();
+      void drainEvents();
       pollRef.current = window.setInterval(() => void drainEvents(), 700);
       return () => {
         if (pollRef.current) window.clearInterval(pollRef.current);
       };
-    }, [isRecording, isPaused, sheetOpen, injectCapture, drainEvents]);
+    }, [isRecording, isPaused, sheetOpen, drainEvents]);
 
-    // Keep the in-page pill in sync (step count, paused state). Broadcast is
-    // best-effort; a wedged tab must never block the recorder UI.
+    // AI steps can produce several vars as one comma-separated token.
+    // Every variable the recording makes available is exposed to the in-page
+    // composer and alert sheet.
+    const variables = useMemo(() => collectStepVariables(steps), [steps]);
+    const alertVariables = useMemo(
+      () =>
+        draft.watchDraft
+          ? [...variables, "event_text", "event_href", "event_url", "event_title", "event_time"]
+          : variables,
+      [variables, draft.watchDraft],
+    );
+    const [alertChannels, setAlertChannels] = useState<DeliveryChannel[]>([]);
+    useEffect(() => {
+      try {
+        const raw = localStorage.getItem("keres_alert_channels");
+        if (raw) setAlertChannels(JSON.parse(raw) as DeliveryChannel[]);
+      } catch {
+        /* channels are optional */
+      }
+    }, [isRecording, showAlert]);
+
+    // Keep the in-page pill in sync (step count, paused state, tokens, apps).
+    // Broadcast is best-effort; a wedged tab must never block the recorder UI.
     useEffect(() => {
       if (!sessionId) return;
+      const tokens = [
+        { label: "Task name", token: "{{task_name}}" },
+        { label: "Step", token: "{{step}}" },
+        ...alertVariables.map((name) => ({ label: name, token: `{{${name}}}` })),
+      ];
       const script = overlayStateScript({
         recording: isRecording,
         paused: isPaused,
         steps: steps.length,
+        tokens,
+        channels: alertChannels,
       });
       void broadcastPageScript(script);
-    }, [sessionId, isRecording, isPaused, steps.length, broadcastPageScript]);
+    }, [
+      sessionId,
+      isRecording,
+      isPaused,
+      steps.length,
+      alertVariables,
+      alertChannels,
+      broadcastPageScript,
+    ]);
 
     const handleSave = async () => {
       if (!canSave) return;
@@ -2108,13 +2323,44 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
         aiFixBudget: draft.aiFixBudget ?? null,
         steps: normalizeStepsForIpc(steps),
       };
+      const watchBeforeSave = draft.watchDraft;
       const saved = await saveStore(recording);
       if (saved) {
-        toast("success", `Saved "${saved.name}" — ${saved.steps.length} steps.`);
+        toast("success", `Saved "${saved.name}" - ${saved.steps.length} steps.`);
         draft.clear();
+        // Keep the watch intent attached to the saved flow so the New Task
+        // dialog can offer "watch this page" immediately.
+        if (watchBeforeSave) {
+          draft.setWatchDraft(watchBeforeSave);
+          draft.setWatchDraftRecordingId(saved.recordingId);
+        }
         onSaved();
       } else toast("error", useHumanRecordingStore.getState().error ?? "Could not save recording");
     };
+
+    const handleWatchArea = async () => {
+      if (!sessionId || !activePageId) {
+        toast("error", "Open a page in this profile before choosing a watched area.");
+        return;
+      }
+      pickerBus.active = true;
+      try {
+        const container = await pickContainer(sessionId, activePageId);
+        if (!container || !container.selector) {
+          toast("info", "No area was selected. Click the part of the page that changes.");
+          return;
+        }
+        const tabUrl = workingTabs.find((tab) => tab.pageId === activePageId)?.url ?? "";
+        setPillWatchArea({ ...container, pageUrl: container.pageUrl ?? tabUrl });
+      } catch (cause) {
+        toast("error", cause instanceof Error ? cause.message : "Could not pick the watched area.");
+      } finally {
+        pickerBus.active = false;
+      }
+    };
+    useEffect(() => {
+      watchAreaRef.current = handleWatchArea;
+    });
 
     // Play directly from the editor's current draft (no required save). This
     // replays exactly what is in the step list — edits are included — via an
@@ -2214,12 +2460,25 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
       }
     };
 
-    // AI steps can produce several vars as one comma-separated token ({{username, password}}).
-    // Split so every dropdown offers each variable individually — each holds its own value at replay.
-    // Every variable the recording makes available — step variables plus
-    // everything mapped inside read/write/loop file maps — so dropdowns list
-    // all of them, never just the first mapped one.
-    const variables = useMemo(() => collectStepVariables(steps), [steps]);
+    const watchAreaDialog = (
+      <WatchAreaDialog
+        open={pillWatchArea !== null}
+        profileId={profileId}
+        pageUrl={pillWatchArea?.pageUrl ?? ""}
+        area={pillWatchArea}
+        onClose={() => setPillWatchArea(null)}
+        onStarted={() => setPillWatchArea(null)}
+        onRecord={(watch) => {
+          draft.setWatchDraft(watch);
+          draft.setDynamicNextClick(true);
+          setPillWatchArea(null);
+          toast(
+            "success",
+            "Watch area saved. Now click the item that should open for each new entry.",
+          );
+        }}
+      />
+    );
 
     if (captureOnly) {
       return null;
@@ -2364,6 +2623,16 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           </Button>
           <Button
             size="sm"
+            variant={draft.watchDraft ? "primary" : "secondary"}
+            onClick={() => void handleWatchArea()}
+            disabled={!sessionId || !activePageId}
+            title="Choose the list/feed that changes, then click the item to open for each new entry"
+            data-testid="human-record-watch"
+          >
+            <Eye size={12} /> {draft.watchDraft ? "Change watch" : "Watch"}
+          </Button>
+          <Button
+            size="sm"
             variant="secondary"
             onClick={() => void handlePlay()}
             disabled={!canPlay || replaying}
@@ -2380,12 +2649,37 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
           ) : null}
         </div>
 
+        {draft.watchDraft ? (
+          <div
+            className="flex items-center gap-3 rounded-xl border border-brand-500/30 bg-brand-500/5 px-3 py-2 text-xs"
+            data-testid="human-watch-draft"
+          >
+            <Eye size={13} className="shrink-0 text-brand-500" aria-hidden="true" />
+            <p className="min-w-0 flex-1 text-text">
+              Watching the selected area.{" "}
+              {draft.dynamicNextClick
+                ? "Now click the item that should open for each new entry."
+                : "The next matching click follows the new item."}
+            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                draft.setWatchDraft(null);
+                draft.setDynamicNextClick(false);
+              }}
+            >
+              Stop
+            </Button>
+          </div>
+        ) : null}
+
         <ReplayProgressLog runId={playRunId} />
 
         {!sessionId || !pageId ? (
           <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-            Start the browser for this profile first — the task captures real clicks and
-            typing in the live page.
+            Start the browser for this profile first — the task captures real clicks and typing in
+            the live page.
           </p>
         ) : null}
 
@@ -2434,6 +2728,15 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
               </Button>
               <Button
                 size="sm"
+                variant="secondary"
+                onClick={() => setShowAlert(true)}
+                data-testid="human-alert-step"
+                title="Tell me when this point in the workflow is reached"
+              >
+                <Bell size={12} /> Alert me
+              </Button>
+              <Button
+                size="sm"
                 variant="primary"
                 onClick={() => setShowRouter(true)}
                 data-testid="human-agent-step"
@@ -2473,9 +2776,9 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
               <MousePointer2 size={20} className="mx-auto text-faint" />
               <p className="mt-2 text-sm text-muted">No steps yet</p>
               <p className="mx-auto mt-1 max-w-sm text-xs text-faint">
-                Hit Record and use the browser normally — clicks and typing are captured. Or
-                use Add (New tab is first), and Copy to save page text as variables. Tick steps to
-                repeat them together.
+                Hit Record and use the browser normally — clicks and typing are captured. Or use Add
+                (New tab is first), and Copy to save page text as variables. Tick steps to repeat
+                them together.
               </p>
             </div>
           ) : (
@@ -2560,6 +2863,24 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
                             in iframe
                           </span>
                         ) : null}
+                        {step.dynamic ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600 dark:text-brand-300"
+                            title="Follows each new item in the watched area"
+                          >
+                            <Eye size={10} aria-hidden="true" />
+                            watched item
+                            <button
+                              type="button"
+                              onClick={() => draft.updateStep(step.seq, { dynamic: null })}
+                              className="ml-0.5 rounded-full px-1 text-brand-600 hover:bg-brand-500/20 dark:text-brand-300"
+                              aria-label="Stop following the watched item"
+                              title="Stop following the watched item"
+                            >
+                              &times;
+                            </button>
+                          </span>
+                        ) : null}
                       </p>
                       <p
                         className="mt-0.5 truncate font-mono text-[11px] text-muted"
@@ -2616,6 +2937,20 @@ export const HumanRecorder = forwardRef<HumanRecorderHandle, HumanRecorderProps>
             onOpenRecorder={() => setShowRouter(false)}
           />
         ) : null}
+
+        <AlertStepDialog
+          open={showAlert}
+          onClose={() => setShowAlert(false)}
+          onAdd={(step) => {
+            wrapAddStep(step);
+            setShowAlert(false);
+          }}
+          variables={alertVariables}
+          sessionId={sessionId}
+          pageId={activePageId}
+        />
+
+        {watchAreaDialog}
 
         {showAdd ? (
           <AddStepSheet
@@ -2954,9 +3289,9 @@ function RunRecordingFields({
   return (
     <div className="space-y-2">
       <p className="text-xs text-muted">
-        Runs a saved flow right here, on the current page — its steps run in order and
-        anything it saves stays saved for the steps after. Loops, conditions and AI steps inside it
-        are refused at replay: keep those in the main flow.
+        Runs a saved flow right here, on the current page — its steps run in order and anything it
+        saves stays saved for the steps after. Loops, conditions and AI steps inside it are refused
+        at replay: keep those in the main flow.
       </p>
       {loading && recordings.length === 0 ? (
         <p className="text-sm text-muted">Loading tasks…</p>
@@ -3796,8 +4131,8 @@ function AddStepSheet({
                 {(pick.selector === "body" || pick.selector === "html") &&
                 (kind === "clipboardCopy" || kind === "extract") ? (
                   <p className="mt-1 text-[11px] text-brand-500">
-                    Picked the whole page body — replay copies everything inside it. For the
-                    full page text, “Whole page” is the sturdier choice.
+                    Picked the whole page body — replay copies everything inside it. For the full
+                    page text, “Whole page” is the sturdier choice.
                   </p>
                 ) : null}
                 <div className="mt-2 flex gap-2">
@@ -3827,8 +4162,8 @@ function AddStepSheet({
             />
             <p className="text-[11px] text-faint">
               Parts that change go in {"{{braces}}"} — e.g.{" "}
-              <code className="rounded bg-surface2 px-1">?id={"{{id}}"}</code> — and the run
-              fills them in. Pick a saved value below.
+              <code className="rounded bg-surface2 px-1">?id={"{{id}}"}</code> — and the run fills
+              them in. Pick a saved value below.
             </p>
             <ValueAssist
               variables={variables}
@@ -3918,8 +4253,8 @@ function AddStepSheet({
               placeholder="Variable to set (choose or create)"
             />
             <div className="flex items-center gap-2 text-[11px] text-faint">
-              <span className="flex-1 border-t border-line" /> value (any text — even whole
-              pages) <span className="flex-1 border-t border-line" />
+              <span className="flex-1 border-t border-line" /> value (any text — even whole pages){" "}
+              <span className="flex-1 border-t border-line" />
             </div>
             <textarea
               placeholder={
@@ -4105,13 +4440,13 @@ function AddStepSheet({
             />
             {value ? (
               <p className="text-[11px] text-faint">
-                Will upload “{value}” from the AI workspace at replay. Pick a new file to
-                re-stage it.
+                Will upload “{value}” from the AI workspace at replay. Pick a new file to re-stage
+                it.
               </p>
             ) : (
               <p className="text-[11px] text-faint">
-                Pick a file from your computer — it is copied into the AI workspace so the
-                browser can attach it.
+                Pick a file from your computer — it is copied into the AI workspace so the browser
+                can attach it.
               </p>
             )}
           </div>
@@ -4241,9 +4576,8 @@ function AddStepSheet({
                   placeholder="Variable to save the clipboard into"
                 />
                 <p className="text-[11px] text-faint">
-                  No page interaction — the clipboard text is saved as “
-                  {pasteVar || "…"}”. Variables hold whole pages, so large pastes are
-                  fine.
+                  No page interaction — the clipboard text is saved as “{pasteVar || "…"}”.
+                  Variables hold whole pages, so large pastes are fine.
                 </p>
               </>
             ) : (
@@ -4394,8 +4728,8 @@ function AddStepSheet({
                 ) : loopFields.length ? (
                   <div className="space-y-1">
                     <p className="text-[11px] text-faint">
-                      Each row fills these saved values — rename freely, blank means
-                      “use the column name”.
+                      Each row fills these saved values — rename freely, blank means “use the column
+                      name”.
                     </p>
                     {loopFields.map((field) => (
                       <div key={field} className="flex items-center gap-2">
@@ -5034,13 +5368,7 @@ function AddStepSheet({
               }
             }}
           >
-            {busy
-              ? isEdit
-                ? "Saving…"
-                : "Adding…"
-              : isEdit
-                ? "Save changes"
-                : "Add step"}
+            {busy ? (isEdit ? "Saving…" : "Adding…") : isEdit ? "Save changes" : "Add step"}
           </Button>
         </div>
       </div>
@@ -5106,9 +5434,7 @@ function ExtractSheet({
       open
       onClose={onClose}
       title={
-        isEdit
-          ? `Edit extract — ${initial?.variable ?? ""}`
-          : "Extract — save text as variable"
+        isEdit ? `Edit extract — ${initial?.variable ?? ""}` : "Extract — save text as variable"
       }
     >
       <div className="space-y-3">
@@ -5238,8 +5564,8 @@ function ExtractSheet({
           )
         ) : (
           <p className="rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-muted">
-            Will capture the entire page when this step runs — text, or its HTML source if
-            HTML is chosen below.
+            Will capture the entire page when this step runs — text, or its HTML source if HTML is
+            chosen below.
           </p>
         )}
         <div className="flex gap-2">
@@ -5361,9 +5687,7 @@ function ExtractSheet({
               }
               toast(
                 "success",
-                isEdit
-                  ? `Extract updated — saves “${v}”.`
-                  : `Extract saves “${v}”.`,
+                isEdit ? `Extract updated — saves “${v}”.` : `Extract saves “${v}”.`,
               );
               onClose();
             }}
@@ -5652,9 +5976,7 @@ function LogicSheet({
     }
     const s: DraftStep = newStep(actKind, {
       label:
-        actKind === "runRecording" && actSubFlow
-          ? `Run “${actSubFlow.recordingName}”`
-          : undefined,
+        actKind === "runRecording" && actSubFlow ? `Run “${actSubFlow.recordingName}”` : undefined,
       selector: actNeedsPick ? (actPick?.selector ?? null) : null,
       locator: actPick ? (semanticLocator(actPick) ?? null) : null,
       frameSelector: actPick?.frameSelector ?? null,
@@ -5877,8 +6199,8 @@ function LogicSheet({
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
-          Checks run top to bottom — the first match wins and runs its actions. Nothing
-          matches? The Otherwise actions run (or the run simply carries on).
+          Checks run top to bottom — the first match wins and runs its actions. Nothing matches? The
+          Otherwise actions run (or the run simply carries on).
         </p>
         {branches.map((b, bi) => (
           <div key={b.id} className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3">
@@ -5998,8 +6320,7 @@ function LogicSheet({
                 {branchNeedsExpected(b) ? (
                   b.expectedVar ? (
                     <p className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2 text-xs text-text">
-                      Compares against the live saved value{" "}
-                      <strong>“{b.expectedVar}”</strong>
+                      Compares against the live saved value <strong>“{b.expectedVar}”</strong>
                       <button
                         type="button"
                         onClick={() => patchBranch(b.id, { expectedVar: "" })}
@@ -6198,9 +6519,7 @@ function LogicSheet({
               onChange={(e) => setActTabTarget(e.target.value)}
               className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
             >
-              <option value="">
-                {actKind === "tabSwitch" ? "Switch to tab…" : "Close tab…"}
-              </option>
+              <option value="">{actKind === "tabSwitch" ? "Switch to tab…" : "Close tab…"}</option>
               {tabOptions.map((o) => (
                 <option key={o.value} value={o.value}>
                   {o.label}
@@ -6584,17 +6903,12 @@ function ReadFileSheet({
     <Modal
       open
       onClose={onClose}
-      title={
-        isEdit
-          ? `Edit read — ${initial?.variable ?? "file"}`
-          : "Read — file to variables"
-      }
+      title={isEdit ? `Edit read — ${initial?.variable ?? "file"}` : "Read — file to variables"}
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <p className="text-xs text-muted">
           Pick a file via the explorer. We detect columns (csv/xlsx) or keys (json) and let you map
-          each to a variable. Works even after app restart — cursor for incremental is
-          persisted.
+          each to a variable. Works even after app restart — cursor for incremental is persisted.
         </p>
         <div className="flex gap-2">
           <Button
@@ -6673,8 +6987,8 @@ function ReadFileSheet({
             <code className="rounded bg-surface px-1">
               {fileName || "file"}::{mode}
             </code>{" "}
-            — current index {draft.getCursor(`${fileName}::${mode}`)} (persists after restart
-            via draft store; Rust side persists under human_recordings/.cursors).
+            — current index {draft.getCursor(`${fileName}::${mode}`)} (persists after restart via
+            draft store; Rust side persists under human_recordings/.cursors).
           </p>
         ) : null}
         {format === "txt" ? (
@@ -7003,10 +7317,7 @@ function WriteFileSheet({
       picked = null;
     }
     if (!picked) {
-      toast(
-        "error",
-        "File dialog unavailable — type the full destination path below instead.",
-      );
+      toast("error", "File dialog unavailable — type the full destination path below instead.");
       return;
     }
     setSavePath(picked);
@@ -7106,14 +7417,12 @@ function WriteFileSheet({
         </div>
         {format === "txt" && sourceVar ? (
           <p className="text-[11px] text-faint">
-            Will {writeMode} the saved value “{sourceVar}” to{" "}
-            {savePath || "chosen location"}
+            Will {writeMode} the saved value “{sourceVar}” to {savePath || "chosen location"}
           </p>
         ) : null}
         {!savePath.trim() ? (
           <p className="text-xs text-amber-600">
-            Pick a location first — click "Choose location…" to open the normal save
-            dialog.
+            Pick a location first — click "Choose location…" to open the normal save dialog.
           </p>
         ) : null}
         {format === "csv" || format === "xlsx" ? (
@@ -7597,8 +7906,8 @@ export function AgentStepSheet({
     <Modal open onClose={onClose} title="Add logic or AI">
       <div className="space-y-3">
         <p className="text-xs text-muted">
-          Mix browser actions, Smart logic, and AI freely. You can add more at any point —
-          this never locks the recording into a mode.
+          Mix browser actions, Smart logic, and AI freely. You can add more at any point — this
+          never locks the recording into a mode.
         </p>
         <p className="text-[11px] text-faint" data-testid="agent-provider-line">
           {providerLine}
@@ -7913,18 +8222,15 @@ function AiSheet({
     >
       <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
         <div className="space-y-1 rounded-xl border border-line bg-surface2/50 p-3 text-xs text-muted">
-          <p className="font-medium text-text">
-            Just describe what you want — no setup needed.
-          </p>
+          <p className="font-medium text-text">Just describe what you want — no setup needed.</p>
           <ul className="list-inside list-disc space-y-0.5">
             <li>
               The AI already sees every saved value, your connected services, and saved files. With
               the recorder browser open it can also see and drive the page.
             </li>
             <li>
-              Try: “Summarize the inbox and send it to #sales” · “How many
-              orders are saved?” · “Read the total — if it is over 100, go to
-              step 5”.
+              Try: “Summarize the inbox and send it to #sales” · “How many orders are saved?” ·
+              “Read the total — if it is over 100, go to step 5”.
             </li>
             <li>To jump somewhere on a condition, ask plainly — no If step needed.</li>
           </ul>
@@ -8079,9 +8385,7 @@ function AiSheet({
                 }}
                 className="mt-1 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm"
               >
-                <option value="">
-                  {loadingProviders ? "Loading…" : "Auto (first connected)"}
-                </option>
+                <option value="">{loadingProviders ? "Loading…" : "Auto (first connected)"}</option>
                 {providers.map((p) => (
                   <option key={String(p.providerId)} value={String(p.providerId)}>
                     {String(p.providerId)}
@@ -8127,8 +8431,8 @@ function AiSheet({
         </label>
 
         <p className="text-[11px] text-faint">
-          Replay runs this step live and the run log shows what the AI did — answers become
-          saved values for later steps automatically.
+          Replay runs this step live and the run log shows what the AI did — answers become saved
+          values for later steps automatically.
         </p>
 
         <div className="flex justify-end gap-2">
@@ -8290,8 +8594,8 @@ function ExportSheet({
         {mode === "manual" ? (
           <>
             <p className="text-xs text-muted">
-              Pick an element on the last page and save its content. Choose a file format —
-              saved under <code className="rounded bg-surface2 px-1">data/extracts</code>.
+              Pick an element on the last page and save its content. Choose a file format — saved
+              under <code className="rounded bg-surface2 px-1">data/extracts</code>.
             </p>
             <Input
               placeholder="Selector — e.g. table, .results, #content"

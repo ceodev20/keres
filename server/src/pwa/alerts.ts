@@ -72,6 +72,7 @@ export interface RunEventInput {
   taskName: string;
   runId: string;
   runNumber: number;
+  summary?: string;
   policy?: unknown;
 }
 
@@ -149,7 +150,9 @@ export async function onRunStarted(env: Env, input: RunEventInput): Promise<void
     runId: input.runId,
     runNumber: input.runNumber,
     title: `${input.taskName || "Scheduled task"} started`,
-    body: `Run #${input.runNumber} is running.`,
+    body:
+      (input.summary ?? "").trim().slice(0, 280) ||
+      `Run #${input.runNumber} is running.`,
     deepLink: `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
     dedupeKey: `${input.scheduleId}:${input.runId}:started`,
   });

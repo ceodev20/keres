@@ -4,6 +4,8 @@ import {
   providerIdFromLabel,
   autoAiKeyId,
   vaultCatalog,
+  setAiRoute,
+  testAiProviderTools,
 } from "../src/admin-console.js";
 import type { Env } from "../src/types.js";
 
@@ -62,8 +64,94 @@ describe("admin AI configuration", () => {
     vi.unstubAllGlobals();
   });
 
+  it("rejects a pin when the provider key is missing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/keres_ai_providers?")) {
+          return Response.json([
+            {
+              provider_id: "pinned",
+              label: "Pinned",
+              kind: "openai_compatible",
+              base_url: "https://provider.test/v1",
+              model: "model",
+              api_key_ref: "AI_PINNED_MISSING_KEY",
+              enabled: true,
+              priority: 10,
+              supports_zdr: false,
+              timeout_ms: 1000,
+            },
+          ]);
+        }
+        if (url.includes("/keres_secret_vault?")) return Response.json([]);
+        if (init?.method === "PATCH" || init?.method === "POST") {
+          return new Response(null, { status: 201 });
+        }
+        return Response.json([]);
+      }),
+    );
+    await expect(setAiRoute(ENV, { mode: "pinned", providerId: "pinned" })).rejects.toThrow(
+      /Save the provider API key/,
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("probes the managed provider's tool schemas without returning the key", async () => {
+    const toolRequests: Array<{ tools?: unknown[] }> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes("/keres_ai_providers?")) {
+          return Response.json([
+            {
+              provider_id: "probe",
+              label: "Probe",
+              kind: "openai_compatible",
+              base_url: "https://probe.test/v1",
+              model: "probe-model",
+              api_key_ref: "DEEPSEEK_API_KEY",
+              enabled: true,
+              priority: 10,
+              supports_zdr: false,
+              timeout_ms: 1000,
+              available_models: [],
+            },
+          ]);
+        }
+        if (url.includes("/keres_secret_vault?")) return Response.json([]);
+        if (url.endsWith("/chat/completions")) {
+          toolRequests.push(JSON.parse(String(init?.body ?? "{}")) as { tools?: unknown[] });
+          return Response.json({ choices: [{ message: { content: "ok" } }] });
+        }
+        return Response.json([]);
+      }),
+    );
+    const result = await testAiProviderTools(
+      ENV,
+      "probe",
+      { baseUrl: "https://probe.test/v1" },
+      vi.mocked(fetch),
+    );
+    expect(result.probes.map((probe) => probe.scenario)).toEqual([
+      "simple",
+      "oneOf_target",
+      "flat_target",
+      "tool_count_45",
+    ]);
+    expect(result.probes.every((probe) => probe.ok)).toBe(true);
+    expect(toolRequests[3].tools).toHaveLength(45);
+    expect(JSON.stringify(result)).not.toContain("sk-test");
+    vi.unstubAllGlobals();
+  });
+
   it("reports the vault catalog from env without exposing values", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json([])));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json([])),
+    );
     const catalog = await vaultCatalog(ENV);
     const deepseek = catalog.find((entry) => entry.keyId === "DEEPSEEK_API_KEY");
     expect(deepseek?.configured).toBe(true);

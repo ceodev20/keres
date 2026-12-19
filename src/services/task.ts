@@ -127,8 +127,14 @@ export function reportRemoteAlert(
   taskId: string,
   status: string,
   errorCode?: string,
+  summary?: string,
 ): Promise<void> {
-  return invoke("task_report_remote_alert", { taskId, status, errorCode });
+  return invoke("task_report_remote_alert", {
+    taskId,
+    status,
+    errorCode: errorCode ?? null,
+    summary: summary ?? null,
+  });
 }
 
 export async function subscribeTaskEvents(

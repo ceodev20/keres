@@ -116,6 +116,17 @@ impl RuntimeProvider for CamoufoxProvider {
             .bridges
             .resolve(&config.runtime_id, &config.proxy_url)?;
         profile_adapter::write_camoufox_profile_prefs(&profile_dir, proxy_url.as_deref())?;
+        if let Some(downloads) = config.downloads_dir.as_deref() {
+            crate::engines::common::browser_downloads::append_gecko_download_prefs(
+                &profile_dir,
+                downloads,
+            )
+            .map_err(|error| {
+                KeresError::engine_startup_failed(format!(
+                    "unable to set the Downloads folder: {error}"
+                ))
+            })?;
+        }
 
         let masking_config = match config.environment.as_ref() {
             Some(manifest) => masking::masking_config(manifest)?,
@@ -152,6 +163,12 @@ impl RuntimeProvider for CamoufoxProvider {
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .filter(|value| *value > 0)
+            .or_else(|| {
+                std::env::var("KERES_INTERACTIVE_STARTUP_TIMEOUT_MS")
+                    .ok()
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .filter(|value| *value > 0)
+            })
             .unwrap_or(config.resource_limits.startup_timeout_ms);
         let deadline = Instant::now() + Duration::from_millis(startup_timeout);
         let mut poll = AdaptivePoll::new();
@@ -255,6 +272,7 @@ mod tests {
             headless: false,
             startup_url: None,
             environment: None,
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         }
     }

@@ -38,6 +38,7 @@ mod state;
 mod storage;
 mod tasks;
 mod updates;
+mod watch;
 mod workflows;
 
 use std::sync::{Arc, RwLock};
@@ -207,6 +208,7 @@ pub(crate) fn build_agents(
     enterprise: &std::sync::Arc<enterprise::EnterpriseManager>,
     sidecar: &std::sync::Arc<sidecar::SidecarManager>,
     credentials: std::sync::Arc<dyn CredentialStore>,
+    auth: &Arc<auth::AuthManager>,
 ) -> Result<Arc<agent::AgentService>, KeresErrorBox> {
     use agent::manager::{production_adapters, AiProviderManager};
     use agent::runtime::AgentRuntime;
@@ -222,8 +224,16 @@ pub(crate) fn build_agents(
     }
 
     let store = Arc::new(AgentStore::new(storage.agents_dir.clone()));
+    let mut adapters = production_adapters();
+    adapters.insert(
+        agent::model::ProviderKind::Managed,
+        Arc::new(agent::provider::managed::ManagedAiAdapter::new(
+            Arc::clone(auth),
+            storage.workspace_id.clone(),
+        )),
+    );
     let providers = Arc::new(AiProviderManager::new(
-        production_adapters(),
+        adapters,
         credentials,
         AgentStore::new(storage.agents_dir.clone()),
     ));
@@ -311,6 +321,10 @@ pub(crate) fn build_tasks(
     automation: &Arc<automation::manager::AutomationManager>,
     human_recordings: &Arc<human::recording::HumanRecordingStore>,
     storage: &StoragePaths,
+    auth: &Arc<auth::AuthManager>,
+    promote_stash: &Arc<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<human::promote::PromotedCandidate>>>,
+    >,
 ) -> Result<Arc<tasks::TaskManager>, KeresErrorBox> {
     use tasks::runner::RecordingRunner;
 
@@ -334,9 +348,14 @@ pub(crate) fn build_tasks(
             Arc::clone(automation),
             storage.clone(),
             Arc::clone(composio),
+            Some(
+                Arc::new(tasks::alert::ControlAlertSink::new(Arc::clone(auth)))
+                    as Arc<dyn tasks::alert::KeresAlertSink>,
+            ),
             Arc::new(crate::workflows::WorkflowStore::new(
                 storage.workflows_dir.clone(),
             )),
+            Arc::clone(promote_stash),
         )),
         events,
     );
@@ -558,16 +577,20 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::alert::alert_test,
             commands::app::app_info,
             commands::app::app_health,
             commands::cloud::cloud_status,
             commands::cloud::cloud_enable,
+            commands::cloud::cloud_sync_watch,
             commands::cloud::cloud_disable,
             commands::cloud::cloud_remove,
             commands::cloud::cloud_run_now,
             commands::cloud::cloud_remote_login,
+            commands::cloud::cloud_remote_login_status,
             commands::cloud::cloud_locations,
             commands::cloud::cloud_network_usage,
+            commands::cloud::cloud_network_runs,
             commands::cloud::cloud_sync_profile,
             commands::cloud::cloud_pull_profile,
             commands::cloud::cloud_profile_launch_plan,
@@ -688,6 +711,23 @@ pub fn run() {
             commands::task::task_disable_schedule,
             commands::task::task_enable_schedule,
             commands::task::task_schedule_preview,
+            commands::watch::watch_configure,
+            commands::watch::watch_arm,
+            commands::watch::watch_disarm,
+            commands::watch::watch_pause,
+            commands::watch::watch_resume,
+            commands::watch::watch_status,
+            commands::watch::watch_list,
+            commands::watch::watch_history,
+            commands::watch::watch_test,
+            commands::watch::watch_pick_area,
+            commands::watch::watch_pick_field,
+            commands::watch::watch_outline,
+            commands::watch::watch_pick_target,
+            commands::watch::watch_release_target,
+            commands::watch::watch_open_preview,
+            commands::watch::watch_release_preview,
+            commands::watch::watch_check_now,
             commands::recording::recording_list,
             commands::recording::recording_get,
             commands::recording::recording_compiled,
@@ -713,8 +753,12 @@ pub fn run() {
             commands::human::human_recording_promote_apply,
             commands::human::human_recording_cancel_replay,
             commands::workflow::workflow_list,
+            commands::workflow::workflow_plan,
+            commands::workflow::workflow_import,
             commands::workflow::workflow_get,
             commands::workflow::workflow_save,
+            commands::workflow::workflow_promote_preview,
+            commands::workflow::workflow_promote_apply,
             commands::workflow::workflow_delete,
             commands::workflow::workflow_revisions,
             commands::workflow::workflow_get_revision,
@@ -748,6 +792,7 @@ pub fn run() {
             commands::human::human_live_tabs,
             commands::engine::engine_status,
             commands::engine::engine_install,
+            commands::engine::engine_install_pause,
             commands::engine::engine_discover,
             commands::engine::engine_diagnostics,
             commands::engine::engine_update_check,
@@ -870,6 +915,7 @@ pub fn run() {
                 // Tasks first: cancelling attempts propagates through the
                 // agent runtime while it is still alive (Stage 23 ordering).
                 for core in state.workspaces.all() {
+                    core.watches.shutdown_all();
                     core.tasks.shutdown_all();
                     core.agents.shutdown_all();
                 }
@@ -924,6 +970,13 @@ pub(crate) fn build_workspace_core(
     composio: &Arc<integrations::composio::ComposioManager>,
     auth: &Arc<auth::AuthManager>,
 ) -> Result<Arc<state::WorkspaceCore>, KeresErrorBox> {
+    let downloads_dir = storage.ai_files_dir.join("Downloads");
+    std::fs::create_dir_all(&downloads_dir).map_err(|error| {
+        KeresErrorBox::storage("unable to create the Downloads folder")
+            .with_context(error.to_string())
+    })?;
+    runtime.set_downloads_dir(downloads_dir);
+
     let config_manager = ConfigManager::new(storage.config_file.clone());
     let config = config_manager.load()?;
 
@@ -978,6 +1031,7 @@ pub(crate) fn build_workspace_core(
         &enterprise,
         sidecar,
         Arc::new(KeyringCredentialStore) as Arc<dyn CredentialStore>,
+        auth,
     )?;
     agents.runtime.attach_connectors(Arc::clone(composio));
 
@@ -995,6 +1049,7 @@ pub(crate) fn build_workspace_core(
     }));
     automation.set_mcp_capture(mcp_capture);
 
+    let promote_stash = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let tasks = build_tasks(
         app,
         storage.tasks_dir.clone(),
@@ -1006,6 +1061,8 @@ pub(crate) fn build_workspace_core(
         automation,
         &human_recordings,
         &storage,
+        auth,
+        &promote_stash,
     )?;
     match tasks.list() {
         Ok(definitions) => {
@@ -1023,6 +1080,24 @@ pub(crate) fn build_workspace_core(
     agents.set_auth_gate(Arc::clone(auth));
     tasks.set_auth_gate(Arc::clone(auth));
 
+    let watch_events = Arc::new(watch::WatchEventBus::new());
+    if let Some(app) = app {
+        let emitter = app.clone();
+        watch_events.subscribe(Box::new(move |event: &watch::WatchEventPayload| {
+            use tauri::Emitter;
+            let _ = emitter.emit(watch::WATCH_EVENT_CHANNEL, event);
+        }));
+    }
+    let watches = watch::WatchManager::new(
+        storage.tasks_dir.clone(),
+        Arc::clone(sessions),
+        Arc::clone(automation),
+        Arc::clone(&tasks),
+        Arc::clone(&profiles),
+        watch_events,
+    );
+    watches.start();
+
     let autonomy_settings = config.autonomy.clone();
     agents.runtime.apply_autonomy_settings(&autonomy_settings);
 
@@ -1039,7 +1114,8 @@ pub(crate) fn build_workspace_core(
         recordings,
         compiled,
         human_recordings,
+        watches,
         replay_cancels: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-        promote_stash: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        promote_stash,
     }))
 }

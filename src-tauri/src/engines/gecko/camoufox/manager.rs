@@ -23,7 +23,10 @@ use std::path::{Path, PathBuf};
 
 use crate::engines::gecko::camoufox::acquisition;
 use crate::engines::gecko::version::detect_version;
-use crate::engines::{EngineInstallResult, EngineStatus, ResolvedExecutable, RuntimeSource};
+use crate::engines::{
+    EngineInstallContext, EngineInstallResult, EnginePartialDownload, EngineStatus,
+    ResolvedExecutable, RuntimeSource,
+};
 use crate::errors::KeresError;
 use crate::runtime::model::Engine;
 
@@ -34,7 +37,9 @@ pub struct CamoufoxRuntimeManager {
 
 impl CamoufoxRuntimeManager {
     pub fn new(runtime_dir: PathBuf) -> Self {
-        Self { runtime_dir }
+        let manager = Self { runtime_dir };
+        acquisition::cleanup_stale_artifacts(&manager.camoufox_root());
+        manager
     }
 
     /// The root directory under which the gecko runtime layout lives.
@@ -131,6 +136,17 @@ impl CamoufoxRuntimeManager {
     /// user-triggered, and off the UI thread.
     pub fn install(&self) -> Result<EngineInstallResult, KeresError> {
         acquisition::install_camoufox(&self.camoufox_root())
+    }
+
+    pub fn install_with_context(
+        &self,
+        context: &EngineInstallContext,
+    ) -> Result<EngineInstallResult, KeresError> {
+        acquisition::install_camoufox_with_context(&self.camoufox_root(), Some(context))
+    }
+
+    pub fn partial_download(&self) -> Option<EnginePartialDownload> {
+        acquisition::partial_download(&self.camoufox_root())
     }
 
     /// The latest Camoufox release version from the GitHub feed (Stage 17

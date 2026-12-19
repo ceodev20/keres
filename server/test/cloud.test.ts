@@ -8,7 +8,7 @@ import { MemoryProvider } from "../src/cloud/provider.js";
 import { CloudService } from "../src/cloud/service.js";
 import { MemoryCloudStore } from "../src/cloud/store.js";
 
-function harness(start = 10_000_000) {
+function harness(start = 10_000_000, entitlement: Record<string, unknown> = {}) {
   let now = start;
   const store = new MemoryCloudStore();
   const provider = new MemoryProvider();
@@ -30,9 +30,13 @@ function harness(start = 10_000_000) {
       syncEnabled: true,
       cliEnabled: true,
       cloudEnabled: true,
+      ...entitlement,
     }),
   });
-  const call = (req: Request) => app(req, {});
+  const call = (
+    req: Request,
+    ctx?: { waitUntil(task: Promise<unknown>): void },
+  ) => app(req, {}, ctx);
   return {
     store,
     provider,
@@ -91,6 +95,52 @@ async function syncSchedule(h: ReturnType<typeof harness>, runAtMs: number, task
   );
   expect(res.status).toBe(200);
 }
+
+describe("always-on watches", () => {
+  it("requires the monthly add-on before starting a watch runner", async () => {
+    const h = harness();
+    const res = await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          profileGroupId: "pg_main",
+          execution: "always_on",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    expect(res.status).toBe(403);
+    expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(0);
+  });
+
+  it("starts one persistent restart-always runner when entitled", async () => {
+    const h = harness(10_000_000, { alwaysOnSlots: 1 });
+    const res = await h.call(
+      new Request("https://backend/v1/cloud/enable", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          mode: "managed",
+          profileGroupId: "pg_main",
+          execution: "always_on",
+          region: "fra",
+          size: "standard",
+          keyMode: "device",
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    const machine = (await res.json()) as { alwaysOn: boolean; state: string };
+    expect(machine.alwaysOn).toBe(true);
+    expect(machine.state).toBe("waking");
+    const start = h.provider.calls.find((call) => call.op === "start");
+    expect(start?.env?.KERES_MODE).toBe("always_on");
+  });
+});
 
 describe("cloud enable + status", () => {
   it("provisions one machine and reports it stopped", async () => {
@@ -808,6 +858,41 @@ describe("remote login session lifetime", () => {
     expect(closed.status).toBe(200);
     expect((await h.store.getSession(session.sessionId))?.state).toBe("closed");
   });
+
+  it("reports a runner failure phase through the heartbeat status", async () => {
+    const h = harness();
+    const machine = await enable(h);
+    const stored = await h.store.getMachine("acct_1", machine.machineId);
+    expect(stored).not.toBeNull();
+    const { session, token } = await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    await h.service.markSessionPhase(
+      stored!,
+      session.sessionId,
+      "failed",
+      "ENGINE_STARTUP_FAILED",
+      "The browser process exited during startup.",
+    );
+
+    const beat = await h.call(
+      new Request(`https://backend/v1/cloud/remote-login/${session.sessionId}/heartbeat`, {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({ token }),
+      }),
+    );
+    expect(beat.status).toBe(200);
+    expect(await beat.json()).toMatchObject({
+      state: "pending",
+      phase: "failed",
+      errorCode: "ENGINE_STARTUP_FAILED",
+      errorMessage: "The browser process exited during startup.",
+    });
+  });
 });
 
 describe("cloud bundle selection", () => {
@@ -1307,5 +1392,40 @@ describe("ephemeral interactive live view", () => {
     await h.service.closeRemoteLogin("acct_1", session.sessionId);
     expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
     expect(await h.store.listMachines("acct_1")).toHaveLength(1);
+  });
+
+  it("returns close immediately and finishes ephemeral cleanup through waitUntil", async () => {
+    const h = harness();
+    const machine = await h.service.enable("acct_1", {
+      mode: "managed",
+      profileGroupId: "pg_live",
+      region: "fra",
+      size: "standard",
+      keyMode: "device",
+      execution: "ephemeral",
+    });
+    const opened = await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    const tasks: Promise<unknown>[] = [];
+    const closed = await h.call(
+      new Request(`https://backend/v1/cloud/remote-login/${opened.session.sessionId}/close`, {
+        method: "POST",
+        headers: auth(),
+        body: "{}",
+      }),
+      { waitUntil: (task) => tasks.push(task) },
+    );
+    expect(closed.status).toBe(200);
+    expect((await closed.json()) as { state: string }).toMatchObject({
+      state: "closed",
+      phase: "closed",
+    });
+    expect(tasks).toHaveLength(1);
+    await Promise.all(tasks);
+    expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
   });
 });

@@ -420,7 +420,7 @@ export function adminPage(): string {
     `(anomalies?"<h1>Anomalies</h1><p>"+anomalies+"</p>":"")+` +
     `(alerts?"<p>"+alerts+"</p>":"")+` +
     `"<h1>"+planLine+"</h1>"+` +
-    `'<div class="row"><select id="pplan"><option value="pro">Pro</option><option value="agency">Agency</option></select>'+` +
+    `'<div class="row"><select id="pplan"><option value="plus">Plus</option><option value="pro">Pro</option></select>'+` +
     `'<input id="pdays" type="text" placeholder="Days, e.g. 30 (blank = no expiry)">'+` +
     `'<button id="pgrant">Grant plan</button><button id="prevoke">Set Free</button></div>'+` +
     `'<div class="row"><button class="danger" id="adelete">Delete account</button></div>'+` +

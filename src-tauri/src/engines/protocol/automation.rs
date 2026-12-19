@@ -270,6 +270,19 @@ pub trait AutomationBackend: Send {
         Err(self.unsupported("evaluation"))
     }
 
+    /// Evaluates a script inside the document of an iframe. `frame_locator`
+    /// selects the iframe element in the parent document; the script then runs
+    /// in the child frame's context, which makes cross-origin frames work
+    /// without requiring same-origin DOM access from the parent.
+    fn evaluate_in_frame(
+        &self,
+        _native_page_id: &str,
+        _frame_locator: &Locator,
+        _script: &str,
+    ) -> Result<Value, KeresError> {
+        Err(self.unsupported("frame evaluation"))
+    }
+
     fn snapshot(
         &self,
         _native_page_id: &str,

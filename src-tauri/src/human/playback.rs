@@ -2,7 +2,7 @@
 //! `AutomationManager` seam as agent replay. Variables (`{{Name}}`) are live
 //! extracts; conditions are polled waits (not a workflow engine).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,8 +30,8 @@ const AUTO_WAIT_TIMEOUT_MS: u64 = 30_000;
 const ALT_WAIT_TIMEOUT_MS: u64 = 5_000;
 
 use super::recording::{
-    ConditionOperator, ConditionSource, HumanRecording, HumanStep, HumanStepKind, OnStuck,
-    StepResilience, DEFAULT_AI_FIX_BUDGET,
+    ConditionOperator, ConditionSource, DynamicTarget, HumanRecording, HumanStep, HumanStepKind,
+    OnStuck, StepResilience, DEFAULT_AI_FIX_BUDGET,
 };
 use crate::agent::model::{ModelUsage, UsageSlice};
 use crate::agent::pricing;
@@ -206,6 +206,8 @@ pub struct PlaybackRunOptions {
     /// headed with the user present; scheduled runs get a short window in
     /// case someone is at the machine; headless API contexts get none.
     pub human_wait_secs: u64,
+    /// Optional Keres alert delivery for Notify steps.
+    pub alert_sink: Option<Arc<dyn crate::tasks::alert::KeresAlertSink>>,
 }
 
 impl Default for PlaybackRunOptions {
@@ -215,6 +217,7 @@ impl Default for PlaybackRunOptions {
             cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             progress: None,
             human_wait_secs: 0,
+            alert_sink: None,
         }
     }
 }
@@ -474,6 +477,7 @@ pub(crate) fn describe_step_for_user(step: &HumanStep) -> String {
             Some(var) => format!("Running a script for {{{{{var}}}}}"),
             None => "Running a script".to_string(),
         },
+        HumanStepKind::Notify => "Sending an alert".to_string(),
         HumanStepKind::RunRecording => {
             let name = step
                 .run_recording
@@ -3415,13 +3419,30 @@ fn recorder_tool_schema_preview(tool: &crate::integrations::composio::ToolInfo) 
     lines.join("\n")
 }
 
-/// One-line-per-step flow overview for goto directives: step numbers the
-/// model can jump to. Kinds only, never selectors, values, or page data.
+/// Readable, redacted flow context for an AI subtask. Completed/current/later
+/// markers and human labels only: never selectors, secret values, or page data.
 /// Pure, unit-tested.
-fn flow_overview(steps: &[HumanStep]) -> String {
+fn flow_overview(steps: &[HumanStep], current_seq: u32) -> String {
     steps
         .iter()
-        .map(|step| format!("{} {:?}", step.seq, step.kind))
+        .map(|step| {
+            let status = if step.seq < current_seq {
+                "[done]"
+            } else if step.seq == current_seq {
+                "[current]"
+            } else {
+                "[next]"
+            };
+            let label = describe_step_for_user(step);
+            let output = step
+                .variable
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(|value| format!(" -> {{{{{value}}}}}"))
+                .unwrap_or_default();
+            format!("{status} {}. {label}{output}", step.seq)
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -3778,6 +3799,9 @@ pub(crate) fn suggest_placeholder(name: &str, vars: &HashMap<String, String>) ->
     }
     vars.keys()
         .filter(|key| {
+            if key.contains(',') {
+                return false;
+            }
             let key_low = key.to_lowercase();
             key_low.contains(&needle) || needle.contains(&key_low)
         })
@@ -3941,6 +3965,7 @@ pub(crate) fn run_recorder_ai_step(
     flow: Option<&str>,
     attached_files: &[String],
     options: &PlaybackRunOptions,
+    output_contract: Option<&str>,
 ) -> RecorderAiOutcome {
     // Provider candidates: the step's explicit pick first, then every other
     // connected provider. One flaky key or endpoint never stops a run — the
@@ -4031,7 +4056,7 @@ pub(crate) fn run_recorder_ai_step(
     }
     if let Some(flow) = flow {
         system.push_str(&format!(
-            " This step lives in a flow. To jump to another step instead of answering, reply with ONLY {{\"goto_step\": <number>}} using these step numbers:\n{flow}"
+            " This step is ONE subtask in a multi-step flow. Execute ONLY the [current] subtask. Do not perform [next] subtasks or redo [done] ones. Stop when its completion condition is satisfied and return its outputs. Use the live page state, not guessed selectors. To jump deliberately, reply with ONLY {{\"goto_step\": <number>}} using these step numbers:\n{flow}"
         ));
     }
     // Build context: every saved value travels — the user never hand-feeds
@@ -4039,11 +4064,7 @@ pub(crate) fn run_recorder_ai_step(
     let vars_json = serde_json::to_string(&vars).unwrap_or_else(|_| "{}".to_string());
     // No declared names = AI-decides mode: the model names its own answers
     // as a JSON object, and every key becomes a saved value for later steps.
-    let answer_shape = if var_names.trim().is_empty() {
-        "Return a JSON object mapping answer names to values (e.g. {\"username\": \"...\", \"password\": \"...\"}) — every key you return becomes a saved value later steps can use. Otherwise return just the value.".to_string()
-    } else {
-        format!("Variables requested ({var_names}): return JSON like {{\"var1\":\"value1\"}} for several, or just the value for one.")
-    };
+    let answer_shape = recorder_answer_shape(var_names, output_contract);
     let user = format!("Saved values (all of them — use whichever fit, no need to ask): {vars_json}\nTask: {prompt}\n{answer_shape}");
     // Outcome-aware repetition guard: (tool, shortened outcome) per call this
     // provider made. A model repeating a dead action (observed live: three
@@ -5952,51 +5973,93 @@ fn substitute_vars(raw: &str, vars: &HashMap<String, String>, clipboard: Option<
         vars.get(name).cloned()
     }
 
-    let mut out = raw.to_string();
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'{' && bytes[i + 1] == b'{' {
-            // find closing }}
-            if let Some(rel) = out[i + 2..].find("}}") {
-                let inner = out[i + 2..i + 2 + rel].trim().to_string();
-                let names: Vec<&str> = inner
-                    .split(',')
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !names.is_empty() {
-                    if names.len() > 1 {
-                        let mut resolved = Vec::new();
-                        let mut all_found = true;
-                        for name in &names {
-                            match lookup(name, vars, clipboard) {
-                                Some(v) => resolved.push(v),
-                                None => all_found = false,
-                            }
-                        }
-                        if all_found {
-                            out = out.replacen(&format!("{{{{{inner}}}}}"), &resolved.join(" "), 1);
-                        }
-                    } else {
-                        let name = names[0];
-                        if let Some(v) = lookup(name, vars, clipboard) {
-                            out = out.replacen(&format!("{{{{{inner}}}}}"), &v, 1);
-                        }
-                    }
-                }
-                i = i + 2 + rel + 2;
-                continue;
+    // Render in one pass over the ORIGINAL string. The previous implementation
+    // advanced with byte offsets from `raw` while replacing into `out`; any
+    // substitution whose length differed from its token shifted every later
+    // offset and silently skipped those placeholders (the live alert bug:
+    // `{{credentials_saved}}` survived after shorter values were replaced).
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            // Unterminated token: keep it literal.
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let token = &rest[start..start + 2 + end + 2];
+        let inner = after[..end].trim();
+        let names: Vec<&str> = inner
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if names.is_empty() {
+            out.push_str(token);
+        } else {
+            let resolved: Option<Vec<String>> = names
+                .iter()
+                .map(|name| lookup(name, vars, clipboard))
+                .collect();
+            match resolved {
+                Some(values) => out.push_str(&values.join(" ")),
+                // Leave the exact original token (including spaces) intact.
+                None => out.push_str(token),
             }
         }
-        i += 1;
+        rest = &after[end + 2..];
     }
-    // Last-chance literal clipboard replacement (case variations)
-    if let Some(cb) = clipboard {
-        for pat in ["{{clipboard}}", "{{Clipboard}}", "{{ clipboard }}"] {
-            out = out.replace(pat, cb);
+    out.push_str(rest);
+    out
+}
+
+/// Like [`substitute_vars`], but drops tokens whose value does not exist.
+/// Used only for non-critical alerts: an old watch whose page value was not
+/// captured should still send the readable part ("New item: …") instead of
+/// silently skipping the notification or failing the task.
+fn substitute_vars_lossy(
+    raw: &str,
+    vars: &HashMap<String, String>,
+    clipboard: Option<&str>,
+) -> String {
+    fn lookup(
+        name: &str,
+        vars: &HashMap<String, String>,
+        clipboard: Option<&str>,
+    ) -> Option<String> {
+        if name.eq_ignore_ascii_case("clipboard") {
+            return clipboard.map(str::to_string);
         }
+        vars.get(name).cloned()
     }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let names: Vec<&str> = after[..end]
+            .trim()
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        if !names.is_empty() {
+            let values: Option<Vec<String>> = names
+                .iter()
+                .map(|name| lookup(name, vars, clipboard))
+                .collect();
+            if let Some(values) = values {
+                out.push_str(&values.join(" "));
+            }
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -6055,6 +6118,226 @@ fn locator_for(step: &HumanStep) -> Option<Locator> {
         }
     }
     None
+}
+
+/// In-page resolver for a click that must follow the item that triggered a
+/// live watch. The item is found inside the watched container by the resolved
+/// event key (usually `{{event_key}}`), then returned as the same
+/// `>>>`-aware CSS path the rest of playback already understands.
+fn dynamic_target_script(
+    target: &DynamicTarget,
+    value: &str,
+    frame_selector: Option<&str>,
+    manual: bool,
+) -> String {
+    let container = serde_json::to_string(target.container_selector.trim())
+        .unwrap_or_else(|_| "\"\"".to_string());
+    let item = target
+        .item_selector
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| serde_json::to_string(value).unwrap_or_else(|_| "null".to_string()))
+        .unwrap_or_else(|| "null".to_string());
+    let key_attribute = serde_json::to_string(target.key_attribute.trim())
+        .unwrap_or_else(|_| "\"href\"".to_string());
+    let want = serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string());
+    let action = target
+        .action_selector
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| serde_json::to_string(value).unwrap_or_else(|_| "null".to_string()))
+        .unwrap_or_else(|| "null".to_string());
+    let mode = serde_json::to_string(target.match_mode.as_str())
+        .unwrap_or_else(|_| "\"attribute\"".to_string());
+    let frame =
+        serde_json::to_string(frame_selector.unwrap_or("")).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(() => {{ {helpers}
+  const frameSel = {frame};
+  let doc = document;
+  if (frameSel) {{
+    const fr = __keresResolveEl(frameSel);
+    if (!fr) return JSON.stringify({{ ok: false, error: "frame_not_found" }});
+    try {{
+      const fd = fr.contentDocument;
+      if (!fd) return JSON.stringify({{ ok: false, error: "frame_blocked" }});
+      doc = fd;
+    }} catch (_) {{ return JSON.stringify({{ ok: false, error: "frame_blocked" }}); }}
+  }}
+  const container = __keresResolve(doc, {container});
+  if (!container) return JSON.stringify({{ ok: false, error: "container_not_found" }});
+  const itemSel = {item};
+  let items;
+  if (itemSel) {{
+    items = __keresDeepAll(container, itemSel);
+  }} else {{
+    items = Array.from(container.children || []);
+  }}
+  const want = {want};
+  const mode = {mode};
+  const manual = {manual};
+  const norm = (value) => String(value == null ? "" : value).replace(/\s+/g, " ").trim();
+  const attrMatches = (el) => {{
+    let raw = el.getAttribute ? (el.getAttribute({key_attribute}) || "") : "";
+    if ({key_attribute} === "href" && !raw) {{
+      try {{
+        const link = el.querySelector ? el.querySelector("a[href]") : null;
+        if (link) raw = link.getAttribute("href") || "";
+      }} catch (_) {{}}
+    }}
+    if (raw === want) return true;
+    if ({key_attribute} === "href") {{
+      try {{ if (el.href === want) return true; }} catch (_) {{}}
+      try {{ if (new URL(raw, doc.baseURI).href === want) return true; }} catch (_) {{}}
+    }}
+    return false;
+  }};
+  const matches = items.filter((el) => {{
+    if (!el || el.nodeType !== 1) return false;
+    if (manual) return true;
+    if (mode === "attribute") return attrMatches(el);
+    const text = norm(el.innerText != null ? el.innerText : el.textContent);
+    if (mode === "text") return text === norm(want);
+    return text.indexOf(norm(want)) >= 0;
+  }});
+  if (!matches.length) return JSON.stringify({{ ok: false, error: "target_not_found" }});
+  const visible = matches.filter(__keresVisible);
+  let chosen = manual
+    ? (visible[0] || matches[0])
+    : (matches.length === 1 ? matches[0] : (visible.length === 1 ? visible[0] : null));
+  if (!chosen) return JSON.stringify({{ ok: false, error: "target_ambiguous", count: matches.length }});
+  const actionSel = {action};
+  if (actionSel) {{
+    const actions = __keresResolveAll(chosen, actionSel);
+    if (!actions.length) return JSON.stringify({{ ok: false, error: "action_not_found" }});
+    if (actions.length > 1) return JSON.stringify({{ ok: false, error: "action_ambiguous" }});
+    chosen = actions[0];
+  }}
+  const selector = __keresCssPath(chosen);
+  if (!selector) return JSON.stringify({{ ok: false, error: "target_unresolved" }});
+  return JSON.stringify({{ ok: true, selector: selector }});
+}})()"#,
+        helpers = crate::engines::protocol::js::shadow_query_helpers(),
+        manual = if manual { "true" } else { "false" }
+    )
+}
+
+/// Resolve one dynamic step before its operation is built. The returned step
+/// carries the fresh CSS selector; the recording itself is never mutated.
+fn resolve_dynamic_step(
+    automation: &Arc<AutomationManager>,
+    session_id: &str,
+    page_id: &str,
+    step: &HumanStep,
+    vars: &HashMap<String, String>,
+    clipboard: Option<&str>,
+    run_opts: Option<&PlaybackRunOptions>,
+) -> Result<HumanStep, KeresError> {
+    let target = step
+        .dynamic
+        .as_ref()
+        .ok_or_else(|| KeresError::invalid_argument("dynamic target is missing"))?;
+    target.validate()?;
+    let manual = vars.get("event_manual").map(String::as_str) == Some("1");
+    let value = substitute_vars(&target.value, vars, clipboard);
+    if !manual && value.trim().is_empty() {
+        return Err(KeresError::new(
+            "DYNAMIC_TARGET_EMPTY",
+            crate::errors::ErrorCategory::Automation,
+            "the watched item did not provide a value to match",
+        ));
+    }
+    if manual {
+        log::info!(
+            "human playback: manual watch run uses the first current item for step {}",
+            step.seq
+        );
+    }
+    let script = dynamic_target_script(target, &value, step.frame_selector.as_deref(), manual);
+    let deadline = Instant::now() + Duration::from_millis(AUTO_WAIT_TIMEOUT_MS);
+    loop {
+        if run_opts.map(PlaybackRunOptions::cancelled).unwrap_or(false) {
+            return Err(KeresError::action_cancelled("the replay"));
+        }
+        let result = automation.execute(crate::automation::model::AutomationRequest {
+            session_id: session_id.to_string(),
+            action_id: None,
+            operation: AutomationOperation::Evaluate {
+                page_id: page_id.to_string(),
+                script: script.clone(),
+            },
+        })?;
+        if result.status != crate::automation::model::ActionStatus::Completed {
+            return Err(KeresError::new(
+                "DYNAMIC_TARGET_FAILED",
+                crate::errors::ErrorCategory::Automation,
+                result
+                    .error
+                    .map(|error| error.message)
+                    .unwrap_or_else(|| "could not resolve the watched item".to_string()),
+            ));
+        }
+        let raw = result.data.as_ref().map(evaluate_text).unwrap_or_default();
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if parsed.get("ok").and_then(serde_json::Value::as_bool) == Some(true) {
+                if let Some(selector) = parsed
+                    .get("selector")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|selector| !selector.is_empty())
+                {
+                    let mut resolved = step.clone();
+                    resolved.selector = Some(selector.to_string());
+                    resolved.locator = Some(Locator::Css {
+                        selector: selector.to_string(),
+                    });
+                    resolved.dynamic = None;
+                    return Ok(resolved);
+                }
+            }
+            if let Some(error) = parsed.get("error").and_then(serde_json::Value::as_str) {
+                let retry = matches!(error, "container_not_found" | "target_not_found");
+                if !retry {
+                    let message = match error {
+                        "target_ambiguous" => {
+                            "more than one watched item matches; narrow the item selector"
+                                .to_string()
+                        }
+                        "frame_blocked" => {
+                            "the watched area is in a frame Keres cannot read".to_string()
+                        }
+                        "frame_not_found" => {
+                            "the watched area frame is not on the page".to_string()
+                        }
+                        "target_unresolved" => {
+                            "the watched item could not be addressed".to_string()
+                        }
+                        _ => "the watched item could not be found".to_string(),
+                    };
+                    return Err(KeresError::new(
+                        "DYNAMIC_TARGET_FAILED",
+                        crate::errors::ErrorCategory::Automation,
+                        message,
+                    ));
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(KeresError::new(
+                "DYNAMIC_TARGET_NOT_FOUND",
+                crate::errors::ErrorCategory::Automation,
+                if manual {
+                    "the watched area has no item to use for a manual run - add one or run from the watch"
+                        .to_string()
+                } else {
+                    "the watched item did not appear before the timeout".to_string()
+                },
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 fn target_for(step: &HumanStep) -> Option<ElementTarget> {
@@ -6439,6 +6722,13 @@ struct ReplayEnv<'a> {
 /// Mutable run state exposed to the AI runner and branch runner. The main loop
 /// still owns the locals; it lends them for each call so old behavior and
 /// borrow scopes stay unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JsonOutputShape {
+    Any,
+    Array,
+    Object,
+}
+
 struct ReplayState<'a> {
     vars: &'a mut HashMap<String, String>,
     page_id: &'a mut String,
@@ -6449,6 +6739,7 @@ struct ReplayState<'a> {
     ai_fixes: &'a mut Vec<AiFixRecord>,
     ai_runs: &'a mut Vec<crate::human::promote::AiRunCapture>,
     run_jobs: &'a RunJobLedger,
+    json_contracts: &'a HashMap<String, JsonOutputShape>,
 }
 
 /// The one AI execution path for top-level and Conditions branch steps.
@@ -6470,6 +6761,18 @@ fn run_ai_step(
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_default();
+    let json_shape = ai_json_output_shape(step, &var_names, prompt_raw, state.json_contracts);
+    let expects_json = json_shape != JsonOutputShape::Any
+        || step
+            .meta
+            .get("outputFormat")
+            .is_some_and(|value| value.to_ascii_lowercase().starts_with("json"))
+        || looks_like_json_ai_request(prompt_raw)
+        || var_names
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .any(|name| state.json_contracts.contains_key(name));
     let prompt = strip_own_output_tokens(
         &substitute_vars(prompt_raw, state.vars, read_clipboard().as_deref()),
         &var_names,
@@ -6494,6 +6797,31 @@ fn run_ai_step(
             step.seq
         )));
     }
+    let prompt = match step
+        .meta
+        .get("doneWhen")
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+    {
+        Some(done_when) => {
+            format!("{prompt}\n\nCompletion condition for this subtask: {done_when}")
+        }
+        None => prompt,
+    };
+    let output_contract = if expects_json {
+        Some(match json_shape {
+            JsonOutputShape::Array => {
+                "Return ONLY a valid JSON array value - do not wrap it in an object. No prose or markdown fences."
+            }
+            JsonOutputShape::Object => {
+                "Return ONLY a valid JSON object value. No prose or markdown fences."
+            }
+            JsonOutputShape::Any => "Return ONLY valid JSON. No prose or markdown fences.",
+        })
+    } else {
+        None
+    };
+
     let Some(manager) = env.ai else {
         return Err(KeresError::invalid_argument(AI_PROVIDER_REQUIRED_MSG));
     };
@@ -6532,12 +6860,23 @@ fn run_ai_step(
         if place.is_top_level() { flow } else { None },
         &attached_files,
         env.options,
+        output_contract,
     );
     state.usage.merge(&outcome.usage);
     if place.is_top_level() {
         state.ai_runs.push(crate::human::promote::AiRunCapture {
             seq: step.seq,
-            prompt: prompt.clone(),
+            prompt: step.value.clone().unwrap_or_default(),
+            label: step
+                .label
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("")
+                .to_string(),
+            succeeded: outcome.text.is_some()
+                && outcome.error.is_none()
+                && outcome.goto_seq.is_none(),
             var_names: var_names.clone(),
             actions: outcome.actions.clone(),
             record_kinds: outcome
@@ -6581,7 +6920,7 @@ fn run_ai_step(
     }
     let Some(final_text) = outcome.text else {
         log::warn!(
-            "human playback: AI step {} produced no model result — pausing",
+            "human playback: AI step {} produced no model result - pausing",
             step.seq
         );
         return Err(KeresError::internal(
@@ -6590,8 +6929,522 @@ fn run_ai_step(
                 .unwrap_or_else(|| AI_PROVIDER_REQUIRED_MSG.to_string()),
         ));
     };
-    distribute_ai_output(&var_names, &final_text, state.vars);
+    let final_text = if expects_json {
+        match normalize_ai_json_for_shape(&final_text, json_shape, &var_names) {
+            Ok(normalized) => normalized,
+            Err(reason) => {
+                return Err(KeresError::invalid_argument(format!(
+                    "AI step {} expected JSON output: {reason}",
+                    step.seq
+                )));
+            }
+        }
+    } else if starts_like_json_text(&final_text) {
+        normalize_ai_json_text(&final_text).unwrap_or(final_text)
+    } else {
+        final_text
+    };
+    let single_var: Vec<&str> = var_names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    if json_shape != JsonOutputShape::Any && single_var.len() == 1 {
+        state.vars.insert(single_var[0].to_string(), final_text);
+    } else {
+        distribute_ai_output(&var_names, &final_text, state.vars);
+    }
     Ok(StepEffect::Continue)
+}
+
+fn recorder_answer_shape(var_names: &str, output_contract: Option<&str>) -> String {
+    match output_contract {
+        Some(contract) => {
+            let names: Vec<&str> = var_names
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .collect();
+            if names.len() <= 1 {
+                match names.first() {
+                    Some(name) => format!(
+                        "Return ONLY the value for variable `{name}` - do not wrap it in an object. {contract}"
+                    ),
+                    None => format!(
+                        "Return ONLY the requested answer value - no wrapper object. {contract}"
+                    ),
+                }
+            } else {
+                format!(
+                    "Variables requested ({var_names}): return a JSON object mapping each exact name to its value. {contract}"
+                )
+            }
+        }
+        None => {
+            if var_names.trim().is_empty() {
+                "Return a JSON object mapping answer names to values (e.g. {\"username\": \"...\", \"password\": \"...\"}) - every key you return becomes a saved value later steps can use. Otherwise return just the value.".to_string()
+            } else {
+                format!("Variables requested ({var_names}): return JSON like {{\"var1\":\"value1\"}} for several, or just the value for one.")
+            }
+        }
+    }
+}
+
+/// Expected shape of one AI step's JSON output. `Any` keeps the old
+/// normalize-but-do-not-reshape behavior for callers that never specified a
+/// shape.
+fn ai_json_output_shape(
+    step: &HumanStep,
+    var_names: &str,
+    prompt_raw: &str,
+    contracts: &HashMap<String, JsonOutputShape>,
+) -> JsonOutputShape {
+    if let Some(shape) = step.meta.get("outputShape") {
+        match shape.trim().to_ascii_lowercase().as_str() {
+            "array" | "json-array" | "jsonarray" | "list" => return JsonOutputShape::Array,
+            "object" | "json-object" | "jsonobject" | "map" => return JsonOutputShape::Object,
+            _ => {}
+        }
+    }
+    if let Some(format) = step.meta.get("outputFormat") {
+        match format.trim().to_ascii_lowercase().as_str() {
+            "json-array" | "jsonarray" | "array" | "json-list" => {
+                return JsonOutputShape::Array;
+            }
+            "json-object" | "jsonobject" | "object" => return JsonOutputShape::Object,
+            _ => {}
+        }
+    }
+    if prompt_requests_json_array(prompt_raw) {
+        return JsonOutputShape::Array;
+    }
+    if prompt_requests_json_object(prompt_raw) {
+        return JsonOutputShape::Object;
+    }
+    for name in var_names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        if let Some(shape) = contracts.get(name) {
+            if *shape != JsonOutputShape::Any {
+                return *shape;
+            }
+        }
+    }
+    JsonOutputShape::Any
+}
+
+/// AI variables consumed by Script `parse_json(...)` calls, mapped to the
+/// shape the consuming script needs. Array detection traces
+/// `let batch = parse_json(var)` aliases used in `for ... in batch`.
+fn parse_json_contracts(steps: &[HumanStep]) -> HashMap<String, JsonOutputShape> {
+    let mut contracts = HashMap::new();
+    for step in steps {
+        let Some(source) = step.script.as_ref().map(|spec| spec.source.as_str()) else {
+            continue;
+        };
+        let iterables = for_loop_iterables(source);
+        let mut offset = 0usize;
+        while let Some(relative) = source[offset..].find("parse_json(") {
+            let index = offset + relative;
+            let after = source[index + "parse_json(".len()..].trim_start();
+            let after = after
+                .strip_prefix('"')
+                .or_else(|| after.strip_prefix('\''))
+                .unwrap_or(after);
+            let ident: String = after
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            if !ident.is_empty() {
+                let before = &source[..index];
+                let expects_array = parse_json_directly_iterated(before)
+                    || assignment_alias_before(before)
+                        .is_some_and(|alias| iterables.contains(&alias));
+                let shape = if expects_array {
+                    JsonOutputShape::Array
+                } else {
+                    JsonOutputShape::Any
+                };
+                match contracts.entry(ident) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(shape);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut entry) => {
+                        if shape == JsonOutputShape::Array {
+                            entry.insert(JsonOutputShape::Array);
+                        }
+                    }
+                }
+            }
+            offset = index + "parse_json(".len();
+        }
+    }
+    contracts
+}
+
+fn for_loop_iterables(source: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let mut offset = 0usize;
+    while let Some(relative) = source[offset..].find("for ") {
+        let index = offset + relative;
+        let after = source[index + 4..].trim_start();
+        let iter_name: String = after
+            .chars()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+            .collect();
+        if !iter_name.is_empty() {
+            let after_name = after[iter_name.len()..].trim_start();
+            if let Some(rest) = after_name.strip_prefix("in") {
+                let first = rest.chars().next();
+                if first.is_some_and(char::is_whitespace) {
+                    let iterable_text = rest.trim_start();
+                    if !iterable_text.starts_with('[') && !iterable_text.starts_with('(') {
+                        let iterable: String = iterable_text
+                            .chars()
+                            .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                            .collect();
+                        if !iterable.is_empty() {
+                            out.insert(iterable);
+                        }
+                    }
+                }
+            }
+        }
+        offset = index + 4;
+    }
+    out
+}
+
+fn assignment_alias_before(before: &str) -> Option<String> {
+    let lhs = before.trim_end().strip_suffix('=')?.trim_end();
+    let name: String = lhs
+        .chars()
+        .rev()
+        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+        .collect::<String>()
+        .chars()
+        .rev()
+        .collect();
+    if name.is_empty() {
+        return None;
+    }
+    let prefix = &lhs[..lhs.len().saturating_sub(name.len())];
+    let token = prefix
+        .trim_end()
+        .rsplit(|ch: char| ch.is_whitespace() || ch == ';' || ch == '{')
+        .next()
+        .unwrap_or("");
+    (token == "let").then_some(name)
+}
+
+fn parse_json_directly_iterated(before: &str) -> bool {
+    let trimmed = before.trim_end();
+    let Some(without_in) = trimmed.strip_suffix("in") else {
+        return false;
+    };
+    if !without_in.chars().last().is_some_and(char::is_whitespace) {
+        return false;
+    }
+    let prior = without_in.trim_end();
+    prior.rfind("for ").is_some_and(|position| {
+        let tail = &prior[position + 4..];
+        !tail.contains(';') && !tail.contains('{')
+    })
+}
+
+fn prompt_requests_json_array(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    lower.contains("json array")
+        || lower.contains("json-array")
+        || lower.contains("json list")
+        || lower.contains("array of objects")
+        || lower.contains("array of json")
+        || lower.contains("array string")
+        || (lower.contains("return") && lower.contains("as an array"))
+}
+
+fn prompt_requests_json_object(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    !prompt_requests_json_array(prompt)
+        && (lower.contains("json object") || lower.contains("json-object"))
+}
+
+fn looks_like_json_ai_request(prompt: &str) -> bool {
+    let lower = prompt.to_ascii_lowercase();
+    lower.contains("json")
+        && ["return", "array", "object", "format", "output"]
+            .iter()
+            .any(|word| lower.contains(word))
+}
+
+fn starts_like_json_text(text: &str) -> bool {
+    let trimmed = text.trim_start().trim_start_matches('\u{feff}');
+    trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with("```")
+}
+
+fn extract_ai_json_value(raw: &str) -> Result<serde_json::Value, String> {
+    let trimmed = raw.trim().trim_start_matches('\u{feff}').trim();
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        return Ok(value);
+    }
+    let unfenced = strip_markdown_json_fence(trimmed);
+    let candidate = unfenced.trim();
+    if candidate != trimmed {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(candidate) {
+            return Ok(value);
+        }
+    }
+    let Some(start) = candidate
+        .char_indices()
+        .find_map(|(index, ch)| (ch == '{' || ch == '[').then_some(index))
+    else {
+        return Err("no JSON object or array found".to_string());
+    };
+    let slice = &candidate[start..];
+    let mut stream = serde_json::Deserializer::from_str(slice).into_iter::<serde_json::Value>();
+    match stream.next() {
+        Some(Ok(value)) => {
+            let consumed = stream.byte_offset();
+            let rest = slice[consumed..].trim().trim_start_matches("```").trim();
+            if starts_like_json_value(rest) {
+                return Err("multiple JSON values found in model output".to_string());
+            }
+            Ok(value)
+        }
+        Some(Err(err)) => Err(format!("not valid JSON: {err}")),
+        None => Err("no JSON value found".to_string()),
+    }
+}
+
+fn json_value_kind(value: &serde_json::Value) -> &'static str {
+    match value {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "a boolean",
+        serde_json::Value::Number(_) => "a number",
+        serde_json::Value::String(_) => "a string",
+        serde_json::Value::Array(_) => "an array",
+        serde_json::Value::Object(_) => "an object",
+    }
+}
+
+const MAX_AI_JSON_WRAPPER_DEPTH: usize = 6;
+
+fn json_string_contains_json(text: &str) -> bool {
+    let trimmed = text.trim().trim_start_matches('\u{feff}');
+    trimmed.starts_with('{') || trimmed.starts_with('[') || trimmed.starts_with("```")
+}
+
+fn shape_error(shape: JsonOutputShape, returned: &str) -> String {
+    match shape {
+        JsonOutputShape::Array => format!("expected a JSON array, model returned {returned}"),
+        JsonOutputShape::Object => format!("expected a JSON object, model returned {returned}"),
+        JsonOutputShape::Any => "expected valid JSON".to_string(),
+    }
+}
+
+fn coerce_output_value(
+    value: serde_json::Value,
+    shape: JsonOutputShape,
+    var_names: &[&str],
+    depth: usize,
+) -> Result<serde_json::Value, String> {
+    if depth > MAX_AI_JSON_WRAPPER_DEPTH {
+        return Err("JSON output nested too deeply to unwrap safely".to_string());
+    }
+    match value {
+        serde_json::Value::String(text) => {
+            if json_string_contains_json(&text) {
+                if let Ok(inner) = extract_ai_json_value(&text) {
+                    return coerce_output_value(inner, shape, var_names, depth + 1);
+                }
+            }
+            if shape == JsonOutputShape::Any {
+                Ok(serde_json::Value::String(text))
+            } else {
+                Err(shape_error(shape, "a string without JSON data"))
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if var_names.len() == 1 {
+                let key = var_names[0];
+                let found = map.get(key).cloned().or_else(|| {
+                    map.iter()
+                        .find(|(candidate, _)| candidate.eq_ignore_ascii_case(key))
+                        .map(|(_, entry)| entry.clone())
+                });
+                if let Some(inner) = found {
+                    return coerce_output_value(inner, shape, &[], depth + 1);
+                }
+            }
+            match shape {
+                JsonOutputShape::Any => Ok(serde_json::Value::Object(map)),
+                JsonOutputShape::Object => Ok(serde_json::Value::Object(map)),
+                JsonOutputShape::Array => {
+                    const KNOWN_ARRAY_KEYS: [&str; 12] = [
+                        "candidates",
+                        "records",
+                        "results",
+                        "items",
+                        "rows",
+                        "leads",
+                        "agencies",
+                        "businesses",
+                        "data",
+                        "list",
+                        "output",
+                        "outputs",
+                    ];
+                    let known_keys: Vec<String> = KNOWN_ARRAY_KEYS
+                        .iter()
+                        .filter(|key| map.contains_key(**key))
+                        .map(|key| (*key).to_string())
+                        .collect();
+                    if known_keys.len() == 1 {
+                        let inner = map
+                            .get(&known_keys[0])
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        return coerce_output_value(inner, shape, &[], depth + 1);
+                    }
+                    if known_keys.len() > 1 {
+                        return Err(format!(
+                            "expected one JSON array, model returned multiple array fields: {}",
+                            known_keys.join(", ")
+                        ));
+                    }
+                    let array_keys: Vec<String> = map
+                        .iter()
+                        .filter(|(_, entry)| entry.is_array())
+                        .map(|(key, _)| key.clone())
+                        .collect();
+                    if array_keys.len() == 1 {
+                        let inner = map
+                            .get(&array_keys[0])
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        return coerce_output_value(inner, shape, &[], depth + 1);
+                    }
+                    if map.len() == 1 {
+                        let inner = map
+                            .values()
+                            .next()
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null);
+                        return coerce_output_value(inner, shape, &[], depth + 1);
+                    }
+                    if array_keys.is_empty() {
+                        let keys: Vec<&str> = map.keys().map(String::as_str).take(8).collect();
+                        return Err(format!(
+                            "expected a JSON array, model returned an object with keys: {}",
+                            if keys.is_empty() {
+                                "(none)".to_string()
+                            } else {
+                                keys.join(", ")
+                            }
+                        ));
+                    }
+                    Err(format!(
+                        "expected one JSON array, model returned multiple array fields: {}",
+                        array_keys.join(", ")
+                    ))
+                }
+            }
+        }
+        serde_json::Value::Array(items) => match shape {
+            JsonOutputShape::Array | JsonOutputShape::Any => Ok(serde_json::Value::Array(items)),
+            JsonOutputShape::Object => Err(shape_error(shape, "an array")),
+        },
+        other => {
+            if shape == JsonOutputShape::Any {
+                Ok(other)
+            } else {
+                Err(shape_error(shape, json_value_kind(&other)))
+            }
+        }
+    }
+}
+
+/// Returns one canonical JSON value from model text. Accepts raw JSON, fenced
+/// JSON, leading prose before a JSON object/array, and trailing prose/fences;
+/// rejects a second JSON value so ambiguous multi-answer output is not silently
+/// truncated.
+pub(crate) fn normalize_ai_json_text(raw: &str) -> Result<String, String> {
+    let value = extract_ai_json_value(raw)?;
+    serde_json::to_string(&value).map_err(|err| err.to_string())
+}
+
+fn normalize_ai_json_for_shape(
+    raw: &str,
+    shape: JsonOutputShape,
+    var_names: &str,
+) -> Result<String, String> {
+    let requested: Vec<&str> = var_names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    let value = extract_ai_json_value(raw)?;
+    let value = coerce_output_value(value, shape, &requested, 0)?;
+    serde_json::to_string(&value).map_err(|err| err.to_string())
+}
+
+fn strip_markdown_json_fence(text: &str) -> String {
+    let Some(fence_start) = text.find("```") else {
+        return text.to_string();
+    };
+    let after_open = &text[fence_start + 3..];
+    let body_start = after_open
+        .find('\n')
+        .map(|newline| newline + 1)
+        .unwrap_or(after_open.len());
+    let body = &after_open[body_start..];
+    match body.rfind("```") {
+        Some(close) => body[..close].trim().to_string(),
+        None => body.trim().to_string(),
+    }
+}
+
+fn starts_like_json_value(text: &str) -> bool {
+    let Some(first) = text.chars().next() else {
+        return false;
+    };
+    matches!(first, '{' | '[' | '"' | '-' | '0'..='9')
+        || text.starts_with("true")
+        || text.starts_with("false")
+        || text.starts_with("null")
+}
+
+/// Stores a Script step output. Multiple comma-separated names expect a JSON
+/// object map; a single name keeps the raw output string (including JSON).
+fn distribute_script_output(
+    var_names: &str,
+    output: &str,
+    vars: &mut HashMap<String, String>,
+) -> Result<(), KeresError> {
+    let names: Vec<&str> = var_names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.len() > 1 {
+        if let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_str::<serde_json::Value>(output.trim())
+        {
+            for (key, value) in map {
+                if names.contains(&key.as_str()) {
+                    vars.insert(key, json_scalar_string(&value));
+                }
+            }
+            return Ok(());
+        }
+        return Err(KeresError::invalid_argument(format!(
+            "script step declares multiple outputs ({var_names}) but did not return a JSON object"
+        )));
+    }
+    vars.insert(var_names.trim().to_string(), output.to_string());
+    Ok(())
 }
 
 fn run_branch_actions(
@@ -7287,12 +8140,33 @@ pub fn execute_step(
             .unwrap_or(false)
             .then(|| KeresError::action_cancelled("the replay"))
     };
+    // Container new-tab mode pre-opens the item and feeds the same event
+    // variables; the recorded dynamic click is already satisfied. Skipping
+    // it keeps subsequent steps on the pre-opened item tab.
+    if step.dynamic.is_some() && vars.get("event_preopened").map(String::as_str) == Some("1") {
+        return Ok(StepRecovery::Direct);
+    }
     let clipboard_text = read_clipboard();
+    let dynamic_step;
+    let step = if step.dynamic.is_some() {
+        dynamic_step = resolve_dynamic_step(
+            automation,
+            session_id,
+            page_id,
+            step,
+            vars,
+            clipboard_text.as_deref(),
+            run_opts,
+        )?;
+        &dynamic_step
+    } else {
+        step
+    };
     let resolve =
         |raw: Option<&String>| raw.map(|s| substitute_vars(s, vars, clipboard_text.as_deref()));
-    if step.kind == HumanStepKind::App {
+    if step.kind == HumanStepKind::App || step.kind == HumanStepKind::Notify {
         return Err(KeresError::invalid_argument(
-            "App steps run at the top level of a workflow - move this action out of the branch",
+            "App and alert steps run at the top level of a workflow - move this action out of the branch",
         ));
     }
 
@@ -7813,7 +8687,7 @@ pub fn execute_step(
             let ctx = std::sync::Arc::new(real_ctx);
             match crate::human::script::run_script(&spec.source, &scope_vars, ctx) {
                 Ok(output) => {
-                    vars.insert(var_name, output);
+                    distribute_script_output(&var_name, &output, vars)?;
                     return Ok(StepRecovery::Direct);
                 }
                 Err(error) => {
@@ -7915,12 +8789,10 @@ pub fn execute_step(
             }
             return Ok(StepRecovery::Direct);
         }
-        HumanStepKind::App => {
-            // App actions need the Composio manager, which only the main loop
-            // wires. Refuse inside If/branch actions instead of silently
-            // skipping an external side effect.
+        HumanStepKind::App | HumanStepKind::Notify => {
+            // App/alert actions need managers only the main loop wires.
             return Err(KeresError::invalid_argument(
-                "App steps run at the top level of a workflow - move this action out of the branch",
+                "App and alert steps run at the top level of a workflow - move this action out of the branch",
             ));
         }
         HumanStepKind::Ai => {
@@ -8379,8 +9251,41 @@ pub fn execute_step(
             if path_resolved.trim().is_empty() {
                 return Err(KeresError::invalid_argument("write step has no path"));
             }
-            // Determine out_path: if absolute use as-is (ensure parent exists), else temp dir with safe base
-            let out_path = if std::path::Path::new(&path_resolved).is_absolute() {
+            let workspace_scope = step
+                .meta
+                .get("writeScope")
+                .map(|value| value == "workspace")
+                .unwrap_or(false);
+            // Workspace-scoped output is the only write path used by watches:
+            // it can never escape the active workspace's saved-files root.
+            let out_path = if workspace_scope {
+                let storage = storage.ok_or_else(|| {
+                    KeresError::storage("workspace storage is unavailable for this run")
+                })?;
+                let root = storage.ai_files_dir.clone();
+                std::fs::create_dir_all(&root).map_err(|error| {
+                    KeresError::storage(format!(
+                        "unable to open the saved-files workspace: {error}"
+                    ))
+                })?;
+                let requested = std::path::Path::new(path_resolved.trim());
+                if requested.is_absolute()
+                    || requested
+                        .components()
+                        .any(|component| !matches!(component, std::path::Component::Normal(_)))
+                {
+                    return Err(KeresError::invalid_argument(
+                        "watch output must stay inside the active workspace",
+                    ));
+                }
+                let target = root.join(requested);
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent).map_err(|error| {
+                        KeresError::storage(format!("unable to create the output folder: {error}"))
+                    })?;
+                }
+                target
+            } else if std::path::Path::new(&path_resolved).is_absolute() {
                 let p = std::path::PathBuf::from(&path_resolved);
                 if let Some(parent) = p.parent() {
                     let _ = std::fs::create_dir_all(parent);
@@ -9698,6 +10603,7 @@ pub fn playback_recording_with_ai(
     // variable/page-blind AI steps). The shared API keeps live callers
     // unchanged; browserless commands pass empty session/page ids.
     let live = !session_id.trim().is_empty() && !initial_page_id.trim().is_empty();
+    let workspace_id = storage.as_ref().map(|paths| paths.workspace_id.clone());
     // Billed usage for every model call this run makes (AI steps + scoped
     // repairs), per answering model. Empty = fully free run.
     let mut usage_log = UsageLog::default();
@@ -9720,6 +10626,7 @@ pub fn playback_recording_with_ai(
     // Paid job calls, shared by every AI step of THIS run: the same job with
     // the same inputs is charged once per run, not once per step.
     let run_jobs = RunJobLedger::default();
+    let json_contracts = parse_json_contracts(&recording.steps);
     let env = ReplayEnv {
         automation,
         sessions,
@@ -9885,6 +10792,112 @@ pub fn playback_recording_with_ai(
         }
 
         match step.kind {
+            HumanStepKind::Notify => {
+                let seq = step.seq;
+                let Some(spec) = step.alert.as_ref() else {
+                    failed_step = Some(seq);
+                    error = Some("this alert step has no message configured".to_string());
+                    break;
+                };
+                // Name the real missing values before rendering. Checking the
+                // rendered text with `contains("{{")` was both vague and prone
+                // to false positives when a saved value itself contained
+                // braces. The raw template is the authoritative contract.
+                let mut missing = find_unresolved_placeholders(&spec.title, &vars);
+                for name in find_unresolved_placeholders(&spec.message, &vars) {
+                    if !missing.contains(&name) {
+                        missing.push(name);
+                    }
+                }
+                if !missing.is_empty() {
+                    let list = missing
+                        .iter()
+                        .map(|name| match suggest_placeholder(name, &vars) {
+                            Some(similar) => {
+                                format!("{{{{{name}}}}} (did you mean {{{{{similar}}}}})")
+                            }
+                            None => format!("{{{{{name}}}}}"),
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    log::warn!(
+                        "human playback: alert step {} has no value for {}",
+                        seq,
+                        list
+                    );
+                    if spec.stop_on_failure {
+                        failed_step = Some(seq);
+                        error = Some(format!(
+                            "the alert references values this run does not have: {list}. Add the step that creates them or remove them from the alert."
+                        ));
+                        break;
+                    }
+                    // Non-critical alerts still send their readable part. This
+                    // keeps an older watch useful even when one captured page
+                    // value was never persisted instead of silently losing the
+                    // whole notification or failing the task.
+                    log::warn!("human playback: alert step {seq} will omit the missing values");
+                }
+                let clipboard = read_clipboard();
+                let title = if missing.is_empty() {
+                    substitute_vars(&spec.title, &vars, clipboard.as_deref())
+                } else {
+                    substitute_vars_lossy(&spec.title, &vars, clipboard.as_deref())
+                };
+                let message = if missing.is_empty() {
+                    substitute_vars(&spec.message, &vars, clipboard.as_deref())
+                } else {
+                    substitute_vars_lossy(&spec.message, &vars, clipboard.as_deref())
+                };
+                if title.trim().is_empty() && message.trim().is_empty() {
+                    log::warn!("human playback: alert step {seq} has no readable content");
+                    completed += 1;
+                    step_idx += 1;
+                    continue;
+                }
+                if title.contains("{{") || message.contains("{{") {
+                    let message = "the alert has an unreadable value; remove the stray {{ from its title or message"
+                        .to_string();
+                    if spec.stop_on_failure {
+                        failed_step = Some(seq);
+                        error = Some(message);
+                        break;
+                    }
+                    log::warn!("human playback: alert step {seq} skipped: {message}");
+                    completed += 1;
+                    step_idx += 1;
+                    continue;
+                }
+                let rendered = crate::tasks::alert::AlertStep {
+                    title,
+                    message,
+                    ..spec.clone()
+                };
+                let ctx = crate::tasks::alert::AlertContext {
+                    task_id: vars.get("task_id").map(String::as_str),
+                    task_name: &recording.name,
+                    step_seq: Some(seq),
+                    workspace_id: workspace_id.as_deref(),
+                    run_id: Some(options.run_id.as_str()),
+                };
+                match crate::tasks::alert::send_alert_step(
+                    &rendered,
+                    &ctx,
+                    env.composio,
+                    options.alert_sink.as_deref(),
+                ) {
+                    Ok(()) => {
+                        completed += 1;
+                        step_idx += 1;
+                        continue;
+                    }
+                    Err(error_value) => {
+                        failed_step = Some(seq);
+                        error = Some(error_value.message);
+                        break;
+                    }
+                }
+            }
             HumanStepKind::App => {
                 // Explicit App node (ADR-074): deterministic connector call,
                 let seq = step.seq;
@@ -9961,7 +10974,7 @@ pub fn playback_recording_with_ai(
             }
             HumanStepKind::Ai => {
                 let goto_targets: Vec<u32> = recording.steps.iter().map(|s| s.seq).collect();
-                let flow = flow_overview(&recording.steps);
+                let flow = flow_overview(&recording.steps, step.seq);
                 let effect = {
                     let mut state = ReplayState {
                         vars: &mut vars,
@@ -9973,6 +10986,7 @@ pub fn playback_recording_with_ai(
                         ai_fixes: &mut ai_fixes,
                         ai_runs: &mut ai_runs,
                         run_jobs: &run_jobs,
+                        json_contracts: &json_contracts,
                     };
                     run_ai_step(
                         &env,
@@ -10278,6 +11292,7 @@ pub fn playback_recording_with_ai(
                                     ai_fixes: &mut ai_fixes,
                                     ai_runs: &mut ai_runs,
                                     run_jobs: &run_jobs,
+                                    json_contracts: &json_contracts,
                                 };
                                 let (restart, fatal) =
                                     run_branch_actions(&env, &mut state, step.seq, actions);
@@ -10311,6 +11326,7 @@ pub fn playback_recording_with_ai(
                                     ai_fixes: &mut ai_fixes,
                                     ai_runs: &mut ai_runs,
                                     run_jobs: &run_jobs,
+                                    json_contracts: &json_contracts,
                                 };
                                 let (restart, fatal) =
                                     run_branch_actions(&env, &mut state, step.seq, &else_actions);
@@ -10390,6 +11406,7 @@ pub fn playback_recording_with_ai(
                             ai_fixes: &mut ai_fixes,
                             ai_runs: &mut ai_runs,
                             run_jobs: &run_jobs,
+                            json_contracts: &json_contracts,
                         };
                         let (restart_requested, fatal) =
                             run_branch_actions(&env, &mut state, step.seq, &steps_json);
@@ -10885,13 +11902,9 @@ pub fn playback_recording_with_ai(
 
     let usage = usage_log.slices();
     let (cost_micro_usd, cost_exact) = pricing::cost_slices(&usage);
-    // Promotion verdicts: full success only. A stopped or failed run keeps
-    // its AI steps — its actions prove nothing.
-    let promotables = if failed_step.is_none() && error.is_none() {
-        crate::human::promote::build_candidates(recording, &ai_runs, &vars)
-    } else {
-        Vec::new()
-    };
+    // Promotion verdicts are per AI subtask. A later failure never erases
+    // proof from subtasks that completed successfully before it.
+    let promotables = crate::human::promote::build_candidates(recording, &ai_runs, &vars);
     HumanPlaybackResult {
         completed,
         failed_step,
@@ -10959,6 +11972,8 @@ mod tests {
     fn sub_flow_allows_linear_steps_but_refuses_control_flow() {
         use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
         let step = |kind: HumanStepKind| HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind,
             label: None,
@@ -11041,6 +12056,92 @@ mod tests {
         assert!(script.contains("\"div.a > p\""));
         // No unwrap: the script itself never throws by construction.
         assert!(script.contains("catch"));
+    }
+
+    #[test]
+    fn dynamic_target_script_is_shadow_aware_and_quotes_the_value() {
+        let target = DynamicTarget {
+            container_selector: "ul.feed >>> li".into(),
+            action_selector: None,
+            item_selector: None,
+            key_attribute: "href".into(),
+            value: "{{event_key}}".into(),
+            match_mode: super::super::recording::DynamicMatchMode::Attribute,
+        };
+        let script =
+            dynamic_target_script(&target, "https://example.test/a\"b", Some("iframe"), false);
+        assert!(script.contains("__keresResolve"), "{script}");
+        assert!(script.contains("__keresDeepAll"), "{script}");
+        assert!(script.contains("target_ambiguous"), "{script}");
+        assert!(script.contains("https://example.test/a\\\"b"), "{script}");
+        assert!(script.contains("frame_not_found"), "{script}");
+    }
+
+    #[test]
+    fn manual_dynamic_target_uses_the_first_current_item() {
+        let target = DynamicTarget {
+            container_selector: "#feed".into(),
+            action_selector: None,
+            item_selector: None,
+            key_attribute: "href".into(),
+            value: "{{event_key}}".into(),
+            match_mode: super::super::recording::DynamicMatchMode::Attribute,
+        };
+        let script = dynamic_target_script(&target, "", None, true);
+        assert!(script.contains("const manual = true"), "{script}");
+        assert!(script.contains("visible[0] || matches[0]"), "{script}");
+    }
+
+    /// E2E fixture emitter: writes the exact resolver scripts the app uses so
+    /// the Playwright harness can execute them against a real DOM. Ignored by
+    /// default; run with `--ignored` and `KERES_DYNAMIC_SCRIPTS_OUT`.
+    #[test]
+    #[ignore]
+    fn emit_dynamic_target_scripts_for_e2e() {
+        let path = std::env::var("KERES_DYNAMIC_SCRIPTS_OUT")
+            .unwrap_or_else(|_| "target/e2e/dynamic-target-scripts.js".to_string());
+        let base = DynamicTarget {
+            container_selector: "#feed".into(),
+            action_selector: None,
+            item_selector: None,
+            key_attribute: "data-id".into(),
+            value: "{{event_key}}".into(),
+            match_mode: super::super::recording::DynamicMatchMode::Attribute,
+        };
+        let attribute = dynamic_target_script(&base, "b", None, false);
+        let missing = dynamic_target_script(&base, "missing", None, false);
+        let text = dynamic_target_script(
+            &DynamicTarget {
+                key_attribute: "text".into(),
+                match_mode: super::super::recording::DynamicMatchMode::Text,
+                ..base.clone()
+            },
+            "Beta",
+            None,
+            false,
+        );
+        let shadow = dynamic_target_script(
+            &DynamicTarget {
+                container_selector: "feed-list >>> #feed".into(),
+                action_selector: None,
+                ..base
+            },
+            "b",
+            None,
+            false,
+        );
+        let body = format!(
+            "window.__KERES_DYNAMIC_SCRIPTS = {{\n  attribute: {},\n  missing: {},\n  text: {},\n  shadow: {}\n}};\n",
+            serde_json::to_string(&attribute).unwrap(),
+            serde_json::to_string(&missing).unwrap(),
+            serde_json::to_string(&text).unwrap(),
+            serde_json::to_string(&shadow).unwrap(),
+        );
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&path, body).expect("write dynamic target E2E script");
+        println!("[dynamic-e2e] wrote {path}");
     }
 
     #[test]
@@ -12334,6 +13435,8 @@ mod tests {
                 tool_calls: vec![],
                 input_tokens: Some(1),
                 output_tokens: Some(1),
+
+                finish_reason: None,
             })
         });
         let conn = crate::agent::provider::ProviderConnection {
@@ -12392,6 +13495,8 @@ mod tests {
                 tool_calls: vec![],
                 input_tokens: Some(1),
                 output_tokens: Some(1),
+
+                finish_reason: None,
             })
         });
         assert!(forced_wrap_up_text(
@@ -12412,6 +13517,8 @@ mod tests {
                 tool_calls: vec![],
                 input_tokens: Some(1),
                 output_tokens: Some(1),
+
+                finish_reason: None,
             })
         });
         assert!(forced_wrap_up_text(
@@ -12648,6 +13755,8 @@ mod tests {
         seq: u32,
     ) -> super::super::recording::HumanStep {
         super::super::recording::HumanStep {
+            dynamic: None,
+            alert: None,
             seq,
             kind,
             label: None,
@@ -14345,9 +15454,9 @@ mod tests {
             loop_step(HumanStepKind::Navigate, 1),
             loop_step(HumanStepKind::Ai, 2),
         ];
-        let overview = flow_overview(&steps);
-        assert!(overview.contains('1'));
-        assert!(overview.contains('2'));
+        let overview = flow_overview(&steps, 2);
+        assert!(overview.contains("[done] 1."));
+        assert!(overview.contains("[current] 2."));
     }
 
     #[test]
@@ -14373,6 +15482,8 @@ mod tests {
         use super::super::recording::HumanStepKind;
         use crate::automation::model::Locator;
         let mut step = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Click,
             label: None,
@@ -14431,6 +15542,8 @@ mod tests {
         // Reddit's recorded path rotates utility classes; the custom tag is
         // stable and fill descends into its shadow tree.
         let step = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Fill,
             label: None,
@@ -14495,6 +15608,8 @@ mod tests {
     fn resilience_defaults_to_automatic() {
         use super::super::recording::{HumanStep, HumanStepKind};
         let step = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Click,
             label: None,
@@ -14547,6 +15662,29 @@ mod tests {
     }
 
     #[test]
+    fn script_multi_output_distributes_a_json_map() {
+        let mut vars = HashMap::new();
+        distribute_script_output(
+            "username,password,path",
+            r#"{"username":"ann","password":"s3cret","path":"accounts/a.json"}"#,
+            &mut vars,
+        )
+        .unwrap();
+        assert_eq!(vars.get("username").map(String::as_str), Some("ann"));
+        assert_eq!(vars.get("password").map(String::as_str), Some("s3cret"));
+        assert_eq!(
+            vars.get("path").map(String::as_str),
+            Some("accounts/a.json")
+        );
+    }
+
+    #[test]
+    fn script_multi_output_requires_an_object() {
+        let mut vars = HashMap::new();
+        assert!(distribute_script_output("a,b", "csv,values", &mut vars).is_err());
+    }
+
+    #[test]
     fn ai_output_csv_splits_by_position() {
         let mut vars = HashMap::new();
         distribute_ai_output("first, second", "a,b", &mut vars);
@@ -14566,6 +15704,110 @@ mod tests {
         let mut vars = HashMap::new();
         distribute_ai_output("summary", "hello world", &mut vars);
         assert_eq!(vars.get("summary").map(String::as_str), Some("hello world"));
+    }
+
+    #[test]
+    fn ai_json_output_normalizes_fences_prose_and_trailing_text() {
+        let raw = "Here is the batch:\n```json\n[{\"name\": \"Acme\"}]\n```\nNote: verified.";
+        assert_eq!(normalize_ai_json_text(raw).unwrap(), r#"[{"name":"Acme"}]"#);
+        let raw = "Batch follows [1, 2] -- trailing explanation";
+        assert_eq!(normalize_ai_json_text(raw).unwrap(), "[1,2]");
+    }
+
+    #[test]
+    fn ai_json_output_rejects_ambiguous_multiple_values_and_plain_text() {
+        assert!(normalize_ai_json_text("[1]\n[2]").is_err());
+        assert!(normalize_ai_json_text("no structured data here").is_err());
+    }
+
+    #[test]
+    fn ai_json_shape_unwraps_common_array_wrappers_and_rejects_ambiguity() {
+        let wrapped = r#"{"candidates":[{"name":"Acme"},{"name":"Beta"}],"note":"ok"}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(wrapped, JsonOutputShape::Array, "").unwrap(),
+            r#"[{"name":"Acme"},{"name":"Beta"}]"#
+        );
+        let generic = r#"{"anything":[1,2,3]}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(generic, JsonOutputShape::Array, "").unwrap(),
+            "[1,2,3]"
+        );
+        assert!(
+            normalize_ai_json_for_shape(r#"{"a":[1],"b":[2]}"#, JsonOutputShape::Array, "")
+                .is_err()
+        );
+        assert!(normalize_ai_json_for_shape(r#"{"a":1}"#, JsonOutputShape::Array, "").is_err());
+        assert!(normalize_ai_json_for_shape("[1]", JsonOutputShape::Object, "").is_err());
+    }
+
+    #[test]
+    fn ai_json_shape_unwraps_variable_keys_stringified_and_nested_json() {
+        let wrapped = r#"{"discovery_batch_2":[{"name":"Acme"}]}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(wrapped, JsonOutputShape::Array, "discovery_batch_2")
+                .unwrap(),
+            r#"[{"name":"Acme"}]"#
+        );
+        let stringified = r#"{"discovery_batch_2":"[{\"name\":\"Acme\"}]"}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(stringified, JsonOutputShape::Array, "discovery_batch_2")
+                .unwrap(),
+            r#"[{"name":"Acme"}]"#
+        );
+        let nested = r#"{"discovery_batch_2":{"candidates":"[{\"name\":\"Acme\"}]"}}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(nested, JsonOutputShape::Array, "discovery_batch_2")
+                .unwrap(),
+            r#"[{"name":"Acme"}]"#
+        );
+        let object_wrapper = r#"{"meta":{"rows":"[{\"name\":\"Acme\"}]"}}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(object_wrapper, JsonOutputShape::Object, "meta").unwrap(),
+            r#"{"rows":"[{\"name\":\"Acme\"}]"}"#
+        );
+        let nested_object = r#"{"meta":"{\"rows\":[1]}"}"#;
+        assert_eq!(
+            normalize_ai_json_for_shape(nested_object, JsonOutputShape::Object, "meta").unwrap(),
+            r#"{"rows":[1]}"#
+        );
+    }
+
+    #[test]
+    fn parse_json_contracts_detect_array_iteration_through_aliases() {
+        use super::super::recording::HumanStepKind;
+        let mut step = user_step(HumanStepKind::Ai);
+        step.variable = Some("rows".to_string());
+        let mut script = user_step(HumanStepKind::Script);
+        script.variable = Some("rows".to_string());
+        script.script = Some(crate::human::script::ScriptSpec {
+            source:
+                "let batch = parse_json(rows); let out = []; for r in batch { out.push(r); } out"
+                    .to_string(),
+            version: crate::human::script::SCRIPT_PRIMITIVES_VERSION,
+            verified_output_hash: None,
+            batch: None,
+        });
+        let contracts = parse_json_contracts(&[step, script]);
+        assert_eq!(contracts.get("rows"), Some(&JsonOutputShape::Array));
+        assert!(prompt_requests_json_array(
+            "Return the candidates as a JSON array of objects."
+        ));
+        assert_eq!(
+            ai_json_output_shape(
+                &user_step(HumanStepKind::Ai),
+                "rows",
+                "Return a JSON array string.",
+                &HashMap::new()
+            ),
+            JsonOutputShape::Array
+        );
+        let contract = recorder_answer_shape(
+            "discovery_batch_2",
+            Some("Return ONLY a valid JSON array value."),
+        );
+        assert!(contract.contains("variable `discovery_batch_2`"));
+        assert!(contract.contains("do not wrap it in an object"));
+        assert!(!contract.contains("{\"var1\""));
     }
 
     #[test]
@@ -14658,6 +15900,8 @@ mod tests {
     ) -> super::super::recording::HumanStep {
         use super::super::recording::HumanStep;
         HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind,
             label: None,
@@ -14855,6 +16099,49 @@ mod tests {
         assert_eq!(
             vars.get("output").map(String::as_str),
             Some("{\"a\": 1, \"b\": 2}")
+        );
+    }
+
+    #[test]
+    fn substitution_resolves_every_placeholder_even_when_lengths_change() {
+        let vars = HashMap::from([
+            ("account".to_string(), "nl_7".to_string()),
+            ("email".to_string(), "a@b.co".to_string()),
+            ("status".to_string(), "verified".to_string()),
+            ("saved".to_string(), "credentials/account.json".to_string()),
+        ]);
+        let rendered = substitute_vars(
+            "Account: {{account}} | Email: {{email}} | Status: {{status}} | File: {{saved}}",
+            &vars,
+            None,
+        );
+        assert_eq!(
+            rendered,
+            "Account: nl_7 | Email: a@b.co | Status: verified | File: credentials/account.json"
+        );
+        assert!(!rendered.contains("{{"));
+        // Values that themselves contain braces are inserted literally, never
+        // recursively expanded.
+        let vars = HashMap::from([("value".to_string(), "{{account}}".to_string())]);
+        assert_eq!(
+            substitute_vars("x {{value}} y", &vars, None),
+            "x {{account}} y"
+        );
+        // Spaces inside the braces still resolve, and a missing name leaves the
+        // exact token untouched.
+        let vars = HashMap::from([("name".to_string(), "Ann".to_string())]);
+        assert_eq!(
+            substitute_vars("{{ name }} / {{missing}}", &vars, None),
+            "Ann / {{missing}}"
+        );
+    }
+
+    #[test]
+    fn lossy_substitution_keeps_the_readable_alert_around_a_missing_value() {
+        let vars = HashMap::from([("event_text".to_string(), "New topic".to_string())]);
+        assert_eq!(
+            substitute_vars_lossy("New item: {{event_text}} {{uncaptured}}", &vars, None),
+            "New item: New topic "
         );
     }
 
@@ -15107,6 +16394,8 @@ mod tests {
         use super::super::recording::{HumanStep, HumanStepKind};
         use crate::automation::model::{ElementTarget, Locator};
         let mut step = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Click,
             label: None,
@@ -15194,6 +16483,7 @@ mod tests {
                 *calls.lock().expect("count") += 1;
             })),
             human_wait_secs: 0,
+            alert_sink: None,
         };
         counting.emit("step", "hi".to_string(), None, None, None, None);
         assert!(!counting.cancelled());
@@ -15215,6 +16505,7 @@ mod tests {
                     .push(format!("{}:{}", event.run_id, event.event));
             })),
             human_wait_secs: 0,
+            alert_sink: None,
         };
         assert!(!options.cancelled());
         options.emit("started", "go".to_string(), None, None, Some(2), None);

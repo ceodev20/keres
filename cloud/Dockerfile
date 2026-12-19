@@ -4,7 +4,7 @@
 # never install software at boot. User data lives only on the attached /data
 # volume; the image is shared read-only by every machine.
 
-FROM rust:1.83-bookworm AS build
+FROM rust:1.97-bookworm AS build
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -61,7 +61,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     xvfb \
     tigervnc-standalone-server \
+    openbox \
     xdotool \
+    x11-utils \
+    x11-xserver-utils \
+    imagemagick \
     nginx \
     chromium \
     firefox-esr \
@@ -79,6 +83,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libxshmfence1 \
     libglib2.0-0 \
     libgtk-3-0 \
+    libdbus-glib-1-2 \
+    libxt6 \
+    libxtst6 \
+    libxss1 \
+    libpci3 \
+    libegl1 \
+    libgl1 \
+    libpulse0 \
+    libxfixes3 \
+    libxinerama1 \
     libwebkit2gtk-4.1-0 \
     libjavascriptcoregtk-4.1-0 \
     libsoup-3.0-0 \
@@ -91,8 +105,16 @@ COPY --from=camoufox /opt/camoufox /opt/camoufox
 COPY --from=build /src/src-tauri/target/release/keres-runner /usr/local/bin/keres-runner
 COPY cloud/entrypoint.sh /usr/local/bin/keres-entrypoint
 COPY cloud/keres-nginx.conf /etc/nginx/keres.conf
+COPY cloud/keres-openbox.xml /etc/keres-openbox.xml
 RUN chmod +x /usr/local/bin/keres-runner /usr/local/bin/keres-entrypoint \
+    && command -v openbox >/dev/null \
+    && command -v xdotool >/dev/null \
+    && command -v import >/dev/null \
+    && command -v xprop >/dev/null \
+    && test -f /etc/keres-openbox.xml \
     && (ldd /usr/local/bin/keres-runner | grep -q 'not found' && ldd /usr/local/bin/keres-runner && exit 1 || true) \
+    && (ldd /opt/camoufox/camoufox 2>&1 | grep -q 'not found' && ldd /opt/camoufox/camoufox && exit 1 || true) \
+    && (ldd /usr/bin/firefox-esr 2>&1 | grep -q 'not found' && ldd /usr/bin/firefox-esr && exit 1 || true) \
     && useradd --create-home --uid 1000 --shell /usr/sbin/nologin keres \
     && mkdir -p /data && chown -R keres:keres /data
 

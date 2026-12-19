@@ -2,7 +2,7 @@
 // Rust AuthProvider contract (src-tauri/src/auth/provider.rs).
 // Service data only — never workspace data.
 
-export type Plan = "free" | "pro";
+export type Plan = "free" | "plus" | "pro";
 
 export interface BackendEntitlement {
   plan: Plan;
@@ -11,6 +11,15 @@ export interface BackendEntitlement {
   syncEnabled: boolean;
   cliEnabled: boolean;
   cloudEnabled: boolean;
+  /** Monthly Always-On Watchers add-on is active (legacy boolean). */
+  alwaysOnActive?: boolean;
+  addonAlwaysOnPeriodEndMs?: number;
+  /** Managed Always-On workspaces included by the plan. */
+  alwaysOnIncluded?: number;
+  /** Purchased/extra managed Always-On workspaces. */
+  addonAlwaysOnQuantity?: number;
+  /** Total managed Always-On slots = included + purchased. */
+  alwaysOnSlots?: number;
   /** Selected machine pack and its derived limits (cloud accounts). */
   cloudPack?: "efficient" | "balanced" | "power";
   computeMinutesLimit?: number;
@@ -97,11 +106,12 @@ export interface Env {
   PUBLIC_ORIGIN?: string;
   /** Provider-neutral billing (Stage 33). Freemius IDs are product metadata. */
   FREEMIUS_PRODUCT_ID?: string;
+  FREEMIUS_PLAN_PLUS_ID?: string;
   FREEMIUS_PLAN_PRO_ID?: string;
+  /** Legacy Agency plan, grandfathered only. */
   FREEMIUS_PLAN_AGENCY_ID?: string;
   FREEMIUS_PACK_10K_ID?: string;
-  FREEMIUS_PACK_60K_ID?: string;
-  FREEMIUS_PACK_150K_ID?: string;
+  FREEMIUS_ADDON_ALWAYS_ON_ID?: string;
   FREEMIUS_SECRET_KEY?: string;
   FREEMIUS_DEVELOPER_ID?: string;
   FREEMIUS_PUBLIC_KEY?: string;
@@ -120,10 +130,14 @@ export interface Env {
   OPENROUTER_API_KEY?: string;
   OPENROUTER_BASE_URL?: string;
   KERES_LLM_MODEL?: string;
+  /** Overall server request budget for one LLM call (below edge timeout). */
+  KERES_LLM_REQUEST_BUDGET_MS?: string;
   KERES_PUBLIC_SITE?: string;
   FLY_APP_NAME?: string;
   FLY_ORG_SLUG?: string;
   KERES_CLOUD_IMAGE?: string;
+  /** Task schema the configured runner image supports (must be >= CLOUD_TASK_SCHEMA_VERSION). */
+  KERES_CLOUD_RUNNER_SCHEMA?: string;
   KERES_CLOUD_CONTROL_URL?: string;
   CLOUD_ESCROW_KEY?: string;
   KERES_CLOUD_VOLUME_GB?: string;

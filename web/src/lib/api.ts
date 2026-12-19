@@ -9,6 +9,7 @@ import type {
   CloudStatus,
   CloudTask,
   RemoteLogin,
+  RemoteLoginStatus,
   SessionResponse,
 } from "./types";
 
@@ -307,11 +308,14 @@ export const api = {
       configured: boolean;
       products: Array<{
         sku: string;
-        kind: "plan" | "pack";
+        kind: "plan" | "pack" | "addon";
         name: string;
         priceCents: number;
         credits: number;
         bonusPercent: number;
+        workspaceLimit?: number;
+        alwaysOnIncluded?: number;
+        period?: string;
       }>;
     }>("/v1/billing/catalog");
   },
@@ -379,6 +383,13 @@ export const api = {
       workspaceId,
     );
   },
+  cancelJob(jobId: string, workspaceId = activeWorkspace) {
+    return request<CloudJob>(
+      `/v1/cloud/jobs/${encodeURIComponent(jobId)}/cancel`,
+      { method: "POST" },
+      workspaceId,
+    );
+  },
   remoteLogin(
     machineId: string,
     profileId: string,
@@ -399,7 +410,7 @@ export const api = {
     });
   },
   heartbeatRemoteLogin(sessionId: string, token: string) {
-    return request<{ sessionId: string; expiresAtMs: number }>(
+    return request<RemoteLoginStatus>(
       `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/heartbeat`,
       { method: "POST", body: JSON.stringify({ token }) },
     );
@@ -407,7 +418,7 @@ export const api = {
   closeRemoteLogin(sessionId: string) {
     return request<{ sessionId: string }>(
       `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/close`,
-      { method: "POST" },
+      { method: "POST", keepalive: true },
     );
   },
   files(path: string, workspaceId = activeWorkspace) {

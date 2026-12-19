@@ -69,6 +69,22 @@ impl CdpSession {
             &info.web_socket_debugger_url,
             "cdp",
         ))?;
+        if let Some(downloads) = crate::engines::common::browser_downloads::ensure_downloads_dir()
+            .ok()
+            .flatten()
+        {
+            let path = downloads.display().to_string();
+            if let Err(error) = client.command(
+                "Browser.setDownloadBehavior",
+                serde_json::json!({
+                    "behavior": "allow",
+                    "downloadPath": path,
+                    "eventsEnabled": true
+                }),
+            ) {
+                log::warn!("browser download folder was not applied: {}", error.message);
+            }
+        }
         let session = Self {
             client,
             targets: Mutex::new(HashMap::new()),
@@ -1533,6 +1549,26 @@ impl AutomationBackend for CdpSession {
 
     fn evaluate(&self, target_id: &str, script: &str) -> Result<Value, KeresError> {
         self.evaluate_value(target_id, script)
+    }
+
+    fn evaluate_in_frame(
+        &self,
+        target_id: &str,
+        frame_locator: &crate::automation::model::Locator,
+        script: &str,
+    ) -> Result<Value, KeresError> {
+        let handle = self.resolve_frame_element(
+            target_id,
+            frame_locator,
+            &crate::automation::model::Locator::Css {
+                selector: "html".to_string(),
+            },
+        )?;
+        let (frame_id, _) = parse_element_handle(&handle);
+        let frame_id = frame_id.ok_or_else(|| {
+            KeresError::frame_not_found("could not resolve the iframe execution context")
+        })?;
+        self.evaluate_value_in_world(target_id, frame_id, script)
     }
 
     fn snapshot(

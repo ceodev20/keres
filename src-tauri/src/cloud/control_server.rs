@@ -23,16 +23,44 @@ use crate::session::manager::SessionManager;
     rename_all_fields = "camelCase"
 )]
 enum ControlCommand {
-    Auth { session_id: String, token: String },
-    Regions { request_id: Option<String> },
-    Focus { request_id: Option<String> },
-    FocusPage { request_id: Option<String> },
-    SelectAll { request_id: Option<String> },
-    ClearSelection { request_id: Option<String> },
-    Selection { request_id: Option<String> },
-    Scroll { x: f64, y: f64, dx: f64, dy: f64 },
-    Text { text: String },
-    Key { key: String },
+    Auth {
+        session_id: String,
+        token: String,
+    },
+    Regions {
+        request_id: Option<String>,
+    },
+    Focus {
+        request_id: Option<String>,
+    },
+    FocusPage {
+        request_id: Option<String>,
+    },
+    Navigate {
+        request_id: Option<String>,
+        url: String,
+    },
+    SelectAll {
+        request_id: Option<String>,
+    },
+    ClearSelection {
+        request_id: Option<String>,
+    },
+    Selection {
+        request_id: Option<String>,
+    },
+    Scroll {
+        x: f64,
+        y: f64,
+        dx: f64,
+        dy: f64,
+    },
+    Text {
+        text: String,
+    },
+    Key {
+        key: String,
+    },
 }
 
 /// Read-only view of the active browser page. It is deliberately limited to
@@ -73,6 +101,8 @@ struct FocusSnapshot {
     scroll_width: f64,
     scroll_height: f64,
     active_region: Option<FocusRegion>,
+    #[serde(default)]
+    url: String,
 }
 
 const FOCUS_SCRIPT: &str = r#"
@@ -120,6 +150,7 @@ const FOCUS_SCRIPT: &str = r#"
     scrollWidth: document.documentElement.scrollWidth || 0,
     scrollHeight: document.documentElement.scrollHeight || 0,
     activeRegion,
+    url: location.href,
   };
 })()
 "#;
@@ -394,6 +425,7 @@ async fn handle_connection(
                   "scrollWidth": snapshot.scroll_width,
                   "scrollHeight": snapshot.scroll_height,
                   "activeRegion": snapshot.active_region,
+                  "url": snapshot.url,
                 }),
                 Err(error) => serde_json::json!({
                   "ok": false,
@@ -420,8 +452,43 @@ async fn handle_connection(
                 _ => unreachable!(),
             };
             let request_id = request_id.clone();
-            let response =
-                page_command_response(page_command(focus.clone(), script).await, kind, request_id);
+            let response = page_command_response(
+                page_command(focus.clone(), script.to_string()).await,
+                kind,
+                request_id,
+            );
+            let _ = sink.send(Message::Text(response)).await;
+            continue;
+        }
+        if let ControlCommand::Navigate { request_id, url } = &command {
+            let url = url.trim();
+            let valid =
+                url.len() <= 2048 && (url.starts_with("https://") || url.starts_with("http://"));
+            let response = if !valid {
+                serde_json::json!({
+                    "ok": false,
+                    "type": "navigate",
+                    "requestId": request_id,
+                    "error": "Only http(s) URLs can be opened."
+                })
+                .to_string()
+            } else {
+                let encoded =
+                    serde_json::to_string(url).unwrap_or_else(|_| "\"about:blank\"".into());
+                let script = format!(
+                    "(() => {{ window.location.assign({encoded}); return {{ active: true, url: {encoded} }}; }})()"
+                );
+                let result = page_command(focus.clone(), script).await;
+                let mut response = serde_json::json!({
+                    "ok": result.is_ok(),
+                    "type": "navigate",
+                    "requestId": request_id,
+                });
+                if let Err(error) = result {
+                    response["error"] = serde_json::Value::String(error.message);
+                }
+                response.to_string()
+            };
             let _ = sink.send(Message::Text(response)).await;
             continue;
         }
@@ -430,6 +497,7 @@ async fn handle_connection(
             ControlCommand::Regions { .. }
             | ControlCommand::Focus { .. }
             | ControlCommand::FocusPage { .. }
+            | ControlCommand::Navigate { .. }
             | ControlCommand::SelectAll { .. }
             | ControlCommand::ClearSelection { .. }
             | ControlCommand::Selection { .. } => Ok(()),
@@ -492,7 +560,7 @@ async fn focus_snapshot(focus: Option<Arc<FocusProbe>>) -> Result<FocusSnapshot,
 
 async fn page_command(
     focus: Option<Arc<FocusProbe>>,
-    script: &'static str,
+    script: String,
 ) -> Result<serde_json::Value, KeresError> {
     let Some(probe) = focus else {
         return Err(input_error(
@@ -500,7 +568,7 @@ async fn page_command(
             "focus telemetry is not ready",
         ));
     };
-    tokio::task::spawn_blocking(move || probe.evaluate_page_script(script))
+    tokio::task::spawn_blocking(move || probe.evaluate_page_script(&script))
         .await
         .map_err(|error| input_error("CLOUD_CONTROL_PAGE_TASK", &error.to_string()))?
 }

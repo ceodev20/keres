@@ -15,10 +15,12 @@
     "tauri": "tauri",
     "test": "vitest run",
     "e2e:mobile": "node scripts/e2e-mobile.mjs",
+    "e2e:cloud-ux": "node scripts/e2e-cloud-ux.mjs",
     "test:watch": "vitest",
-    "lint": "npm run check:text && eslint .",
+    "lint": "npm run check:text && npm run check:cloud-schema && eslint .",
     "typecheck": "tsc --noEmit",
     "check:text": "node scripts/check-ui-text.mjs",
+    "check:cloud-schema": "node scripts/check-cloud-schema.mjs",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "audit": "npm audit --audit-level=high",
@@ -30,7 +32,8 @@
     "typecheck:web": "npm --workspace @keres/web run typecheck",
     "e2e:describe": "node scripts/e2e-describe-task.mjs",
     "e2e:studio": "node scripts/e2e-studio.mjs",
-    "e2e:pill": "node scripts/e2e-capture-pill.mjs"
+    "e2e:pill": "node scripts/e2e-capture-pill.mjs",
+    "e2e:dynamic": "node scripts/e2e-dynamic-target.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

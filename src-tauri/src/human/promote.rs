@@ -26,8 +26,9 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::errors::KeresError;
 use crate::human::playback::{materialization_gate, MaterializedStep, RecorderAction};
-use crate::human::recording::{HumanRecording, HumanStepKind};
+use crate::human::recording::{HumanRecording, HumanStep, HumanStepKind};
 use crate::human::transform::{eval_transform, ValueTransform, MAX_TRANSFORM_CHARS};
 
 /// One AI step's captured run, retained at replay finish for promotion.
@@ -36,6 +37,9 @@ use crate::human::transform::{eval_transform, ValueTransform, MAX_TRANSFORM_CHAR
 pub(crate) struct AiRunCapture {
     pub seq: u32,
     pub prompt: String,
+    pub label: String,
+    /// True only when this AI subtask completed and produced its final answer.
+    pub succeeded: bool,
     /// Comma-joined output spec as written on the step (`output` or `a, b`).
     pub var_names: String,
     pub actions: Vec<RecorderAction>,
@@ -63,6 +67,11 @@ pub struct PromotedStep {
 #[serde(rename_all = "camelCase")]
 pub struct PromotedCandidate {
     pub step_seq: u32,
+    /// Original AI prompt and label: applying refuses if the step changed.
+    #[serde(default)]
+    pub source_prompt: String,
+    #[serde(default)]
+    pub source_label: String,
     pub steps: Vec<PromotedStep>,
     pub convertible: bool,
     /// Present-tense reason when `convertible` is false (what stayed AI and why).
@@ -113,6 +122,7 @@ pub(crate) fn build_candidates(
 
     ai_runs
         .iter()
+        .filter(|run| run.succeeded)
         .map(|run| promote_one(run, recording, &det_producers, &user_literals, final_vars))
         .collect()
 }
@@ -126,6 +136,8 @@ fn promote_one(
 ) -> PromotedCandidate {
     let fail = |reason: String| PromotedCandidate {
         step_seq: run.seq,
+        source_prompt: run.prompt.clone(),
+        source_label: run.label.clone(),
         steps: Vec::new(),
         convertible: false,
         reason,
@@ -232,6 +244,8 @@ fn promote_one(
     }
     PromotedCandidate {
         step_seq: run.seq,
+        source_prompt: run.prompt.clone(),
+        source_label: run.label.clone(),
         steps,
         convertible: true,
         reason: String::new(),
@@ -968,6 +982,8 @@ mod tests {
         use crate::human::playback::RecorderAction;
         let run = AiRunCapture {
             seq: 1,
+            label: String::new(),
+            succeeded: true,
             prompt: "visit https://example.com and report".to_string(),
             var_names: String::new(),
             actions: vec![RecorderAction {
@@ -1004,6 +1020,8 @@ mod tests {
     fn ai_step(seq: u32) -> crate::human::recording::HumanStep {
         use crate::human::recording::HumanStepKind;
         crate::human::recording::HumanStep {
+            dynamic: None,
+            alert: None,
             seq,
             kind: HumanStepKind::Ai,
             label: None,
@@ -1035,6 +1053,8 @@ mod tests {
     ) -> AiRunCapture {
         AiRunCapture {
             seq: 1,
+            label: String::new(),
+            succeeded: true,
             prompt: String::new(),
             var_names: "output".to_string(),
             actions,
@@ -1215,6 +1235,8 @@ mod tests {
         let prompt = "visit nairaland.com go to programming section";
         let run = AiRunCapture {
             seq: 1,
+            label: String::new(),
+            succeeded: true,
             prompt: prompt.to_string(),
             var_names: String::new(),
             actions: vec![
@@ -1238,6 +1260,8 @@ mod tests {
         let prompt = "visit nairaland.com go to programming section";
         let run = AiRunCapture {
             seq: 1,
+            label: String::new(),
+            succeeded: true,
             prompt: prompt.to_string(),
             var_names: String::new(),
             actions: vec![nav_action("https://www.nairaland.com/8756545/some-topic")],
@@ -1252,9 +1276,31 @@ mod tests {
     }
 
     #[test]
+    fn failed_ai_subtask_is_not_promotable() {
+        let prompt = "visit https://example.com and report";
+        let mut run = capture(
+            vec![crate::human::playback::RecorderAction {
+                tool: "navigate".to_string(),
+                arguments: serde_json::json!({"url": "https://example.com"}),
+                locator: None,
+                tab_url: None,
+                succeeded: true,
+            }],
+            vec!["browser".to_string()],
+        );
+        run.prompt = prompt.to_string();
+        run.succeeded = false;
+        let rec = single_ai_recording(prompt);
+        let out = build_candidates(&rec, &[run], &HashMap::new());
+        assert!(out.is_empty(), "a failed subtask proves nothing");
+    }
+
+    #[test]
     fn gate_refusal_names_branching() {
         let run = AiRunCapture {
             seq: 1,
+            label: String::new(),
+            succeeded: true,
             prompt: String::new(),
             var_names: "output".to_string(),
             actions: Vec::new(),
@@ -1280,4 +1326,172 @@ mod tests {
         assert!(!out[0].convertible);
         assert!(out[0].reason.contains("branching"));
     }
+}
+
+/// Anchors a residual AI prompt to the cached prefix end-state. The anchor
+/// states established facts (steps that ran, with their targets) and orders
+/// continuation from the CURRENT page — it never rewrites the user's task,
+/// which follows verbatim. Idempotent: an already-anchored prompt is left
+/// alone so re-promotion never stacks anchors.
+pub(crate) fn anchor_residual_prompt(original: &str, prefix: &[HumanStep]) -> String {
+    const MARKER: &str = "[Continuing from cached steps";
+    if original.contains(MARKER) {
+        return original.to_string();
+    }
+    let mut done: Vec<String> = Vec::new();
+    for (index, step) in prefix.iter().enumerate().take(10) {
+        done.push(format!("{}. {}", index + 1, describe_prefix_step(step)));
+    }
+    if prefix.len() > 10 {
+        done.push(format!("…and {} more", prefix.len() - 10));
+    }
+    // Do-not-revisit list: every destination the prefix already reached.
+    // Names beat disclaimers — a model told "don't redo" still re-surveys;
+    // a model told "do not navigate to /programming" has nothing to obey
+    // except the order.
+    let mut visited: Vec<String> = Vec::new();
+    for step in prefix.iter() {
+        if matches!(
+            step.kind,
+            HumanStepKind::Navigate | HumanStepKind::TabSwitch | HumanStepKind::TabOpen
+        ) {
+            if let Some(url) = step.url.as_deref().or(step.value.as_deref()) {
+                let short = url.chars().take(100).collect::<String>();
+                if !visited.iter().any(|seen| seen == &short) {
+                    visited.push(short);
+                }
+            }
+        }
+    }
+    // Fresh data: variables the prefix just produced. The residual must use
+    // these, not re-read the pages they came from.
+    let mut fresh: Vec<String> = Vec::new();
+    for step in prefix.iter() {
+        if matches!(
+            step.kind,
+            HumanStepKind::Extract | HumanStepKind::Transform | HumanStepKind::SetVariable
+        ) {
+            if let Some(var) = step.variable.as_deref() {
+                if !fresh.iter().any(|seen| seen == var) {
+                    fresh.push(var.to_string());
+                }
+            }
+        }
+    }
+    let mut orders =
+        String::from("[You are on the resulting page now. Continue from the CURRENT page state.]");
+    if !visited.is_empty() {
+        orders.push_str(&format!(
+            "\n[Do not navigate to these again — you are already past them: {}]",
+            visited.join(", ")
+        ));
+    }
+    if !fresh.is_empty() {
+        orders.push_str(&format!(
+            "\n[Fresh data already available, use it, do not re-read the pages: {}]",
+            fresh
+                .iter()
+                .map(|var| format!("{{{{{var}}}}}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    format!(
+        "{MARKER} — already done, do not redo:]\n{}\n{orders}\n\nTask:\n{original}",
+        done.join("\n")
+    )
+}
+
+/// One functional line per cached prefix step for the residual anchor.
+fn describe_prefix_step(step: &HumanStep) -> String {
+    let target = step
+        .url
+        .as_deref()
+        .or(step.value.as_deref())
+        .or(step.key.as_deref())
+        .unwrap_or_default();
+    let target = target.chars().take(120).collect::<String>();
+    match step.kind {
+        HumanStepKind::Navigate => format!("Navigated to {target}"),
+        HumanStepKind::Extract => match step.variable.as_deref() {
+            Some(var) => format!("Read page content into {{{{{var}}}}}"),
+            None => "Read page content".to_string(),
+        },
+        HumanStepKind::Transform => match step.variable.as_deref() {
+            Some(var) => format!("Computed {{{{{var}}}}}"),
+            None => "Cleaned a value".to_string(),
+        },
+        HumanStepKind::Click => "Clicked onward".to_string(),
+        HumanStepKind::Fill | HumanStepKind::Type => "Filled a field".to_string(),
+        HumanStepKind::Wait => "Waited for load".to_string(),
+        _ => format!("Ran {}", format!("{:?}", step.kind).to_ascii_lowercase()),
+    }
+}
+
+pub fn promoted_to_step(
+    promoted: &PromotedStep,
+    seq: u32,
+    ai_seq: u32,
+) -> Result<HumanStep, KeresError> {
+    let kind = match promoted.step.kind.as_str() {
+        "navigate" => HumanStepKind::Navigate,
+        "click" => HumanStepKind::Click,
+        "doubleClick" | "double_click" => HumanStepKind::DoubleClick,
+        "fill" => HumanStepKind::Fill,
+        "type" => HumanStepKind::Type,
+        "press" => HumanStepKind::Press,
+        "select" => HumanStepKind::Select,
+        "scroll" => HumanStepKind::Scroll,
+        "hover" => HumanStepKind::Hover,
+        "extract" => HumanStepKind::Extract,
+        "wait" => HumanStepKind::Wait,
+        "tabOpen" | "tab_open" => HumanStepKind::TabOpen,
+        "tabSwitch" | "tab_switch" => HumanStepKind::TabSwitch,
+        "tabClose" | "tab_close" => HumanStepKind::TabClose,
+        "clipboardCopy" | "clipboard_copy" => HumanStepKind::ClipboardCopy,
+        "clipboardPaste" | "clipboard_paste" => HumanStepKind::ClipboardPaste,
+        "upload" => HumanStepKind::Upload,
+        "screenshot" => HumanStepKind::Screenshot,
+        "read" => HumanStepKind::Read,
+        "write" => HumanStepKind::Write,
+        "setVariable" | "set_variable" => HumanStepKind::SetVariable,
+        "transform" => HumanStepKind::Transform,
+        other => {
+            return Err(KeresError::invalid_argument(format!(
+                "promoted step kind '{other}' has no replay form — keeping the AI step"
+            )))
+        }
+    };
+    let mut meta = promoted.step.meta.clone().unwrap_or_default();
+    meta.insert("promoted".to_string(), format!("ai:{ai_seq}"));
+    meta.insert("cache_origin".to_string(), promoted.origin.clone());
+    Ok(HumanStep {
+        dynamic: None,
+        alert: None,
+        seq,
+        kind,
+        // Visible provenance in step strips: the cached copy reads as what
+        // it is (transport, live re-reads, cleanups) instead of mysterious
+        // frozen actions.
+        label: Some(format!("Cached — {}", promoted.origin)),
+        selector: promoted.step.selector.clone(),
+        locator: promoted.step.locator.clone(),
+        tag: None,
+        role: None,
+        name: None,
+        text: None,
+        value: promoted.step.value.clone(),
+        url: promoted.step.url.clone(),
+        variable: promoted.step.variable.clone(),
+        attribute: promoted.step.attribute.clone(),
+        key: promoted.step.key.clone(),
+        condition: None,
+        resilience: None,
+        page_url: None,
+        frame_selector: None,
+        meta,
+        transform: promoted.transform.clone(),
+        script: None,
+        run_recording: None,
+    })
 }

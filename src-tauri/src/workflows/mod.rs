@@ -5,11 +5,16 @@
 //! compiled / Rhai / AI paths; this module owns the definition, not a second
 //! runtime.
 
+pub mod apps;
+pub mod authoring;
 pub mod convert;
 pub mod migrate;
 pub mod model;
+pub mod recon;
 pub mod store;
 
+#[allow(unused_imports)]
+pub use authoring::{WorkflowPlan, AUTHORING_KB_VERSION};
 #[allow(unused_imports)]
 pub use migrate::{migrate_legacy, WorkflowMigrationReport};
 #[allow(unused_imports)]

@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::engines::core::capabilities::EngineCapabilities;
 use crate::engines::core::compatibility::{CompatibilityManager, CompatibilityReport};
 use crate::engines::core::registry::EngineEntry;
+use crate::engines::EnginePartialDownload;
 use crate::runtime::model::Engine;
 
 /// A stable, IPC-safe description of one engine's installation state.
@@ -27,6 +28,7 @@ pub struct EngineDescriptor {
     pub compatibility: CompatibilityReport,
     pub platform: String,
     pub architecture: String,
+    pub download: Option<EnginePartialDownload>,
 }
 
 /// Builds the descriptor for an engine entry.
@@ -47,6 +49,7 @@ pub fn describe(entry: &EngineEntry) -> EngineDescriptor {
         compatibility,
         platform: crate::platform::os().to_string(),
         architecture: crate::platform::arch().to_string(),
+        download: entry.manager.partial_download(),
     }
 }
 

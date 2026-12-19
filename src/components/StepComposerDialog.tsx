@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, MousePointer2, Send, Sparkles, Undo2, Wand2 } from "lucide-react";
 
 import { Button, Input, Modal, Textarea, toast } from "./ui";
@@ -43,7 +43,7 @@ export function StepComposerDialog({
   const [prompt, setPrompt] = useState("");
   const [aiEveryRun, setAiEveryRun] = useState(false);
   const [scope, setScope] = useState<Scope>("page");
-  const [selector, setSelector] = useState("");
+
   const [pickedTarget, setPickedTarget] = useState<PickedElement | null>(null);
   const [pickedLabel, setPickedLabel] = useState("");
   const [picking, setPicking] = useState(false);
@@ -53,6 +53,7 @@ export function StepComposerDialog({
   const [history, setHistory] = useState<Array<{ role: "user" | "assistant"; text: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [editingRequest, setEditingRequest] = useState(false);
   const [undoStack, setUndoStack] = useState<
     Array<{
       preview: Preview | null;
@@ -60,20 +61,34 @@ export function StepComposerDialog({
     }>
   >([]);
   const addingRef = useRef(false);
+  const requestRef = useRef(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!busy && !refining) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - started) / 1000)));
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [busy, refining]);
 
   const effectiveScope: Scope = pickedTarget ? "element" : scope;
   const targetLabel = useMemo(() => {
-    if (pickedTarget) return pickedLabel || pickedTarget.selector;
+    if (pickedTarget) return pickedLabel || pickedTarget.text.trim() || "Selected element";
     if (scope === "page") return "Whole page";
-    if (scope === "element") return selector.trim() || "Pick or describe an element";
+    if (scope === "element") return "Pick an element";
     return "No page";
-  }, [pickedTarget, pickedLabel, scope, selector]);
+  }, [pickedTarget, pickedLabel, scope]);
+  const showRequestForm = !preview || editingRequest;
 
   function reset() {
     setPrompt("");
     setAiEveryRun(false);
     setScope("page");
-    setSelector("");
     setPickedTarget(null);
     setPickedLabel("");
     setPicking(false);
@@ -83,13 +98,22 @@ export function StepComposerDialog({
     setHistory([]);
     setError(null);
     setPreview(null);
+    setEditingRequest(false);
     setUndoStack([]);
     addingRef.current = false;
   }
 
   function close() {
+    requestRef.current += 1;
     reset();
     onClose();
+  }
+
+  function stop() {
+    requestRef.current += 1;
+    setBusy(false);
+    setRefining(false);
+    setError("Stopped.");
   }
 
   async function pick() {
@@ -106,12 +130,11 @@ export function StepComposerDialog({
         return;
       }
       setPickedTarget(target);
-      setSelector(target.selector);
       setScope("element");
       setPickedLabel(
         target.name
           ? `${target.role ?? target.tag} "${target.name}"`
-          : target.text.trim() || target.selector,
+          : target.text.trim() || "Selected element",
       );
     } catch (cause) {
       setError(toKeresError(cause).message);
@@ -123,8 +146,10 @@ export function StepComposerDialog({
   async function generate() {
     const request = prompt.trim();
     if (!request || busy) return;
+    const requestId = ++requestRef.current;
     setBusy(true);
     setError(null);
+    setEditingRequest(false);
     const before = { preview, history };
     setPreview(null);
     setHistory([{ role: "user", text: request }]);
@@ -140,19 +165,21 @@ export function StepComposerDialog({
         nextSeq,
         forceJudgment: aiEveryRun,
       });
+      if (requestId !== requestRef.current) return;
       setPreview(result);
       setUndoStack((stack) => [...stack, before]);
       setHistory((messages) => [...messages, { role: "assistant", text: previewSummary(result) }]);
     } catch (cause) {
-      setError(toKeresError(cause).message);
+      if (requestId === requestRef.current) setError(toKeresError(cause).message);
     } finally {
-      setBusy(false);
+      if (requestId === requestRef.current) setBusy(false);
     }
   }
 
   async function applyRefinement() {
     if (!preview || !refine.trim() || refining) return;
     const message = refine.trim();
+    const requestId = ++requestRef.current;
     setRefining(true);
     setError(null);
     const before = { preview, history };
@@ -173,14 +200,15 @@ export function StepComposerDialog({
         preview,
         message,
       );
+      if (requestId !== requestRef.current) return;
       setPreview(result);
       setUndoStack((stack) => [...stack, before]);
       setRefine("");
       setHistory((messages) => [...messages, { role: "assistant", text: previewSummary(result) }]);
     } catch (cause) {
-      setError(toKeresError(cause).message);
+      if (requestId === requestRef.current) setError(toKeresError(cause).message);
     } finally {
-      setRefining(false);
+      if (requestId === requestRef.current) setRefining(false);
     }
   }
 
@@ -190,9 +218,16 @@ export function StepComposerDialog({
     if (!previous) return;
     setPreview(previous.preview);
     setHistory(previous.history);
+    setEditingRequest(false);
     setError(null);
     setRefine("");
     setUndoStack((stack) => stack.slice(0, -1));
+  }
+
+  function editRequest() {
+    setEditingRequest(true);
+    setError(null);
+    setRefine("");
   }
 
   function add() {
@@ -209,21 +244,25 @@ export function StepComposerDialog({
   return (
     <Modal open={open} onClose={close} title="Add a step" wide>
       <div className="space-y-4" data-testid="step-composer">
-        <p className="text-xs text-muted">
-          Describe the outcome. Keres checks the picked element first, then the whole page, then no
-          page. It proves what it can and shows judgment before adding.
-        </p>
-        <Textarea
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-          rows={3}
-          placeholder={
-            'e.g. Wait for the email containing "nairaland", then click its verification link.'
-          }
-          data-testid="step-composer-prompt"
-        />
+        {showRequestForm ? (
+          <p className="text-xs text-muted">
+            Describe the outcome. Keres checks the picked element first, then the whole page, then
+            no page. It proves what it can before adding.
+          </p>
+        ) : null}
+        <div
+          className={showRequestForm ? "space-y-4" : "hidden"}
+          data-testid="step-composer-request"
+        >
+          <Textarea
+            value={prompt}
+            onChange={(event) => setPrompt(event.target.value)}
+            rows={3}
+            placeholder="e.g. Wait for the invoice email, then open its payment link."
+            data-testid="step-composer-prompt"
+          />
 
-        <label className="flex items-start gap-2 rounded-lg border border-line bg-surface2/40 px-3 py-2 text-xs text-muted">
+          <label className="flex items-start gap-2 rounded-lg border border-line bg-surface2/40 px-3 py-2 text-xs text-muted">
           <input
             type="checkbox"
             checked={aiEveryRun}
@@ -267,16 +306,11 @@ export function StepComposerDialog({
           </div>
           {scope === "element" ? (
             <div className="space-y-1.5">
-              <div className="flex items-center gap-2">
-                <Input
-                  value={selector}
-                  onChange={(event) => {
-                    setSelector(event.target.value);
-                    setPickedTarget(null);
-                  }}
-                  placeholder="CSS selector, or describe the element in the prompt"
-                  data-testid="step-composer-selector"
-                />
+              <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2">
+                <MousePointer2 size={12} className="shrink-0 text-muted" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-xs text-muted">
+                  {pickedLabel || "No element picked yet"}
+                </span>
                 {sessionId && pageId ? (
                   <Button
                     variant="secondary"
@@ -285,15 +319,15 @@ export function StepComposerDialog({
                     disabled={picking}
                     data-testid="step-composer-pick"
                   >
-                    <MousePointer2 size={12} aria-hidden="true" />
                     {picking ? "Picking..." : "Pick"}
                   </Button>
                 ) : null}
               </div>
               <p className="flex items-center gap-1 text-[11px] text-muted">
                 <MousePointer2 size={11} aria-hidden="true" />
-                {pickedLabel ||
-                  "If the element is not visible yet, describe its text or role in the prompt."}
+                {pickedLabel
+                  ? "Keres will use the picked element."
+                  : "If the element is not visible yet, describe its text or role in the prompt."}
               </p>
             </div>
           ) : null}
@@ -322,6 +356,7 @@ export function StepComposerDialog({
             ))}
           </div>
         ) : null}
+        </div>
 
         {error ? (
           <p
@@ -332,7 +367,7 @@ export function StepComposerDialog({
           </p>
         ) : null}
 
-        {preview ? (
+        {preview && !editingRequest ? (
           <div
             className="space-y-2 rounded-xl border border-line bg-surface2/50 p-3"
             data-testid="step-composer-preview"
@@ -344,16 +379,11 @@ export function StepComposerDialog({
                 data-testid="step-composer-target"
               >
                 <p className="text-[10px] font-medium uppercase tracking-wide text-faint">
-                  Picked element used
+                  Element used
                 </p>
-                <p className="break-all font-mono text-[10px] text-muted">
-                  {pickedTarget.selector}
+                <p className="max-h-16 overflow-auto text-[11px] text-text">
+                  {pickedLabel || pickedTarget.text.trim() || "Selected element"}
                 </p>
-                {pickedTarget.text ? (
-                  <p className="max-h-16 overflow-auto text-[11px] text-text">
-                    {pickedTarget.text}
-                  </p>
-                ) : null}
               </div>
             ) : null}
             {preview.kind === "plan" ? (
@@ -365,9 +395,14 @@ export function StepComposerDialog({
                       {part.kind === "smart" ? "Smart · free replay" : "AI · model each run"}
                     </p>
                     {part.kind === "smart" ? (
-                      <pre className="max-h-24 overflow-auto rounded bg-surface2 p-2 text-[10px] text-text">
-                        {part.source}
-                      </pre>
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[10px] text-faint">
+                          Technical details
+                        </summary>
+                        <pre className="mt-1 max-h-24 overflow-auto rounded bg-surface2 p-2 text-[10px] text-text">
+                          {part.source}
+                        </pre>
+                      </details>
                     ) : (
                       <p className="max-h-24 overflow-auto text-[11px] text-text">
                         {Object.keys(part.vars).length
@@ -382,12 +417,17 @@ export function StepComposerDialog({
               </div>
             ) : preview.kind === "smart" ? (
               <>
-                <pre className="max-h-40 overflow-auto rounded-lg bg-surface p-2 text-[10px] text-text">
-                  {preview.source}
-                </pre>
                 {preview.output ? (
                   <p className="max-h-24 overflow-auto text-[11px] text-muted">{preview.output}</p>
                 ) : null}
+                <details>
+                  <summary className="cursor-pointer text-[10px] text-faint">
+                    Technical details
+                  </summary>
+                  <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-surface p-2 text-[10px] text-text">
+                    {preview.source}
+                  </pre>
+                </details>
               </>
             ) : (
               <>
@@ -426,6 +466,14 @@ export function StepComposerDialog({
                 Refine
               </Button>
             </div>
+            <button
+              type="button"
+              onClick={editRequest}
+              className="text-[11px] text-muted underline hover:text-text"
+              data-testid="step-composer-edit"
+            >
+              Edit request
+            </button>
           </div>
         ) : null}
 
@@ -435,6 +483,11 @@ export function StepComposerDialog({
             Keres picks the cheapest reliable form.
           </div>
           <div className="flex items-center gap-2">
+            {busy || refining ? (
+              <Button variant="secondary" onClick={stop} data-testid="step-composer-stop">
+                Stop ({elapsedSec}s)
+              </Button>
+            ) : null}
             <Button variant="ghost" onClick={close}>
               Cancel
             </Button>
@@ -449,7 +502,7 @@ export function StepComposerDialog({
                 Undo
               </Button>
             ) : null}
-            {preview ? (
+            {preview && !editingRequest ? (
               <Button onClick={add} data-testid="step-composer-add">
                 <Wand2 size={13} aria-hidden="true" />
                 Add step

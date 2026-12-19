@@ -25,9 +25,9 @@ function priorityDot(priority: string): string {
 /**
  * The announcements bell for the app header: badge with the unread count,
  * dropdown with the feed (newest first), per-item read marking, mark-all,
- * and a per-item delete. Deleting is LOCAL only — the id is remembered on
+ * and a per-item delete. Deleting is LOCAL only - the id is remembered on
  * this machine, the operator's broadcast is untouched.
- * Silent by design — polling failures never surface here.
+ * Silent by design - polling failures never surface here.
  */
 export function NotificationBell() {
   const items = useNotificationStore((state) => state.items);
@@ -73,10 +73,10 @@ export function NotificationBell() {
         data-testid="notification-bell"
         title={
           unreadCount > 0
-            ? `${unreadCount} unread announcement${unreadCount === 1 ? "" : "s"}`
-            : "Announcements"
+            ? `${unreadCount} unread notification${unreadCount === 1 ? "" : "s"}`
+            : "Notifications"
         }
-        aria-label={unreadCount > 0 ? `Announcements, ${unreadCount} unread` : "Announcements"}
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : "Notifications"}
         aria-expanded={open}
         className="relative rounded-lg p-1.5 text-muted transition-colors hover:bg-surface2 hover:text-text focus-visible:outline-2 focus-visible:outline-brand-500"
       >
@@ -99,11 +99,11 @@ export function NotificationBell() {
         <div
           data-testid="notification-panel"
           role="dialog"
-          aria-label="Announcements"
+          aria-label="Notifications"
           className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-line bg-surface shadow-xl"
         >
           <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-            <p className="text-sm font-semibold text-text">Announcements</p>
+            <p className="text-sm font-semibold text-text">Notifications</p>
             {unreadCount > 0 ? (
               <button
                 type="button"
@@ -117,7 +117,7 @@ export function NotificationBell() {
           </div>
           {visible.length === 0 ? (
             <p className="px-4 py-6 text-center text-xs text-muted">
-              You&apos;re all caught up — news from Keres lands here.
+              You&apos;re all caught up - news from Keres lands here.
             </p>
           ) : (
             <ul className="max-h-80 overflow-y-auto py-1">
@@ -169,7 +169,7 @@ export function NotificationBell() {
             </ul>
           )}
           <p className="border-t border-line px-4 py-2 text-[11px] text-faint">
-            {lastRefreshMs > 0 ? `Updated ${ago(lastRefreshMs)}` : "Waiting for the first check…"}
+            {lastRefreshMs > 0 ? `Updated ${ago(lastRefreshMs)}` : "Waiting for the first check..."}
           </p>
         </div>
       ) : null}

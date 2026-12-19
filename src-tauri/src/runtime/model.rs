@@ -108,6 +108,8 @@ pub struct RuntimeConfig {
     /// runtimes. The engine provider translates this into launch arguments or
     /// profile preferences; the runtime itself never mutates it.
     pub environment: Option<EnvironmentManifest>,
+    /// Workspace-scoped folder every browser download is written into.
+    pub downloads_dir: Option<std::path::PathBuf>,
     pub resource_limits: ResourceLimits,
 }
 

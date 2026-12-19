@@ -84,6 +84,37 @@ impl AgentService {
         )
     }
 
+    /// Plan a workflow from plain English plus optional read-only page
+    /// reconnaissance. Never launches a browser here; the command layer does
+    /// recon first, then calls this model step.
+    pub fn plan_workflow(
+        &self,
+        agent_id: &str,
+        prompt: &str,
+        recon: &[crate::workflows::recon::ReconPage],
+        allow_vision: bool,
+        target: crate::workflows::apps::PlanTarget,
+        app_catalog: Option<&crate::workflows::apps::AppCatalog>,
+        use_connected_apps: bool,
+        checkpoint_path: Option<&std::path::Path>,
+        progress: &dyn Fn(String),
+    ) -> Result<crate::workflows::authoring::WorkflowPlan, KeresError> {
+        self.deny_if_suspended()?;
+        let definition = self.store.load(agent_id)?;
+        crate::workflows::authoring::generate_plan(
+            &self.providers,
+            &definition,
+            prompt,
+            recon,
+            allow_vision,
+            target,
+            app_catalog,
+            use_connected_apps,
+            checkpoint_path,
+            progress,
+        )
+    }
+
     pub fn cancel(&self, execution_id: &str) -> Result<(), KeresError> {
         self.runtime.cancel(execution_id)
     }

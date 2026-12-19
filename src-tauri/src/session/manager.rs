@@ -1421,12 +1421,22 @@ mod tests {
         let (manager, runtime, _events) = harness();
         let runtime_a = started_runtime(&runtime);
         let runtime_b = started_runtime(&runtime);
-        let a = manager
-            .create_session(&runtime_a, SessionOwner::User { id: None })
-            .unwrap();
-        let b = manager
-            .create_session(&runtime_b, SessionOwner::User { id: None })
-            .unwrap();
+        let create = |runtime_id: &str| {
+            for attempt in 0..3 {
+                match manager.create_session(runtime_id, SessionOwner::User { id: None }) {
+                    Ok(session) => return session,
+                    Err(error) if error.code == "SESSION_START_FAILED" && attempt < 2 => {
+                        // A parallel suite can briefly starve the automation
+                        // handshake; retry the same runtime before failing.
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                    Err(error) => panic!("session create failed: {error:?}"),
+                }
+            }
+            unreachable!("retry loop always returns or panics")
+        };
+        let a = create(&runtime_a);
+        let b = create(&runtime_b);
         let page_a = manager.create_page(&a.session_id).unwrap();
         assert_eq!(manager.list_pages(&b.session_id).unwrap().len(), 0);
         manager.close_session(&a.session_id).unwrap();

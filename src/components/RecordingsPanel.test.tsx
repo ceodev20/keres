@@ -42,7 +42,7 @@ const recording = (overrides: Partial<TaskRecording> & { recordingId: string }):
   agentName: "Research Assistant",
   profileId: "profile_1",
   engine: "chromium",
-  goal: "Register on Nairaland",
+  goal: "Register on Example",
   status: "completed",
   recordedAtMs: 1_000,
   startedAtMs: 900,
@@ -148,7 +148,7 @@ describe("RecordingsPanel", () => {
     render(<RecordingsPanel agents={[agent]} />);
     const row = screen.getByTestId("recording-row-rec_1");
     expect(within(row).getByText("Compiled")).toBeInTheDocument();
-    expect(within(row).getByText(/Register on Nairaland/i)).toBeInTheDocument();
+    expect(within(row).getByText(/Register on Example/i)).toBeInTheDocument();
     expect(
       within(row).getByText(
         (content) => content.includes("3 steps") && content.includes("3 completed"),

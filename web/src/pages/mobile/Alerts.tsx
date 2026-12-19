@@ -87,7 +87,9 @@ export function MobileAlerts() {
     try {
       await api.acknowledgeAlert(id);
       window.dispatchEvent(new Event("keres:alerts-changed"));
-      setAlerts((items) => (view === "current" ? items.filter((item) => item.id !== id) : items));
+      setAlerts((items) =>
+        items.map((item) => (item.id === id ? { ...item, state: "acknowledged" as const } : item)),
+      );
     } finally {
       setBusy("");
     }
@@ -330,14 +332,20 @@ function AlertCard({
         </div>
       ) : null}
       {!past ? (
-        <div className="actions">
-          <button className="btn ghost sm" disabled={busy} onClick={onAcknowledge}>
-            <X size={12} /> Dismiss until next run
-          </button>
-          <button className="btn ghost sm" disabled={busy} onClick={onResolve}>
-            <Check size={12} /> Resolve
-          </button>
-        </div>
+        alert.state === "acknowledged" ? (
+          <div className="meta" style={{ marginTop: 8 }}>
+            Dismissed until the next run
+          </div>
+        ) : (
+          <div className="actions">
+            <button className="btn ghost sm" disabled={busy} onClick={onAcknowledge}>
+              <X size={12} /> Dismiss until next run
+            </button>
+            <button className="btn ghost sm" disabled={busy} onClick={onResolve}>
+              <Check size={12} /> Resolve
+            </button>
+          </div>
+        )
       ) : (
         <div className="aria" style={{ marginTop: 8 }} />
       )}

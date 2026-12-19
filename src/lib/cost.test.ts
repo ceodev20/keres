@@ -36,7 +36,7 @@ describe("describeRunCost", () => {
       costExact: true,
       model: "claude-sonnet-4-5",
     });
-    expect(line.line).toBe("12k tok · $0.06");
+    expect(line.line).toBe("12k tok");
     expect(line.free).toBe(false);
     expect(line.title).toContain("claude-sonnet-4-5");
   });
@@ -57,7 +57,7 @@ describe("describeRunCost", () => {
       costMicroUsd: null,
     });
     expect(line.line).toBe("1k tok");
-    expect(line.title).toContain("no list price");
+    expect(line.title).not.toMatch(/\$/);
   });
 
   it("marks on-device runs free with their tokens", () => {
@@ -66,14 +66,14 @@ describe("describeRunCost", () => {
       costMicroUsd: 0,
       costExact: true,
     });
-    expect(line.line).toBe("55k tok · free");
+    expect(line.line).toBe("55k tok - free");
     expect(line.free).toBe(true);
   });
 
   it("never throws on pre-tracking records — reports unknown, not free", () => {
     for (const usage of [undefined, null]) {
       const line = describeRunCost({ usage, costMicroUsd: null });
-      expect(line.line).toBe("cost not recorded");
+      expect(line.line).toBe("usage not recorded");
       expect(line.title).toContain("before per-run usage tracking");
     }
   });
@@ -81,8 +81,8 @@ describe("describeRunCost", () => {
 
 describe("describeReplaySpend", () => {
   it("never throws on missing slices — reports unknown, not free", () => {
-    expect(describeReplaySpend(null, null, true)).toBe("cost not recorded");
-    expect(describeReplaySpend(undefined, null, true)).toBe("cost not recorded");
+    expect(describeReplaySpend(null, null, true)).toBe("usage not recorded");
+    expect(describeReplaySpend(undefined, null, true)).toBe("usage not recorded");
     expect(describeReplaySpend([], null, true)).toBe("no AI calls");
   });
 
@@ -91,6 +91,6 @@ describe("describeReplaySpend", () => {
     const flat = [{ provider: "anthropic", model: "m", inputTokens: 5 }] as unknown as Parameters<
       typeof describeReplaySpend
     >[0];
-    expect(describeReplaySpend(flat, null, true)).toBe("cost not recorded");
+    expect(describeReplaySpend(flat, null, true)).toBe("usage not recorded");
   });
 });

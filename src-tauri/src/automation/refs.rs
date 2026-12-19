@@ -198,12 +198,14 @@ mod tests {
     fn resolve_refreshes_sliding_ttl() {
         let registry = ElementRefRegistry::new();
         let ref_id = registry.insert(css("body > button"), "page_1");
-        // Age the ref most of the way to expiry.
-        registry.age_ref_for_test(&ref_id, ELEMENT_REF_TTL_MS - 1);
+        // Age the ref halfway to expiry. (Using TTL - 1 races the wall clock:
+        // the resolve itself can consume the last millisecond on a loaded CI
+        // box and make the first assertion flaky.)
+        registry.age_ref_for_test(&ref_id, ELEMENT_REF_TTL_MS / 2);
         // A successful resolve refreshes the timestamp...
         assert!(registry.resolve(&ref_id, "page_1").is_ok());
         // ...so aging the same amount again is still within the refreshed window.
-        registry.age_ref_for_test(&ref_id, ELEMENT_REF_TTL_MS - 1);
+        registry.age_ref_for_test(&ref_id, ELEMENT_REF_TTL_MS / 2);
         assert!(registry.resolve(&ref_id, "page_1").is_ok());
     }
 }

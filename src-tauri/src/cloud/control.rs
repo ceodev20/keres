@@ -59,6 +59,8 @@ pub struct CloudMachineDto {
     #[serde(default)]
     pub fixed_ip: String,
     pub state: String,
+    #[serde(default)]
+    pub always_on: bool,
     pub image_version: String,
     #[serde(default)]
     pub runner_version: String,
@@ -307,6 +309,26 @@ pub struct RemoteLoginDto {
     pub view_url: String,
     pub token: String,
     pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteLoginStatusDto {
+    pub session_id: String,
+    pub state: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub error_code: String,
+    #[serde(default)]
+    pub error_message: String,
+    pub expires_at_ms: u64,
+    #[serde(default)]
+    pub state_status: String,
+    #[serde(default)]
+    pub state_error: String,
+    #[serde(default)]
+    pub state_saved_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -600,6 +622,53 @@ impl ControlClient {
             .map_err(transport)?;
         Ok(())
     }
+    /// Sends an ad-hoc workflow alert to the account notification center.
+    /// Fetches the active workspace's PWA alert feed for the desktop bell.
+    pub fn list_pwa_alerts(&self, workspace_id: &str) -> Result<serde_json::Value, KeresError> {
+        let path = format!(
+            "/v1/pwa/alerts?view=current&workspaceId={}",
+            encode_query(workspace_id)
+        );
+        let response = self.request("GET", &path).call().map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+    pub fn send_alert(&self, body: serde_json::Value) -> Result<(), KeresError> {
+        self.request("POST", "/v1/pwa/notifications")
+            .send_json(body)
+            .map_err(transport)?;
+        Ok(())
+    }
+
+    /// Desktop read/dismiss actions for a PWA alert. The server accepts the
+    /// desktop bearer session on these routes now, so marking an alert read in
+    /// the desktop bell is visible to the phone instead of only this machine.
+    pub fn acknowledge_pwa_alert(&self, workspace_id: &str, id: &str) -> Result<(), KeresError> {
+        self.pwa_alert_action(workspace_id, id, "acknowledge")
+    }
+
+    pub fn resolve_pwa_alert(&self, workspace_id: &str, id: &str) -> Result<(), KeresError> {
+        self.pwa_alert_action(workspace_id, id, "resolve")
+    }
+
+    fn pwa_alert_action(
+        &self,
+        workspace_id: &str,
+        id: &str,
+        action: &str,
+    ) -> Result<(), KeresError> {
+        let path = format!(
+            "/v1/pwa/alerts/{}/{action}?workspaceId={}",
+            encode_component(id),
+            encode_query(workspace_id)
+        );
+        self.request("POST", &path)
+            .send_json(serde_json::json!({}))
+            .map_err(transport)?;
+        Ok(())
+    }
+
     pub fn report_schedule_event(&self, body: &serde_json::Value) -> Result<(), KeresError> {
         self.request("POST", "/v1/pwa/events")
             .send_json(body)
@@ -609,17 +678,18 @@ impl ControlClient {
     pub fn sync_task_catalog(
         &self,
         workspace_id: Option<&str>,
-        profile_group_id: &str,
-        tasks: &[(String, String)],
+        tasks: &[(String, String, String)],
     ) -> Result<u64, KeresError> {
         let entries = tasks
             .iter()
             .take(500)
-            .map(|(task_id, task_name)| SyncTaskCatalogEntry {
-                task_id,
-                task_name,
-                profile_group_id,
-            })
+            .map(
+                |(task_id, task_name, profile_group_id)| SyncTaskCatalogEntry {
+                    task_id,
+                    task_name,
+                    profile_group_id,
+                },
+            )
             .collect();
         let response = self
             .request("POST", "/v1/cloud/tasks/sync")
@@ -679,13 +749,33 @@ impl ControlClient {
         &self,
         profile_group_id: &str,
         workspace_id: Option<&str>,
+        always_on: bool,
     ) -> Result<CloudEnrollDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/enroll")
             .send_json(serde_json::json!({
                 "profileGroupId": profile_group_id,
-                "workspaceId": workspace_id.filter(|id| !id.is_empty())
+                "workspaceId": workspace_id.filter(|id| !id.is_empty()),
+                "alwaysOn": always_on
             }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
+    pub fn remote_login_status(
+        &self,
+        session_id: &str,
+        token: &str,
+    ) -> Result<RemoteLoginStatusDto, KeresError> {
+        let response = self
+            .request(
+                "POST",
+                &format!("/v1/cloud/remote-login/{session_id}/heartbeat"),
+            )
+            .timeout(Duration::from_secs(10))
+            .send_json(serde_json::json!({ "token": token }))
             .map_err(transport)?;
         response
             .into_json()
@@ -697,7 +787,7 @@ impl ControlClient {
             "POST",
             &format!("/v1/cloud/remote-login/{session_id}/close"),
         )
-        .timeout(Duration::from_secs(90))
+        .timeout(Duration::from_secs(20))
         .send_json(serde_json::json!({}))
         .map_err(transport)?;
         Ok(())
@@ -903,7 +993,7 @@ impl ControlClient {
                 "accountId": account_id,
                 "sku": match product_key {
                     "base" => "plan_pro",
-                    "compute" | "compute_once" => "pack_60k",
+                    "compute" | "compute_once" => "pack_10k",
                     "storage" | "storage_once" => "pack_10k",
                     _ => "plan_pro",
                 },
@@ -1064,6 +1154,17 @@ impl ControlClient {
         profile_id: &str,
         login_url: &str,
     ) -> Result<RemoteLoginDto, KeresError> {
+        self.remote_login_with_viewport(machine_id, profile_id, login_url, None, None)
+    }
+
+    pub fn remote_login_with_viewport(
+        &self,
+        machine_id: &str,
+        profile_id: &str,
+        login_url: &str,
+        viewport_width: Option<u32>,
+        viewport_height: Option<u32>,
+    ) -> Result<RemoteLoginDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/remote-login")
             .send_json(serde_json::json!({
@@ -1071,6 +1172,8 @@ impl ControlClient {
                 "profileId": profile_id,
                 "reason": "session_expired",
                 "loginUrl": login_url,
+                "viewportWidth": viewport_width,
+                "viewportHeight": viewport_height,
             }))
             .map_err(transport)?;
         response

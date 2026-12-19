@@ -14,6 +14,8 @@ pub mod gecko;
 pub mod protocol;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -27,6 +29,57 @@ pub struct EngineInstallResult {
     pub version: String,
     pub executable: String,
     pub downloaded_bytes: u64,
+}
+
+/// One user-visible phase of a managed runtime install.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineInstallStage {
+    Preparing,
+    Downloading,
+    Verifying,
+    Extracting,
+    Finishing,
+    Paused,
+    Installed,
+}
+
+/// IPC-safe progress for a long browser download.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineInstallProgress {
+    pub engine: crate::runtime::model::Engine,
+    pub stage: EngineInstallStage,
+    pub message: String,
+    pub version: Option<String>,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
+    pub resumed_from_bytes: u64,
+}
+
+pub type EngineInstallProgressSink = Arc<dyn Fn(EngineInstallProgress) + Send + Sync + 'static>;
+
+/// Shared controls for one install job. Progress is best-effort; the pause
+/// flag is cooperative and checked between download chunks.
+#[derive(Clone)]
+pub struct EngineInstallContext {
+    pub progress: EngineInstallProgressSink,
+    pub pause: Arc<AtomicBool>,
+}
+
+impl EngineInstallContext {
+    pub fn emit(&self, progress: EngineInstallProgress) {
+        (self.progress)(progress);
+    }
+}
+
+/// Partial-download state exposed to the Browsers page.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnginePartialDownload {
+    pub version: String,
+    pub downloaded_bytes: u64,
+    pub total_bytes: Option<u64>,
 }
 
 /// IPC-safe engine status. Never contains secrets or profile data.

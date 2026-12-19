@@ -207,6 +207,9 @@ impl WorkflowDefinition {
                     step.seq
                 )));
             }
+            if let Some(dynamic) = step.dynamic.as_ref() {
+                dynamic.validate()?;
+            }
         }
         let mut vars = HashSet::new();
         for variable in &self.variables {
@@ -422,6 +425,8 @@ pub fn validate_workflow_id(id: &str) -> Result<(), KeresError> {
 /// Stable `seq` order for migration and replay.
 pub fn step_map(seq: u32, kind: crate::human::recording::HumanStepKind) -> HumanStep {
     HumanStep {
+        dynamic: None,
+        alert: None,
         seq,
         kind,
         label: None,

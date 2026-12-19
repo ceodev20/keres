@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { AppWindow, Loader2, MousePointer2, Sparkles, Wand2 } from "lucide-react";
+import { AppWindow, Bell, Loader2, MousePointer2, Sparkles, Wand2 } from "lucide-react";
 
 import { Button, Input, Modal, Textarea, toast } from "./ui";
 import { newStep } from "../lib/humanFlow";
 import { generateScriptSource } from "../services/humanRecording";
+import { AlertStepDialog } from "./AlertStepDialog";
 
 /**
  * Intent-based step router (ADR-073/074).
@@ -41,6 +42,7 @@ export function StepRouterDialog({
   const [appDestructive, setAppDestructive] = useState(false);
   const [busy, setBusy] = useState<"smart" | "ai" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [showAlert, setShowAlert] = useState(false);
 
   function reset() {
     setSmartPrompt("");
@@ -179,7 +181,7 @@ export function StepRouterDialog({
             onChange={(event) => setSmartPrompt(event.target.value)}
             rows={3}
             className="mt-2"
-            placeholder="e.g. Wait for the email containing nairaland, then click its verification link."
+            placeholder="e.g. Wait for the invoice email, then open its payment link."
             data-testid="step-router-smart-prompt"
           />
           <div className="mt-2 flex justify-end">
@@ -229,6 +231,21 @@ export function StepRouterDialog({
             </Button>
           </div>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setShowAlert(true)}
+          data-testid="step-router-alert"
+          className="flex w-full items-start gap-3 rounded-xl border border-line bg-surface2/60 px-4 py-3 text-left transition-colors hover:border-brand-500/40 hover:bg-brand-500/5"
+        >
+          <Bell size={16} className="mt-0.5 shrink-0 text-brand-500" aria-hidden="true" />
+          <span>
+            <span className="block text-sm font-medium text-text">Send an alert</span>
+            <span className="mt-0.5 block text-xs text-muted">
+              Tell me at this point in the workflow, in Keres or a connected app.
+            </span>
+          </span>
+        </button>
 
         <div className="rounded-xl border border-line bg-surface p-4">
           <div className="flex items-center gap-2">
@@ -309,6 +326,14 @@ export function StepRouterDialog({
           </p>
         ) : null}
       </div>
+      <AlertStepDialog
+        open={showAlert}
+        onClose={() => setShowAlert(false)}
+        onAdd={(step) => {
+          for (const item of Array.isArray(step) ? step : [step]) onAdd(item);
+          close();
+        }}
+      />
     </Modal>
   );
 }

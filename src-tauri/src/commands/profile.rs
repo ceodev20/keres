@@ -130,14 +130,39 @@ pub async fn profile_launch(
     validate_id(&profile_id)?;
     let enterprise = state.workspace().enterprise.clone();
     let profiles = state.workspace().profiles.clone();
+    let storage = state.workspace().storage.clone();
+    let runtime = state.runtime.clone();
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        enterprise.guarded(
+        let launched = enterprise.guarded(
             "profile.launch",
             Permission::ProfileLaunch,
             Some(ResourceKind::Profile),
             Some(&profile_id),
             || profiles.launch(&profile_id),
-        )
+        )?;
+        if let Ok(Some(portable)) = crate::cloud::portable_state::load(&storage, &profile_id) {
+            if let Err(error) = crate::cloud::portable_state::apply(
+                &runtime,
+                &sessions,
+                &automation,
+                &profile_id,
+                &portable,
+            ) {
+                log::warn!("cloud_portable_state_apply_failed {}", error.message);
+            }
+            if let Ok(Some(mut metadata)) =
+                crate::cloud::profile_state::read_metadata(&storage, &profile_id)
+            {
+                metadata.local_updated_at_ms = crate::cloud::profile_state::latest_modified_ms(
+                    &storage.profiles_dir.join(&profile_id),
+                );
+                let _ =
+                    crate::cloud::profile_state::write_metadata(&storage, &profile_id, &metadata);
+            }
+        }
+        Ok::<_, KeresError>(launched)
     })
     .await
     .map_err(|error| {

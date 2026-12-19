@@ -33,6 +33,14 @@ impl KeresError {
         )
     }
 
+    pub fn engine_install_paused() -> Self {
+        Self::new(
+            "ENGINE_INSTALL_PAUSED",
+            ErrorCategory::Engine,
+            "the browser download is paused; resume when you are ready".to_string(),
+        )
+    }
+
     pub fn engine_runtime_verify_failed(reason: impl std::fmt::Display) -> Self {
         Self::new(
             "ENGINE_RUNTIME_VERIFY_FAILED",

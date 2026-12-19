@@ -6,25 +6,68 @@
 // into an append-only ledger. Balances never go negative.
 
 import type { Env } from "../types.js";
+import {
+  APP_ACTION_CREDITS,
+  BOOT_ALLOWANCE_SECONDS,
+  COMPUTE_CREDITS_PER_MINUTE,
+  COMPUTE_MARKUP,
+  COMPUTE_USD_PER_SECOND,
+  CREDIT_USD,
+  DEFAULT_HOLD_CREDITS,
+  FREE_AI_MONTHLY_CREDITS,
+  MINIMUM_RUN_CREDITS,
+  PASS_THROUGH_MARKUP,
+  SERVICE_MARKUP,
+  computeHoldCredits,
+  monthEndMs,
+  monthKey,
+  serviceMarkup,
+} from "./rates.js";
+
+export {
+  APP_ACTION_CREDITS,
+  BOOT_ALLOWANCE_SECONDS,
+  COMPUTE_CREDITS_PER_MINUTE,
+  COMPUTE_MARKUP,
+  COMPUTE_USD_PER_SECOND,
+  CREDIT_USD,
+  DEFAULT_HOLD_CREDITS,
+  FREE_AI_MONTHLY_CREDITS,
+  MINIMUM_RUN_CREDITS,
+  PASS_THROUGH_MARKUP,
+  SERVICE_MARKUP,
+  computeHoldCredits,
+  monthEndMs,
+  monthKey,
+  serviceMarkup,
+};
 
 export type UsageKind = "compute" | "llm_input" | "llm_cached" | "llm_output" | "tool";
 export type LedgerKind = "topup" | "hold" | "release" | "debit" | "adjust";
 export type HoldStatus = "active" | "settled" | "released" | "expired";
 
-export const CREDIT_USD = 0.001;
-export const DEFAULT_MARKUP = 3;
-export const MINIMUM_RUN_CREDITS = 50;
-export const DEFAULT_HOLD_CREDITS = 200;
-export const BOOT_ALLOWANCE_SECONDS = 120;
+export const DEFAULT_MARKUP = COMPUTE_MARKUP;
 
-/** Approved COGS rates (USD per unit) from ADR-081. */
+/** Approved COGS rates (USD per unit). */
 export const UNIT_COSTS: Record<UsageKind, number> = {
-  compute: 0.00025, // per second
+  compute: COMPUTE_USD_PER_SECOND,
   llm_input: 0.3 / 1_000_000,
   llm_cached: 0.006 / 1_000_000,
   llm_output: 1.2 / 1_000_000,
-  tool: 0.0015,
+  // Blended Composio managed-app cost; 5 credits at the 2x pass-through rate.
+  tool: 0.0025,
 };
+
+/** Per-kind markup: compute 3x, pass-through services 2x. */
+export function markupForKind(kind: UsageKind, baseMarkup: number): number {
+  if (kind === "compute") return serviceMarkup("compute", baseMarkup);
+  if (kind === "tool") return serviceMarkup("tool", baseMarkup);
+  return serviceMarkup("llm", baseMarkup);
+}
+
+function allowedRestrictions(events: UsageEvent[]): string[] {
+  return events.every((event) => event.kind.startsWith("llm_")) ? ["", "ai"] : [""];
+}
 
 export interface UsageEvent {
   kind: UsageKind;
@@ -41,9 +84,18 @@ export interface Wallet {
   balanceCredits: number;
   reservedCredits: number;
   updatedAtMs: number;
+  /** Optimistic concurrency version; bumped by every atomic commit. */
+  version?: number;
 }
 
-export type LotSource = "plan" | "pack" | "trial" | "admin" | "refund" | "legacy";
+export type LotSource =
+  | "plan"
+  | "pack"
+  | "trial"
+  | "admin"
+  | "refund"
+  | "legacy"
+  | "free_ai";
 
 export interface CreditLot {
   lotId: string;
@@ -55,6 +107,8 @@ export interface CreditLot {
   expiresAtMs: number;
   createdAtMs: number;
   revokedAtMs: number;
+  /** "" = any service; "ai" = Managed AI only (Free AI allowance). */
+  restrictedTo?: string;
 }
 
 export interface CreditHold {
@@ -94,6 +148,14 @@ export interface LedgerEntry {
   retailCostMicros?: number;
   pricingVersion?: string;
   requestId?: string;
+  scope?: string;
+  service?: string;
+  unit?: string;
+  quantity?: number;
+  rate?: string;
+  balanceBefore?: number;
+  reservedBefore?: number;
+  billingMode?: string;
 }
 
 export interface PlanLotReconciliation {
@@ -113,6 +175,23 @@ export interface PlanLotReconciliation {
   applied: boolean;
 }
 
+export interface CreditCommit {
+  orgId: string;
+  expectedVersion: number;
+  wallet: Wallet;
+  lots?: CreditLot[];
+  hold?: CreditHold | null;
+  ledger?: LedgerEntry | null;
+}
+
+export interface CreditCommitResult {
+  ok: boolean;
+  conflict?: boolean;
+  already?: boolean;
+  version: number;
+  wallet: Wallet;
+}
+
 export interface CreditStore {
   getWallet(orgId: string): Promise<Wallet | null>;
   saveWallet(wallet: Wallet): Promise<void>;
@@ -124,12 +203,27 @@ export interface CreditStore {
   ledgerByKey(key: string): Promise<LedgerEntry | null>;
   listLedger(orgId: string, limit: number): Promise<LedgerEntry[]>;
   listLedgerForWorkspace(orgId: string, workspaceId: string, limit: number): Promise<LedgerEntry[]>;
+  /** Every ledger row for invariants and exact budget sums. */
+  listAllLedger(orgId: string): Promise<LedgerEntry[]>;
   listOrgIds(): Promise<string[]>;
 
   getLot(lotId: string): Promise<CreditLot | null>;
   findLotBySource(sourceKind: string, sourceRef: string): Promise<CreditLot | null>;
   saveLot(lot: CreditLot): Promise<void>;
   listLots(orgId: string): Promise<CreditLot[]>;
+
+  /** Global install+account+month gate for Free AI grants. */
+  claimFreeAiGrant(input: {
+    orgId: string;
+    accountId: string;
+    installId: string;
+    month: string;
+    limit: number;
+    nowMs: number;
+  }): Promise<{ allowed: boolean; reason: "granted" | "account_used" | "install_used" }>;
+
+  /** One atomic wallet + lots + hold + ledger transaction. */
+  commit(input: CreditCommit): Promise<CreditCommitResult>;
 }
 
 export class CreditError extends Error {
@@ -156,14 +250,17 @@ export function costOf(events: UsageEvent[], markup = DEFAULT_MARKUP): CostResul
   const safeMarkup = Number.isFinite(markup) && markup > 0 ? markup : DEFAULT_MARKUP;
   const breakdown: CostResult["breakdown"] = {};
   let rawUsd = 0;
+  let retailUsd = 0;
   for (const event of events) {
     const quantity = Number.isFinite(event.quantity) && event.quantity > 0 ? event.quantity : 0;
     if (quantity === 0) continue;
     const weight =
       Number.isFinite(event.weight) && (event.weight ?? 0) > 0 ? (event.weight as number) : 1;
     const raw = quantity * UNIT_COSTS[event.kind] * weight;
-    const retail = raw * safeMarkup;
+    const eventMarkup = markupForKind(event.kind, safeMarkup);
+    const retail = raw * eventMarkup;
     rawUsd += raw;
+    retailUsd += retail;
     const current = breakdown[event.kind] ?? {
       quantity: 0,
       weight,
@@ -177,7 +274,6 @@ export function costOf(events: UsageEvent[], markup = DEFAULT_MARKUP): CostResul
     current.credits = Math.ceil(current.retailUsd / CREDIT_USD);
     breakdown[event.kind] = current;
   }
-  const retailUsd = rawUsd * safeMarkup;
   return {
     rawUsd,
     retailUsd,
@@ -205,6 +301,8 @@ export class MemoryCreditStore implements CreditStore {
   private ledger: LedgerEntry[] = [];
   private keys = new Map<string, LedgerEntry>();
   private lots = new Map<string, CreditLot>();
+  private freeAiAccounts = new Map<string, string>();
+  private freeAiInstalls = new Map<string, string>();
 
   async getWallet(orgId: string): Promise<Wallet | null> {
     const found = this.wallets.get(orgId);
@@ -257,6 +355,9 @@ export class MemoryCreditStore implements CreditStore {
       .slice(0, Math.max(1, Math.min(limit, 200)))
       .map(clone);
   }
+  async listAllLedger(orgId: string): Promise<LedgerEntry[]> {
+    return this.ledger.filter((entry) => entry.orgId === orgId).map(clone);
+  }
   async listOrgIds(): Promise<string[]> {
     return [...this.wallets.keys()];
   }
@@ -279,6 +380,61 @@ export class MemoryCreditStore implements CreditStore {
       .sort((a, b) => a.createdAtMs - b.createdAtMs)
       .map(clone);
   }
+  async claimFreeAiGrant(input: {
+    orgId: string;
+    accountId: string;
+    installId: string;
+    month: string;
+    limit: number;
+    nowMs: number;
+  }): Promise<{ allowed: boolean; reason: "granted" | "account_used" | "install_used" }> {
+    const accountKey = `${input.accountId}:${input.month}`;
+    const installKey = `${input.installId}:${input.month}`;
+    if (this.freeAiAccounts.has(accountKey)) {
+      return { allowed: false, reason: "account_used" };
+    }
+    if (this.freeAiInstalls.has(installKey)) {
+      return { allowed: false, reason: "install_used" };
+    }
+    this.freeAiAccounts.set(accountKey, input.orgId);
+    this.freeAiInstalls.set(installKey, input.orgId);
+    return { allowed: true, reason: "granted" };
+  }
+  async commit(input: CreditCommit): Promise<CreditCommitResult> {
+    const current = this.wallets.get(input.orgId) ?? {
+      orgId: input.orgId,
+      balanceCredits: 0,
+      reservedCredits: 0,
+      updatedAtMs: input.wallet.updatedAtMs,
+      version: 0,
+    };
+    if (input.ledger && this.keys.has(input.ledger.idempotencyKey)) {
+      return {
+        ok: true,
+        already: true,
+        version: current.version ?? 0,
+        wallet: clone(current),
+      };
+    }
+    if ((current.version ?? 0) !== input.expectedVersion) {
+      return {
+        ok: false,
+        conflict: true,
+        version: current.version ?? 0,
+        wallet: clone(current),
+      };
+    }
+    const next: Wallet = { ...input.wallet, version: (current.version ?? 0) + 1 };
+    this.wallets.set(input.orgId, clone(next));
+    for (const lot of input.lots ?? []) this.lots.set(lot.lotId, clone(lot));
+    if (input.hold) this.holds.set(input.hold.holdId, clone(input.hold));
+    if (input.ledger) {
+      const entry = clone(input.ledger);
+      this.keys.set(entry.idempotencyKey, entry);
+      this.ledger.unshift(entry);
+    }
+    return { ok: true, version: next.version ?? 0, wallet: clone(next) };
+  }
 }
 
 // --- Supabase (service role) -------------------------------------------------
@@ -288,6 +444,7 @@ interface WalletRow {
   balance_credits: number;
   reserved_credits: number;
   updated_at: string;
+  version?: number;
 }
 interface HoldRow {
   hold_id: string;
@@ -310,6 +467,7 @@ interface LotRow {
   expires_at_ms: number;
   created_at_ms: number;
   revoked_at_ms: number;
+  restricted_to?: string | null;
 }
 interface LedgerRow {
   entry_id: string;
@@ -399,6 +557,7 @@ export class SupabaseCreditStore implements CreditStore {
           balanceCredits: Number(row.balance_credits) || 0,
           reservedCredits: Number(row.reserved_credits) || 0,
           updatedAtMs: ms(row.updated_at),
+          version: Number(row.version) || 0,
         }
       : null;
   }
@@ -410,6 +569,7 @@ export class SupabaseCreditStore implements CreditStore {
         balance_credits: wallet.balanceCredits,
         reserved_credits: wallet.reservedCredits,
         updated_at: iso(wallet.updatedAtMs),
+        version: wallet.version ?? 0,
       },
       "org_id",
     );
@@ -493,6 +653,21 @@ export class SupabaseCreditStore implements CreditStore {
     );
     return rows.map(ledgerFromRow);
   }
+  async listAllLedger(orgId: string): Promise<LedgerEntry[]> {
+    const out: LedgerEntry[] = [];
+    const page = 1000;
+    let offset = 0;
+    for (;;) {
+      const rows = await this.rows<LedgerRow>(
+        `/keres_credit_ledger?org_id=eq.${encodeURIComponent(orgId)}` +
+          `&select=*&order=created_at.asc&limit=${page}&offset=${offset}`,
+      );
+      out.push(...rows.map(ledgerFromRow));
+      if (rows.length < page) break;
+      offset += page;
+    }
+    return out;
+  }
   async listOrgIds(): Promise<string[]> {
     const rows = await this.rows<{ org_id: string }>(
       "/keres_credit_wallets?select=org_id&limit=10000",
@@ -525,6 +700,7 @@ export class SupabaseCreditStore implements CreditStore {
         expires_at_ms: lot.expiresAtMs,
         created_at_ms: lot.createdAtMs,
         revoked_at_ms: lot.revokedAtMs,
+        restricted_to: lot.restrictedTo ?? "",
       },
       "lot_id",
     );
@@ -534,6 +710,82 @@ export class SupabaseCreditStore implements CreditStore {
       `/keres_credit_lots?org_id=eq.${encodeURIComponent(orgId)}&select=*&order=created_at_ms.asc`,
     );
     return rows.map(lotFromRow);
+  }
+  async claimFreeAiGrant(input: {
+    orgId: string;
+    accountId: string;
+    installId: string;
+    month: string;
+    limit: number;
+    nowMs: number;
+  }): Promise<{ allowed: boolean; reason: "granted" | "account_used" | "install_used" }> {
+    const res = await this.request("/rpc/keres_free_ai_claim", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        p_grant_id: newId("fag", input.nowMs),
+        p_org_id: input.orgId,
+        p_account_id: input.accountId,
+        p_install_id: input.installId,
+        p_month: input.month,
+        p_limit: input.limit,
+        p_now_ms: input.nowMs,
+      }),
+    });
+    if (!res.ok) {
+      await res.text();
+      throw new CreditError("CREDIT_STORE_WRITE_FAILED", `Free-AI grant failed (${res.status}).`, 503);
+    }
+    const result = (await res.json()) as { allowed?: boolean; reason?: string };
+    const reason =
+      result.reason === "account_used" || result.reason === "install_used"
+        ? result.reason
+        : "granted";
+    return { allowed: result.allowed === true, reason };
+  }
+
+  async commit(input: CreditCommit): Promise<CreditCommitResult> {
+    const res = await this.request("/rpc/keres_credit_commit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        p_org_id: input.orgId,
+        p_expected_version: input.expectedVersion,
+        p_wallet: input.wallet,
+        p_lots: input.lots ?? [],
+        p_hold: input.hold ?? null,
+        p_ledger: input.ledger ?? null,
+      }),
+    });
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 240);
+      throw new CreditError(
+        "CREDIT_LEDGER_WRITE_FAILED",
+        `Credit commit failed (${res.status}): ${detail}`,
+        503,
+      );
+    }
+    const result = (await res.json()) as {
+      ok?: boolean;
+      conflict?: boolean;
+      already?: boolean;
+      version?: number;
+      balanceCredits?: number;
+      reservedCredits?: number;
+    };
+    const wallet = await this.getWallet(input.orgId);
+    return {
+      ok: result.ok === true,
+      conflict: result.conflict === true,
+      already: result.already === true,
+      version: Number(result.version) || 0,
+      wallet: wallet ?? {
+        ...input.wallet,
+        balanceCredits: Number(result.balanceCredits) || 0,
+        reservedCredits: Number(result.reservedCredits) || 0,
+        version: Number(result.version) || 0,
+      },
+    };
   }
 }
 
@@ -555,6 +807,7 @@ function lotFromRow(row: LotRow): CreditLot {
     expiresAtMs: Number(row.expires_at_ms) || 0,
     createdAtMs: Number(row.created_at_ms) || 0,
     revokedAtMs: Number(row.revoked_at_ms) || 0,
+    restrictedTo: row.restricted_to ?? "",
   };
 }
 
@@ -634,6 +887,14 @@ function ledgerRow(entry: LedgerEntry): Record<string, unknown> {
     retail_cost_micros: entry.retailCostMicros ?? 0,
     pricing_version: entry.pricingVersion ?? "",
     request_id: entry.requestId ?? "",
+    scope: entry.scope ?? "paid",
+    service: entry.service ?? "",
+    unit: entry.unit ?? "",
+    quantity: entry.quantity ?? 0,
+    rate: entry.rate ?? "",
+    balance_before: entry.balanceBefore ?? 0,
+    reserved_before: entry.reservedBefore ?? 0,
+    billing_mode: entry.billingMode ?? "managed",
   };
 }
 
@@ -651,6 +912,7 @@ export class CreditService {
         balanceCredits: 0,
         reservedCredits: 0,
         updatedAtMs: this.now(),
+        version: 0,
       }
     );
   }
@@ -664,65 +926,87 @@ export class CreditService {
     idempotencyKey: string;
     workspaceId?: string;
     runId?: string;
+    restrictedTo?: string;
   }): Promise<Wallet> {
     const amount = Math.max(0, Math.floor(input.credits));
     if (amount === 0) throw new CreditError("CREDIT_INVALID", "Credits must be positive.", 400);
-    const existing = await this.store.ledgerByKey(input.idempotencyKey);
-    if (existing) return this.wallet(input.orgId);
-    const existingLot = await this.store.findLotBySource(input.sourceKind, input.sourceRef);
-    if (existingLot) return this.wallet(input.orgId);
-    const now = this.now();
-    const lot: CreditLot = {
-      lotId: newId("lot", now),
-      orgId: input.orgId,
-      sourceKind: input.sourceKind,
-      sourceRef: input.sourceRef,
-      creditsTotal: amount,
-      creditsRemaining: amount,
-      expiresAtMs: Math.max(0, Math.floor(input.expiresAtMs ?? 0)),
-      createdAtMs: now,
-      revokedAtMs: 0,
-    };
-    await this.store.saveLot(lot);
-    const wallet = await this.wallet(input.orgId);
-    const next: Wallet = {
-      ...wallet,
-      balanceCredits: wallet.balanceCredits + amount,
-      updatedAtMs: now,
-    };
-    await this.store.saveWallet(next);
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId: input.orgId,
-      workspaceId: input.workspaceId ?? "",
-      runId: input.runId ?? "",
-      kind: "topup",
-      credits: amount,
-      breakdown: {
-        source: input.sourceKind,
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existing = await this.store.ledgerByKey(input.idempotencyKey);
+      if (existing) return this.wallet(input.orgId);
+      const existingLot = await this.store.findLotBySource(input.sourceKind, input.sourceRef);
+      if (existingLot) return this.wallet(input.orgId);
+      const now = this.now();
+      const wallet = await this.wallet(input.orgId);
+      const lot: CreditLot = {
+        lotId: newId("lot", now),
+        orgId: input.orgId,
+        sourceKind: input.sourceKind,
         sourceRef: input.sourceRef,
-        lotId: lot.lotId,
-        expiresAtMs: lot.expiresAtMs,
-      },
-      idempotencyKey: input.idempotencyKey,
-      createdAtMs: now,
-      lotId: lot.lotId,
-      providerRef: input.sourceRef,
-      balanceAfter: next.balanceCredits,
-      actorType: input.sourceKind === "admin" ? "operator" : "system",
-      reason: input.sourceKind,
-    });
-    return next;
+        creditsTotal: amount,
+        creditsRemaining: amount,
+        expiresAtMs: Math.max(0, Math.floor(input.expiresAtMs ?? 0)),
+        createdAtMs: now,
+        revokedAtMs: 0,
+        restrictedTo: input.restrictedTo ?? "",
+      };
+      const next: Wallet = {
+        ...wallet,
+        balanceCredits: wallet.balanceCredits + amount,
+        updatedAtMs: now,
+      };
+      const committed = await this.store.commit({
+        orgId: input.orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: next,
+        lots: [lot],
+        ledger: {
+          entryId: newId("cle", now),
+          orgId: input.orgId,
+          workspaceId: input.workspaceId ?? "",
+          runId: input.runId ?? "",
+          kind: "topup",
+          credits: amount,
+          breakdown: {
+            source: input.sourceKind,
+            sourceRef: input.sourceRef,
+            lotId: lot.lotId,
+            expiresAtMs: lot.expiresAtMs,
+          },
+          idempotencyKey: input.idempotencyKey,
+          createdAtMs: now,
+          lotId: lot.lotId,
+          providerRef: input.sourceRef,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: next.balanceCredits,
+          actorType: input.sourceKind === "admin" ? "operator" : "system",
+          reason: input.sourceKind,
+          service: input.sourceKind,
+          unit: "credit",
+          quantity: amount,
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) return this.wallet(input.orgId);
+      if (committed.conflict) continue;
+      return committed.wallet;
+    }
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
-  private async consumeLots(orgId: string, credits: number): Promise<Record<string, number>> {
-    if (credits <= 0) return {};
+  private async planConsumption(
+    orgId: string,
+    credits: number,
+    allowed: string[] = [""],
+  ): Promise<{ allocation: Record<string, number>; lots: CreditLot[] }> {
+    if (credits <= 0) return { allocation: {}, lots: [] };
     const nowMs = this.now();
     const lots = (await this.store.listLots(orgId))
       .filter(
         (lot) =>
           !lot.revokedAtMs &&
           lot.creditsRemaining > 0 &&
+          allowed.includes(lot.restrictedTo ?? "") &&
           (lot.expiresAtMs === 0 || lot.expiresAtMs > nowMs),
       )
       .sort((a, b) => {
@@ -732,51 +1016,69 @@ export class CreditService {
       });
     let left = credits;
     const allocation: Record<string, number> = {};
+    const updated: CreditLot[] = [];
     for (const lot of lots) {
       if (left <= 0) break;
       const take = Math.min(lot.creditsRemaining, left);
       if (take <= 0) continue;
-      await this.store.saveLot({ ...lot, creditsRemaining: lot.creditsRemaining - take });
+      updated.push({ ...lot, creditsRemaining: lot.creditsRemaining - take });
       allocation[lot.lotId] = take;
       left -= take;
     }
-    return allocation;
+    return { allocation, lots: updated };
   }
 
   async expireLots(orgId: string, nowMs = this.now()): Promise<number> {
-    let wallet = await this.wallet(orgId);
     let expired = 0;
     for (const lot of await this.store.listLots(orgId)) {
       if (lot.revokedAtMs || lot.creditsRemaining <= 0) continue;
       if (lot.expiresAtMs > 0 && lot.expiresAtMs <= nowMs) {
-        const remaining = Math.max(0, lot.creditsRemaining);
-        const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
-        await this.store.saveLot({ ...lot, creditsRemaining: 0, revokedAtMs: nowMs });
-        wallet = {
-          ...wallet,
-          balanceCredits: nextBalance,
-          updatedAtMs: nowMs,
-        };
-        await this.store.saveWallet(wallet);
-        await this.store.appendLedger({
+        if (await this.expireOne(orgId, lot.lotId, nowMs)) expired += 1;
+      }
+    }
+    return expired;
+  }
+
+  private async expireOne(orgId: string, lotId: string, nowMs: number): Promise<boolean> {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const key = `expire:${orgId}:${lotId}`;
+      if (await this.store.ledgerByKey(key)) return false;
+      const current = await this.store.getLot(lotId);
+      if (!current || current.revokedAtMs || current.creditsRemaining <= 0) return false;
+      const wallet = await this.wallet(orgId);
+      const remaining = Math.max(0, current.creditsRemaining);
+      const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
+      const next: Wallet = { ...wallet, balanceCredits: nextBalance, updatedAtMs: nowMs };
+      const committed = await this.store.commit({
+        orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: next,
+        lots: [{ ...current, creditsRemaining: 0, revokedAtMs: nowMs }],
+        ledger: {
           entryId: newId("cle", nowMs),
           orgId,
           workspaceId: "",
           runId: "",
           kind: "adjust",
           credits: -remaining,
-          breakdown: { expiredLot: lot.lotId, sourceKind: lot.sourceKind },
-          idempotencyKey: `expire:${orgId}:${lot.lotId}`,
+          breakdown: { expiredLot: current.lotId, sourceKind: current.sourceKind },
+          idempotencyKey: key,
           createdAtMs: nowMs,
-          lotId: lot.lotId,
-          providerRef: lot.sourceRef,
+          lotId: current.lotId,
+          providerRef: current.sourceRef,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
           balanceAfter: nextBalance,
           reason: "lot expired",
-        });
-        expired += 1;
-      }
+          service: current.sourceKind,
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) return false;
+      if (committed.conflict) continue;
+      return true;
     }
-    return expired;
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   async topUp(
@@ -907,61 +1209,83 @@ export class CreditService {
       throw new CreditError("CREDIT_INVALID", "Refund credits must be positive.", 400);
     }
     const key = `refund:${orgId}:${runId}`;
-    const existingEntry = await this.store.ledgerByKey(key);
-    if (existingEntry) {
-      return {
-        wallet: await this.wallet(orgId),
-        refundedCredits: existingEntry.credits,
-        alreadyRefunded: true,
-      };
-    }
     const sourceRef = `org:${orgId}:run:${runId}`;
-    const existingLot = await this.store.findLotBySource("refund", sourceRef);
-    if (existingLot) {
-      return {
-        wallet: await this.wallet(orgId),
-        refundedCredits: existingLot.creditsTotal,
-        alreadyRefunded: true,
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existingEntry = await this.store.ledgerByKey(key);
+      if (existingEntry) {
+        return {
+          wallet: await this.wallet(orgId),
+          refundedCredits: existingEntry.credits,
+          alreadyRefunded: true,
+        };
+      }
+      const existingLot = await this.store.findLotBySource("refund", sourceRef);
+      if (existingLot) {
+        return {
+          wallet: await this.wallet(orgId),
+          refundedCredits: existingLot.creditsTotal,
+          alreadyRefunded: true,
+        };
+      }
+      const now = this.now();
+      const wallet = await this.wallet(orgId);
+      const lot: CreditLot = {
+        lotId: newId("lot", now),
+        orgId,
+        sourceKind: "refund",
+        sourceRef,
+        creditsTotal: amount,
+        creditsRemaining: amount,
+        expiresAtMs: 0,
+        createdAtMs: now,
+        revokedAtMs: 0,
+        restrictedTo: "",
       };
+      const next: Wallet = {
+        ...wallet,
+        balanceCredits: wallet.balanceCredits + amount,
+        updatedAtMs: now,
+      };
+      const committed = await this.store.commit({
+        orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: next,
+        lots: [lot],
+        ledger: {
+          entryId: newId("cle", now),
+          orgId,
+          workspaceId: "",
+          runId,
+          kind: "adjust",
+          credits: amount,
+          breakdown: { reason, lotId: lot.lotId, source: "refund" },
+          idempotencyKey: key,
+          createdAtMs: now,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: next.balanceCredits,
+          reason: "refund",
+          service: "refund",
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) {
+        return {
+          wallet: await this.wallet(orgId),
+          refundedCredits: amount,
+          alreadyRefunded: true,
+        };
+      }
+      if (committed.conflict) continue;
+      return { wallet: committed.wallet, refundedCredits: amount, alreadyRefunded: false };
     }
-    const now = this.now();
-    const lot: CreditLot = {
-      lotId: newId("lot", now),
-      orgId,
-      sourceKind: "refund",
-      sourceRef,
-      creditsTotal: amount,
-      creditsRemaining: amount,
-      expiresAtMs: 0,
-      createdAtMs: now,
-      revokedAtMs: 0,
-    };
-    await this.store.saveLot(lot);
-    const wallet = await this.wallet(orgId);
-    const next: Wallet = {
-      ...wallet,
-      balanceCredits: wallet.balanceCredits + amount,
-      updatedAtMs: now,
-    };
-    await this.store.saveWallet(next);
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId,
-      workspaceId: "",
-      runId,
-      kind: "adjust",
-      credits: amount,
-      breakdown: { reason, lotId: lot.lotId, source: "refund" },
-      idempotencyKey: key,
-      createdAtMs: now,
-    });
-    return { wallet: next, refundedCredits: amount, alreadyRefunded: false };
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   async workspaceSpent(orgId: string, workspaceId: string): Promise<number> {
-    const entries = await this.store.listLedgerForWorkspace(orgId, workspaceId, 200);
+    const entries = await this.store.listAllLedger(orgId);
     return entries
-      .filter((entry) => entry.kind === "debit")
+      .filter((entry) => entry.workspaceId === workspaceId && entry.kind === "debit")
       .reduce((sum, entry) => sum + entry.credits, 0);
   }
 
@@ -1016,90 +1340,117 @@ export class CreditService {
       MINIMUM_RUN_CREDITS,
       Math.floor(input.credits ?? DEFAULT_HOLD_CREDITS),
     );
-    const existing = await this.store.findHoldByRun(input.orgId, input.runId);
-    if (existing && existing.status === "active") return existing;
-    await this.assertBudget(
-      input.orgId,
-      input.workspaceId,
-      input.workspaceBudgetCredits ?? 0,
-      credits,
-      true,
-    );
-    const wallet = await this.wallet(input.orgId);
-    const available = wallet.balanceCredits - wallet.reservedCredits;
-    if (available < credits) {
-      throw new CreditError(
-        "CLOUD_CREDITS_EXHAUSTED",
-        `At least ${credits} credits are required to start this run.`,
-        402,
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existing = await this.store.findHoldByRun(input.orgId, input.runId);
+      if (existing && existing.status === "active") return existing;
+      await this.assertBudget(
+        input.orgId,
+        input.workspaceId,
+        input.workspaceBudgetCredits ?? 0,
+        credits,
+        true,
       );
+      const wallet = await this.wallet(input.orgId);
+      const available = wallet.balanceCredits - wallet.reservedCredits;
+      if (available < credits) {
+        throw new CreditError(
+          "CLOUD_CREDITS_EXHAUSTED",
+          `At least ${credits} credits are required to start this run.`,
+          402,
+        );
+      }
+      const now = this.now();
+      const hold: CreditHold = {
+        holdId: newId("ch", now),
+        orgId: input.orgId,
+        workspaceId: input.workspaceId,
+        runId: input.runId,
+        credits,
+        status: "active",
+        createdAtMs: now,
+        expiresAtMs: now + (input.ttlMs ?? 20 * 60_000),
+        closedAtMs: 0,
+      };
+      const next: Wallet = {
+        ...wallet,
+        reservedCredits: wallet.reservedCredits + credits,
+        updatedAtMs: now,
+      };
+      const committed = await this.store.commit({
+        orgId: input.orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: next,
+        hold,
+        ledger: {
+          entryId: newId("cle", now),
+          orgId: hold.orgId,
+          workspaceId: hold.workspaceId,
+          runId: hold.runId,
+          kind: "hold",
+          credits,
+          breakdown: { holdId: hold.holdId },
+          idempotencyKey: `hold:${hold.orgId}:${hold.holdId}`,
+          createdAtMs: now,
+          holdId: hold.holdId,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: wallet.balanceCredits,
+          reason: "reserve run",
+          service: "hold",
+          billingMode: "managed",
+        },
+      });
+      if (committed.conflict) continue;
+      return hold;
     }
-    const now = this.now();
-    const hold: CreditHold = {
-      holdId: newId("ch", now),
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-      runId: input.runId,
-      credits,
-      status: "active",
-      createdAtMs: now,
-      expiresAtMs: now + (input.ttlMs ?? 20 * 60_000),
-      closedAtMs: 0,
-    };
-    await this.store.saveHold(hold);
-    await this.store.saveWallet({
-      ...wallet,
-      reservedCredits: wallet.reservedCredits + credits,
-      updatedAtMs: now,
-    });
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId: hold.orgId,
-      workspaceId: hold.workspaceId,
-      runId: hold.runId,
-      kind: "hold",
-      credits,
-      breakdown: { holdId: hold.holdId },
-      idempotencyKey: `hold:${hold.orgId}:${hold.holdId}`,
-      createdAtMs: now,
-      holdId: hold.holdId,
-      balanceAfter: wallet.balanceCredits,
-      reason: "reserve run",
-    });
-    return hold;
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   async release(holdId: string, reason = "released"): Promise<Wallet> {
-    const hold = await this.store.getHold(holdId);
-    if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
-    const wallet = await this.wallet(hold.orgId);
-    if (hold.status === "active") {
-      await this.store.saveWallet({
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const hold = await this.store.getHold(holdId);
+      if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
+      if (hold.status !== "active") return this.wallet(hold.orgId);
+      const wallet = await this.wallet(hold.orgId);
+      const now = this.now();
+      const next: Wallet = {
         ...wallet,
         reservedCredits: Math.max(0, wallet.reservedCredits - hold.credits),
-        updatedAtMs: this.now(),
-      });
-      await this.store.saveHold({
-        ...hold,
-        status: reason === "expired" ? "expired" : "released",
-        closedAtMs: this.now(),
-      });
-      await this.store.appendLedger({
-        entryId: newId("cle", this.now()),
+        updatedAtMs: now,
+      };
+      const committed = await this.store.commit({
         orgId: hold.orgId,
-        workspaceId: hold.workspaceId,
-        runId: hold.runId,
-        kind: "release",
-        credits: 0,
-        breakdown: { holdId: hold.holdId, reason },
-        idempotencyKey: `release:${hold.orgId}:${hold.holdId}`,
-        createdAtMs: this.now(),
-        holdId: hold.holdId,
-        balanceAfter: wallet.balanceCredits,
-        reason,
+        expectedVersion: wallet.version ?? 0,
+        wallet: next,
+        hold: {
+          ...hold,
+          status: reason === "expired" ? "expired" : "released",
+          closedAtMs: now,
+        },
+        ledger: {
+          entryId: newId("cle", now),
+          orgId: hold.orgId,
+          workspaceId: hold.workspaceId,
+          runId: hold.runId,
+          kind: "release",
+          credits: 0,
+          breakdown: { holdId: hold.holdId, reason },
+          idempotencyKey: `release:${hold.orgId}:${hold.holdId}`,
+          createdAtMs: now,
+          holdId: hold.holdId,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: wallet.balanceCredits,
+          reason,
+          service: "hold",
+          billingMode: "managed",
+        },
       });
+      if (committed.already) return this.wallet(hold.orgId);
+      if (committed.conflict) continue;
+      return committed.wallet;
     }
-    return this.wallet(hold.orgId);
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   /** Settle a run's measured usage. Idempotent by run id. */
@@ -1109,77 +1460,102 @@ export class CreditService {
     chargedCredits: number;
     alreadySettled: boolean;
   }> {
-    const hold = await this.store.getHold(holdId);
-    if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
-    const key = `settle:${hold.orgId}:${hold.runId}`;
-    const existing =
-      (await this.store.ledgerByKey(key)) ??
-      (hold.status === "active" ? null : await this.store.ledgerByKey(`settle:${hold.runId}`));
-    if (existing) {
+    const firstHold = await this.store.getHold(holdId);
+    if (!firstHold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const hold = await this.store.getHold(holdId);
+      if (!hold) throw new CreditError("CREDIT_HOLD_NOT_FOUND", "Credit hold not found.", 404);
+      const key = `settle:${hold.orgId}:${hold.runId}`;
+      const existing =
+        (await this.store.ledgerByKey(key)) ??
+        (hold.status === "active" ? null : await this.store.ledgerByKey(`settle:${hold.runId}`));
+      if (existing) {
+        return {
+          wallet: await this.wallet(hold.orgId),
+          cost: costOf(events, this.markup),
+          chargedCredits: existing.credits,
+          alreadySettled: true,
+        };
+      }
+      if (hold.status !== "active") {
+        return {
+          wallet: await this.wallet(hold.orgId),
+          cost: costOf(events, this.markup),
+          chargedCredits: 0,
+          alreadySettled: true,
+        };
+      }
+      const cost = costOf(events, this.markup);
+      const wallet = await this.wallet(hold.orgId);
+      const available = Math.max(0, wallet.balanceCredits - (wallet.reservedCredits - hold.credits));
+      const charged = Math.min(cost.credits, available);
+      const planned = await this.planConsumption(
+        hold.orgId,
+        charged,
+        allowedRestrictions(events),
+      );
+      const now = this.now();
+      const nextBalance = Math.max(0, wallet.balanceCredits - charged);
+      const nextReserved = Math.max(0, wallet.reservedCredits - hold.credits);
+      const committed = await this.store.commit({
+        orgId: hold.orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: {
+          ...wallet,
+          balanceCredits: nextBalance,
+          reservedCredits: nextReserved,
+          updatedAtMs: now,
+        },
+        lots: planned.lots,
+        hold: { ...hold, status: "settled", closedAtMs: now },
+        ledger: {
+          entryId: newId("cle", now),
+          orgId: hold.orgId,
+          workspaceId: hold.workspaceId,
+          runId: hold.runId,
+          kind: "debit",
+          credits: charged,
+          breakdown: {
+            holdId: hold.holdId,
+            rawUsd: cost.rawUsd,
+            retailUsd: cost.retailUsd,
+            requestedCredits: cost.credits,
+            breakdown: cost.breakdown,
+            lots: planned.allocation,
+            ...meta,
+          },
+          idempotencyKey: key,
+          createdAtMs: now,
+          holdId: hold.holdId,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: nextBalance,
+          providerCostMicros: Math.round(cost.rawUsd * 1_000_000),
+          retailCostMicros: Math.round(cost.retailUsd * 1_000_000),
+          pricingVersion: "pricing-v2",
+          reason: "run settlement",
+          service: "cloud",
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) {
+        const settled = (await this.store.ledgerByKey(key)) ?? existing;
+        return {
+          wallet: await this.wallet(hold.orgId),
+          cost,
+          chargedCredits: settled?.credits ?? 0,
+          alreadySettled: true,
+        };
+      }
+      if (committed.conflict) continue;
       return {
-        wallet: await this.wallet(hold.orgId),
-        cost: costOf(events, this.markup),
-        chargedCredits: existing.credits,
-        alreadySettled: true,
+        wallet: committed.wallet,
+        cost,
+        chargedCredits: charged,
+        alreadySettled: false,
       };
     }
-    if (hold.status !== "active") {
-      return {
-        wallet: await this.wallet(hold.orgId),
-        cost: costOf(events, this.markup),
-        chargedCredits: 0,
-        alreadySettled: true,
-      };
-    }
-    const cost = costOf(events, this.markup);
-    const wallet = await this.wallet(hold.orgId);
-    const available = Math.max(0, wallet.balanceCredits - (wallet.reservedCredits - hold.credits));
-    const charged = Math.min(cost.credits, available);
-    const allocation = await this.consumeLots(hold.orgId, charged);
-    const now = this.now();
-    const nextBalance = Math.max(0, wallet.balanceCredits - charged);
-    await this.store.saveWallet({
-      ...wallet,
-      balanceCredits: nextBalance,
-      reservedCredits: Math.max(0, wallet.reservedCredits - hold.credits),
-      updatedAtMs: now,
-    });
-    await this.store.saveHold({
-      ...hold,
-      status: "settled",
-      closedAtMs: now,
-    });
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId: hold.orgId,
-      workspaceId: hold.workspaceId,
-      runId: hold.runId,
-      kind: "debit",
-      credits: charged,
-      breakdown: {
-        holdId: hold.holdId,
-        rawUsd: cost.rawUsd,
-        retailUsd: cost.retailUsd,
-        requestedCredits: cost.credits,
-        breakdown: cost.breakdown,
-        lots: allocation,
-        ...meta,
-      },
-      idempotencyKey: key,
-      createdAtMs: now,
-      holdId: hold.holdId,
-      balanceAfter: nextBalance,
-      providerCostMicros: Math.round(cost.rawUsd * 1_000_000),
-      retailCostMicros: Math.round(cost.retailUsd * 1_000_000),
-      pricingVersion: "adr-081-v1",
-      reason: "run settlement",
-    });
-    return {
-      wallet: await this.wallet(hold.orgId),
-      cost,
-      chargedCredits: charged,
-      alreadySettled: false,
-    };
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   async expire(orgId: string, nowMs = this.now()): Promise<number> {
@@ -1240,50 +1616,73 @@ export class CreditService {
     alreadyCharged: boolean;
   }> {
     const key = `usage:${orgId}:${runId}`;
-    const existing = await this.store.ledgerByKey(key);
-    const cost = costOf(events, this.markup);
-    await this.assertBudget(orgId, workspaceId, workspaceBudgetCredits, cost.credits, false);
-    if (existing) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existing = await this.store.ledgerByKey(key);
+      const cost = costOf(events, this.markup);
+      await this.assertBudget(orgId, workspaceId, workspaceBudgetCredits, cost.credits, false);
+      if (existing) {
+        return {
+          wallet: await this.wallet(orgId),
+          cost,
+          chargedCredits: existing.credits,
+          alreadyCharged: true,
+        };
+      }
+      const wallet = await this.wallet(orgId);
+      const charged = Math.min(cost.credits, Math.max(0, wallet.balanceCredits));
+      const planned = await this.planConsumption(orgId, charged, allowedRestrictions(events));
+      const now = this.now();
+      const nextBalance = Math.max(0, wallet.balanceCredits - charged);
+      const committed = await this.store.commit({
+        orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: { ...wallet, balanceCredits: nextBalance, updatedAtMs: now },
+        lots: planned.lots,
+        ledger: {
+          entryId: newId("cle", now),
+          orgId,
+          workspaceId,
+          runId,
+          kind: "debit",
+          credits: charged,
+          breakdown: {
+            source: "usage",
+            rawUsd: cost.rawUsd,
+            retailUsd: cost.retailUsd,
+            requestedCredits: cost.credits,
+            breakdown: cost.breakdown,
+            lots: planned.allocation,
+          },
+          idempotencyKey: key,
+          createdAtMs: now,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: nextBalance,
+          providerCostMicros: Math.round(cost.rawUsd * 1_000_000),
+          retailCostMicros: Math.round(cost.retailUsd * 1_000_000),
+          pricingVersion: "pricing-v2",
+          service: events.some((event) => event.kind.startsWith("llm_")) ? "ai" : "tools",
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) {
+        const settled = await this.store.ledgerByKey(key);
+        return {
+          wallet: await this.wallet(orgId),
+          cost,
+          chargedCredits: settled?.credits ?? 0,
+          alreadyCharged: true,
+        };
+      }
+      if (committed.conflict) continue;
       return {
-        wallet: await this.wallet(orgId),
+        wallet: committed.wallet,
         cost,
-        chargedCredits: existing.credits,
-        alreadyCharged: true,
+        chargedCredits: charged,
+        alreadyCharged: false,
       };
     }
-    const wallet = await this.wallet(orgId);
-    const charged = Math.min(cost.credits, Math.max(0, wallet.balanceCredits));
-    const allocation = await this.consumeLots(orgId, charged);
-    const now = this.now();
-    await this.store.saveWallet({
-      ...wallet,
-      balanceCredits: Math.max(0, wallet.balanceCredits - charged),
-      updatedAtMs: now,
-    });
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId,
-      workspaceId,
-      runId,
-      kind: "debit",
-      credits: charged,
-      breakdown: {
-        source: "usage",
-        rawUsd: cost.rawUsd,
-        retailUsd: cost.retailUsd,
-        requestedCredits: cost.credits,
-        breakdown: cost.breakdown,
-        lots: allocation,
-      },
-      idempotencyKey: key,
-      createdAtMs: now,
-    });
-    return {
-      wallet: await this.wallet(orgId),
-      cost,
-      chargedCredits: charged,
-      alreadyCharged: false,
-    };
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   /** Charges a provider cost that is already measured in USD (network/IP). */
@@ -1294,96 +1693,204 @@ export class CreditService {
     idempotencyKey: string;
     providerCostUsd: number;
     breakdown?: Record<string, unknown>;
+    /** Pass-through services default to 2x; omit to use the configured markup. */
+    markup?: number;
   }): Promise<{ wallet: Wallet; chargedCredits: number; requestedCredits: number; alreadyCharged: boolean }> {
-    const existing = await this.store.ledgerByKey(input.idempotencyKey);
+    const markup =
+      Number.isFinite(input.markup) && (input.markup ?? 0) > 0
+        ? (input.markup as number)
+        : PASS_THROUGH_MARKUP;
     const requestedCredits = Math.max(
       0,
-      Math.ceil(Math.max(0, input.providerCostUsd) * this.markup * 1000),
+      Math.ceil(Math.max(0, input.providerCostUsd) * markup * 1000),
     );
-    if (existing) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const existing = await this.store.ledgerByKey(input.idempotencyKey);
+      if (existing) {
+        return {
+          wallet: await this.wallet(input.orgId),
+          chargedCredits: existing.credits,
+          requestedCredits,
+          alreadyCharged: true,
+        };
+      }
+      const wallet = await this.wallet(input.orgId);
+      const charged = Math.min(requestedCredits, Math.max(0, wallet.balanceCredits));
+      if (requestedCredits > 0 && charged < requestedCredits) {
+        // Network charges are all-or-nothing: a partial debit would lose the
+        // unpaid remainder and make the next retry look already settled.
+        return {
+          wallet,
+          chargedCredits: 0,
+          requestedCredits,
+          alreadyCharged: false,
+        };
+      }
+      const planned = await this.planConsumption(input.orgId, charged, [""]);
+      const now = this.now();
+      const nextBalance = Math.max(0, wallet.balanceCredits - charged);
+      const committed = await this.store.commit({
+        orgId: input.orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: { ...wallet, balanceCredits: nextBalance, updatedAtMs: now },
+        lots: planned.lots,
+        ledger: {
+          entryId: newId("cle", now),
+          orgId: input.orgId,
+          workspaceId: input.workspaceId,
+          runId: input.runId,
+          kind: "debit",
+          credits: charged,
+          breakdown: {
+            source: "network",
+            rawUsd: Math.max(0, input.providerCostUsd),
+            requestedCredits,
+            lots: planned.allocation,
+            ...(input.breakdown ?? {}),
+          },
+          idempotencyKey: input.idempotencyKey,
+          createdAtMs: now,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: nextBalance,
+          providerCostMicros: Math.round(Math.max(0, input.providerCostUsd) * 1_000_000),
+          retailCostMicros: Math.round(Math.max(0, input.providerCostUsd) * markup * 1_000_000),
+          pricingVersion: "network-v2",
+          service: "network",
+          unit: "credit",
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) {
+        const settled = await this.store.ledgerByKey(input.idempotencyKey);
+        return {
+          wallet: await this.wallet(input.orgId),
+          chargedCredits: settled?.credits ?? 0,
+          requestedCredits,
+          alreadyCharged: true,
+        };
+      }
+      if (committed.conflict) continue;
       return {
-        wallet: await this.wallet(input.orgId),
-        chargedCredits: existing.credits,
-        requestedCredits,
-        alreadyCharged: true,
-      };
-    }
-    const wallet = await this.wallet(input.orgId);
-    const charged = Math.min(requestedCredits, Math.max(0, wallet.balanceCredits));
-    if (requestedCredits > 0 && charged < requestedCredits) {
-      // Network charges are all-or-nothing: a partial debit would lose the
-      // unpaid remainder and make the next retry look already settled.
-      return {
-        wallet,
-        chargedCredits: 0,
+        wallet: committed.wallet,
+        chargedCredits: charged,
         requestedCredits,
         alreadyCharged: false,
       };
     }
-    const allocation = await this.consumeLots(input.orgId, charged);
-    const now = this.now();
-    await this.store.saveWallet({
-      ...wallet,
-      balanceCredits: Math.max(0, wallet.balanceCredits - charged),
-      updatedAtMs: now,
-    });
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId: input.orgId,
-      workspaceId: input.workspaceId,
-      runId: input.runId,
-      kind: "debit",
-      credits: charged,
-      breakdown: {
-        source: "network",
-        rawUsd: Math.max(0, input.providerCostUsd),
-        requestedCredits,
-        lots: allocation,
-        ...(input.breakdown ?? {}),
-      },
-      idempotencyKey: input.idempotencyKey,
-      createdAtMs: now,
-      providerCostMicros: Math.round(Math.max(0, input.providerCostUsd) * 1_000_000),
-      retailCostMicros: Math.round(Math.max(0, input.providerCostUsd) * this.markup * 1_000_000),
-      pricingVersion: "network-v1",
-    });
-    return {
-      wallet: await this.wallet(input.orgId),
-      chargedCredits: charged,
-      requestedCredits,
-      alreadyCharged: false,
-    };
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
   }
 
   async revokeLot(orgId: string, sourceKind: string, sourceRef: string): Promise<boolean> {
-    const lot = await this.store.findLotBySource(sourceKind, sourceRef);
-    if (!lot || lot.revokedAtMs) return false;
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const lot = await this.store.findLotBySource(sourceKind, sourceRef);
+      if (!lot || lot.revokedAtMs) return false;
+      const key = `revoke:${orgId}:${lot.lotId}`;
+      if (await this.store.ledgerByKey(key)) return false;
+      const current = await this.store.getLot(lot.lotId);
+      if (!current || current.revokedAtMs || current.creditsRemaining <= 0) return false;
+      const wallet = await this.wallet(orgId);
+      const now = this.now();
+      const remaining = Math.max(0, current.creditsRemaining);
+      const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
+      const committed = await this.store.commit({
+        orgId,
+        expectedVersion: wallet.version ?? 0,
+        wallet: { ...wallet, balanceCredits: nextBalance, updatedAtMs: now },
+        lots: [{ ...current, creditsRemaining: 0, revokedAtMs: now }],
+        ledger: {
+          entryId: newId("cle", now),
+          orgId,
+          workspaceId: "",
+          runId: "",
+          kind: "adjust",
+          credits: -remaining,
+          breakdown: { revokedLot: current.lotId, sourceKind, sourceRef },
+          idempotencyKey: key,
+          createdAtMs: now,
+          lotId: current.lotId,
+          providerRef: sourceRef,
+          balanceBefore: wallet.balanceCredits,
+          reservedBefore: wallet.reservedCredits,
+          balanceAfter: nextBalance,
+          reason: "revoke lot",
+          service: sourceKind,
+          billingMode: "managed",
+        },
+      });
+      if (committed.already) return false;
+      if (committed.conflict) continue;
+      return true;
+    }
+    throw new CreditError("CREDIT_CONFLICT", "Credit ledger is busy; try again.", 409);
+  }
+
+  async listLots(orgId: string): Promise<CreditLot[]> {
+    return this.store.listLots(orgId);
+  }
+
+  async findLotBySource(sourceKind: string, sourceRef: string): Promise<CreditLot | null> {
+    return this.store.findLotBySource(sourceKind, sourceRef);
+  }
+
+  async claimFreeAiGrant(input: {
+    orgId: string;
+    accountId: string;
+    installId: string;
+    month: string;
+    limit: number;
+    nowMs: number;
+  }): Promise<{ allowed: boolean; reason: "granted" | "account_used" | "install_used" }> {
+    return this.store.claimFreeAiGrant(input);
+  }
+
+  /**
+   * The ledger's balance proof. Any non-zero drift is a bug and should alarm.
+   *   wallet.balance == active lots
+   *   wallet.reserved == active holds
+   *   wallet.balance == signed ledger movements
+   */
+  async checkInvariants(
+    orgId: string,
+    nowMs = this.now(),
+  ): Promise<{
+    walletBalance: number;
+    reservedCredits: number;
+    activeLotCredits: number;
+    activeHoldCredits: number;
+    ledgerBalance: number;
+    lotDrift: number;
+    holdDrift: number;
+    ledgerDrift: number;
+  }> {
     const wallet = await this.wallet(orgId);
-    const now = this.now();
-    const remaining = Math.max(0, lot.creditsRemaining);
-    const nextBalance = Math.max(0, wallet.balanceCredits - remaining);
-    await this.store.saveLot({ ...lot, creditsRemaining: 0, revokedAtMs: now });
-    await this.store.saveWallet({
-      ...wallet,
-      balanceCredits: nextBalance,
-      updatedAtMs: now,
-    });
-    await this.store.appendLedger({
-      entryId: newId("cle", now),
-      orgId,
-      workspaceId: "",
-      runId: "",
-      kind: "adjust",
-      credits: -remaining,
-      breakdown: { revokedLot: lot.lotId, sourceKind, sourceRef },
-      idempotencyKey: `revoke:${orgId}:${lot.lotId}`,
-      createdAtMs: now,
-      lotId: lot.lotId,
-      providerRef: sourceRef,
-      balanceAfter: nextBalance,
-      reason: "revoke lot",
-    });
-    return true;
+    const lots = await this.store.listLots(orgId);
+    const holds = await this.store.listHolds(orgId, "active");
+    const ledger = await this.store.listAllLedger(orgId);
+    const activeLotCredits = lots
+      .filter(
+        (lot) =>
+          !lot.revokedAtMs &&
+          (lot.expiresAtMs === 0 || lot.expiresAtMs > nowMs) &&
+          lot.creditsRemaining > 0,
+      )
+      .reduce((sum, lot) => sum + Math.max(0, lot.creditsRemaining), 0);
+    const activeHoldCredits = holds.reduce((sum, hold) => sum + Math.max(0, hold.credits), 0);
+    const ledgerBalance = ledger.reduce((sum, entry) => {
+      if (entry.kind === "topup" || entry.kind === "adjust") return sum + entry.credits;
+      if (entry.kind === "debit") return sum - entry.credits;
+      return sum;
+    }, 0);
+    return {
+      walletBalance: wallet.balanceCredits,
+      reservedCredits: wallet.reservedCredits,
+      activeLotCredits,
+      activeHoldCredits,
+      ledgerBalance,
+      lotDrift: wallet.balanceCredits - activeLotCredits,
+      holdDrift: wallet.reservedCredits - activeHoldCredits,
+      ledgerDrift: wallet.balanceCredits - ledgerBalance,
+    };
   }
 
   async summary(orgId: string, workspaceId = "", limit = 50): Promise<{

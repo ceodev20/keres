@@ -1,11 +1,15 @@
-use tauri::State;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use tauri::{AppHandle, Emitter, State};
 
 use crate::engines::core::descriptor::EngineDescriptor;
 use crate::engines::core::diagnostics::{
     engine_diagnostics as build_engine_diagnostics, EngineDiagnostics,
 };
-use crate::engines::EngineInstallResult;
 use crate::engines::EngineStatus;
+use crate::engines::{EngineInstallContext, EngineInstallProgress, EngineInstallResult};
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::runtime::model::Engine;
 use crate::state::AppState;
@@ -44,10 +48,32 @@ pub fn engine_diagnostics(
     Ok(build_engine_diagnostics(entry))
 }
 
+pub const ENGINE_INSTALL_PROGRESS_CHANNEL: &str = "engine-install://progress";
+
+fn install_pauses() -> &'static Mutex<HashMap<Engine, Arc<AtomicBool>>> {
+    static PAUSES: OnceLock<Mutex<HashMap<Engine, Arc<AtomicBool>>>> = OnceLock::new();
+    PAUSES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Requests a cooperative pause for the active install of `engine`.
+#[tauri::command]
+pub fn engine_install_pause(engine: Engine) -> bool {
+    install_pauses()
+        .lock()
+        .expect("engine install pause lock")
+        .get(&engine)
+        .map(|flag| {
+            flag.store(true, Ordering::SeqCst);
+            true
+        })
+        .unwrap_or(false)
+}
+
 /// Installs the managed runtime for the requested engine (downloads, verifies,
 /// extracts). Runs off the UI thread because it can take a long time.
 #[tauri::command]
 pub async fn engine_install(
+    app: AppHandle,
     state: State<'_, AppState>,
     engine: Engine,
 ) -> Result<EngineInstallResult, KeresErrorDto> {
@@ -66,14 +92,39 @@ pub async fn engine_install(
             .require_feature(crate::auth::Feature::Camoufox)
             .map_err(KeresErrorDto::from)?;
     }
+    if install_pauses()
+        .lock()
+        .expect("engine install pause lock")
+        .contains_key(&engine)
+    {
+        return Err(KeresError::engine_runtime_download_failed(
+            "an install is already running for this browser",
+        )
+        .into());
+    }
     let entry = state
         .engines
         .get(engine)
         .ok_or_else(|| KeresError::engine_provider_not_found(engine))?
         .manager
         .clone();
-    tauri::async_runtime::spawn_blocking(move || entry.install())
-        .await
+    let pause = Arc::new(AtomicBool::new(false));
+    install_pauses()
+        .lock()
+        .expect("engine install pause lock")
+        .insert(engine, Arc::clone(&pause));
+    let emitter = app.clone();
+    let progress = Arc::new(move |event: EngineInstallProgress| {
+        let _ = emitter.emit(ENGINE_INSTALL_PROGRESS_CHANNEL, event);
+    });
+    let context = EngineInstallContext { progress, pause };
+    let joined =
+        tauri::async_runtime::spawn_blocking(move || entry.install_with_context(&context)).await;
+    install_pauses()
+        .lock()
+        .expect("engine install pause lock")
+        .remove(&engine);
+    joined
         .map_err(|error| {
             KeresErrorDto::from(KeresError::internal(format!(
                 "engine install task panicked: {error}"

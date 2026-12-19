@@ -50,6 +50,13 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     keyUrl: "https://openrouter.ai/keys",
   },
   {
+    id: "opencode_go",
+    label: "OpenCode Go",
+    tagline: "Go subscription models, hosted",
+    popular: true,
+    keyUrl: "https://opencode.ai/auth",
+  },
+  {
     id: "ollama_cloud",
     label: "Ollama Cloud",
     tagline: "Frontier open models, hosted",
@@ -124,6 +131,9 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
 const BY_ID = new Map(PROVIDER_CATALOG.map((entry) => [entry.id, entry]));
 
 export function catalogEntry(id: AgentProviderKind): ProviderCatalogEntry {
+  if (id === "managed") {
+    return { id, label: "Managed AI", tagline: "Included with your plan" };
+  }
   return (
     BY_ID.get(id) ?? {
       id,

@@ -61,6 +61,10 @@ pub struct CreateTaskRequest {
     pub workflow_id: Option<String>,
     #[serde(default)]
     pub workflow_revision: Option<u32>,
+    #[serde(default)]
+    pub watch: Option<crate::watch::model::WatchTrigger>,
+    #[serde(default)]
+    pub watches: Vec<crate::watch::model::WatchTrigger>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -163,6 +167,23 @@ fn default_backoff_ms() -> u64 {
 impl From<CreateTaskRequest> for TaskDefinition {
     fn from(request: CreateTaskRequest) -> Self {
         let now = crate::runtime::model::now_millis();
+        let mut watches = request.watches;
+        if let Some(watch) = request.watch {
+            watches.push(watch);
+        }
+        let mut delivery = request
+            .delivery
+            .filter(|delivery| !delivery.channels.is_empty() || delivery.remote);
+        let has_watches = !watches.is_empty();
+        if has_watches {
+            delivery.get_or_insert_with(Default::default).remote = true;
+        }
+        let mut retry = request.retry.map_or_else(TaskRetryPolicy::default, |r| {
+            TaskRetryPolicy::sanitized(r.max_attempts, r.backoff_ms)
+        });
+        if has_watches {
+            retry.max_attempts = 1;
+        }
         Self {
             id: String::new(),
             name: request.name,
@@ -172,9 +193,7 @@ impl From<CreateTaskRequest> for TaskDefinition {
             instructions: request.instructions,
             priority: request.priority.unwrap_or_default(),
             output_policy: request.output_policy.unwrap_or_default(),
-            delivery: request
-                .delivery
-                .filter(|delivery| !delivery.channels.is_empty() || delivery.remote),
+            delivery,
             execution_target: request.execution_target.unwrap_or_default(),
             cloud_copy_of: None,
             workflow_id: request.workflow_id,
@@ -184,12 +203,11 @@ impl From<CreateTaskRequest> for TaskDefinition {
                 .map_or_else(TaskConstraints::default, |c| {
                     TaskConstraints::sanitized(c.timeout_ms, c.required_engine)
                 }),
-            retry: request.retry.map_or_else(TaskRetryPolicy::default, |r| {
-                TaskRetryPolicy::sanitized(r.max_attempts, r.backoff_ms)
-            }),
+            retry,
             depends_on: request.depends_on,
             recording_id: request.recording_id,
             schedule: None,
+            watches,
             deprecated_schedule_id: None,
             status: crate::tasks::model::TaskStatus::Draft,
             version: 1,
@@ -304,8 +322,22 @@ pub async fn task_list(state: State<'_, AppState>) -> Result<Vec<TaskDefinition>
 pub async fn task_delete(state: State<'_, AppState>, task_id: String) -> Result<(), KeresErrorDto> {
     validate_task_id(&task_id)?;
     let tasks = state.workspace().tasks.clone();
+    let watches = state.workspace().watches.clone();
     let enterprise = state.workspace().enterprise.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let active = tasks
+            .get(&task_id)
+            .map(|task| {
+                matches!(
+                    task.status,
+                    crate::tasks::model::TaskStatus::Running
+                        | crate::tasks::model::TaskStatus::Cancelling
+                )
+            })
+            .unwrap_or(false);
+        if !active {
+            let _ = watches.disarm(&task_id);
+        }
         enterprise.guarded(
             "task.delete",
             Permission::TaskUpdate,
@@ -799,4 +831,32 @@ pub async fn task_schedule_preview(
         )))
     })?
     .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn watch_creation_forces_one_attempt_per_event() {
+        let request: CreateTaskRequest = serde_json::from_value(serde_json::json!({
+            "name": "Watch a page",
+            "agentId": "local",
+            "goal": "Tell me when it changes",
+            "executionTarget": "workflow",
+            "workflowId": "wf_1",
+            "watches": [{
+                "watcherId": "w1",
+                "profileId": "profile_1",
+                "pageUrl": "https://example.test/",
+                "target": { "selector": "#list" },
+                "event": "child_added"
+            }]
+        }))
+        .unwrap();
+
+        let definition: TaskDefinition = request.into();
+        assert_eq!(definition.retry.max_attempts, 1);
+        assert_eq!(definition.retry.backoff_ms, 5000);
+    }
 }

@@ -62,6 +62,7 @@ fn replay_run_options(
             // a verification challenge pauses the run (up to 10 minutes)
             // for a human to solve it instead of failing the workflow.
             human_wait_secs: 600,
+            alert_sink: None,
         },
     )
 }
@@ -152,6 +153,11 @@ pub fn human_recording_save(
     }
     if recording.name.trim().is_empty() {
         return Err(KeresError::invalid_argument("recording needs a name").into());
+    }
+    for step in &recording.steps {
+        if let Some(dynamic) = step.dynamic.as_ref() {
+            dynamic.validate().map_err(KeresErrorDto::from)?;
+        }
     }
     // Validate profile exists
     state
@@ -1955,6 +1961,7 @@ pub async fn human_ai_run(
             None,
             &request.files,
             &crate::human::playback::PlaybackRunOptions::default(),
+            None,
         );
         let vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let Some(output) = outcome.text.filter(|text| !text.trim().is_empty()) else {
@@ -2719,7 +2726,10 @@ pub async fn human_recording_replay(
     // Live progress + user stop: the run id arrives from the frontend (which
     // subscribes to progress first), so the user watches each step and can
     // cancel mid-run instead of staring at a spinner.
-    let (run_id, options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    let (run_id, mut options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    options.alert_sink = Some(std::sync::Arc::new(
+        crate::tasks::alert::ControlAlertSink::new(std::sync::Arc::clone(&state.auth)),
+    ));
     let cancels = state.workspace().replay_cancels.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
@@ -2888,7 +2898,10 @@ pub async fn human_recording_promote_apply(
             let mut prefix: Vec<HumanStep> = Vec::new();
             for promoted in &candidate.steps {
                 seq += 1;
-                prefix.push(promoted_to_step(promoted, seq, step_seq)?);
+                prefix.push(
+                    crate::human::promote::promoted_to_step(promoted, seq, step_seq)
+                        .map_err(KeresErrorDto::from)?,
+                );
             }
             // Residual judgment: the original AI step continues from the
             // prefix end-state and re-decides the remainder live. Without an
@@ -2899,7 +2912,7 @@ pub async fn human_recording_promote_apply(
                 seq += 1;
                 let mut residual = ai_step.clone();
                 residual.seq = seq;
-                residual.value = Some(anchor_residual_prompt(
+                residual.value = Some(crate::human::promote::anchor_residual_prompt(
                     ai_step.value.as_deref().unwrap_or_default(),
                     &prefix,
                 ));
@@ -2943,172 +2956,6 @@ pub struct PromotedCopy {
     pub recording_id: String,
     pub name: String,
     pub steps: usize,
-}
-
-/// Anchors a residual AI prompt to the cached prefix end-state. The anchor
-/// states established facts (steps that ran, with their targets) and orders
-/// continuation from the CURRENT page — it never rewrites the user's task,
-/// which follows verbatim. Idempotent: an already-anchored prompt is left
-/// alone so re-promotion never stacks anchors.
-fn anchor_residual_prompt(original: &str, prefix: &[HumanStep]) -> String {
-    const MARKER: &str = "[Continuing from cached steps";
-    if original.contains(MARKER) {
-        return original.to_string();
-    }
-    let mut done: Vec<String> = Vec::new();
-    for (index, step) in prefix.iter().enumerate().take(10) {
-        done.push(format!("{}. {}", index + 1, describe_prefix_step(step)));
-    }
-    if prefix.len() > 10 {
-        done.push(format!("…and {} more", prefix.len() - 10));
-    }
-    // Do-not-revisit list: every destination the prefix already reached.
-    // Names beat disclaimers — a model told "don't redo" still re-surveys;
-    // a model told "do not navigate to /programming" has nothing to obey
-    // except the order.
-    let mut visited: Vec<String> = Vec::new();
-    for step in prefix.iter() {
-        if matches!(
-            step.kind,
-            HumanStepKind::Navigate | HumanStepKind::TabSwitch | HumanStepKind::TabOpen
-        ) {
-            if let Some(url) = step.url.as_deref().or(step.value.as_deref()) {
-                let short = url.chars().take(100).collect::<String>();
-                if !visited.iter().any(|seen| seen == &short) {
-                    visited.push(short);
-                }
-            }
-        }
-    }
-    // Fresh data: variables the prefix just produced. The residual must use
-    // these, not re-read the pages they came from.
-    let mut fresh: Vec<String> = Vec::new();
-    for step in prefix.iter() {
-        if matches!(
-            step.kind,
-            HumanStepKind::Extract | HumanStepKind::Transform | HumanStepKind::SetVariable
-        ) {
-            if let Some(var) = step.variable.as_deref() {
-                if !fresh.iter().any(|seen| seen == var) {
-                    fresh.push(var.to_string());
-                }
-            }
-        }
-    }
-    let mut orders =
-        String::from("[You are on the resulting page now. Continue from the CURRENT page state.]");
-    if !visited.is_empty() {
-        orders.push_str(&format!(
-            "\n[Do not navigate to these again — you are already past them: {}]",
-            visited.join(", ")
-        ));
-    }
-    if !fresh.is_empty() {
-        orders.push_str(&format!(
-            "\n[Fresh data already available, use it, do not re-read the pages: {}]",
-            fresh
-                .iter()
-                .map(|var| format!("{{{{{var}}}}}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    format!(
-        "{MARKER} — already done, do not redo:]\n{}\n{orders}\n\nTask:\n{original}",
-        done.join("\n")
-    )
-}
-
-/// One functional line per cached prefix step for the residual anchor.
-fn describe_prefix_step(step: &HumanStep) -> String {
-    let target = step
-        .url
-        .as_deref()
-        .or(step.value.as_deref())
-        .or(step.key.as_deref())
-        .unwrap_or_default();
-    let target = target.chars().take(120).collect::<String>();
-    match step.kind {
-        HumanStepKind::Navigate => format!("Navigated to {target}"),
-        HumanStepKind::Extract => match step.variable.as_deref() {
-            Some(var) => format!("Read page content into {{{{{var}}}}}"),
-            None => "Read page content".to_string(),
-        },
-        HumanStepKind::Transform => match step.variable.as_deref() {
-            Some(var) => format!("Computed {{{{{var}}}}}"),
-            None => "Cleaned a value".to_string(),
-        },
-        HumanStepKind::Click => "Clicked onward".to_string(),
-        HumanStepKind::Fill | HumanStepKind::Type => "Filled a field".to_string(),
-        HumanStepKind::Wait => "Waited for load".to_string(),
-        _ => format!("Ran {}", format!("{:?}", step.kind).to_ascii_lowercase()),
-    }
-}
-
-fn promoted_to_step(
-    promoted: &crate::human::promote::PromotedStep,
-    seq: u32,
-    ai_seq: u32,
-) -> Result<HumanStep, KeresErrorDto> {
-    let kind = match promoted.step.kind.as_str() {
-        "navigate" => HumanStepKind::Navigate,
-        "click" => HumanStepKind::Click,
-        "doubleClick" | "double_click" => HumanStepKind::DoubleClick,
-        "fill" => HumanStepKind::Fill,
-        "type" => HumanStepKind::Type,
-        "press" => HumanStepKind::Press,
-        "select" => HumanStepKind::Select,
-        "scroll" => HumanStepKind::Scroll,
-        "hover" => HumanStepKind::Hover,
-        "extract" => HumanStepKind::Extract,
-        "wait" => HumanStepKind::Wait,
-        "tabOpen" | "tab_open" => HumanStepKind::TabOpen,
-        "tabSwitch" | "tab_switch" => HumanStepKind::TabSwitch,
-        "tabClose" | "tab_close" => HumanStepKind::TabClose,
-        "clipboardCopy" | "clipboard_copy" => HumanStepKind::ClipboardCopy,
-        "clipboardPaste" | "clipboard_paste" => HumanStepKind::ClipboardPaste,
-        "upload" => HumanStepKind::Upload,
-        "screenshot" => HumanStepKind::Screenshot,
-        "read" => HumanStepKind::Read,
-        "write" => HumanStepKind::Write,
-        "setVariable" | "set_variable" => HumanStepKind::SetVariable,
-        "transform" => HumanStepKind::Transform,
-        other => {
-            return Err(KeresErrorDto::from(KeresError::invalid_argument(format!(
-                "promoted step kind '{other}' has no replay form — keeping the AI step"
-            ))))
-        }
-    };
-    let mut meta = promoted.step.meta.clone().unwrap_or_default();
-    meta.insert("promoted".to_string(), format!("ai:{ai_seq}"));
-    meta.insert("cache_origin".to_string(), promoted.origin.clone());
-    Ok(HumanStep {
-        seq,
-        kind,
-        // Visible provenance in step strips: the cached copy reads as what
-        // it is (transport, live re-reads, cleanups) instead of mysterious
-        // frozen actions.
-        label: Some(format!("Cached — {}", promoted.origin)),
-        selector: promoted.step.selector.clone(),
-        locator: promoted.step.locator.clone(),
-        tag: None,
-        role: None,
-        name: None,
-        text: None,
-        value: promoted.step.value.clone(),
-        url: promoted.step.url.clone(),
-        variable: promoted.step.variable.clone(),
-        attribute: promoted.step.attribute.clone(),
-        key: promoted.step.key.clone(),
-        condition: None,
-        resilience: None,
-        page_url: None,
-        frame_selector: None,
-        meta,
-        transform: promoted.transform.clone(),
-        script: None,
-        run_recording: None,
-    })
 }
 
 #[tauri::command]
@@ -3183,7 +3030,10 @@ pub async fn human_recording_replay_draft(
     let composio = state.composio.clone();
     let storage = state.workspace().storage.clone();
     // Same live-progress + stop wiring as saved-recording replay.
-    let (run_id, options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    let (run_id, mut options) = replay_run_options(&app, &state.workspace().replay_cancels, runId);
+    options.alert_sink = Some(std::sync::Arc::new(
+        crate::tasks::alert::ControlAlertSink::new(std::sync::Arc::clone(&state.auth)),
+    ));
     let cancels = state.workspace().replay_cancels.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         playback_recording_with_ai(
@@ -3440,6 +3290,8 @@ mod tests {
     fn residual_anchor_states_prefix_and_never_stacks() {
         use crate::human::recording::{HumanStep, HumanStepKind};
         let step = |kind: HumanStepKind, url: Option<&str>| HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind,
             label: None,
@@ -3470,7 +3322,7 @@ mod tests {
             ),
             step(HumanStepKind::Extract, None),
         ];
-        let anchored = super::anchor_residual_prompt("visit the board", &prefix);
+        let anchored = crate::human::promote::anchor_residual_prompt("visit the board", &prefix);
         assert!(anchored.contains("do not redo"), "{anchored}");
         assert!(anchored.contains("CURRENT page state"), "{anchored}");
         assert!(
@@ -3490,7 +3342,10 @@ mod tests {
         );
         assert!(anchored.ends_with("visit the board"), "{anchored}");
         // Re-promotion never stacks anchors.
-        assert_eq!(super::anchor_residual_prompt(&anchored, &prefix), anchored);
+        assert_eq!(
+            crate::human::promote::anchor_residual_prompt(&anchored, &prefix),
+            anchored
+        );
     }
 
     #[test]
@@ -3630,8 +3485,9 @@ mod tests {
             crate::storage::unique_child_name(dir.path(), "resume.pdf", false),
             "resume (2).pdf"
         );
+        std::fs::write(dir.path().join("resume (2).pdf"), "x").unwrap();
         assert_eq!(
-            crate::storage::unique_child_name(dir.path(), "resume (2).pdf", false),
+            crate::storage::unique_child_name(dir.path(), "resume.pdf", false),
             "resume (3).pdf"
         );
     }

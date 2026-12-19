@@ -19,6 +19,7 @@ export function WorkspaceFilePicker({
   title,
   foldersOnly,
   selectionTray,
+  entryFilter,
 }: {
   onPick: (absolutePath: string) => void;
   /** Folder mode only: also reports the picked folder's workspace-relative path. */
@@ -30,6 +31,8 @@ export function WorkspaceFilePicker({
   /** Multi-pick sessions (AI attachments): names picked so far, shown as a
    * live tray with a Done button so every tap visibly lands. */
   selectionTray?: string[];
+  /** File mode only: show folders plus files matching this predicate. */
+  entryFilter?: (entry: FileEntry) => boolean;
 }) {
   const [rel, setRel] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
@@ -63,7 +66,9 @@ export function WorkspaceFilePicker({
     }
     if (foldersOnly) return;
     try {
-      onPick(await workspaceAbspath(joinRel(rel, entry.name)));
+      const pickedRel = joinRel(rel, entry.name);
+      onPick(await workspaceAbspath(pickedRel));
+      onPickRel?.(pickedRel);
     } catch (e) {
       setError(String((e as Error)?.message ?? e));
     }
@@ -78,7 +83,9 @@ export function WorkspaceFilePicker({
     }
   };
 
-  const visible = foldersOnly ? entries.filter((e) => e.isDir) : entries;
+  const visible = foldersOnly
+    ? entries.filter((e) => e.isDir)
+    : entries.filter((entry) => entry.isDir || !entryFilter || entryFilter(entry));
 
   return (
     <Modal open onClose={onClose} title={title ?? "Choose a saved file"}>

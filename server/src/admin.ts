@@ -386,12 +386,12 @@ export async function setSuspended(
 export async function setAccountPlan(
   env: Env,
   accountId: string,
-  plan: "free" | "pro",
+  plan: "free" | "plus" | "pro",
   days: number,
   nowMs: number,
 ): Promise<boolean> {
   const base = entitlementForPlan(plan);
-  const expires = plan === "pro" && days > 0 ? nowMs + Math.round(days * 86_400_000) : 0;
+  const expires = plan !== "free" && days > 0 ? nowMs + Math.round(days * 86_400_000) : 0;
   const res = await fetch(`${restBase(env)}/keres_entitlements?on_conflict=account_id`, {
     method: "POST",
     headers: { ...serviceHeaders(env), Prefer: "resolution=merge-duplicates" },
@@ -403,6 +403,8 @@ export async function setAccountPlan(
       sync_enabled: base.syncEnabled,
       cli_enabled: base.cliEnabled,
       cloud_enabled: base.cloudEnabled,
+      always_on_included: base.alwaysOnIncluded ?? 0,
+      always_on_slots: base.alwaysOnSlots ?? 0,
       pro_expires_at_ms: expires,
       granted_by: "operator",
       granted_at_ms: nowMs,

@@ -67,7 +67,12 @@ export function scheduleSummary(schedule: {
 export function dayName(index: number): string {
   return ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][index] ?? "";
 }
-/** User-facing money display: 1 credit = $0.001. Keep the ledger integer. */
+/** User-facing credit display. Usage is always shown in credits, never dollars. */
+export function formatCredits(credits: number): string {
+  return Math.max(0, Math.round(credits)).toLocaleString();
+}
+
+/** Legacy dollar-equivalent formatter retained for internal/admin displays only. */
 export function creditMoney(credits: number): string {
   const cents = Math.max(0, credits) * 0.1;
   if (cents >= 100) return `$${(cents / 100).toFixed(2)}`;

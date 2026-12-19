@@ -198,7 +198,7 @@ export function WhenPicker({
     switch (preset) {
       case "once": {
         const at = wallClockToUtc(onceAt, zone);
-        if (Number.isNaN(at)) return null;
+        if (Number.isNaN(at) || at <= Date.now()) return null;
         return { ...base, kind: "once", runAtMs: at };
       }
       case "daily":
@@ -243,6 +243,35 @@ export function WhenPicker({
       }
     }
   }, [preset, time, onceAt, days, dayOfMonth, everyHours, timezone, missed, device]);
+
+  const hint = useMemo(() => {
+    if (request) return null;
+    const zone = timezone.trim() || device.timezone;
+    switch (preset) {
+      case "once": {
+        if (!onceAt) return "Pick a date and time.";
+        const at = wallClockToUtc(onceAt, zone);
+        if (Number.isNaN(at)) return "Pick a valid date and time.";
+        return "Pick a time in the future.";
+      }
+      case "daily":
+      case "weekdays":
+        return "Enter a valid time.";
+      case "weekly":
+        return days.length === 0 ? "Pick at least one day." : "Enter a valid time.";
+      case "monthly": {
+        const day = Number(dayOfMonth);
+        if (!Number.isInteger(day) || day < 1 || day > 31) return "Pick a day from 1 to 31.";
+        return "Enter a valid time.";
+      }
+      case "interval": {
+        const hours = Number(everyHours);
+        if (!Number.isFinite(hours) || hours < 1 || hours > 24)
+          return "Choose between 1 and 24 hours.";
+        return "Choose a valid interval.";
+      }
+    }
+  }, [request, preset, onceAt, timezone, device.timezone, days, dayOfMonth, everyHours]);
 
   // Emit only when the built request actually changes, so parents passing
   // inline callbacks never enter a render loop.
@@ -293,6 +322,7 @@ export function WhenPicker({
           <Field label="At">
             <Input
               type="datetime-local"
+              min={toDateTimeLocal(Date.now())}
               value={onceAt}
               onChange={(event) => setOnceAt(event.target.value)}
             />
@@ -344,6 +374,16 @@ export function WhenPicker({
             />
           </Field>
         </div>
+      ) : null}
+
+      {hint ? (
+        <p
+          className="mt-2 text-xs text-warning"
+          role="alert"
+          data-testid={`${testIdPrefix}-hint`}
+        >
+          {hint}
+        </p>
       ) : null}
 
       <details className="mt-2 text-xs">

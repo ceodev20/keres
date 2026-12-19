@@ -9,6 +9,7 @@ import {
   cookieName,
 } from "../src/pwa/auth.js";
 import { parseAlertPolicy, terminalAlertKind } from "../src/pwa/alerts.js";
+import { alertWorkspaceScope } from "../src/pwa/store.js";
 
 describe("Keres Remote passkey primitives", () => {
   it("accepts only meaningful passphrases", () => {
@@ -75,5 +76,14 @@ describe("terminal alert policy", () => {
     expect(terminalAlertKind("failed", policy(["failed"]), true)).toBe("failed");
     expect(terminalAlertKind("missed", policy(["missed"]), false)).toBe("missed");
     expect(terminalAlertKind("failed", policy(["completed"]), false)).toBeNull();
+  });
+});
+
+describe("PWA alert workspace scope", () => {
+  it("matches legacy blank-workspace alerts with a quoted empty value", () => {
+    expect(alertWorkspaceScope("ws_personal_1")).toBe(
+      "&or=(workspace_id.eq.ws_personal_1,workspace_id.eq.%22%22)",
+    );
+    expect(alertWorkspaceScope("  ")).toBe("");
   });
 });

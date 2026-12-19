@@ -111,7 +111,7 @@ export function CaptureSetupDialog({
                 id="capture-setup-name"
                 value={taskName}
                 onChange={(event) => setTaskName(event.target.value)}
-                placeholder="e.g. Verify the Nairaland email"
+                placeholder="e.g. Verify the account email"
                 autoComplete="off"
                 data-testid="capture-setup-name"
               />

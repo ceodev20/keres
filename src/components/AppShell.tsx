@@ -37,6 +37,7 @@ import { VersionBadge } from "./VersionBadge";
 import { Toaster } from "./ui";
 import { initNotificationPolling } from "../stores/notificationStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
+import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
 import { syncCloudProfileCatalog } from "../services/cloud";
 
 const PRIMARY_NAV = [
@@ -250,7 +251,10 @@ export function AppShell() {
             )}
             <button
               type="button"
-              onClick={() => navigate("/create")}
+              onClick={() => {
+                useHumanRecorderDraft.getState().clear();
+                navigate("/create");
+              }}
               data-testid="global-create-task-button"
               className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/30 bg-brand-500/10 px-3 py-1.5 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-500/15 dark:text-brand-300"
               title="Create a task: describe it, capture it, or use a saved capture"

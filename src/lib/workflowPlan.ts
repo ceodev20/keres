@@ -3,6 +3,7 @@ import type { HumanRecording, HumanStep } from "../types";
 
 function detail(step: HumanStep): string {
   if (step.kind === "navigate" && step.url) return ` ${step.url}`;
+  if (step.dynamic) return ` ${step.dynamic.containerSelector} -> watched item`;
   if (step.selector) return ` ${step.selector}`;
   if (step.value) return ` ${step.value}`;
   return "";

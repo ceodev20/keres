@@ -7,6 +7,9 @@
 //! implementation wraps [`crate::agent::AgentService`]; hermetic tests inject
 //! fakes.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use crate::agent::model::{AgentSummary, ExecutionRecord};
 use crate::agent::recording::RecordingStore;
 use crate::agent::runtime::ExecutionDescriptor;
@@ -36,6 +39,44 @@ fn scheduled_run_log_line(event: &crate::human::playback::PlaybackProgress) -> O
         Some(false) => format!("✗ {line}"),
         None => line,
     })
+}
+
+fn failed_human_replay_record(
+    execution_id: &str,
+    agent_id: &str,
+    recording_name: &str,
+    started_ms: u64,
+    error: KeresError,
+) -> ExecutionRecord {
+    let message = error.message.clone();
+    let code = if error.code.trim().is_empty() {
+        "HUMAN_REPLAY_FAILED".to_string()
+    } else {
+        error.code.to_string()
+    };
+    ExecutionRecord {
+        execution_id: execution_id.to_string(),
+        agent_id: agent_id.to_string(),
+        agent_name: "Scheduled replay".to_string(),
+        goal: recording_name.to_string(),
+        status: crate::agent::model::ExecutionStatus::Failed,
+        started_at_ms: started_ms,
+        finished_at_ms: crate::runtime::model::now_millis(),
+        steps: Vec::new(),
+        result_summary: Some(message.clone()),
+        run_log: Vec::new(),
+        failure: Some(crate::agent::model::FailureInfo {
+            category: crate::agent::model::FailureCategory::BrowserError,
+            code: Some(code),
+            message,
+        }),
+        limit_hit: None,
+        usage: crate::agent::model::ModelUsage::default(),
+        model: String::new(),
+        provider: String::new(),
+        cost_micro_usd: None,
+        cost_exact: true,
+    }
 }
 
 pub trait TaskRunner: Send + Sync {
@@ -69,6 +110,28 @@ pub trait TaskRunner: Send + Sync {
         Err(KeresError::task_validation_failed(&[
             "this runner cannot replay workflows".to_string(),
         ]))
+    }
+
+    fn start_recording_with_vars(
+        &self,
+        recording_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        _vars: &std::collections::HashMap<String, String>,
+        _target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        self.start_recording(recording_id, profile_override, agent_id)
+    }
+
+    fn start_workflow_with_vars(
+        &self,
+        workflow_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        _vars: &std::collections::HashMap<String, String>,
+        _target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        self.start_workflow(workflow_id, profile_override, agent_id)
     }
 
     /// Cooperative cancellation of a live execution.
@@ -158,13 +221,18 @@ impl TaskRunner for AgentServiceRunner {
     }
 }
 
+struct ActiveReplay {
+    cancel: Arc<AtomicBool>,
+    agent_id: String,
+}
+
 /// Production dispatch seam for all execution modes: model executions run
 /// through the wrapped [`AgentServiceRunner`]; compiled agent recordings
 /// replay through the agent runtime's `playback` entry; human (recorder)
 /// recordings replay through the human playback loop on the task agent's
-/// profile. The task manager stays single-runner — one seam, three modes.
-/// Human replays run synchronously on the dispatcher worker and land in
-/// `finished` so `load_record` finalizes them through the normal poll path.
+/// profile. The task manager stays single-runner - one seam, three modes.
+/// Human replays run on a detached worker so the dispatcher stays responsive
+/// and `cancel()` can set the playback cancel flag cooperatively.
 pub struct RecordingRunner {
     agent: AgentServiceRunner,
     service: std::sync::Arc<crate::agent::AgentService>,
@@ -175,8 +243,15 @@ pub struct RecordingRunner {
     automation: std::sync::Arc<crate::automation::manager::AutomationManager>,
     storage: crate::storage::StoragePaths,
     composio: std::sync::Arc<crate::integrations::composio::ComposioManager>,
+    alerts: Option<std::sync::Arc<dyn crate::tasks::alert::KeresAlertSink>>,
     workflows: std::sync::Arc<crate::workflows::WorkflowStore>,
-    finished: std::sync::Mutex<std::collections::HashMap<String, ExecutionRecord>>,
+    promote_stash: std::sync::Arc<
+        std::sync::Mutex<
+            std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
+        >,
+    >,
+    finished: Arc<std::sync::Mutex<std::collections::HashMap<String, ExecutionRecord>>>,
+    active: Arc<std::sync::Mutex<std::collections::HashMap<String, ActiveReplay>>>,
 }
 
 impl RecordingRunner {
@@ -190,7 +265,13 @@ impl RecordingRunner {
         automation: std::sync::Arc<crate::automation::manager::AutomationManager>,
         storage: crate::storage::StoragePaths,
         composio: std::sync::Arc<crate::integrations::composio::ComposioManager>,
+        alerts: Option<std::sync::Arc<dyn crate::tasks::alert::KeresAlertSink>>,
         workflows: std::sync::Arc<crate::workflows::WorkflowStore>,
+        promote_stash: std::sync::Arc<
+            std::sync::Mutex<
+                std::collections::HashMap<String, Vec<crate::human::promote::PromotedCandidate>>,
+            >,
+        >,
     ) -> Self {
         Self {
             agent: AgentServiceRunner::new(
@@ -205,8 +286,30 @@ impl RecordingRunner {
             automation,
             storage,
             composio,
+            alerts,
             workflows,
-            finished: std::sync::Mutex::new(std::collections::HashMap::new()),
+            promote_stash,
+            finished: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            active: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        }
+    }
+
+    fn clone_for_worker(&self) -> Self {
+        Self {
+            agent: AgentServiceRunner::new(Arc::clone(&self.service), Arc::clone(&self.profiles)),
+            service: Arc::clone(&self.service),
+            profiles: Arc::clone(&self.profiles),
+            recordings: Arc::clone(&self.recordings),
+            human: Arc::clone(&self.human),
+            sessions: Arc::clone(&self.sessions),
+            automation: Arc::clone(&self.automation),
+            storage: self.storage.clone(),
+            composio: Arc::clone(&self.composio),
+            alerts: self.alerts.clone(),
+            workflows: Arc::clone(&self.workflows),
+            promote_stash: Arc::clone(&self.promote_stash),
+            finished: Arc::clone(&self.finished),
+            active: Arc::clone(&self.active),
         }
     }
 
@@ -245,6 +348,26 @@ impl RecordingRunner {
             self.workflow_as_recording(workflow),
             profile_override,
             agent_id,
+            &std::collections::HashMap::new(),
+            None,
+        )
+    }
+
+    fn start_workflow_with_vars(
+        &self,
+        workflow_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        vars: &std::collections::HashMap<String, String>,
+        target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        let workflow = self.workflows.load(workflow_id)?;
+        self.run_human_recording(
+            self.workflow_as_recording(workflow),
+            profile_override,
+            agent_id,
+            vars,
+            target,
         )
     }
 
@@ -252,6 +375,7 @@ impl RecordingRunner {
     /// profile when needed, takes a session + page, runs the same playback
     /// loop manual replays use, and stores the finished record for
     /// `load_record`. Returns the descriptor the dispatcher tracks.
+    #[allow(dead_code)]
     fn start_human_recording(
         &self,
         recording_id: &str,
@@ -259,7 +383,13 @@ impl RecordingRunner {
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         let recording = self.human.load(recording_id)?;
-        self.run_human_recording(recording, profile_override, agent_id)
+        self.run_human_recording(
+            recording,
+            profile_override,
+            agent_id,
+            &std::collections::HashMap::new(),
+            None,
+        )
     }
 
     fn run_human_recording(
@@ -267,93 +397,186 @@ impl RecordingRunner {
         recording: crate::human::recording::HumanRecording,
         profile_override: Option<&str>,
         agent_id: Option<&str>,
+        seed_vars: &std::collections::HashMap<String, String>,
+        target: Option<&crate::tasks::model::ReplayTarget>,
     ) -> Result<ExecutionDescriptor, KeresError> {
         if recording.steps.is_empty() {
             return Err(KeresError::task_validation_failed(&[
                 "the recording has no steps and cannot be replayed".to_string(),
             ]));
         }
+        let started_ms = crate::runtime::model::now_millis();
+        let execution_id = format!("hrexec_{started_ms}");
+        let agent_label = agent_id.unwrap_or("scheduler").to_string();
+        let recording_name = recording.name.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.active
+            .lock()
+            .map_err(|_| KeresError::internal("active replay registry unavailable"))?
+            .insert(
+                execution_id.clone(),
+                ActiveReplay {
+                    cancel: Arc::clone(&cancel),
+                    agent_id: agent_label.clone(),
+                },
+            );
+        let worker = self.clone_for_worker();
+        let profile_owned = profile_override.map(str::to_string);
+        let seed_owned = seed_vars.clone();
+        let target_owned = target.cloned();
+        let finished = Arc::clone(&self.finished);
+        let active = Arc::clone(&self.active);
+        let worker_execution_id = execution_id.clone();
+        let worker_agent_id = agent_label.clone();
+        let worker_cancel = Arc::clone(&cancel);
+        let spawn = std::thread::Builder::new()
+            .name(format!("human-replay-{execution_id}"))
+            .spawn(move || {
+                let record = worker
+                    .execute_human_recording(
+                        worker_execution_id.clone(),
+                        started_ms,
+                        worker_cancel,
+                        recording,
+                        profile_owned.as_deref(),
+                        Some(worker_agent_id.as_str()),
+                        &seed_owned,
+                        target_owned.as_ref(),
+                    )
+                    .unwrap_or_else(|error| {
+                        failed_human_replay_record(
+                            &worker_execution_id,
+                            &worker_agent_id,
+                            &recording_name,
+                            started_ms,
+                            error,
+                        )
+                    });
+                if let Ok(mut finished) = finished.lock() {
+                    finished.insert(worker_execution_id.clone(), record);
+                }
+                if let Ok(mut active) = active.lock() {
+                    active.remove(&worker_execution_id);
+                }
+            });
+        if let Err(error) = spawn {
+            if let Ok(mut active) = self.active.lock() {
+                active.remove(&execution_id);
+            }
+            return Err(KeresError::internal(format!(
+                "could not start replay worker: {error}"
+            )));
+        }
+        Ok(ExecutionDescriptor {
+            execution_id,
+            agent_id: agent_label,
+            status: "running".to_string(),
+            phase: "replay".to_string(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_human_recording(
+        &self,
+        execution_id: String,
+        started_ms: u64,
+        cancel: Arc<AtomicBool>,
+        recording: crate::human::recording::HumanRecording,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        seed_vars: &std::collections::HashMap<String, String>,
+        target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionRecord, KeresError> {
         let needs_browser =
             crate::human::recording::recording_requires_live_page(&recording, &|id| {
                 self.human.load(id).ok()
             });
         if !needs_browser {
             log::info!("scheduled replay: no live page needed - running locally");
-            return self.finish_local_human_recording(recording, agent_id);
+            return self.finish_local_human_recording(
+                execution_id,
+                started_ms,
+                cancel,
+                recording,
+                agent_id,
+                seed_vars,
+            );
         }
-        // Profile: explicit override first, then the recording's own, then
-        // the task agent's. A recording saved without a profile still runs
-        // on the agent's profile instead of failing.
-        let mut profile_id: Option<String> = profile_override
-            .filter(|p| !p.trim().is_empty())
-            .map(|p| p.to_string());
-        if profile_id.is_none() && !recording.profile_id.trim().is_empty() {
-            profile_id = Some(recording.profile_id.clone());
-        }
-        if profile_id.is_none() {
-            if let Some(agent) = agent_id {
-                if let Ok(summary) = self.service.store.load(agent) {
-                    if !summary.profile_id.trim().is_empty() {
-                        profile_id = Some(summary.profile_id.clone());
+        let target_skip_first = target.map(|item| item.skip_first_step).unwrap_or(false);
+        let target_close_after = target.map(|item| item.close_after).unwrap_or(false);
+        let (session_id, page_id, owns_session, launched_here, stop_profile) = if let Some(target) =
+            target
+        {
+            (
+                target.session_id.clone(),
+                target.page_id.clone(),
+                false,
+                false,
+                None,
+            )
+        } else {
+            let mut profile_id: Option<String> = profile_override
+                .filter(|p| !p.trim().is_empty())
+                .map(|p| p.to_string());
+            if profile_id.is_none() && !recording.profile_id.trim().is_empty() {
+                profile_id = Some(recording.profile_id.clone());
+            }
+            if profile_id.is_none() {
+                if let Some(agent) = agent_id {
+                    if let Ok(summary) = self.service.store.load(agent) {
+                        if !summary.profile_id.trim().is_empty() {
+                            profile_id = Some(summary.profile_id.clone());
+                        }
                     }
                 }
             }
-        }
-        let Some(profile_id) = profile_id else {
-            return Err(KeresError::task_validation_failed(&[
-                "the scheduled replay needs a profile — open the recording and replay it once with a profile first".to_string(),
-            ]));
-        };
-        let profile = self.profiles.get(&profile_id)?;
-        // Remember whether THIS run launched the browser: only then does it
-        // get to close it afterwards. A profile the user already had open is
-        // left exactly as found (minus our own replay tabs).
-        let launched_here = profile.runtime_id.is_none();
-        let runtime_id = match profile.runtime_id.clone() {
-            Some(rid) => rid,
-            None => {
-                log::info!("scheduled replay: launching profile {profile_id} ...");
-                self.profiles
-                    .launch(&profile_id)?
-                    .runtime_id
-                    .ok_or_else(|| {
-                        KeresError::internal("profile failed to launch for scheduled replay")
-                    })?
-            }
-        };
-        // Every scheduled replay gets a FRESH session owned by this run —
-        // never a reused one. Reusing an existing session could hijack the
-        // user's live tabs (replay would type/navigate in them), and a
-        // Task-owned session defaults to observe-only permissions, which
-        // cannot replay anything past variable/condition steps (no page
-        // creation, no navigation, no input). The override below is a
-        // user-authorized policy, not a silent escalation: the user picked
-        // this recording, this profile, and this schedule, and the steps are
-        // their own recorded actions — exactly what a manual "replay now"
-        // press runs with full user permissions (AGENTS.md §19/§51; same
-        // precedent as the MCP access-preset override).
-        let started_ms = crate::runtime::model::now_millis();
-        let execution_id = format!("hrexec_{started_ms}");
-        let session = self.sessions.create_session_with_permissions(
-            &runtime_id,
-            crate::session::model::SessionOwner::Task {
-                id: execution_id.clone(),
-            },
-            crate::session::model::SessionPermissions::full(),
-        )?;
-        let page_id = match self
-            .sessions
-            .list_pages(&session.session_id)?
-            .into_iter()
-            .next()
-        {
-            Some(page) => page.page_id,
-            None => self.sessions.create_page(&session.session_id)?.page_id,
+            let Some(profile_id) = profile_id else {
+                return Err(KeresError::task_validation_failed(&[
+                        "the scheduled replay needs a profile - open the recording and replay it once with a profile first".to_string(),
+                    ]));
+            };
+            let profile = self.profiles.get(&profile_id)?;
+            let launched_here = profile.runtime_id.is_none();
+            let runtime_id = match profile.runtime_id.clone() {
+                Some(rid) => rid,
+                None => {
+                    log::info!("scheduled replay: launching profile {profile_id} ...");
+                    self.profiles
+                        .launch(&profile_id)?
+                        .runtime_id
+                        .ok_or_else(|| {
+                            KeresError::internal("profile failed to launch for scheduled replay")
+                        })?
+                }
+            };
+            let session = self.sessions.create_session_with_permissions(
+                &runtime_id,
+                crate::session::model::SessionOwner::Task {
+                    id: execution_id.clone(),
+                },
+                crate::session::model::SessionPermissions::full(),
+            )?;
+            let page_id = match self
+                .sessions
+                .list_pages(&session.session_id)?
+                .into_iter()
+                .next()
+            {
+                Some(page) => page.page_id,
+                None => self.sessions.create_page(&session.session_id)?.page_id,
+            };
+            (
+                session.session_id,
+                page_id,
+                true,
+                launched_here,
+                Some(profile_id),
+            )
         };
         log::info!(
             "scheduled replay: recording {} on session {} page {page_id}",
             recording.recording_id,
-            session.session_id
+            session_id
         );
         // Step-by-step history for this run (the same lines a manual replay
         // streams live). Structural events only — AI call/answer payloads
@@ -374,26 +597,38 @@ impl RecordingRunner {
             });
         let options = crate::human::playback::PlaybackRunOptions {
             run_id: execution_id.clone(),
-            cancel: Default::default(),
+            cancel: Arc::clone(&cancel),
             progress: Some(progress),
             // Scheduled runs are unattended, but the browser is visible: a
             // short window covers the "user happens to be at the machine"
             // case, then the run fails honestly instead of stalling the
             // dispatcher.
             human_wait_secs: 120,
+            alert_sink: self.alerts.clone(),
         };
+        let mut seeded_vars = seed_vars.clone();
+        if target_skip_first {
+            seeded_vars.insert("event_preopened".to_string(), "1".to_string());
+        }
         let outcome = crate::human::playback::playback_recording_with_ai(
             &recording,
             &self.automation,
             &self.sessions,
-            &session.session_id,
+            &session_id,
             &page_id,
             Some(self.service.providers()),
-            &std::collections::HashMap::new(),
+            &seeded_vars,
             Some(std::sync::Arc::clone(&self.composio)),
             Some(self.storage.clone()),
             &options,
         );
+        if let Ok(mut stash) = self.promote_stash.lock() {
+            if outcome.promotables.is_empty() {
+                stash.remove(&recording.recording_id);
+            } else {
+                stash.insert(recording.recording_id.clone(), outcome.promotables.clone());
+            }
+        }
         // AI interventions as metadata-only lines (kind + step, never the
         // detail payload — same sensitivity rule as above).
         {
@@ -410,17 +645,22 @@ impl RecordingRunner {
                 log.push(format!("{what} step {}", fix.step_seq));
             }
         }
-        let failed = outcome.error.is_some();
-        let summary = match (&outcome.error, outcome.failed_step) {
-            (Some(message), Some(seq)) => {
-                format!("replay stopped at step {seq}: {message}")
+        let stopped = outcome.error.as_deref() == Some(crate::human::playback::REPLAY_STOPPED_MSG);
+        let failed = outcome.error.is_some() && !stopped;
+        let summary = if stopped {
+            "Stopped by the user.".to_string()
+        } else {
+            match (&outcome.error, outcome.failed_step) {
+                (Some(message), Some(seq)) => {
+                    format!("replay stopped at step {seq}: {message}")
+                }
+                (Some(message), None) => message.clone(),
+                (None, _) => format!(
+                    "replay completed {}/{} steps",
+                    outcome.completed,
+                    recording.steps.len()
+                ),
             }
-            (Some(message), None) => message.clone(),
-            (None, _) => format!(
-                "replay completed {}/{} steps",
-                outcome.completed,
-                recording.steps.len()
-            ),
         };
         log::info!(
             "scheduled replay: recording {} finished: {summary}",
@@ -432,7 +672,9 @@ impl RecordingRunner {
             agent_id: agent_id.unwrap_or("scheduler").to_string(),
             agent_name: "Scheduled replay".to_string(),
             goal: recording.name.clone(),
-            status: if failed {
+            status: if stopped {
+                crate::agent::model::ExecutionStatus::Cancelled
+            } else if failed {
                 crate::agent::model::ExecutionStatus::Failed
             } else {
                 crate::agent::model::ExecutionStatus::Completed
@@ -442,13 +684,17 @@ impl RecordingRunner {
             steps: Vec::new(),
             result_summary: Some(summary),
             run_log,
-            failure: outcome
-                .error
-                .map(|message| crate::agent::model::FailureInfo {
-                    category: crate::agent::model::FailureCategory::BrowserError,
-                    code: Some("HUMAN_REPLAY_FAILED".to_string()),
-                    message,
-                }),
+            failure: if stopped {
+                None
+            } else {
+                outcome
+                    .error
+                    .map(|message| crate::agent::model::FailureInfo {
+                        category: crate::agent::model::FailureCategory::BrowserError,
+                        code: Some("HUMAN_REPLAY_FAILED".to_string()),
+                        message,
+                    })
+            },
             limit_hit: None,
             // Scheduled replays are LLM-free: zero usage, no model, no cost.
             usage: crate::agent::model::ModelUsage::default(),
@@ -457,58 +703,60 @@ impl RecordingRunner {
             cost_micro_usd: None,
             cost_exact: true,
         };
-        self.finished
-            .lock()
-            .expect("finished replay records lock")
-            .insert(execution_id.clone(), record);
         // Leave no trace: close every tab this run opened, drop its session,
         // and stop the profile when this run launched it. Everything here is
         // best-effort — cleanup must never flip a finished run into a
         // failure, so errors are logged, never returned.
-        let replay_pages: Vec<String> = self
-            .sessions
-            .list_pages(&session.session_id)
-            .map(|pages| pages.into_iter().map(|page| page.page_id).collect())
-            .unwrap_or_default();
-        for page in replay_pages {
-            if let Err(error) = self.sessions.close_page(&session.session_id, &page) {
-                log::warn!("scheduled replay: cleanup could not close tab {page}: {error}");
+        if owns_session {
+            let replay_pages: Vec<String> = self
+                .sessions
+                .list_pages(&session_id)
+                .map(|pages| pages.into_iter().map(|page| page.page_id).collect())
+                .unwrap_or_default();
+            for page in replay_pages {
+                if let Err(error) = self.sessions.close_page(&session_id, &page) {
+                    log::warn!("scheduled replay: cleanup could not close tab {page}: {error}");
+                }
+            }
+            if let Err(error) = self.sessions.close_session(&session_id) {
+                log::warn!(
+                    "scheduled replay: cleanup could not close session {session_id}: {error}"
+                );
             }
         }
-        if let Err(error) = self.sessions.close_session(&session.session_id) {
-            log::warn!(
-                "scheduled replay: cleanup could not close session {}: {error}",
-                session.session_id
-            );
+        if target_close_after && !owns_session {
+            if let Err(error) = self.sessions.close_page(&session_id, &page_id) {
+                log::warn!("watched item tab {page_id} could not be closed: {error}");
+            }
         }
         if launched_here {
-            match self.profiles.stop(&profile_id) {
-                Ok(_) => log::info!(
-                    "scheduled replay: stopped profile {profile_id} (this run launched it)"
-                ),
-                Err(error) => log::warn!(
-                    "scheduled replay: cleanup could not stop profile {profile_id}: {error}"
-                ),
+            if let Some(profile_id) = stop_profile.as_deref() {
+                match self.profiles.stop(profile_id) {
+                    Ok(_) => log::info!(
+                        "scheduled replay: stopped profile {profile_id} (this run launched it)"
+                    ),
+                    Err(error) => log::warn!(
+                        "scheduled replay: cleanup could not stop profile {profile_id}: {error}"
+                    ),
+                }
             }
         }
-        Ok(ExecutionDescriptor {
-            execution_id,
-            agent_id: agent_id.unwrap_or("scheduler").to_string(),
-            status: "running".to_string(),
-            phase: "replay".to_string(),
-        })
+        Ok(record)
     }
 
     /// Runs a local-only recording (scripts/files/variables/page-blind AI)
     /// without a profile, session, page, or browser window. The result still
     /// lands in the normal finished-record path.
+    #[allow(clippy::too_many_arguments)]
     fn finish_local_human_recording(
         &self,
+        execution_id: String,
+        started_ms: u64,
+        cancel: Arc<AtomicBool>,
         recording: crate::human::recording::HumanRecording,
         agent_id: Option<&str>,
-    ) -> Result<ExecutionDescriptor, KeresError> {
-        let started_ms = crate::runtime::model::now_millis();
-        let execution_id = format!("hrexec_{started_ms}");
+        seed_vars: &std::collections::HashMap<String, String>,
+    ) -> Result<ExecutionRecord, KeresError> {
         let run_log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let log_sink = std::sync::Arc::clone(&run_log);
         let progress: crate::human::playback::PlaybackProgressSink =
@@ -523,9 +771,10 @@ impl RecordingRunner {
             });
         let options = crate::human::playback::PlaybackRunOptions {
             run_id: execution_id.clone(),
-            cancel: Default::default(),
+            cancel: Arc::clone(&cancel),
             progress: Some(progress),
             human_wait_secs: 0,
+            alert_sink: self.alerts.clone(),
         };
         let outcome = crate::human::playback::playback_recording_with_ai(
             &recording,
@@ -534,11 +783,18 @@ impl RecordingRunner {
             "",
             "",
             Some(self.service.providers()),
-            &std::collections::HashMap::new(),
+            seed_vars,
             Some(std::sync::Arc::clone(&self.composio)),
             Some(self.storage.clone()),
             &options,
         );
+        if let Ok(mut stash) = self.promote_stash.lock() {
+            if outcome.promotables.is_empty() {
+                stash.remove(&recording.recording_id);
+            } else {
+                stash.insert(recording.recording_id.clone(), outcome.promotables.clone());
+            }
+        }
         {
             let mut log = run_log.lock().expect("scheduled run log lock");
             for fix in &outcome.ai_fixes {
@@ -548,57 +804,58 @@ impl RecordingRunner {
                 log.push(format!("AI {} step {}", fix.kind, fix.step_seq));
             }
         }
-        let failed = outcome.error.is_some();
-        let summary = match (&outcome.error, outcome.failed_step) {
-            (Some(message), Some(seq)) => format!("local replay stopped at step {seq}: {message}"),
-            (Some(message), None) => message.clone(),
-            (None, _) => format!(
-                "local replay completed {}/{} steps (no browser)",
-                outcome.completed,
-                recording.steps.len()
-            ),
+        let stopped = outcome.error.as_deref() == Some(crate::human::playback::REPLAY_STOPPED_MSG);
+        let failed = outcome.error.is_some() && !stopped;
+        let summary = if stopped {
+            "Stopped by the user.".to_string()
+        } else {
+            match (&outcome.error, outcome.failed_step) {
+                (Some(message), Some(seq)) => {
+                    format!("local replay stopped at step {seq}: {message}")
+                }
+                (Some(message), None) => message.clone(),
+                (None, _) => format!(
+                    "local replay completed {}/{} steps (no browser)",
+                    outcome.completed,
+                    recording.steps.len()
+                ),
+            }
         };
         let run_log = run_log.lock().expect("scheduled run log lock").clone();
-        self.finished
-            .lock()
-            .expect("finished replay records lock")
-            .insert(
-                execution_id.clone(),
-                ExecutionRecord {
-                    execution_id: execution_id.clone(),
-                    agent_id: agent_id.unwrap_or("scheduler").to_string(),
-                    agent_name: "Scheduled replay".to_string(),
-                    goal: recording.name.clone(),
-                    status: if failed {
-                        crate::agent::model::ExecutionStatus::Failed
-                    } else {
-                        crate::agent::model::ExecutionStatus::Completed
-                    },
-                    started_at_ms: started_ms,
-                    finished_at_ms: crate::runtime::model::now_millis(),
-                    steps: Vec::new(),
-                    result_summary: Some(summary),
-                    run_log,
-                    failure: outcome
-                        .error
-                        .map(|message| crate::agent::model::FailureInfo {
-                            category: crate::agent::model::FailureCategory::BrowserError,
-                            code: Some("HUMAN_REPLAY_FAILED".to_string()),
-                            message,
-                        }),
-                    limit_hit: None,
-                    usage: crate::agent::model::ModelUsage::default(),
-                    model: String::new(),
-                    provider: String::new(),
-                    cost_micro_usd: None,
-                    cost_exact: true,
-                },
-            );
-        Ok(ExecutionDescriptor {
-            execution_id,
+        Ok(ExecutionRecord {
+            execution_id: execution_id.clone(),
             agent_id: agent_id.unwrap_or("scheduler").to_string(),
-            status: "running".to_string(),
-            phase: "replay".to_string(),
+            agent_name: "Scheduled replay".to_string(),
+            goal: recording.name.clone(),
+            status: if stopped {
+                crate::agent::model::ExecutionStatus::Cancelled
+            } else if failed {
+                crate::agent::model::ExecutionStatus::Failed
+            } else {
+                crate::agent::model::ExecutionStatus::Completed
+            },
+            started_at_ms: started_ms,
+            finished_at_ms: crate::runtime::model::now_millis(),
+            steps: Vec::new(),
+            result_summary: Some(summary),
+            run_log,
+            failure: if stopped {
+                None
+            } else {
+                outcome
+                    .error
+                    .map(|message| crate::agent::model::FailureInfo {
+                        category: crate::agent::model::FailureCategory::BrowserError,
+                        code: Some("HUMAN_REPLAY_FAILED".to_string()),
+                        message,
+                    })
+            },
+            limit_hit: None,
+            usage: crate::agent::model::ModelUsage::default(),
+            model: String::new(),
+            provider: String::new(),
+            cost_micro_usd: None,
+            cost_exact: true,
         })
     }
 }
@@ -614,18 +871,48 @@ impl TaskRunner for RecordingRunner {
         profile_override: Option<&str>,
         agent_id: Option<&str>,
     ) -> Result<ExecutionDescriptor, KeresError> {
+        self.start_recording_with_vars(
+            recording_id,
+            profile_override,
+            agent_id,
+            &std::collections::HashMap::new(),
+            None,
+        )
+    }
+
+    fn start_recording_with_vars(
+        &self,
+        recording_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        vars: &std::collections::HashMap<String, String>,
+        target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
         // Canonical workflows use `wf_*`. Migrated human recordings keep
         // their `hrec_*` id and become canonical when present. Agent
         // recordings (`rec_*`) stay on the compiled playback path for full
         // fidelity.
         if recording_id.starts_with("wf_") {
-            return self.start_workflow(recording_id, profile_override, agent_id);
+            return self.start_workflow_with_vars(
+                recording_id,
+                profile_override,
+                agent_id,
+                vars,
+                target,
+            );
         }
         if recording_id.starts_with("hrec_") {
             if self.workflows.exists(recording_id) {
-                return self.start_workflow(recording_id, profile_override, agent_id);
+                return self.start_workflow_with_vars(
+                    recording_id,
+                    profile_override,
+                    agent_id,
+                    vars,
+                    target,
+                );
             }
-            return self.start_human_recording(recording_id, profile_override, agent_id);
+            let recording = self.human.load(recording_id)?;
+            return self.run_human_recording(recording, profile_override, agent_id, vars, target);
         }
         let recording = self.recordings.load(recording_id)?;
         // Early dispatch-time check with the task's own taxonomy; the runtime
@@ -678,12 +965,31 @@ impl TaskRunner for RecordingRunner {
         RecordingRunner::start_workflow(self, workflow_id, profile_override, agent_id)
     }
 
+    fn start_workflow_with_vars(
+        &self,
+        workflow_id: &str,
+        profile_override: Option<&str>,
+        agent_id: Option<&str>,
+        vars: &std::collections::HashMap<String, String>,
+        target: Option<&crate::tasks::model::ReplayTarget>,
+    ) -> Result<ExecutionDescriptor, KeresError> {
+        RecordingRunner::start_workflow_with_vars(
+            self,
+            workflow_id,
+            profile_override,
+            agent_id,
+            vars,
+            target,
+        )
+    }
+
     fn cancel(&self, execution_id: &str) -> Result<(), KeresError> {
-        // Human replays run synchronously to completion on the dispatcher
-        // worker and cannot be interrupted mid-flight: accepting the cancel
-        // is honest (the run ends on its own; the record finalizes
-        // normally) while erroring would strand the task as Cancelling.
         if execution_id.starts_with("hrexec_") {
+            if let Ok(active) = self.active.lock() {
+                if let Some(entry) = active.get(execution_id) {
+                    entry.cancel.store(true, Ordering::SeqCst);
+                }
+            }
             return Ok(());
         }
         self.agent.cancel(execution_id)
@@ -698,7 +1004,18 @@ impl TaskRunner for RecordingRunner {
     }
 
     fn list_running(&self) -> Vec<ExecutionDescriptor> {
-        self.agent.list_running()
+        let mut running = self.agent.list_running();
+        if let Ok(active) = self.active.lock() {
+            for (execution_id, entry) in active.iter() {
+                running.push(ExecutionDescriptor {
+                    execution_id: execution_id.clone(),
+                    agent_id: entry.agent_id.clone(),
+                    status: "running".to_string(),
+                    phase: "replay".to_string(),
+                });
+            }
+        }
+        running
     }
 
     fn load_record(

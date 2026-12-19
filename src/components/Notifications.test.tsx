@@ -45,7 +45,7 @@ describe("NotificationBell", () => {
       pendingHigh: null,
     });
     render(<NotificationBell />);
-    expect(screen.getByTestId("notification-bell")).toHaveAttribute("aria-label", "Announcements");
+    expect(screen.getByTestId("notification-bell")).toHaveAttribute("aria-label", "Notifications");
     expect(screen.queryByTestId("notification-badge")).not.toBeInTheDocument();
   });
 

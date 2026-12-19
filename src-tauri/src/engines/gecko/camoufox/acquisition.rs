@@ -20,11 +20,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use crate::engines::common::{archive, download::download_to, integrity};
+use crate::engines::common::{
+    archive,
+    download::{download_resumable, DownloadReport},
+    integrity,
+};
 use crate::engines::gecko::acquisition::locate_engine_executable;
-use crate::engines::EngineInstallResult;
+use crate::engines::{
+    EngineInstallContext, EngineInstallProgress, EngineInstallResult, EngineInstallStage,
+    EnginePartialDownload,
+};
 use crate::errors::KeresError;
 
 /// The Camoufox executable name for the current platform. Camoufox ships its
@@ -206,10 +213,157 @@ fn make_executable(_path: &Path) -> Result<(), KeresError> {
     Ok(())
 }
 
+/// Metadata persisted beside a `.part` file so a retry can resume without
+/// mixing two releases.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PartialDownloadMeta {
+    version: String,
+    url: String,
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    last_modified: Option<String>,
+    #[serde(default)]
+    total_bytes: Option<u64>,
+    downloaded_bytes: u64,
+}
+
+fn downloads_dir(root: &Path) -> PathBuf {
+    root.join("downloads")
+}
+
+fn part_path(downloads: &Path, version: &str) -> PathBuf {
+    downloads.join(format!("{version}.zip.part"))
+}
+
+fn meta_path(downloads: &Path, version: &str) -> PathBuf {
+    downloads.join(format!("{version}.zip.part.json"))
+}
+
+fn load_partial_meta(root: &Path, version: &str) -> Option<PartialDownloadMeta> {
+    let downloads = downloads_dir(root);
+    let meta_path = meta_path(&downloads, version);
+    let part = part_path(&downloads, version);
+    let raw = fs::read_to_string(&meta_path).ok()?;
+    let mut meta: PartialDownloadMeta = serde_json::from_str(&raw).ok()?;
+    if meta.version != version || !part.is_file() {
+        return None;
+    }
+    meta.downloaded_bytes = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    Some(meta)
+}
+
+fn save_partial_meta(root: &Path, meta: &PartialDownloadMeta) {
+    let downloads = downloads_dir(root);
+    let path = meta_path(&downloads, &meta.version);
+    if let Ok(raw) = serde_json::to_string_pretty(meta) {
+        let _ = fs::write(path, raw);
+    }
+}
+
+fn discard_partial(root: &Path, version: &str) {
+    let downloads = downloads_dir(root);
+    let _ = fs::remove_file(part_path(&downloads, version));
+    let _ = fs::remove_file(meta_path(&downloads, version));
+}
+
+/// Removes extraction scratch and archives left behind by an interrupted
+/// install. A completed runtime is authoritative; leftover zips/staging only
+/// waste gigabytes.
+pub fn cleanup_stale_artifacts(root: &Path) {
+    let _ = fs::remove_dir_all(root.join(".staging"));
+    let downloads = downloads_dir(root);
+    let versions = root.join("versions");
+    let Ok(entries) = fs::read_dir(&downloads) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let version = name
+            .strip_suffix(".zip.part.json")
+            .or_else(|| name.strip_suffix(".zip.part"))
+            .or_else(|| name.strip_suffix(".zip"));
+        if let Some(version) = version {
+            if versions.join(version).is_dir() {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Reports a resumable partial download for the Browsers page.
+pub fn partial_download(root: &Path) -> Option<EnginePartialDownload> {
+    let downloads = downloads_dir(root);
+    let entries = fs::read_dir(&downloads).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.ends_with(".part.json"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let raw = fs::read_to_string(&path).ok()?;
+        let meta: PartialDownloadMeta = serde_json::from_str(&raw).ok()?;
+        let part = downloads.join(format!("{}.zip.part", meta.version));
+        let downloaded = fs::metadata(&part).ok().map(|m| m.len())?;
+        if downloaded == 0 {
+            continue;
+        }
+        return Some(EnginePartialDownload {
+            version: meta.version,
+            downloaded_bytes: downloaded,
+            total_bytes: meta.total_bytes,
+        });
+    }
+    None
+}
+
 /// Performs the full managed install: resolve the latest Camoufox release,
 /// download its platform archive, verify the sha256 digest, extract it, verify
 /// the runtime, and record a manifest. Never called from launch paths.
 pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> {
+    install_camoufox_with_context(root, None)
+}
+
+/// Performs the full managed install with optional pause/progress. Partial
+/// archives survive interruption and are resumed with an HTTP range request.
+pub fn install_camoufox_with_context(
+    root: &Path,
+    context: Option<&EngineInstallContext>,
+) -> Result<EngineInstallResult, KeresError> {
+    let emit = |stage: EngineInstallStage,
+                message: String,
+                version: Option<String>,
+                downloaded: u64,
+                total: Option<u64>,
+                resumed: u64| {
+        if let Some(context) = context {
+            context.emit(EngineInstallProgress {
+                engine: crate::runtime::model::Engine::Camoufox,
+                stage,
+                message,
+                version,
+                downloaded_bytes: downloaded,
+                total_bytes: total,
+                resumed_from_bytes: resumed,
+            });
+        }
+    };
+    emit(
+        EngineInstallStage::Preparing,
+        "Checking the latest Camoufox version".to_string(),
+        None,
+        0,
+        None,
+        0,
+    );
     let platform = camoufox_platform();
     if platform == "unknown" {
         return Err(KeresError::engine_runtime_download_failed(
@@ -218,7 +372,7 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
     }
 
     let versions_dir = root.join("versions");
-    let downloads_dir = root.join("downloads");
+    let downloads_dir = downloads_dir(root);
     let manifest_path = root.join("manifest.json");
 
     fs::create_dir_all(&versions_dir).map_err(|error| {
@@ -246,8 +400,6 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
                 release.tag_name
             ))
         })?;
-    // Fail-closed (Stage 16): refuse the install before downloading anything
-    // when the release publishes no digest to verify against.
     let digest = asset.digest.as_deref().ok_or_else(|| {
         KeresError::engine_runtime_download_failed(format!(
             "Camoufox release {} publishes no sha256 digest for {platform}; \
@@ -256,13 +408,157 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
         ))
     })?;
 
-    let zip_path = downloads_dir.join(format!("{version}.zip"));
-    log::info!(
-        "downloading Camoufox {version} ({platform}) from {}",
-        asset.browser_download_url
+    let part = part_path(&downloads_dir, &version);
+    let mut meta = load_partial_meta(root, &version);
+    let mut resume_from = meta.as_ref().map(|meta| meta.downloaded_bytes).unwrap_or(0);
+    if meta
+        .as_ref()
+        .map(|meta| meta.version != version)
+        .unwrap_or(false)
+    {
+        discard_partial(root, &version);
+        meta = None;
+        resume_from = 0;
+    }
+    let total_hint = meta.as_ref().and_then(|meta| meta.total_bytes);
+    emit(
+        EngineInstallStage::Downloading,
+        if resume_from > 0 {
+            format!("Resuming Camoufox {version}")
+        } else {
+            format!("Downloading Camoufox {version}")
+        },
+        Some(version.clone()),
+        resume_from,
+        total_hint,
+        resume_from,
     );
-    let downloaded_bytes = download_to(&asset.browser_download_url, &zip_path)?;
-    let verified_sha256 = verify_sha256(&zip_path, digest)?;
+
+    let mut last_emit = 0u64;
+    let mut last_emitted_bytes = resume_from;
+    let mut emit_download = |downloaded: u64, total: Option<u64>, resumed: u64| {
+        let now = crate::runtime::model::now_millis();
+        if now.saturating_sub(last_emit) >= 250
+            || total.map(|total| downloaded >= total).unwrap_or(false)
+        {
+            last_emit = now;
+            last_emitted_bytes = downloaded;
+            let message = if resumed > 0 {
+                format!("Downloading Camoufox {version} (resumed)")
+            } else {
+                format!("Downloading Camoufox {version}")
+            };
+            emit(
+                EngineInstallStage::Downloading,
+                message,
+                Some(version.clone()),
+                downloaded,
+                total,
+                resumed,
+            );
+        }
+    };
+
+    let complete = total_hint
+        .map(|total| total > 0 && resume_from >= total)
+        .unwrap_or(false);
+    let report = if complete {
+        DownloadReport {
+            downloaded_bytes: resume_from,
+            total_bytes: total_hint,
+            resumed_from_bytes: resume_from,
+            etag: meta.as_ref().and_then(|meta| meta.etag.clone()),
+            last_modified: meta.as_ref().and_then(|meta| meta.last_modified.clone()),
+        }
+    } else {
+        let if_range = meta
+            .as_ref()
+            .and_then(|meta| meta.etag.clone().or_else(|| meta.last_modified.clone()));
+        match download_resumable(
+            &asset.browser_download_url,
+            &part,
+            resume_from,
+            if_range.as_deref(),
+            context.map(|context| context.pause.as_ref()),
+            &mut emit_download,
+        ) {
+            Ok(report) => report,
+            Err(error) => {
+                let downloaded = fs::metadata(&part).map(|m| m.len()).unwrap_or(resume_from);
+                save_partial_meta(
+                    root,
+                    &PartialDownloadMeta {
+                        version: version.clone(),
+                        url: asset.browser_download_url.clone(),
+                        etag: meta.as_ref().and_then(|meta| meta.etag.clone()),
+                        last_modified: meta.as_ref().and_then(|meta| meta.last_modified.clone()),
+                        total_bytes: meta
+                            .as_ref()
+                            .and_then(|meta| meta.total_bytes)
+                            .or(total_hint),
+                        downloaded_bytes: downloaded,
+                    },
+                );
+                if error.code == "ENGINE_INSTALL_PAUSED" {
+                    emit(
+                        EngineInstallStage::Paused,
+                        "Download paused. Resume when you are ready.".to_string(),
+                        Some(version.clone()),
+                        downloaded,
+                        meta.as_ref()
+                            .and_then(|meta| meta.total_bytes)
+                            .or(total_hint),
+                        resume_from,
+                    );
+                }
+                return Err(error);
+            }
+        }
+    };
+
+    save_partial_meta(
+        root,
+        &PartialDownloadMeta {
+            version: version.clone(),
+            url: asset.browser_download_url.clone(),
+            etag: report.etag.clone(),
+            last_modified: report.last_modified.clone(),
+            total_bytes: report.total_bytes,
+            downloaded_bytes: report.downloaded_bytes,
+        },
+    );
+    emit(
+        EngineInstallStage::Verifying,
+        format!("Verifying Camoufox {version}"),
+        Some(version.clone()),
+        report.downloaded_bytes,
+        report.total_bytes,
+        report.resumed_from_bytes,
+    );
+    let verified_sha256 = match verify_sha256(&part, digest) {
+        Ok(hash) => hash,
+        Err(error) if report.resumed_from_bytes > 0 => {
+            log::warn!(
+                "resumed Camoufox download failed verification; restarting once from zero: {}",
+                error.message
+            );
+            discard_partial(root, &version);
+            return install_camoufox_with_context(root, context);
+        }
+        Err(error) => return Err(error),
+    };
+
+    let zip_path = downloads_dir.join(format!("{version}.zip"));
+    if zip_path.exists() {
+        let _ = fs::remove_file(&zip_path);
+    }
+    fs::rename(&part, &zip_path).map_err(|error| {
+        KeresError::engine_runtime_verify_failed(format!(
+            "unable to finish {}: {error}",
+            zip_path.display()
+        ))
+    })?;
+    let _ = fs::remove_file(meta_path(&downloads_dir, &version));
 
     let final_dir = versions_dir.join(&version);
     if final_dir.exists() {
@@ -273,23 +569,50 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
             ))
         })?;
     }
-    let staging = root.join(".staging").join(&version);
-    if staging.exists() {
-        let _ = fs::remove_dir_all(&staging);
+    emit(
+        EngineInstallStage::Extracting,
+        format!("Unpacking Camoufox {version}"),
+        Some(version.clone()),
+        report.downloaded_bytes,
+        report.total_bytes,
+        report.resumed_from_bytes,
+    );
+    let staging_root = root.join(".staging");
+    let _ = fs::remove_dir_all(&staging_root);
+    let staging = staging_root.join(&version);
+    if let Err(error) = archive::extract_zip(&zip_path, &staging) {
+        let _ = fs::remove_dir_all(&staging_root);
+        let _ = fs::remove_file(&zip_path);
+        return Err(error);
     }
-    archive::extract_zip(&zip_path, &staging)?;
-    archive::flatten_single_root(&staging, &final_dir)?;
+    if let Err(error) = archive::flatten_single_root(&staging, &final_dir) {
+        let _ = fs::remove_dir_all(&staging_root);
+        let _ = fs::remove_file(&zip_path);
+        return Err(error);
+    }
     let _ = fs::remove_dir_all(&staging);
 
-    let executable =
-        locate_engine_executable(&final_dir, camoufox_binary_name()).ok_or_else(|| {
-            KeresError::engine_runtime_verify_failed(format!(
-                "extraction did not produce a Camoufox runtime in {}",
-                final_dir.display()
-            ))
-        })?;
-    make_executable(&executable)?;
+    let Some(executable) = locate_engine_executable(&final_dir, camoufox_binary_name()) else {
+        let _ = fs::remove_file(&zip_path);
+        let _ = fs::remove_dir_all(&final_dir);
+        return Err(KeresError::engine_runtime_verify_failed(format!(
+            "extraction did not produce a Camoufox runtime in {}",
+            final_dir.display()
+        )));
+    };
+    if let Err(error) = make_executable(&executable) {
+        let _ = fs::remove_file(&zip_path);
+        return Err(error);
+    }
 
+    emit(
+        EngineInstallStage::Finishing,
+        format!("Finishing Camoufox {version}"),
+        Some(version.clone()),
+        report.downloaded_bytes,
+        report.total_bytes,
+        report.resumed_from_bytes,
+    );
     integrity::write_engine_manifest(
         &manifest_path,
         &version,
@@ -302,10 +625,18 @@ pub fn install_camoufox(root: &Path) -> Result<EngineInstallResult, KeresError> 
 
     let _ = fs::remove_file(&zip_path);
     log::info!("Camoufox {version} installed at {}", final_dir.display());
+    emit(
+        EngineInstallStage::Installed,
+        format!("Camoufox {version} is ready"),
+        Some(version.clone()),
+        report.downloaded_bytes,
+        report.total_bytes,
+        report.resumed_from_bytes,
+    );
     Ok(EngineInstallResult {
         version,
         executable: executable.display().to_string(),
-        downloaded_bytes,
+        downloaded_bytes: report.downloaded_bytes,
     })
 }
 

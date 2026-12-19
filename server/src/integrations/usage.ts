@@ -23,7 +23,7 @@ export function usageMonth(now: number): string {
 }
 
 export function monthlyQuota(plan: string | null | undefined): number | null {
-  return plan === "pro" ? null : 10;
+  return plan === "plus" || plan === "pro" ? null : 10;
 }
 
 function serviceHeaders(env: Env): Record<string, string> {

@@ -226,6 +226,7 @@ mod tests {
             depends_on: Vec::new(),
             recording_id: None,
             schedule: None,
+            watches: Vec::new(),
             deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,

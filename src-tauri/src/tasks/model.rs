@@ -15,7 +15,7 @@ use crate::agent::model::FailureInfo;
 use crate::tasks::delivery::TaskDelivery;
 use crate::tasks::schedule::Schedule;
 
-pub const TASK_SCHEMA_VERSION: u32 = 4;
+pub const TASK_SCHEMA_VERSION: u32 = 5;
 
 /// Reserved task owner for deterministic replays that need no AI agent. A
 /// recording task may be owned by "local": the profile comes from the
@@ -268,6 +268,15 @@ pub struct TaskDefinition {
     /// embedded definition (ADR-029). `None` = manual run-now task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schedule: Option<Schedule>,
+    /// Live page triggers. Multiple areas may be watched by one task; they
+    /// share the same browser profile and page.
+    #[serde(
+        default,
+        alias = "watch",
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "deserialize_watch_list"
+    )]
+    pub watches: Vec<crate::watch::model::WatchTrigger>,
     /// Deprecated v1 reservation (`scheduleId`, always null in practice).
     /// Tolerated on read for forward/backward compatibility, never written.
     #[serde(default, skip_serializing, rename = "scheduleId")]
@@ -286,6 +295,26 @@ pub struct TaskDefinition {
 pub const MAX_TASK_TEXT_CHARS: usize = 50_000;
 const MAX_NAME_CHARS: usize = 100;
 const MAX_DESCRIPTION_CHARS: usize = 500;
+
+/// Accepts both the historical single `watch` object and the current
+/// `watches` array so existing task files keep loading after the migration.
+fn deserialize_watch_list<'de, D>(
+    deserializer: D,
+) -> Result<Vec<crate::watch::model::WatchTrigger>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(crate::watch::model::WatchTrigger),
+        Many(Vec<crate::watch::model::WatchTrigger>),
+    }
+    Ok(match OneOrMany::deserialize(deserializer)? {
+        OneOrMany::One(watch) => vec![watch],
+        OneOrMany::Many(watches) => watches,
+    })
+}
 
 impl TaskDefinition {
     /// Persisted documents may come from another Keres version. Unknown keys
@@ -376,6 +405,43 @@ impl TaskDefinition {
                 "recording_id is only valid on a Recording or Cloud task",
             ));
         }
+        if !self.watches.is_empty() {
+            if self.watches.len() > 8 {
+                return Err(crate::errors::KeresError::task_invalid(
+                    "at most 8 watched areas per task",
+                ));
+            }
+            let first = &self.watches[0];
+            let mut watcher_ids = std::collections::HashSet::new();
+            for watch in &self.watches {
+                watch.validate()?;
+                if watch.profile_id != first.profile_id || watch.page_url != first.page_url {
+                    return Err(crate::errors::KeresError::task_invalid(
+                        "all watched areas must use the same profile and page",
+                    ));
+                }
+                if watch.target.frame_selector != first.target.frame_selector {
+                    return Err(crate::errors::KeresError::task_invalid(
+                        "all watched areas must use the same frame",
+                    ));
+                }
+                if !watcher_ids.insert(crate::watch::model::watcher_id_for(&self.id, watch)) {
+                    return Err(crate::errors::KeresError::task_invalid(
+                        "watched areas must have unique ids",
+                    ));
+                }
+            }
+            if self.workflow_id.is_none() && self.recording_id.is_none() {
+                return Err(crate::errors::KeresError::task_invalid(
+                    "a live watch needs a recorded workflow to run",
+                ));
+            }
+            if self.retry.max_attempts != 1 {
+                return Err(crate::errors::KeresError::task_invalid(
+                    "a live watch runs once per event; retries must stay at 1",
+                ));
+            }
+        }
         if let Some(delivery) = &self.delivery {
             if delivery.channels.len() > super::delivery::MAX_DELIVERY_CHANNELS {
                 return Err(crate::errors::KeresError::task_invalid(format!(
@@ -455,6 +521,12 @@ pub struct AttemptTrigger {
     /// `"{task_id}:{scheduled_utc_ms:013}"` occurrence identity, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub occurrence_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watcher_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_event_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_event_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -462,6 +534,20 @@ pub struct AttemptTrigger {
 pub enum TriggerSource {
     Manual,
     Scheduled,
+    Watch,
+}
+
+/// A live session/page a watch-triggered replay should use instead of opening
+/// its own. Runtime-only; never persisted with the task definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayTarget {
+    pub session_id: String,
+    pub page_id: String,
+    /// The item tab was pre-opened by the watch runtime; the dynamic click
+    /// step is already satisfied and playback must skip it.
+    pub skip_first_step: bool,
+    /// Close this page after the attempt (container new-tab close policy).
+    pub close_after: bool,
 }
 
 /// One recorded execution attempt (stage23.md §13). Immutable once terminal.
@@ -571,6 +657,7 @@ mod tests {
             depends_on: Vec::new(),
             recording_id: None,
             schedule: None,
+            watches: Vec::new(),
             deprecated_schedule_id: None,
             status: TaskStatus::Draft,
             version: 1,
@@ -578,6 +665,108 @@ mod tests {
             updated_at_ms: 1_000,
             schema_version: TASK_SCHEMA_VERSION,
         }
+    }
+
+    fn watch_trigger() -> crate::watch::model::WatchTrigger {
+        crate::watch::model::WatchTrigger {
+            watcher_id: String::new(),
+            profile_id: "profile_1".into(),
+            page_url: "https://example.com/inbox".into(),
+            target: crate::watch::model::WatchTarget {
+                selector: "#list".into(),
+                locator: None,
+                frame_selector: None,
+            },
+            event: crate::watch::model::WatchEventKind::ChildAdded,
+            filter: None,
+            cooldown_ms: 1_500,
+            alert_include_text: true,
+            health: crate::watch::model::WatchHealth::default(),
+            attribute: "class".into(),
+            item_key_attribute: "href".into(),
+            open_mode: crate::watch::model::WatchOpenMode::SameTab,
+            item_selector: None,
+            list_edge: crate::watch::model::WatchListEdge::Any,
+            ignore_scroll_ms: 0,
+            fields: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn live_watch_needs_a_workflow_and_single_attempts() {
+        let mut definition = sample();
+        definition.watches = vec![watch_trigger()];
+        assert!(definition.validate().is_err());
+
+        definition.workflow_id = Some("wf_1".into());
+        definition.execution_target = ExecutionTarget::Workflow;
+        definition.validate().unwrap();
+
+        definition.retry.max_attempts = 2;
+        assert!(definition.validate().is_err());
+    }
+
+    #[test]
+    fn multi_watch_requires_same_page_and_frame() {
+        let mut definition = sample();
+        definition.workflow_id = Some("wf_1".into());
+        definition.execution_target = ExecutionTarget::Workflow;
+        let first = watch_trigger();
+        let mut second = watch_trigger();
+        second.watcher_id = "second".into();
+        second.target.selector = "#other".into();
+        definition.watches = vec![first.clone(), second];
+        definition.validate().unwrap();
+
+        let mut different_page = watch_trigger();
+        different_page.watcher_id = "third".into();
+        different_page.page_url = "https://example.com/other".into();
+        definition.watches = vec![first.clone(), different_page];
+        assert!(definition.validate().is_err());
+
+        let mut different_frame = watch_trigger();
+        different_frame.watcher_id = "fourth".into();
+        different_frame.target.frame_selector = Some("#frame".into());
+        definition.watches = vec![first, different_frame];
+        assert!(definition.validate().is_err());
+    }
+
+    #[test]
+    fn legacy_single_watch_field_loads_as_a_list() {
+        let value = serde_json::json!({
+            "watch": {
+                "profileId": "profile_1",
+                "pageUrl": "https://example.com/inbox",
+                "target": { "selector": "#list" },
+                "event": "child_added",
+                "cooldownMs": 1500,
+                "attribute": "class",
+                "itemKeyAttribute": "href"
+            }
+        });
+        let definition: TaskDefinition = serde_json::from_value(serde_json::json!({
+            "id": "task_1",
+            "name": "Task",
+            "description": "",
+            "agentId": "agent_1",
+            "goal": "Goal",
+            "instructions": "",
+            "priority": "normal",
+            "outputPolicy": "save_result",
+            "executionTarget": "auto",
+            "status": "draft",
+            "version": 1,
+            "createdAtMs": 1,
+            "updatedAtMs": 1,
+            "schemaVersion": TASK_SCHEMA_VERSION,
+            "watch": value["watch"].clone()
+        }))
+        .unwrap();
+        assert_eq!(definition.watches.len(), 1);
+        assert_eq!(definition.watches[0].target.selector, "#list");
+        let serialized = serde_json::to_value(&definition).unwrap();
+        assert!(serialized.get("watch").is_none());
+        assert_eq!(serialized["watches"][0]["target"]["selector"], "#list");
     }
 
     #[test]

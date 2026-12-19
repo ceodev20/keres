@@ -6,6 +6,7 @@ import { FlowTasksPanel } from "../components/FlowTasksPanel";
 import { NewTaskDialog } from "../components/NewTaskDialog";
 import { SchedulesTab } from "../components/SchedulesTab";
 import { TasksPanel } from "../components/TasksPanel";
+
 import { Button, Card, SectionHeader, Tabs, toast } from "../components/ui";
 import { useAgentStore } from "../stores/agentStore";
 import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
@@ -35,6 +36,7 @@ export function Agents() {
   const [tab, setTab] = useState("tasks");
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskScheduled, setNewTaskScheduled] = useState(false);
+
   const localTasks = tasks.filter((task) => task.executionTarget !== "cloud");
   const scheduledCount = tasks.filter((task) => task.schedule != null && task.executionTarget !== "cloud").length;
 
@@ -51,7 +53,7 @@ export function Agents() {
     <div className="space-y-5">
       <SectionHeader
         title="Tasks"
-        description="Run, schedule, and review local tasks. Cloud work lives under Cloud."
+        description="Run, schedule, watch a live page, or review local tasks. Cloud work lives under Cloud."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button

@@ -514,7 +514,7 @@ export function AgentDetail() {
                             usage={record.usage}
                             costMicroUsd={record.costMicroUsd}
                             costExact={record.costExact}
-                            model={record.model}
+                            model={record.model === "auto" ? undefined : record.model}
                           />
                         ) : null}
                       </span>

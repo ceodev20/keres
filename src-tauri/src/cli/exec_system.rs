@@ -723,7 +723,7 @@ fn workspace_archive_format(file: &str) -> Option<String> {
 
 fn reserve_backup(ctx: &Ctx) -> Result<crate::backup::BackupManager, CliError> {
     let manager = workspace_manager(ctx);
-    let is_pro = ctx.core.auth.status().plan == "pro";
+    let is_pro = matches!(ctx.core.auth.status().plan.as_str(), "plus" | "pro");
     manager
         .check_free_backup_allowed(is_pro)
         .map_err(CliError::from)?;

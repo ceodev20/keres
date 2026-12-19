@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { NewTaskDialog } from "./NewTaskDialog";
-import type { HumanRecording, TaskDefinition } from "../types";
+import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
+import type { HumanRecording, TaskDefinition, WatchTrigger } from "../types";
 
 const recording: HumanRecording = {
   schemaVersion: 1,
@@ -37,6 +38,11 @@ const taskState = {
   previewSchedule: vi.fn(async () => [] as number[]),
 };
 
+const watchState = {
+  error: null as string | null,
+  arm: vi.fn(async () => true),
+};
+
 const agentState = {
   agents: [agent],
   providers: [],
@@ -69,6 +75,13 @@ vi.mock("../stores/humanRecordingStore", () => {
     selector ? selector(recordingState) : recordingState;
   hook.getState = () => recordingState;
   return { useHumanRecordingStore: hook };
+});
+
+vi.mock("../stores/watchStore", () => {
+  const hook = (selector?: (s: typeof watchState) => unknown) =>
+    selector ? selector(watchState) : watchState;
+  hook.getState = () => watchState;
+  return { useWatchStore: hook };
 });
 
 function renderDialog(props?: { onCreated?: (id: string) => void; onRecordNew?: () => void }) {
@@ -109,6 +122,13 @@ describe("NewTaskDialog", () => {
     agentState.providers = [];
     taskState.createRecordingReplay.mockReset().mockResolvedValue(madeTask("task_new"));
     taskState.scheduleRecordingReplay.mockReset().mockResolvedValue(madeTask("task_new"));
+    watchState.error = null;
+    watchState.arm.mockReset().mockResolvedValue(true);
+    useHumanRecorderDraft.setState({
+      watchDraft: null,
+      watchDraftRecordingId: null,
+      dynamicNextClick: false,
+    });
   });
 
   it("needs a name and a recording before it can create", () => {
@@ -165,6 +185,46 @@ describe("NewTaskDialog", () => {
     expect(call.recordingId).toBe("rec_1");
     expect(call.schedule).toMatchObject({ kind: "daily" });
     expect(taskState.createRecordingReplay).not.toHaveBeenCalled();
+  });
+
+  it("carries the recorder watch into task creation and arms it", async () => {
+    const watch: WatchTrigger = {
+      watcherId: "watch_draft_1",
+      profileId: "profile_1",
+      pageUrl: "https://example.test/feed",
+      target: { selector: "ul.feed" },
+      event: "child_added",
+      filter: null,
+      cooldownMs: 1_500,
+      alertIncludeText: true,
+      health: { reloadAfterMinutes: 0, watchdogMinutes: 0 },
+      attribute: "class",
+      itemKeyAttribute: "href",
+    };
+    useHumanRecorderDraft.setState({
+      watchDraft: watch,
+      watchDraftRecordingId: "rec_1",
+      dynamicNextClick: false,
+    });
+    renderDialog();
+    fireEvent.change(screen.getByTestId("new-task-name"), { target: { value: "Morning check" } });
+    fireEvent.change(screen.getByTestId("new-task-recording"), { target: { value: "rec_1" } });
+    expect(await screen.findByTestId("new-task-watch")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("new-task-save"));
+    await waitFor(() =>
+      expect(taskState.createRecordingReplay).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recordingId: "rec_1",
+          watches: [
+            expect.objectContaining({
+              target: { selector: "ul.feed" },
+              itemKeyAttribute: "href",
+            }),
+          ],
+        }),
+      ),
+    );
+    expect(watchState.arm).toHaveBeenCalledWith("task_new");
   });
 
   it("hands recording to the parent instead of closing silently", () => {

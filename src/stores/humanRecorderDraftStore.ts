@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import { moveStepInList } from "../lib/humanFlow";
-import type { HumanStep } from "../types";
+import type { HumanStep, WatchTrigger } from "../types";
 
 type DraftStep = Omit<HumanStep, "seq"> & { seq: number };
 
@@ -15,6 +15,12 @@ interface DraftState {
   activePageId: string | null; // persistent active tab for switch
   varValues: Record<string, string>; // live values for variables (extracts/set at record time) — used for AI preview
   aiFixBudget: number | null; // cap on AI repairs per replay shown in the header; null = default (5), 0 = off
+  /** Watch draft prepared while recording; carried into task creation. */
+  watchDraft: WatchTrigger | null;
+  /** Saved recording this watch belongs to after Save. */
+  watchDraftRecordingId: string | null;
+  /** The next captured click should follow the watched item. */
+  dynamicNextClick: boolean;
   setProfile: (id: string | null) => void;
   setName: (n: string) => void;
   setSteps: (steps: DraftStep[] | ((prev: DraftStep[]) => DraftStep[])) => void;
@@ -35,6 +41,9 @@ interface DraftState {
   setVarValue: (name: string, value: string) => void;
   setVarValues: (map: Record<string, string>) => void;
   setAiFixBudget: (n: number | null) => void;
+  setWatchDraft: (watch: WatchTrigger | null) => void;
+  setWatchDraftRecordingId: (id: string | null) => void;
+  setDynamicNextClick: (on: boolean) => void;
   updateStep: (seq: number, patch: Partial<DraftStep>) => void;
   moveStep: (seq: number, toIndex: number) => void;
 }
@@ -52,6 +61,9 @@ function loadInitial(): Pick<
   | "activePageId"
   | "varValues"
   | "aiFixBudget"
+  | "watchDraft"
+  | "watchDraftRecordingId"
+  | "dynamicNextClick"
 > {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -67,6 +79,9 @@ function loadInitial(): Pick<
         activePageId: (parsed.activePageId as string | null) ?? null,
         varValues: (parsed.varValues as Record<string, string>) ?? {},
         aiFixBudget: (parsed.aiFixBudget as number | null) ?? null,
+        watchDraft: (parsed.watchDraft as WatchTrigger | null) ?? null,
+        watchDraftRecordingId: (parsed.watchDraftRecordingId as string | null) ?? null,
+        dynamicNextClick: parsed.dynamicNextClick === true,
       };
     }
   } catch {
@@ -82,6 +97,9 @@ function loadInitial(): Pick<
     activePageId: null,
     varValues: {},
     aiFixBudget: null,
+    watchDraft: null,
+    watchDraftRecordingId: null,
+    dynamicNextClick: false,
   };
 }
 
@@ -99,6 +117,9 @@ function persist(state: DraftState) {
         activePageId: state.activePageId,
         varValues: state.varValues,
         aiFixBudget: state.aiFixBudget,
+        watchDraft: state.watchDraft,
+        watchDraftRecordingId: state.watchDraftRecordingId,
+        dynamicNextClick: state.dynamicNextClick,
       }),
     );
   } catch {
@@ -120,6 +141,9 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
           activePageId: null,
           varValues: {} as Record<string, string>,
           aiFixBudget: null as number | null,
+          watchDraft: null as WatchTrigger | null,
+          watchDraftRecordingId: null as string | null,
+          dynamicNextClick: false,
         };
   return {
     ...initial,
@@ -142,6 +166,9 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
             ns.name = "";
             ns.tabNames = {};
             ns.nextTabIndex = 1;
+            ns.watchDraft = null;
+            ns.watchDraftRecordingId = null;
+            ns.dynamicNextClick = false;
           }
         }
         persist(ns as DraftState);
@@ -193,6 +220,9 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
           nextTabIndex: 1,
           activePageId: null,
           varValues: {},
+          watchDraft: null,
+          watchDraftRecordingId: null,
+          dynamicNextClick: false,
         };
         persist(ns as DraftState);
         return ns;
@@ -212,6 +242,24 @@ export const useHumanRecorderDraft = create<DraftState>((set, get) => {
     setAiFixBudget: (aiFixBudget) =>
       set((s) => {
         const ns = { ...s, aiFixBudget };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    setWatchDraft: (watchDraft) =>
+      set((s) => {
+        const ns = { ...s, watchDraft, watchDraftRecordingId: null };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    setWatchDraftRecordingId: (watchDraftRecordingId) =>
+      set((s) => {
+        const ns = { ...s, watchDraftRecordingId };
+        persist(ns as DraftState);
+        return ns;
+      }),
+    setDynamicNextClick: (dynamicNextClick) =>
+      set((s) => {
+        const ns = { ...s, dynamicNextClick };
         persist(ns as DraftState);
         return ns;
       }),

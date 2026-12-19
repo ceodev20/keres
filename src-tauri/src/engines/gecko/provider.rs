@@ -116,6 +116,17 @@ impl RuntimeProvider for GeckoProvider {
             config.environment.as_ref(),
             proxy_url.as_deref(),
         )?;
+        if let Some(downloads) = config.downloads_dir.as_deref() {
+            crate::engines::common::browser_downloads::append_gecko_download_prefs(
+                &profile_dir,
+                downloads,
+            )
+            .map_err(|error| {
+                KeresError::engine_startup_failed(format!(
+                    "unable to set the Downloads folder: {error}"
+                ))
+            })?;
+        }
 
         let port = launcher::pick_free_port()?;
         let prepare_elapsed = launch_started.elapsed() - resolve_elapsed;
@@ -141,8 +152,12 @@ impl RuntimeProvider for GeckoProvider {
         // A process that exits during startup is a launch failure, not a
         // running browser. Readiness means the BiDi debug port answers, with
         // adaptive pacing (Stage 15).
-        let deadline =
-            Instant::now() + Duration::from_millis(config.resource_limits.startup_timeout_ms);
+        let startup_timeout = std::env::var("KERES_INTERACTIVE_STARTUP_TIMEOUT_MS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(config.resource_limits.startup_timeout_ms);
+        let deadline = Instant::now() + Duration::from_millis(startup_timeout);
         let mut poll = AdaptivePoll::new();
         loop {
             if process.poll().is_some() {
@@ -226,6 +241,7 @@ mod tests {
             headless: false,
             startup_url: None,
             environment: None,
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         }
     }

@@ -981,6 +981,8 @@ mod tests {
 
     fn canned_workflow() -> HumanRecording {
         let fill = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 1,
             kind: HumanStepKind::Fill,
             label: None,
@@ -1005,6 +1007,8 @@ mod tests {
             run_recording: None,
         };
         let extract = HumanStep {
+            dynamic: None,
+            alert: None,
             seq: 2,
             kind: HumanStepKind::Extract,
             label: None,

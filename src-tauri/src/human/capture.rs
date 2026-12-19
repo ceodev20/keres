@@ -4,7 +4,7 @@
 pub fn capture_script() -> String {
     r##"
 (() => {
-  const VERSION = "4";
+  const VERSION = "7";
   if (window.__keresHumanCaptureInstalled && window.__keresCaptureScriptVersion === VERSION) {
     // A stale tab may still have the pre-pill capture script installed. The
     // overlay installer is a hoisted function declaration, so call it even on
@@ -399,9 +399,10 @@ pub fn capture_script() -> String {
         b.addEventListener("mousedown", (e) => { e.preventDefault(); e.stopPropagation(); });
         return b;
       };
-      const add = button("+ Step", "add");
+      const add = button("Add step", "add");
+      const alert = button("Alert me", "alert");
       const pause = button("Pause", "pause");
-      const done = button("Done", "done");
+      const done = button("Finish", "done");
       const queue = (type) => {
         window.__keresRecorderCommands = window.__keresRecorderCommands || [];
         window.__keresRecorderCommands.push({
@@ -422,6 +423,11 @@ pub fn capture_script() -> String {
       add.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
         toggleComposer();
+      });
+      alert.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        if (composer.style.display === "block") composer.style.display = "none";
+        toggleAlertPanel();
       });
       pause.addEventListener("click", (e) => {
         e.preventDefault(); e.stopPropagation();
@@ -473,7 +479,7 @@ pub fn capture_script() -> String {
       composerBody.style.cssText = "padding:10px 12px;display:flex;flex-direction:column;gap:8px;";
       const composerPrompt = document.createElement("textarea");
       composerPrompt.rows = 3;
-      composerPrompt.placeholder = "Wait for the email containing nairaland, then click its verification link.";
+      composerPrompt.placeholder = "Wait for the invoice email, then open its payment link.";
       composerPrompt.style.cssText = "width:100%;box-sizing:border-box;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:8px;font:inherit;";
       const composerScope = document.createElement("select");
       composerScope.style.cssText = "border:1px solid rgba(255,255,255,.16);border-radius:10px;background:#22213a;color:#fff;padding:6px;font:inherit;";
@@ -517,12 +523,19 @@ pub fn capture_script() -> String {
           composerProgressTimer = null;
         }
       };
+      let composerCancelled = false;
       const startComposerProgress = (label) => {
         stopComposerProgress();
         const startedAt = Date.now();
         composerProgressTimer = setInterval(function () {
           const seconds = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
           composerStatus.textContent = label + " (" + seconds + "s)";
+          if (seconds >= 120) {
+            stopComposerProgress();
+            composerCancelled = true;
+            composerStatus.textContent = "This is taking too long. Stop or describe it again.";
+            setComposerMode("compose");
+          }
         }, 1000);
       };
       const composerChat = document.createElement("div");
@@ -547,16 +560,56 @@ pub fn capture_script() -> String {
       composerAdd.type = "button";
       composerAdd.textContent = "Add step";
       composerAdd.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:#8f5f6a;color:#fff;border-radius:10px;padding:7px 10px;font:inherit;font-weight:600;";
+      const composerStop = document.createElement("button");
+      composerStop.type = "button";
+      composerStop.textContent = "Stop";
+      composerStop.title = "Stop waiting without adding the step";
+      composerStop.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:6px 9px;font:inherit;";
       const composerUndo = document.createElement("button");
       composerUndo.type = "button";
       composerUndo.textContent = "Undo";
       composerUndo.title = "Go back to the previous preview";
       composerUndo.style.cssText = "display:none;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:7px 10px;font:inherit;";
+      const composerEdit = document.createElement("button");
+      composerEdit.type = "button";
+      composerEdit.textContent = "Edit request";
+      composerEdit.title = "Change what you asked Keres to do";
+      composerEdit.style.cssText = "display:none;cursor:pointer;border:0;background:transparent;color:#cfcbe8;font:inherit;text-decoration:underline;padding:4px 0;";
       let composerRequestId = null;
+      let composerCanUndo = false;
+      let composerMode = "compose";
+      const setComposerMode = (mode) => {
+        composerMode = mode;
+        const composing = mode === "compose" || mode === "picking";
+        const preview = mode === "preview";
+        composerPrompt.style.display = composing ? "block" : "none";
+        composerScope.style.display = composing ? "block" : "none";
+        composerAiLabel.style.display = composing ? "flex" : "none";
+        composerGenerate.style.display = composing ? "inline-block" : "none";
+        const elementScope = composing && composerScope.value === "element";
+        composerSelector.style.display = elementScope ? "block" : "none";
+        composerPick.style.display = elementScope ? "inline-block" : "none";
+        composerTarget.style.display = elementScope && composerTargetSnapshot ? "block" : "none";
+        composerPreview.style.display = preview ? "block" : "none";
+        composerChat.style.display = "none";
+        composerRefine.style.display = preview ? "block" : "none";
+        composerRefineBtn.style.display = preview ? "inline-block" : "none";
+        composerAdd.style.display = preview ? "inline-block" : "none";
+        composerAdd.disabled = !preview;
+        composerStop.style.display = mode === "working" ? "inline-block" : "none";
+        composerUndo.style.display = preview && composerCanUndo ? "inline-block" : "none";
+        composerEdit.style.display = preview ? "inline-block" : "none";
+        if (composing) {
+          composerGenerate.disabled = false;
+          composerGenerate.textContent = "Generate";
+        }
+      };
       composerScope.addEventListener("change", function () {
         const isElement = composerScope.value === "element";
-        composerSelector.style.display = isElement ? "block" : "none";
-        composerPick.style.display = isElement ? "inline-block" : "none";
+        if (composerMode === "compose" || composerMode === "picking") {
+          composerSelector.style.display = isElement ? "block" : "none";
+          composerPick.style.display = isElement ? "inline-block" : "none";
+        }
         if (!isElement) {
           composerTarget.style.display = "none";
           composerTargetSnapshot = null;
@@ -588,17 +641,11 @@ pub fn capture_script() -> String {
         e.preventDefault(); e.stopPropagation();
         const prompt = (composerPrompt.value || "").trim();
         if (!prompt) { composerPrompt.focus(); return; }
-        composerGenerate.disabled = true;
-        composerGenerate.textContent = "Working...";
         composerStatus.textContent = "Keres is trying this live...";
         startComposerProgress("Keres is trying this live...");
-        composerPreview.style.display = "none";
         composerPreview.textContent = "";
-        composerChat.style.display = "none";
-        composerRefine.style.display = "none";
-        composerRefineBtn.style.display = "none";
-        composerAdd.style.display = "none";
-        composerAdd.disabled = true;
+        setComposerMode("working");
+        composerCancelled = false;
         composerRequestId = "compose_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
         window.__keresRecorderCommands = window.__keresRecorderCommands || [];
         window.__keresRecorderCommands.push({
@@ -615,10 +662,9 @@ pub fn capture_script() -> String {
       window.__keresComposerUpdate = function (state) {
         try {
           if (!state) return;
+          if (composerCancelled && state.status !== "added") return;
           const working = state.status === "working";
           if (!working) stopComposerProgress();
-          composerGenerate.disabled = working;
-          composerGenerate.textContent = working ? "Working..." : "Generate";
           composerStatus.textContent = state.message || "";
           if (state.requestId) composerRequestId = state.requestId;
           if (state.target) {
@@ -627,7 +673,7 @@ pub fn capture_script() -> String {
             const selector = String(state.target.selector || "");
             if (selector) composerSelector.value = selector;
             const picked = String(state.target.text || "").trim();
-            composerTarget.textContent = "Using: " + (picked || selector);
+            composerTarget.textContent = "Using: " + (picked || "the selected element");
             composerTarget.style.display = "block";
             composerScope.value = "element";
             composerSelector.style.display = "block";
@@ -636,61 +682,38 @@ pub fn capture_script() -> String {
           if (state.status === "pick_error") {
             composerPick.disabled = false;
           }
-          if (Array.isArray(state.chat) && state.chat.length) {
-            composerChat.innerHTML = "";
-            for (const item of state.chat) {
-              const line = document.createElement("div");
-              line.style.cssText = "margin:0 0 5px;color:" + (item && item.role === "user" ? "#ffffff" : "#cfcbe8") + ";";
-              const who = document.createElement("span");
-              who.style.cssText = "color:#8f8aa8;";
-              who.textContent = (item && item.role === "user" ? "You: " : "Keres: ");
-              const body = document.createElement("span");
-              body.textContent = String((item && item.text) || "");
-              line.appendChild(who);
-              line.appendChild(body);
-              composerChat.appendChild(line);
-            }
-            composerChat.style.display = "block";
-            composerChat.scrollTop = composerChat.scrollHeight;
+          if (working) {
+            setComposerMode("working");
+            return;
           }
-          if (state.previewText) {
-            composerPreview.textContent = String(state.previewText);
-            composerPreview.style.display = "block";
+          if (state.status === "ready" && state.canAdd) {
+            composerCanUndo = !!state.canUndo;
+            if (state.previewText) composerPreview.textContent = String(state.previewText);
+            setComposerMode("preview");
+            composerUndo.disabled = false;
+            return;
           }
-          const canAdd = state.status === "ready" && state.canAdd;
-          composerRefine.style.display = canAdd ? "block" : "none";
-          composerRefineBtn.style.display = canAdd ? "inline-block" : "none";
-          composerAdd.style.display = canAdd ? "inline-block" : "none";
-          composerAdd.disabled = !canAdd;
-          composerUndo.style.display = state.canUndo ? "inline-block" : "none";
-          composerUndo.disabled = working;
           if (state.status === "idle") {
-            composerChat.innerHTML = "";
-            composerChat.style.display = "none";
+            composerCanUndo = false;
             composerPreview.textContent = "";
-            composerPreview.style.display = "none";
-            composerRefine.style.display = "none";
-            composerRefineBtn.style.display = "none";
-            composerAdd.style.display = "none";
-            composerAdd.disabled = true;
-            composerUndo.style.display = "none";
-            composerStatus.textContent = state.message || "Undid the last change.";
+            setComposerMode("compose");
+            composerStatus.textContent = state.message || "You can edit the request and generate again.";
+            return;
           }
           if (state.status === "added") {
             composerPrompt.value = "";
             composerAiEveryRun.checked = false;
             composerTargetSnapshot = null;
             composerTarget.textContent = "";
-            composerTarget.style.display = "none";
-            composerChat.innerHTML = "";
-            composerChat.style.display = "none";
-            composerPreview.style.display = "none";
-            composerRefine.style.display = "none";
-            composerRefineBtn.style.display = "none";
-            composerAdd.style.display = "none";
-            composerUndo.style.display = "none";
-            composerStatus.textContent = state.message || "Added.";
+            composerPreview.textContent = "";
+            composerCanUndo = false;
+            setComposerMode("compose");
+            composerStatus.textContent = state.message || "Step added. You can add another.";
+            return;
           }
+          // compose, picking, picked, or error: the request form stays visible.
+          setComposerMode(state.status === "picking" ? "picking" : "compose");
+          if (state.status === "picking") composerPick.disabled = true;
         } catch (_) {}
       };
       composerRefineBtn.addEventListener("click", function (e) {
@@ -707,6 +730,13 @@ pub fn capture_script() -> String {
           ts: Date.now()
         });
       });
+      composerEdit.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        composerPreview.textContent = "";
+        setComposerMode("compose");
+        composerStatus.textContent = "Edit the request, then Generate.";
+        try { composerPrompt.focus(); } catch (_) {}
+      });
       composerAdd.addEventListener("click", function (e) {
         e.preventDefault(); e.stopPropagation();
         if (!composerRequestId || composerAdd.disabled) return;
@@ -718,6 +748,13 @@ pub fn capture_script() -> String {
           requestId: composerRequestId,
           ts: Date.now()
         });
+      });
+      composerStop.addEventListener("click", function (e) {
+        e.preventDefault(); e.stopPropagation();
+        composerCancelled = true;
+        stopComposerProgress();
+        composerStatus.textContent = "Stopped. Edit the request or try again.";
+        setComposerMode("compose");
       });
       composerBody.appendChild(composerPrompt);
       composerBody.appendChild(composerScope);
@@ -742,11 +779,324 @@ pub fn capture_script() -> String {
       composerBody.appendChild(composerRefine);
       composerBody.appendChild(composerRefineBtn);
       composerBody.appendChild(composerGenerate);
+      composerBody.appendChild(composerStop);
       composerBody.appendChild(composerAdd);
       composerBody.appendChild(composerUndo);
+      composerBody.appendChild(composerEdit);
       composerBody.appendChild(composerStatus);
       composer.appendChild(composerHead);
       composer.appendChild(composerBody);
+      const alertPanel = document.createElement("div");
+      alertPanel.id = "keres-alert-panel";
+      alertPanel.style.cssText = "display:none;width:340px;margin-bottom:8px;background:#17162b;color:#fff;border:1px solid rgba(255,255,255,.16);border-radius:16px;box-shadow:0 12px 36px rgba(0,0,0,.4);font:12px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden;";
+      const alertHead = document.createElement("div");
+      alertHead.style.cssText = "display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,.1);";
+      const alertHeadTitle = document.createElement("span");
+      alertHeadTitle.textContent = "Send an alert";
+      alertHeadTitle.style.cssText = "font-weight:600;flex:1;";
+      const alertClose = document.createElement("button");
+      alertClose.type = "button";
+      alertClose.textContent = "x";
+      alertClose.title = "Close";
+      alertClose.style.cssText = "cursor:pointer;border:0;background:transparent;color:#cfcbe8;font:inherit;padding:2px 4px;";
+      alertHead.appendChild(alertHeadTitle);
+      alertHead.appendChild(alertClose);
+      const alertBody = document.createElement("div");
+      alertBody.style.cssText = "padding:10px 12px;display:flex;flex-direction:column;gap:8px;";
+      const alertTitle = document.createElement("input");
+      alertTitle.type = "text";
+      alertTitle.value = "Keres alert";
+      alertTitle.placeholder = "Alert title";
+      alertTitle.style.cssText = "border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:7px 8px;font:inherit;";
+      const alertMessage = document.createElement("textarea");
+      alertMessage.rows = 3;
+      alertMessage.value = "Checkpoint reached in this workflow.";
+      alertMessage.placeholder = "What should the alert say?";
+      alertMessage.style.cssText = "width:100%;box-sizing:border-box;resize:vertical;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:8px;font:inherit;";
+      const alertValueRow = document.createElement("div");
+      alertValueRow.style.cssText = "display:flex;gap:6px;align-items:center;";
+      const alertValueName = document.createElement("input");
+      alertValueName.type = "text";
+      alertValueName.placeholder = "Variable name (e.g. email)";
+      alertValueName.style.cssText = "min-width:0;flex:1;border:1px solid rgba(255,255,255,.16);border-radius:10px;background:rgba(255,255,255,.06);color:#fff;padding:6px 8px;font:inherit;";
+      const alertPickValue = document.createElement("button");
+      alertPickValue.type = "button";
+      alertPickValue.textContent = "Pick value";
+      alertPickValue.style.cssText = "cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:6px 8px;font:inherit;white-space:nowrap;";
+      alertValueRow.appendChild(alertValueName);
+      alertValueRow.appendChild(alertPickValue);
+      const alertValuesBox = document.createElement("div");
+      alertValuesBox.style.cssText = "display:flex;flex-wrap:wrap;gap:4px;";
+      const alertStopLabel = document.createElement("label");
+      alertStopLabel.style.cssText = "display:flex;align-items:center;gap:6px;color:#cfcbe8;font-size:10px;cursor:pointer;";
+      const alertStopFailure = document.createElement("input");
+      alertStopFailure.type = "checkbox";
+      alertStopLabel.appendChild(alertStopFailure);
+      const alertStopText = document.createElement("span");
+      alertStopText.textContent = "Stop the workflow if this alert cannot be delivered";
+      alertStopLabel.appendChild(alertStopText);
+      const alertTest = document.createElement("button");
+      alertTest.type = "button";
+      alertTest.textContent = "Send test";
+      alertTest.style.cssText = "align-self:flex-start;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#fff;border-radius:10px;padding:6px 9px;font:inherit;";
+      const alertTokens = document.createElement("div");
+      alertTokens.style.cssText = "display:flex;flex-wrap:wrap;gap:5px;";
+      const alertChannels = document.createElement("div");
+      alertChannels.style.cssText = "display:flex;flex-direction:column;gap:4px;max-height:100px;overflow:auto;";
+      const alertRemoteLabel = document.createElement("label");
+      alertRemoteLabel.style.cssText = "display:flex;align-items:center;gap:6px;color:#cfcbe8;font-size:11px;cursor:pointer;";
+      const alertRemote = document.createElement("input");
+      alertRemote.type = "checkbox";
+      alertRemote.checked = true;
+      alertRemoteLabel.appendChild(alertRemote);
+      const alertRemoteText = document.createElement("span");
+      alertRemoteText.textContent = "Notify me in Keres";
+      alertRemoteLabel.appendChild(alertRemoteText);
+      const alertStatus = document.createElement("div");
+      alertStatus.style.cssText = "min-height:14px;color:#cfcbe8;font-size:10px;";
+      const alertAdd = document.createElement("button");
+      alertAdd.type = "button";
+      alertAdd.textContent = "Add alert";
+      alertAdd.style.cssText = "align-self:flex-start;cursor:pointer;border:1px solid rgba(255,255,255,.18);background:#8f5f6a;color:#fff;border-radius:10px;padding:6px 10px;font:inherit;font-weight:600;";
+      alertBody.appendChild(alertTitle);
+      alertBody.appendChild(alertMessage);
+      alertBody.appendChild(alertTokens);
+      alertBody.appendChild(alertValueRow);
+      alertBody.appendChild(alertValuesBox);
+      alertBody.appendChild(alertChannels);
+      alertBody.appendChild(alertStopLabel);
+      alertBody.appendChild(alertTest);
+      alertBody.appendChild(alertRemoteLabel);
+      alertBody.appendChild(alertAdd);
+      alertBody.appendChild(alertStatus);
+      alertPanel.appendChild(alertHead);
+      alertPanel.appendChild(alertBody);
+      let alertValuesState = [];
+      let alertPickActive = false;
+      let alertPickCleanup = null;
+      window.__keresAlertUpdate = function (state) {
+        try {
+          if (state && state.message) alertStatus.textContent = state.message;
+        } catch (_) {}
+      };
+      function renderAlertValues() {
+        alertValuesBox.textContent = "";
+        for (const value of alertValuesState) {
+          const chip = document.createElement("span");
+          chip.style.cssText = "display:inline-flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);border-radius:999px;padding:3px 7px;font-size:10px;color:#e9e6ff;";
+          chip.textContent = "{{{" + value.name + "}}}";
+          chip.title = value.label || value.selector;
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.textContent = "x";
+          remove.style.cssText = "border:0;background:transparent;color:#cfcbe8;cursor:pointer;font:inherit;padding:0 2px;";
+          remove.addEventListener("click", (e) => {
+            e.preventDefault(); e.stopPropagation();
+            alertValuesState = alertValuesState.filter((item) => item.name !== value.name);
+            renderAlertValues();
+          });
+          chip.appendChild(remove);
+          alertValuesBox.appendChild(chip);
+        }
+        alertValuesBox.style.display = alertValuesState.length ? "flex" : "none";
+      }
+      function startAlertPick() {
+        if (alertPickActive) return;
+        alertPickActive = true;
+        alertPickValue.disabled = true;
+        alertStatus.textContent = "Click the value on the page...";
+        const style = document.createElement("style");
+        style.id = "__keres_alert_pick_style";
+        style.textContent = "*{cursor:crosshair !important} [data-keres-alert-pick]{outline:2px solid #9b666f !important;outline-offset:2px;background:rgba(155,102,111,.12) !important}";
+        document.documentElement.appendChild(style);
+        let last = null;
+        const cleanup = () => {
+          alertPickActive = false;
+          alertPickValue.disabled = false;
+          try { document.removeEventListener("mousemove", move, true); } catch (_) {}
+          try { document.removeEventListener("click", click, true); } catch (_) {}
+          try { document.removeEventListener("keydown", key, true); } catch (_) {}
+          try { style.remove(); } catch (_) {}
+          if (last) { try { last.removeAttribute("data-keres-alert-pick"); } catch (_) {} }
+          alertPickCleanup = null;
+        };
+        function move(e) {
+          if (inKeresUi(e)) return;
+          const el = realTarget(e);
+          if (!el || el.nodeType !== 1 || el === document.documentElement || el === document.body) return;
+          if (last && last !== el) last.removeAttribute("data-keres-alert-pick");
+          last = el;
+          try { el.setAttribute("data-keres-alert-pick", "1"); } catch (_) {}
+        }
+        function click(e) {
+          if (inKeresUi(e)) return;
+          try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+          const el = realTarget(e);
+          if (!el || el.nodeType !== 1) { cleanup(); return; }
+          const selector = cssPath(el);
+          if (!selector) { cleanup(); alertStatus.textContent = "Could not read that value."; return; }
+          const text = ((el.innerText || el.textContent || el.value) || "").trim();
+          const base = (alertValueName.value || text || el.tagName || "value")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "")
+            .slice(0, 28) || "value";
+          let name = base;
+          let suffix = 2;
+          while (alertValuesState.some((item) => item.name === name)) name = base + "_" + (suffix++);
+          alertValuesState.push({
+            name,
+            label: text.slice(0, 60) || name,
+            selector,
+            attribute: el.tagName === "A" ? "href" : el.tagName === "INPUT" || el.tagName === "TEXTAREA" ? "value" : "text"
+          });
+          alertValueName.value = "";
+          alertMessage.value = (alertMessage.value || "") + (alertMessage.value ? " " : "") + "{{{" + name + "}}}";
+          renderAlertValues();
+          alertStatus.textContent = "Value added: " + name;
+          cleanup();
+        }
+        function key(e) {
+          if (e.key === "Escape" || e.key === "Esc") { cleanup(); alertStatus.textContent = "Value pick cancelled."; }
+        }
+        document.addEventListener("mousemove", move, true);
+        document.addEventListener("click", click, true);
+        document.addEventListener("keydown", key, true);
+        alertPickCleanup = cleanup;
+      }
+      alertPickValue.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        startAlertPick();
+      });
+      window.__keresAlertResetPick = function () {
+        try { if (alertPickCleanup) alertPickCleanup(); } catch (_) {}
+      };
+      renderAlertValues();
+      let alertChannelsState = [];
+      function renderAlertDynamic() {
+        const state = window.__keresRecorderState || {};
+        const tokens = Array.isArray(state.tokens) ? state.tokens : [];
+        const channels = Array.isArray(state.channels) ? state.channels : [];
+        const tokenKey = JSON.stringify(tokens.map((t) => t.token));
+        if (alertTokens.getAttribute("data-key") !== tokenKey) {
+          alertTokens.setAttribute("data-key", tokenKey);
+          alertTokens.textContent = "";
+          for (const token of tokens) {
+            if (!token || !token.token) continue;
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.textContent = "+ " + (token.label || token.token);
+            chip.title = token.description || token.token;
+            chip.style.cssText = "cursor:pointer;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:#cfcbe8;border-radius:999px;padding:3px 7px;font:inherit;font-size:10px;";
+            chip.addEventListener("click", (e) => {
+              e.preventDefault(); e.stopPropagation();
+              alertMessage.value = (alertMessage.value || "") + token.token;
+            });
+            alertTokens.appendChild(chip);
+          }
+        }
+        const channelKey = JSON.stringify(channels.map((c) => c.connectedAccountId + "|" + c.toolSlug));
+        if (alertChannels.getAttribute("data-key") !== channelKey) {
+          alertChannels.setAttribute("data-key", channelKey);
+          alertChannels.textContent = "";
+          alertChannelsState = channels;
+          for (const channel of channels) {
+            if (!channel || !channel.toolSlug) continue;
+            const label = document.createElement("label");
+            label.style.cssText = "display:flex;align-items:center;gap:6px;color:#cfcbe8;font-size:10px;cursor:pointer;";
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.dataset.toolSlug = channel.toolSlug;
+            box.dataset.accountId = channel.connectedAccountId || "";
+            label.appendChild(box);
+            const text = document.createElement("span");
+            text.textContent = channel.toolkit || channel.toolSlug;
+            label.appendChild(text);
+            alertChannels.appendChild(label);
+          }
+        }
+      }
+      function placeAlertPanel() {
+        try {
+          const rect = host.getBoundingClientRect();
+          if (rect.top < window.innerHeight / 2) root.appendChild(alertPanel);
+          else root.insertBefore(alertPanel, wrap);
+        } catch (_) {}
+      }
+      function toggleAlertPanel() {
+        alertPanel.style.display = alertPanel.style.display === "block" ? "none" : "block";
+        if (alertPanel.style.display === "block") {
+          placeAlertPanel();
+          renderAlertDynamic();
+          try { alertTitle.focus(); } catch (_) {}
+        }
+      }
+      alertClose.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        alertPanel.style.display = "none";
+      });
+      function selectedAlertChannels() {
+        const selected = [];
+        alertChannels.querySelectorAll("input[type=checkbox]").forEach((box) => {
+          if (!box.checked) return;
+          const match = alertChannelsState.find(
+            (channel) =>
+              channel.toolSlug === box.dataset.toolSlug &&
+              (channel.connectedAccountId || "") === (box.dataset.accountId || ""),
+          );
+          if (match) selected.push(match);
+        });
+        return selected;
+      }
+      alertTest.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const message = (alertMessage.value || "").trim();
+        if (!message) { alertStatus.textContent = "Write a message first."; return; }
+        const selected = selectedAlertChannels();
+        if (!alertRemote.checked && selected.length === 0) {
+          alertStatus.textContent = "Choose Keres or an app destination.";
+          return;
+        }
+        alertStatus.textContent = "Sending test...";
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "test_alert_" + Date.now(),
+          type: "test_alert_from_page",
+          title: (alertTitle.value || "").trim(),
+          message,
+          remote: !!alertRemote.checked,
+          channels: selected,
+          stopOnFailure: !!alertStopFailure.checked,
+          ts: Date.now()
+        });
+      });
+      alertAdd.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const message = (alertMessage.value || "").trim();
+        if (!message) {
+          alertStatus.textContent = "Write a message first.";
+          return;
+        }
+        const selected = selectedAlertChannels();
+        if (!alertRemote.checked && selected.length === 0) {
+          alertStatus.textContent = "Choose Keres or an app destination.";
+          return;
+        }
+        window.__keresRecorderCommands = window.__keresRecorderCommands || [];
+        window.__keresRecorderCommands.push({
+          id: "alert_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+          type: "add_alert_from_page",
+          title: (alertTitle.value || "").trim(),
+          message: message,
+          remote: !!alertRemote.checked,
+          channels: selected,
+          values: alertValuesState,
+          stopOnFailure: !!alertStopFailure.checked,
+          ts: Date.now()
+        });
+        alertStatus.textContent = "Alert added.";
+        alertPanel.style.display = "none";
+      });
       function placeComposer() {
         try {
           const rect = host.getBoundingClientRect();
@@ -757,6 +1107,7 @@ pub fn capture_script() -> String {
       function toggleComposer() {
         composer.style.display = composer.style.display === "block" ? "none" : "block";
         if (composer.style.display === "block") {
+          alertPanel.style.display = "none";
           placeComposer();
           composerBody.style.display = "flex";
           collapse.textContent = "-";
@@ -766,13 +1117,19 @@ pub fn capture_script() -> String {
       wrap.appendChild(dot);
       wrap.appendChild(label);
       wrap.appendChild(add);
+      wrap.appendChild(alert);
       wrap.appendChild(pause);
       wrap.appendChild(done);
       root.appendChild(wrap);
       root.insertBefore(composer, wrap);
+      root.insertBefore(alertPanel, wrap);
       document.documentElement.appendChild(host);
-      window.__keresOverlayUpdate = update;
+      window.__keresOverlayUpdate = function () {
+        update();
+        renderAlertDynamic();
+      };
       update();
+      renderAlertDynamic();
     } catch (_) {}
   }
   installKeresOverlay();
@@ -996,17 +1353,27 @@ mod tests {
         assert!(script.contains("__keres_recorder_host"));
         assert!(script.contains("Keres - Capturing"));
         assert!(script.contains("label.textContent = (paused ?"));
-        assert!(script.contains("+ Step"));
+        assert!(script.contains("Add step"));
+        assert!(script.contains("toggleComposer()"));
+        assert!(script.contains("Alert me"));
+        assert!(script.contains("alert_step"));
+        assert!(script.contains("wrap.appendChild(alert)"));
+        assert!(script.contains("composerEdit"));
         assert!(script.contains("__keresRecorderCommands"));
         assert!(script.contains("el.closest(\"#__keres_recorder_host\")"));
         assert!(script.contains("Pick element"));
         assert!(script.contains("inKeresUi"));
         assert!(script.contains("composerChat"));
         assert!(script.contains("composerProgressTimer"));
+        assert!(script.contains("composerStop"));
+        assert!(script.contains("keres-alert-panel"));
+        assert!(script.contains("add_alert_from_page"));
+        assert!(script.contains("toggleAlertPanel"));
         assert!(script.contains("composerAdd.disabled"));
         assert!(script.contains("composerUndo"));
         assert!(script.contains("undo_compose_step"));
-        assert!(script.contains("composerGenerate.disabled = working"));
+        assert!(script.contains("setComposerMode(\"preview\")"));
+        assert!(script.contains("composerGenerate.style.display = composing"));
         assert!(script.contains("Use AI on every run"));
         assert!(script.contains("aiEveryRun"));
         assert!(script.contains("ev_"));
@@ -1033,7 +1400,7 @@ mod tests {
         // returning; otherwise clear/stop leaves the pill gone forever.
         assert!(script.contains("try { installKeresOverlay(); } catch (_) {}"));
         assert!(script.contains("window.__keresOverlayInstalled"));
-        assert!(script.contains("const VERSION = \"4\""));
+        assert!(script.contains("const VERSION = \"7\""));
         assert!(script.contains("__keresCaptureScriptVersion === VERSION"));
         assert!(clear_capture_script().contains("__keresOverlayInstalled = false"));
     }

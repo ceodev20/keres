@@ -139,7 +139,7 @@ export function previewSummary(preview: AuthoringPreview): string {
   return "AI judgment preview. This step calls the model on every run.";
 }
 
-function materializedToSteps(steps: MaterializedStep[]): DraftStep[] {
+export function materializedToSteps(steps: MaterializedStep[]): DraftStep[] {
   const base = Date.now();
   return steps.map((step, index) =>
     newStep(step.kind as HumanStepKind, {

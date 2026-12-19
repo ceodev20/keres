@@ -115,6 +115,10 @@ pub struct RenderContext {
     pub task_name: String,
     pub status: String,
     pub summary: String,
+    /// Alert-step message. Empty for post-task delivery.
+    pub message: String,
+    /// Alert-step number. Empty for post-task delivery.
+    pub step: String,
 }
 
 fn render_value(value: &serde_json::Value, context: &RenderContext) -> serde_json::Value {
@@ -122,7 +126,9 @@ fn render_value(value: &serde_json::Value, context: &RenderContext) -> serde_jso
         serde_json::Value::String(text) => serde_json::Value::String(
             text.replace("{task}", &context.task_name)
                 .replace("{status}", &context.status)
-                .replace("{summary}", &context.summary),
+                .replace("{summary}", &context.summary)
+                .replace("{message}", &context.message)
+                .replace("{step}", &context.step),
         ),
         serde_json::Value::Array(items) => serde_json::Value::Array(
             items
@@ -255,6 +261,8 @@ pub fn run_channel_deliveries(
             .result_summary
             .clone()
             .unwrap_or_else(|| format!("the task {}", attempt_status_label(attempt.status))),
+        message: String::new(),
+        step: String::new(),
     };
     for channel in channels {
         let record = DeliveryRecord {
@@ -476,6 +484,8 @@ mod tests {
             task_name: "Morning follow-up".to_string(),
             status: "completed".to_string(),
             summary: "12 checked, 2 sent".to_string(),
+            message: String::new(),
+            step: String::new(),
         };
         let rendered = channel.render_arguments(&context);
         assert_eq!(rendered["channel"], "#ops");

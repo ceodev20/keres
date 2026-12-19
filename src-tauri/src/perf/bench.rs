@@ -48,6 +48,7 @@ fn config_for(engine: Engine, runtime_id: &str) -> RuntimeConfig {
         headless: true,
         startup_url: None,
         environment: None,
+        downloads_dir: None,
         resource_limits: ResourceLimits::default(),
     }
 }

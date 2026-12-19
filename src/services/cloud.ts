@@ -7,8 +7,10 @@ import type {
   CloudJob,
   CloudLocation,
   CloudMachine,
+  CloudNetworkRuns,
   CloudNetworkUsageSummary,
   CloudRemoteLogin,
+  CloudRemoteLoginStatus,
   CloudRemotePasskey,
   CloudStatus,
   CloudSyncResult,
@@ -16,8 +18,9 @@ import type {
   CloudProfilePullResult,
   TaskDefinition,
 } from "../types";
-import { activateTask, deleteTask, duplicateTask, getTask, listTasks, pauseSchedule } from "./task";
+import { activateTask, clearSchedule, deleteTask, duplicateTask, getTask, listTasks, pauseSchedule } from "./task";
 import { getHumanRecording } from "./humanRecording";
+import { getWorkflow } from "./workflow";
 import { useProfileStore } from "../stores/profileStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 
@@ -26,10 +29,15 @@ import { useWorkspaceStore } from "../stores/workspaceStore";
 export async function cloudProfileForTask(taskId: string): Promise<string> {
   try {
     const task = await getTask(taskId);
+    if (task.workflowId) {
+      const workflow = await getWorkflow(task.workflowId).catch(() => null);
+      if (workflow?.defaultProfileId?.trim()) return workflow.defaultProfileId.trim();
+    }
     if (task.recordingId) {
       const recording = await getHumanRecording(task.recordingId).catch(() => null);
-      if (recording?.profileId) return recording.profileId;
+      if (recording?.profileId?.trim()) return recording.profileId.trim();
     }
+    if (task.watches?.[0]?.profileId?.trim()) return task.watches[0].profileId.trim();
   } catch {
     // Fall through to the local profile list for legacy tasks.
   }
@@ -62,16 +70,30 @@ export function getCloudNetworkUsage(workspaceId?: string): Promise<CloudNetwork
   });
 }
 
+export function getCloudNetworkRuns(workspaceId?: string): Promise<CloudNetworkRuns> {
+  return invoke("cloud_network_runs", {
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+  });
+}
+
 export function getCloudStatus(workspaceId?: string): Promise<CloudStatus> {
   return invoke("cloud_status", {
     workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
   });
 }
 
-const REQUIRED_RUNNER_SCHEMA = 4;
+const REQUIRED_RUNNER_SCHEMA = 5;
 
 /** Refuse to copy or queue work the deployed runner cannot deserialize. */
-export function assertRunnerCompatible(machine: CloudMachine): void {
+export function assertRunnerCompatible(
+  machine: CloudMachine,
+  status?: Pick<CloudStatus, "runnerCompatible">,
+): void {
+  if (status?.runnerCompatible === false) {
+    throw new Error(
+      "Your Cloud runner needs an update before it can run this task. Update the app and runner, then try again.",
+    );
+  }
   const schema = machine.taskSchemaVersion ?? 0;
   const neverReported = (machine.readyAtMs ?? 0) > 0 && schema === 0;
   if (neverReported || (schema > 0 && schema < REQUIRED_RUNNER_SCHEMA)) {
@@ -89,6 +111,7 @@ export function enableCloud(
     size?: "light" | "standard" | "heavy";
     pack?: "efficient" | "balanced" | "power";
     region?: string;
+    execution?: "persistent" | "ephemeral" | "always_on";
   },
 ): Promise<CloudMachine> {
   return invoke("cloud_enable", {
@@ -129,14 +152,68 @@ export async function runTaskInCloudNow(taskId: string): Promise<CloudJob> {
   if (!machine) {
     throw new Error("Cloud is not enabled. Enable it from the Cloud page first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
   const profileGroupId = await cloudProfileForTask(taskId);
   if (!profileGroupId) throw new Error("Choose a profile before running this task in Cloud.");
-  if (!syncedForCloudRun.has(profileGroupId)) {
+  await syncCloudProfile(profileGroupId, "escrow");
+  syncedForCloudRun.add(profileGroupId);
+  await syncCloudTaskCatalog(profileGroupId);
+  return runTaskInCloud(taskId, profileGroupId);
+}
+
+/**
+ * Atomic desktop "Run in Cloud": preflight, reuse/create the Cloud copy,
+ * refresh the encrypted bundle and catalog, queue the run, and roll back a
+ * copy created by this attempt if queueing never started a job.
+ */
+export async function runTaskOnceInCloud(task: TaskDefinition): Promise<CloudJob> {
+  const status = await getCloudStatus();
+  const machine = status.machines[0];
+  if (!machine) {
+    throw new Error("Cloud is not turned on. Open Cloud and turn it on first.");
+  }
+  assertRunnerCompatible(machine, status);
+
+  const existing = cloudCopyFor(await listTasks(), task.id, "task");
+  const created = existing === undefined;
+  let copy = existing;
+  try {
+    if (!copy) copy = await duplicateTask(task.id, "cloud", false);
+    const profileGroupId = await cloudProfileForTask(task.id);
+    if (!profileGroupId) throw new Error("Choose a profile before running this task in Cloud.");
     await syncCloudProfile(profileGroupId, "escrow");
     syncedForCloudRun.add(profileGroupId);
+    await syncCloudTaskCatalog(profileGroupId);
+    return await runTaskInCloud(copy.id, profileGroupId);
+  } catch (cause) {
+    if (created && copy) {
+      await deleteCloudTask(copy.id).catch(() => undefined);
+      await deleteTask(copy.id).catch(() => undefined);
+    }
+    throw cause;
   }
-  return runTaskInCloud(taskId, profileGroupId);
+}
+
+/** Remove only the server schedule; keep the Cloud task available for Run now/Schedule. */
+export async function removeCloudSchedule(schedule: {
+  scheduleId: string;
+  taskId: string;
+}): Promise<void> {
+  const status = await getCloudStatus();
+  const machine = status.machines[0];
+  if (!machine) {
+    throw new Error("Cloud is not turned on. Nothing to change.");
+  }
+  await deleteCloudSchedule(schedule.scheduleId);
+  const localTask = (await listTasks().catch(() => [])).find((task) => task.id === schedule.taskId);
+  if (localTask?.schedule) {
+    await clearSchedule(localTask.id).catch(() => undefined);
+  }
+  const profileGroupId =
+    (await cloudProfileForTask(schedule.taskId).catch(() => "")) || machine.profileGroupId;
+  if (profileGroupId) {
+    await syncCloudTaskCatalog(profileGroupId).catch(() => 0);
+  }
 }
 
 export async function moveTaskToCloud(taskId: string, hasSchedule: boolean): Promise<void> {
@@ -145,7 +222,7 @@ export async function moveTaskToCloud(taskId: string, hasSchedule: boolean): Pro
   if (!machine) {
     throw new Error("Cloud is not enabled. Enable it from the Cloud page first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
   // The task definition lives inside the encrypted bundle, so a target change
   // must always rebuild it even if this session synced an older bundle.
   const profileGroupId = await cloudProfileForTask(taskId);
@@ -165,7 +242,7 @@ export async function startCloudSchedule(taskId: string): Promise<void> {
   if (!machine) {
     throw new Error("Cloud is not enabled. Enable it from the Cloud page first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
   const profileGroupId = await cloudProfileForTask(taskId);
   if (!profileGroupId) throw new Error("Choose a profile before starting this schedule in Cloud.");
   await syncCloudProfile(profileGroupId, "escrow");
@@ -181,13 +258,12 @@ export async function pushScheduleToCloud(taskId: string): Promise<void> {
   if (!machine) {
     throw new Error("Cloud is not enabled. Enable it from the Cloud page first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
   const profileGroupId = await cloudProfileForTask(taskId);
   if (!profileGroupId) throw new Error("Choose a profile before moving this schedule to Cloud.");
-  if (!syncedForCloudRun.has(profileGroupId)) {
-    await syncCloudProfile(profileGroupId, "escrow");
-    syncedForCloudRun.add(profileGroupId);
-  }
+  await syncCloudProfile(profileGroupId, "escrow");
+  syncedForCloudRun.add(profileGroupId);
+  await syncCloudTaskCatalog(profileGroupId);
   await syncCloudSchedule(taskId);
   const next = await getCloudStatus();
   const schedule = (next.schedules ?? []).find((item) => item.taskId === taskId);
@@ -230,7 +306,7 @@ export async function copyTaskToCloud(
   if (!machine) {
     throw new Error("Cloud is not turned on. Open Cloud and turn it on first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
 
   const existing = cloudCopyFor(await listTasks(), task.id, kind);
   if (existing) return existing;
@@ -274,7 +350,7 @@ export async function moveScheduleToCloudAndStart(task: TaskDefinition): Promise
   if (!machine) {
     throw new Error("Cloud is not turned on. Open Cloud and turn it on first.");
   }
-  assertRunnerCompatible(machine);
+  assertRunnerCompatible(machine, status);
 
   const existing = cloudCopyFor(await listTasks(), task.id, "schedule");
   const created = existing === undefined;
@@ -325,10 +401,13 @@ export async function startCloudScheduleOnServer(
   if (!machine) {
     throw new Error("Cloud is not turned on. Open Cloud and turn it on first.");
   }
-  assertRunnerCompatible(machine);
-  await resumeCloudSchedule(scheduleId);
+  assertRunnerCompatible(machine, status);
   const profileGroupId = await cloudProfileForTask(taskId);
   if (!profileGroupId) throw new Error("Choose a profile before running this schedule in Cloud.");
+  await syncCloudProfile(profileGroupId, "escrow");
+  syncedForCloudRun.add(profileGroupId);
+  await syncCloudTaskCatalog(profileGroupId);
+  await resumeCloudSchedule(scheduleId);
   await runTaskInCloud(taskId, profileGroupId);
 }
 
@@ -339,10 +418,53 @@ export async function runCloudTaskNow(taskId: string, profileGroupId?: string): 
   if (!machine) {
     throw new Error("Cloud is not turned on. Open Cloud and turn it on first.");
   }
-  assertRunnerCompatible(machine);
-  const resolvedProfile = profileGroupId || (await cloudProfileForTask(taskId));
+  assertRunnerCompatible(machine, status);
+  const resolvedProfile =
+    (await cloudProfileForTask(taskId).catch(() => "")) || profileGroupId || "";
   if (!resolvedProfile) throw new Error("Choose a profile before running this task in Cloud.");
+  await syncCloudProfile(resolvedProfile, "escrow");
+  syncedForCloudRun.add(resolvedProfile);
+  await syncCloudTaskCatalog(resolvedProfile);
+  const localTask = (await listTasks().catch(() => [])).find((task) => task.id === taskId);
+  if (localTask?.schedule) {
+    await syncCloudSchedule(taskId).catch(() => undefined);
+  }
   await runTaskInCloud(taskId, resolvedProfile);
+}
+
+/** Best-effort bundle refresh after a workflow edit so PWA/cloud runs see it. */
+export async function refreshCloudWorkspaceBundle(): Promise<void> {
+  const status = await getCloudStatus();
+  const machine = status.machines[0];
+  if (!machine) return;
+  const tasks = await listTasks().catch(() => []);
+  const cloudTasks = tasks.filter((task) => task.executionTarget === "cloud");
+  const resolved = await Promise.all(
+    cloudTasks.map((task) => cloudProfileForTask(task.id).catch(() => "")),
+  );
+  const profileIds = [
+    ...new Set(
+      resolved
+        .map((profileId) => profileId.trim())
+        .filter(Boolean)
+        .concat(
+          cloudTasks.length === 0
+            ? [machine.profileGroupId || useProfileStore.getState().profiles[0]?.id || ""]
+            : [],
+        ),
+    ),
+  ].filter(Boolean);
+  if (profileIds.length === 0) return;
+  for (const profileGroupId of profileIds) {
+    await syncCloudProfile(profileGroupId, "escrow");
+    syncedForCloudRun.add(profileGroupId);
+  }
+  await syncCloudTaskCatalog(profileIds[0] ?? machine.profileGroupId).catch(() => 0);
+  for (const task of cloudTasks) {
+    if (task.schedule) {
+      await syncCloudSchedule(task.id).catch(() => undefined);
+    }
+  }
 }
 
 /**
@@ -376,8 +498,22 @@ export function openCloudRemoteLogin(
   machineId: string,
   profileId: string,
   loginUrl = "about:blank",
+  viewport?: { width: number; height: number },
 ): Promise<CloudRemoteLogin> {
-  return invoke("cloud_remote_login", { machineId, profileId, loginUrl });
+  return invoke("cloud_remote_login", {
+    machineId,
+    profileId,
+    loginUrl,
+    viewportWidth: viewport?.width,
+    viewportHeight: viewport?.height,
+  });
+}
+
+export function getCloudRemoteLoginStatus(
+  sessionId: string,
+  token: string,
+): Promise<CloudRemoteLoginStatus> {
+  return invoke("cloud_remote_login_status", { sessionId, token });
 }
 
 export function closeCloudRemoteLogin(sessionId: string): Promise<void> {
@@ -429,8 +565,15 @@ export function syncCloudSchedule(taskId: string): Promise<void> {
   return invoke("cloud_sync_schedule", { taskId });
 }
 
-export function enrollCloudServer(profileGroupId: string): Promise<CloudEnrollResult> {
-  return invoke("cloud_enroll_server", { profileGroupId });
+export function syncCloudWatch(taskId: string): Promise<TaskDefinition> {
+  return invoke("cloud_sync_watch", { taskId });
+}
+
+export function enrollCloudServer(
+  profileGroupId: string,
+  alwaysOn = false,
+): Promise<CloudEnrollResult> {
+  return invoke("cloud_enroll_server", { profileGroupId, alwaysOn });
 }
 
 export function listCloudFiles(path = ""): Promise<CloudFilesList> {
@@ -488,7 +631,7 @@ export function clearCloudJobs(): Promise<number> {
   return invoke("cloud_clear_jobs");
 }
 export function cloudCheckout(
-  productKey: "base" | "compute" | "storage" | "compute_once" | "storage_once",
+  productKey: "base" | "compute" | "storage" | "compute_once" | "storage_once" | "always_on",
   quantity = 1,
 ): Promise<string> {
   return invoke("cloud_checkout", { productKey, quantity });

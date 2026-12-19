@@ -16,7 +16,10 @@ pub use manager::{AuthManager, BackendInfo, EntitlementLaunchGate};
 pub use model::{AuthStatusDto, DeviceDto, Entitlement, Feature, SignInLink};
 // `Plan` is re-exported for Stage 27/28 consumers alongside the constants.
 #[allow(unused_imports)]
-pub use model::{Plan, FREE_DEVICE_CAP, FREE_PROFILE_CAP, GRACE_PERIOD_MS, STALE_AFTER_MS};
+pub use model::{
+    Plan, FREE_DEVICE_CAP, FREE_PROFILE_CAP, GRACE_PERIOD_MS, GUEST_DEVICE_CAP, GUEST_PROFILE_CAP,
+    STALE_AFTER_MS,
+};
 // Device trust surface (ADR-040): standing, descriptors, and the remote
 // registry row. Re-exported for the manager, commands, and CLI.
 #[allow(unused_imports)]

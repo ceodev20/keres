@@ -441,6 +441,25 @@ export interface EngineInstallResult {
   downloadedBytes: number;
 }
 
+export type EngineInstallStage =
+  "preparing" | "downloading" | "verifying" | "extracting" | "finishing" | "paused" | "installed";
+
+export interface EngineInstallProgress {
+  engine: Engine;
+  stage: EngineInstallStage;
+  message: string;
+  version: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  resumedFromBytes: number;
+}
+
+export interface EnginePartialDownload {
+  version: string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+}
+
 export type CapabilitySupport = "supported" | "unsupported" | "partial" | "versionDependent";
 
 export interface CapabilityReport {
@@ -478,6 +497,7 @@ export interface EngineDescriptor {
   compatibility: CompatibilityReport;
   platform: string;
   architecture: string;
+  download?: EnginePartialDownload | null;
 }
 
 export interface EngineDiagnostics {
@@ -1138,6 +1158,8 @@ export type AgentProviderKind =
   | "together"
   | "fireworks"
   | "ollama_cloud"
+  | "opencode_go"
+  | "managed"
   | "ollama_local"
   | "lm_studio"
   | "vllm"
@@ -1376,7 +1398,8 @@ export type HumanStepKind =
   | "loopEnd"
   | "transform"
   | "script"
-  | "runRecording";
+  | "runRecording"
+  | "notify";
 
 export type ConditionSource =
   "element" | "variable" | "clipboard" | "pageUrl" | "pageTitle" | "constant";
@@ -1413,6 +1436,26 @@ export interface StepResilience {
   settleBeforeMs?: number;
 }
 
+export type DynamicMatchMode = "attribute" | "text" | "contains";
+
+/** Resolve a click from the item that triggered a live watch. */
+export interface AlertStep {
+  title: string;
+  message: string;
+  remote: boolean;
+  channels: DeliveryChannel[];
+  stopOnFailure: boolean;
+}
+
+export interface DynamicTarget {
+  containerSelector: string;
+  itemSelector?: string | null;
+  keyAttribute: string;
+  value: string;
+  actionSelector?: string | null;
+  matchMode: DynamicMatchMode;
+}
+
 export interface HumanStep {
   seq: number;
   kind: HumanStepKind;
@@ -1440,6 +1483,10 @@ export interface HumanStep {
   script?: ScriptSpec | null;
   /** Sub-flow spec for Run-another-recording steps (explicit composition). */
   runRecording?: RunRecordingSpec | null;
+  /** Resolve this step's target from the item that triggered a live watch. */
+  dynamic?: DynamicTarget | null;
+  /** Alert config for `notify` steps. */
+  alert?: AlertStep | null;
 }
 
 /** Cached anonymous tool: pure recomputation of a model-composed value. */
@@ -1557,6 +1604,47 @@ export interface WorkflowDefinition {
   updatedAtMs: number;
 }
 
+export interface WorkflowPlanVariable {
+  name: string;
+  description?: string;
+  secret?: boolean;
+}
+
+export interface WorkflowReconPage {
+  url: string;
+  title: string;
+  evidence: string;
+  screenshot?: ScreenshotData | null;
+  error?: string | null;
+}
+
+export interface WorkflowPlanApp {
+  toolkit: string;
+  name: string;
+  actions: string[];
+  connected: boolean;
+  setup: string[];
+}
+
+export interface WorkflowPlan {
+  schemaVersion: number;
+  knowledgeVersion: number;
+  goal: string;
+  rules: string[];
+  steps: string[];
+  expectedOutput?: string | null;
+  variables: WorkflowPlanVariable[];
+  workflow: WorkflowDefinition;
+  warnings: string[];
+  model: string;
+  provider: string;
+  managed: boolean;
+  visionUsed: boolean;
+  target: "browser" | "apps" | "mixed" | "auto";
+  apps: WorkflowPlanApp[];
+  recon: WorkflowReconPage[];
+}
+
 export interface WorkflowMigrationFailure {
   source: string;
   id: string;
@@ -1620,6 +1708,9 @@ export interface PromotedStep {
 /** One AI step's promotion verdict ("Save actions as steps"). */
 export interface PromotedCandidate {
   stepSeq: number;
+  /** Bound run evidence: applying refuses if this subtask changed. */
+  sourcePrompt?: string | null;
+  sourceLabel?: string | null;
   steps: PromotedStep[];
   convertible: boolean;
   reason: string;
@@ -1912,6 +2003,184 @@ export interface DeliveryRecord {
   finishedAtMs?: number | null;
 }
 
+export type WatchOpenMode = "same_tab" | "new_tab" | "new_tab_close_after";
+
+export type WatchEventKind =
+  | "child_added"
+  | "child_removed"
+  | "text_changed"
+  | "text_matched"
+  | "attribute_changed"
+  | "element_appeared"
+  | "element_hidden";
+
+export interface WatchTarget {
+  selector: string;
+  locator?: Locator | null;
+  frameSelector?: string | null;
+}
+
+export interface WatchFilter {
+  contains?: string | null;
+  regex?: string | null;
+  caseSensitive?: boolean;
+}
+
+export interface WatchHealth {
+  reloadAfterMinutes?: number;
+  watchdogMinutes?: number;
+}
+
+export interface WatchField {
+  name: string;
+  label?: string;
+  selector: string;
+  attribute?: string;
+  scope?: "item" | "page";
+}
+
+export interface WatchTrigger {
+  watcherId: string;
+  profileId: string;
+  pageUrl: string;
+  target: WatchTarget;
+  event: WatchEventKind;
+  filter?: WatchFilter | null;
+  cooldownMs: number;
+  alertIncludeText: boolean;
+  health: WatchHealth;
+  attribute: string;
+  itemKeyAttribute: string;
+  /** Defaults to same_tab when absent (older tasks). */
+  openMode?: WatchOpenMode;
+  itemSelector?: string | null;
+  listEdge?: "any" | "top" | "bottom";
+  ignoreScrollMs?: number;
+  /** Details read from each new item; exposed as {{item_<name>}}. */
+  fields?: WatchField[] | null;
+}
+
+export type WatchPhase = "stopped" | "arming" | "armed" | "paused" | "running" | "needs_attention";
+
+export interface WatchStatus {
+  taskId: string;
+  watcherId: string;
+  taskName: string;
+  profileId: string;
+  pageUrl: string;
+  selector: string;
+  event: WatchEventKind;
+  phase: WatchPhase;
+  armed: boolean;
+  paused: boolean;
+  sessionId: string;
+  pageId: string;
+  lastEventAtMs: number;
+  lastError: string;
+  eventCount: number;
+  itemCount: number;
+  lastCheckAtMs: number;
+  pending: number;
+  updatedAtMs: number;
+}
+
+export interface WatchEvent {
+  watcherId: string;
+  event: WatchEventKind;
+  key: string;
+  text: string;
+  matchGroup: string;
+  /** Sanitized item URL, when the watched item has one. */
+  href?: string;
+  url: string;
+  title: string;
+  tsMs: number;
+  fields?: Record<string, string>;
+}
+
+export interface WatchEventResult {
+  event: WatchEvent;
+  queued: boolean;
+}
+
+export interface WatchEventSummary {
+  atMs: number;
+  event: WatchEventKind;
+  key: string;
+  summary: string;
+  url: string;
+  attemptId?: string | null;
+}
+
+export interface PickedTarget {
+  selector: string;
+  tag: string;
+  text: string;
+  role?: string | null;
+  name?: string | null;
+  href?: string | null;
+  pageUrl?: string | null;
+  pageMode?: "spa" | "static" | string | null;
+  itemCount?: number;
+  itemSelector?: string | null;
+  itemTag?: string | null;
+  keyAttribute?: string | null;
+  sampleKey?: string | null;
+  samples?: string[] | null;
+  attribute?: string | null;
+}
+
+export interface WatchPreview {
+  profileId: string;
+  sessionId: string;
+  pageId: string;
+  pageUrl: string;
+}
+
+export interface PageOutlineNode {
+  id: string;
+  label: string;
+  description: string;
+  selector: string;
+  itemSelector?: string | null;
+  itemCount: number;
+  stability: "stable" | "good" | "fragile" | string;
+  role: string;
+  tag: string;
+  sample: string;
+  depth: number;
+  suggested: boolean;
+}
+
+export interface PageOutline {
+  pageUrl: string;
+  pageTitle: string;
+  suggestions: string[];
+  nodes: PageOutlineNode[];
+}
+
+export type WatchEventPayload =
+  | { type: "ARMED"; taskId: string; watcherId: string; phase: string }
+  | { type: "DISARMED"; taskId: string; watcherId: string }
+  | { type: "PAUSED"; taskId: string; watcherId: string }
+  | { type: "RESUMED"; taskId: string; watcherId: string }
+  | {
+      type: "TRIGGERED";
+      taskId: string;
+      watcherId: string;
+      eventType: WatchEventKind;
+      key: string;
+      summary: string;
+    }
+  | { type: "QUEUED"; taskId: string; watcherId: string; pending: number }
+  | {
+      type: "NEEDS_ATTENTION";
+      taskId: string;
+      watcherId: string;
+      code: string;
+      message: string;
+    };
+
 export interface TaskDefinition {
   id: string;
   name: string;
@@ -1936,6 +2205,8 @@ export interface TaskDefinition {
   recordingId?: string | null;
   /** Stage 24 schedule (embedded). Absent = manual run-now task. */
   schedule?: TaskSchedule | null;
+  /** Live page triggers. Empty = not watching. */
+  watches?: WatchTrigger[];
   status: TaskStatus;
   version: number;
   createdAtMs: number;
@@ -1944,12 +2215,15 @@ export interface TaskDefinition {
 }
 
 /** Why an attempt exists. Absent on pre-scheduler attempts (= manual). */
-export type TriggerSource = "manual" | "scheduled";
+export type TriggerSource = "manual" | "scheduled" | "watch";
 
 export interface AttemptTrigger {
   source: TriggerSource;
   scheduledForMs?: number | null;
   occurrenceId?: string | null;
+  watcherId?: string | null;
+  watchEventKey?: string | null;
+  watchEventType?: string | null;
 }
 
 /** One execution attempt of a task. Immutable once terminal. */
@@ -2043,6 +2317,7 @@ export interface TaskCreateRequest {
   /** Canonical workflow reference (ADR-074). */
   workflowId?: string | null;
   workflowRevision?: number | null;
+  watches?: WatchTrigger[];
 }
 
 /** Task lifecycle events (`task://event`). Ids/statuses only — never goals,
@@ -2219,7 +2494,7 @@ export interface ExecuteToolResult {
 // IPC-safe shapes only: no tokens, no emails, no secrets. The refresh token
 // lives in the OS keyring and never crosses this boundary.
 
-export type KeresPlan = "free" | "pro";
+export type KeresPlan = "free" | "plus" | "pro";
 
 export interface AuthStatus {
   signedIn: boolean;
@@ -2466,6 +2741,24 @@ export interface CloudNetworkUsageSummary {
   totalCredits: number;
   totalBytes: number;
   totalHours: number;
+  fixedIpCredits: number;
+  dataCredits: number;
+  dataBytes: number;
+  fixedIpHours: number;
+}
+
+export interface CloudNetworkRun {
+  instanceId: string;
+  machineId: string;
+  profileGroupId: string;
+  bytes: number;
+}
+
+export interface CloudNetworkRuns {
+  windowStartMs: number;
+  totalBytes: number;
+  totalRuns: number;
+  runs: CloudNetworkRun[];
 }
 
 export interface CloudMachine {
@@ -2485,6 +2778,8 @@ export interface CloudMachine {
   readyAtMs?: number;
   lastWakeAtMs: number;
   lastSleepAtMs: number;
+  /** Kept awake for live watches (monthly add-on or BYO). */
+  alwaysOn?: boolean;
   specs?: CloudMachineSpecs;
 }
 
@@ -2525,6 +2820,8 @@ export interface CloudJob {
     | "missed";
   errorCode: string | null;
   summary: string;
+  progressPhase?: string;
+  progressUpdatedAtMs?: number;
   createdAtMs: number;
   notBeforeMs?: number;
   finishedAtMs: number | null;
@@ -2573,6 +2870,8 @@ export interface CloudAddons {
   periodEndMs: number;
   cloudFilesUsageBytes?: number;
   cloudFilesQuotaBytes?: number;
+  alwaysOnActive?: boolean;
+  alwaysOnPeriodEndMs?: number;
 }
 
 export interface CloudUsageBreakdown {
@@ -2591,6 +2890,8 @@ export interface CloudStatus {
   periodStartMs?: number;
   caps: CloudCaps;
   addons?: CloudAddons;
+  runnerSchemaVersion?: number;
+  runnerCompatible?: boolean;
 }
 
 export interface CloudSyncResult {
@@ -2659,4 +2960,16 @@ export interface CloudRemoteLogin {
   controlUrl?: string;
   token: string;
   expiresAtMs: number;
+}
+
+export interface CloudRemoteLoginStatus {
+  sessionId: string;
+  state: string;
+  phase: string;
+  errorCode: string;
+  errorMessage: string;
+  expiresAtMs: number;
+  stateStatus?: string;
+  stateError?: string;
+  stateSavedAtMs?: number;
 }

@@ -505,6 +505,17 @@ export async function createAlert(env: Env, input: AlertInput): Promise<AlertRow
   return inserted ? row : null;
 }
 
+/**
+ * PostgREST treats an unquoted empty operand as a broken/empty filter. Legacy
+ * workflow alerts were written with `workspace_id = ''`, so they must be
+ * matched with a quoted empty string, not `workspace_id.eq.`.
+ */
+export function alertWorkspaceScope(workspaceId: string): string {
+  const scoped = workspaceId.trim();
+  if (!scoped) return "";
+  return `&or=(workspace_id.eq.${encodeURIComponent(scoped)},workspace_id.eq.%22%22)`;
+}
+
 export async function listAlerts(
   env: Env,
   accountId: string,
@@ -513,9 +524,9 @@ export async function listAlerts(
 ): Promise<AlertRow[]> {
   const states =
     view === "current" ? "state=in.(open,acknowledged)" : "state=in.(resolved,superseded,expired)";
-  const scope = workspaceId
-    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
-    : "";
+  // Legacy workflow alerts were written before the desktop sent a workspace
+  // id; keep them visible in the active workspace instead of hiding them.
+  const scope = alertWorkspaceScope(workspaceId);
   const rows = await getRows<Record<string, unknown>>(
     env,
     `keres_pwa_alerts?account_id=eq.${encodeURIComponent(accountId)}${scope}&${states}&order=created_at.desc&limit=100&select=*`,
@@ -528,9 +539,9 @@ export async function clearPastAlerts(
   accountId: string,
   workspaceId: string,
 ): Promise<boolean> {
-  const scope = workspaceId
-    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
-    : "";
+  const scope = alertWorkspaceScope(workspaceId);
+
+
   return remove(
     env,
     "keres_pwa_alerts",
@@ -543,9 +554,9 @@ export async function getAlert(
   workspaceId: string,
   id: string,
 ): Promise<AlertRow | null> {
-  const scope = workspaceId
-    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
-    : "";
+  const scope = alertWorkspaceScope(workspaceId);
+
+
   const rows = await getRows<Record<string, unknown>>(
     env,
     `keres_pwa_alerts?id=eq.${encodeURIComponent(id)}&account_id=eq.${encodeURIComponent(accountId)}${scope}&select=*`,
@@ -565,9 +576,9 @@ export async function setAlertState(
   if (state === "acknowledged") body.acknowledged_at = now;
   if (state === "resolved") body.resolved_at = now;
   if (state === "superseded") body.superseded_at = now;
-  const scope = workspaceId
-    ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}`
-    : "";
+  const scope = alertWorkspaceScope(workspaceId);
+
+
   const ok = await patch(
     env,
     "keres_pwa_alerts",

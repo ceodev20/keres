@@ -21,10 +21,10 @@ vi.mock("../../services/opener", () => ({
 
 const PRODUCTS = [
   {
-    sku: "plan_pro",
+    sku: "plan_plus",
     kind: "plan" as const,
-    name: "Pro",
-    priceCents: 2900,
+    name: "Plus",
+    priceCents: 1900,
     currency: "usd",
     credits: 10000,
     period: "month",
@@ -32,14 +32,14 @@ const PRODUCTS = [
     bonusPercent: 0,
   },
   {
-    sku: "plan_agency",
+    sku: "plan_pro",
     kind: "plan" as const,
-    name: "Agency",
-    priceCents: 14900,
+    name: "Pro",
+    priceCents: 4900,
     currency: "usd",
     credits: 50000,
     period: "month",
-    workspaceLimit: 20,
+    workspaceLimit: -1,
     bonusPercent: 0,
   },
 ];
@@ -62,7 +62,7 @@ const ORG: TenancyOrg = {
   ],
 };
 
-function authStatus(signedIn: boolean, plan: "free" | "pro"): AuthStatus {
+function authStatus(signedIn: boolean, plan: "free" | "plus" | "pro"): AuthStatus {
   return {
     signedIn,
     displayLabel: signedIn ? "Owner" : null,
@@ -100,23 +100,23 @@ describe("BillingSection plan state", () => {
     expect(screen.getByText(/free plan/i)).toBeInTheDocument();
   });
 
-  it("shows only the Agency upgrade for Pro", async () => {
-    useAuthStore.setState({ status: authStatus(true, "pro") });
+  it("shows the Pro upgrade for Plus", async () => {
+    useAuthStore.setState({ status: authStatus(true, "plus") });
     mock.getBillingCatalog.mockResolvedValue({
       provider: "freemius",
       configured: true,
       products: PRODUCTS,
     });
     mock.getBillingSummary.mockResolvedValue({
-      plan: { sku: "plan_pro", status: "active", periodEndMs: 0, workspaceLimit: 5 },
+      plan: { sku: "plan_plus", status: "active", periodEndMs: 0, workspaceLimit: 5 },
       credits: { balance: 9000, reserved: 0 },
     });
     render(<BillingSection />);
-    expect(await screen.findByRole("button", { name: /upgrade to agency/i })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /choose pro/i })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /upgrade to pro/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /start with plus/i })).not.toBeInTheDocument();
   });
 
-  it("shows no plan upgrade buttons on Agency", async () => {
+  it("shows no plan upgrade buttons on Pro", async () => {
     useAuthStore.setState({ status: authStatus(true, "pro") });
     mock.getBillingCatalog.mockResolvedValue({
       provider: "freemius",
@@ -124,23 +124,102 @@ describe("BillingSection plan state", () => {
       products: PRODUCTS,
     });
     mock.getBillingSummary.mockResolvedValue({
-      plan: { sku: "plan_agency", status: "active", periodEndMs: 0, workspaceLimit: 20 },
+      plan: { sku: "plan_pro", status: "active", periodEndMs: 0, workspaceLimit: -1 },
       credits: { balance: 50000, reserved: 0 },
     });
     render(<BillingSection />);
-    expect(await screen.findByText(/agency is your current plan/i)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /upgrade to agency/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/pro is your current plan/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /upgrade to pro/i })).not.toBeInTheDocument();
   });
 
-  it("shows the agency plan from the organization billing summary", async () => {
-    useAuthStore.setState({ status: authStatus(true, "pro") });
+  it("shows the Plus plan from the organization billing summary", async () => {
+    useAuthStore.setState({ status: authStatus(true, "plus") });
     mock.getBillingSummary.mockResolvedValue({
-      plan: { sku: "plan_agency", status: "active", periodEndMs: Date.now() + 86400000, workspaceLimit: 20 },
+      plan: { sku: "plan_plus", status: "active", periodEndMs: Date.now() + 86400000, workspaceLimit: 5 },
       credits: { balance: 42000, reserved: 0 },
     });
     render(<BillingSection />);
-    expect(await screen.findByText(/agency plan/i)).toBeInTheDocument();
-    expect(screen.getByTestId("plan-state")).toHaveAttribute("data-plan-state", "agency");
+    expect(await screen.findByText(/plus plan/i)).toBeInTheDocument();
+    expect(screen.getByTestId("plan-state")).toHaveAttribute("data-plan-state", "plus");
     expect(screen.getByTestId("plan-state")).toHaveTextContent(/42,000 credits/i);
+  });
+
+  it("hides add-ons and credit cards for Free while showing Pro includes Always-On", async () => {
+    useAuthStore.setState({ status: authStatus(true, "free") });
+    mock.getBillingCatalog.mockResolvedValue({
+      provider: "freemius",
+      configured: true,
+      products: [
+        ...PRODUCTS,
+        {
+          sku: "pack_10k",
+          kind: "pack" as const,
+          name: "10,000 credits",
+          priceCents: 1000,
+          currency: "usd",
+          credits: 10000,
+          period: "none",
+          workspaceLimit: 1,
+          bonusPercent: 0,
+        },
+        {
+          sku: "addon_always_on",
+          kind: "addon" as const,
+          name: "Always-On Workspace",
+          priceCents: 1900,
+          currency: "usd",
+          credits: 0,
+          period: "month",
+          workspaceLimit: 1,
+          bonusPercent: 0,
+        },
+      ],
+    });
+    render(<BillingSection />);
+    expect(await screen.findByRole("button", { name: /start with plus/i })).toBeInTheDocument();
+    expect(screen.queryByTestId("buy-addon_always_on")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("buy-pack_10k")).not.toBeInTheDocument();
+    expect(screen.getAllByText(/includes 1 always-on workspace/i).length).toBeGreaterThan(0);
+  });
+
+  it("shows add-ons and credits for Pro with the included Always-On note", async () => {
+    useAuthStore.setState({ status: authStatus(true, "pro") });
+    mock.getBillingCatalog.mockResolvedValue({
+      provider: "freemius",
+      configured: true,
+      products: [
+        ...PRODUCTS,
+        {
+          sku: "pack_10k",
+          kind: "pack" as const,
+          name: "10,000 credits",
+          priceCents: 1000,
+          currency: "usd",
+          credits: 10000,
+          period: "none",
+          workspaceLimit: 1,
+          bonusPercent: 0,
+        },
+        {
+          sku: "addon_always_on",
+          kind: "addon" as const,
+          name: "Always-On Workspace",
+          priceCents: 1900,
+          currency: "usd",
+          credits: 0,
+          period: "month",
+          workspaceLimit: 1,
+          bonusPercent: 0,
+        },
+      ],
+    });
+    mock.getBillingSummary.mockResolvedValue({
+      plan: { sku: "plan_pro", status: "active", periodEndMs: 0, workspaceLimit: -1 },
+      credits: { balance: 50000, reserved: 0 },
+    });
+    render(<BillingSection />);
+    expect(await screen.findByText(/includes 1 always-on workspace/i)).toBeInTheDocument();
+    expect(screen.getByTestId("buy-addon_always_on")).toBeInTheDocument();
+    expect(screen.getByTestId("buy-pack_10k")).toBeInTheDocument();
   });
 });

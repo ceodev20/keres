@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import {
   Bell,
+  Check,
+  Crown,
   Download,
   KeyRound,
+  Loader2,
   LogOut,
   Monitor,
   MonitorSmartphone,
@@ -10,21 +13,97 @@ import {
   Sun,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
-import { ago } from "../../lib/format";
+import { ago, formatCredits } from "../../lib/format";
 import { canInstall, isStandalone, promptInstall } from "../../lib/install";
 import { disablePush, enablePush, ensurePushRegistration, pushState } from "../../lib/push";
 import { useSession } from "../../lib/session";
 import { useWorkspace } from "../../lib/workspace";
 import type { RemoteSession } from "../../lib/types";
 
+interface CatalogProduct {
+  sku: string;
+  kind: string;
+  name: string;
+  priceCents: number;
+  credits: number;
+  bonusPercent: number;
+  workspaceLimit?: number;
+  alwaysOnIncluded?: number;
+  period?: string;
+}
+
+function PlanUpgradeCard({
+  item,
+  buying,
+  onBuy,
+}: {
+  item: CatalogProduct;
+  buying: string;
+  onBuy: (sku: string) => void;
+}) {
+  const isPro = item.sku === "plan_pro";
+  const included = item.alwaysOnIncluded ?? (isPro ? 1 : 0);
+  const workspaces =
+    item.workspaceLimit != null && item.workspaceLimit < 0
+      ? "Unlimited workspaces"
+      : `${item.workspaceLimit ?? 1} workspace${item.workspaceLimit === 1 ? "" : "s"}`;
+  const price = `$${(item.priceCents / 100).toFixed(0)}/mo`;
+  const features = [
+    `${item.credits.toLocaleString()} credits every month`,
+    workspaces,
+    "Cloud tasks, schedules and Keres Remote",
+    isPro ? "Client seats, messages and RBAC" : "Always-On add-on available for $19/mo",
+  ];
+  return (
+    <div className={`plan-option ${isPro ? "featured" : ""}`} data-testid={`pwa-plan-${item.sku}`}>
+      <div className="plan-option-head">
+        <div className="inline">
+          <p className="plan-option-name">{item.name}</p>
+          <span className={`badge ${isPro ? "blue" : "green"}`}>{isPro ? "Best for teams" : "Most popular"}</span>
+        </div>
+        {isPro ? <Crown size={18} color="var(--brand-strong)" /> : <Sparkles size={18} color="var(--brand-strong)" />}
+      </div>
+      <p className="plan-price">
+        ${(item.priceCents / 100).toFixed(0)}
+        <small>/mo</small>
+      </p>
+      {included > 0 ? (
+        <p className="plan-included">
+          Includes {included} Always-On workspace{included === 1 ? "" : "s"}
+        </p>
+      ) : null}
+      <ul className="plan-features">
+        {features.map((feature) => (
+          <li key={feature}>
+            <Check size={13} aria-hidden="true" /> {feature}
+          </li>
+        ))}
+      </ul>
+      <button
+        type="button"
+        className="btn primary plan-cta"
+        disabled={buying === item.sku}
+        onClick={() => onBuy(item.sku)}
+        data-testid={`pwa-buy-${item.sku}`}
+      >
+        {buying === item.sku ? <Loader2 size={15} className="spin" aria-hidden="true" /> : null}
+        {buying === item.sku
+          ? "Opening checkout..."
+          : `${isPro ? "Upgrade to Pro" : "Upgrade to Plus"} - ${price}`}
+      </button>
+    </div>
+  );
+}
 export function MobileSettings() {
   const { session, clear, refresh: refreshSession } = useSession();
   const { current, refresh: refreshWorkspace } = useWorkspace();
-  const [catalog, setCatalog] = useState<Array<{ sku: string; kind: string; name: string; priceCents: number; credits: number; bonusPercent: number }>>([]);
+  const [catalog, setCatalog] = useState<CatalogProduct[]>([]);
+  const [creditBalance, setCreditBalance] = useState<number | null>(null);
   const [buying, setBuying] = useState("");
   const navigate = useNavigate();
   const [devices, setDevices] = useState<RemoteSession[]>([]);
@@ -69,11 +148,30 @@ export function MobileSettings() {
     void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
   }, []);
 
+  const orgId = current?.orgId;
+
+  useEffect(() => {
+    if (!orgId) {
+      setCreditBalance(null);
+      return;
+    }
+    void api
+      .orgCredits(orgId)
+      .then((result) => setCreditBalance(result.wallet.balanceCredits))
+      .catch(() => setCreditBalance(null));
+  }, [orgId]);
+
   useEffect(() => {
     const refresh = () => {
       void refreshSession();
       void refreshWorkspace();
       void api.billingCatalog().then((value) => setCatalog(value.products)).catch(() => undefined);
+      if (orgId) {
+        void api
+          .orgCredits(orgId)
+          .then((result) => setCreditBalance(result.wallet.balanceCredits))
+          .catch(() => undefined);
+      }
     };
     const visible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -86,18 +184,26 @@ export function MobileSettings() {
       window.removeEventListener("pageshow", refresh);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refreshSession, refreshWorkspace]);
+  }, [refreshSession, refreshWorkspace, orgId]);
 
-  const planSku = session.planSku ?? (session.entitlement?.plan === "pro" ? "plan_pro" : "plan_free");
-  const planName =
-    planSku === "plan_agency" ? "Agency" : planSku === "plan_pro" ? "Pro" : "Free";
+  const planSku =
+    session.planSku ??
+    (session.entitlement?.plan === "pro"
+      ? "plan_pro"
+      : session.entitlement?.plan === "plus"
+        ? "plan_plus"
+        : "plan_free");
+  const planName = planSku === "plan_pro" ? "Pro" : planSku === "plan_plus" ? "Plus" : "Free";
   const planUpgrades = catalog
     .filter((item) => item.kind === "plan" && item.priceCents > 0)
     .filter((item) => {
-      if (planSku === "plan_agency") return false;
-      if (planSku === "plan_pro") return item.sku === "plan_agency";
-      return item.sku === "plan_pro" || item.sku === "plan_agency";
+      if (planSku === "plan_pro") return false;
+      if (planSku === "plan_plus") return item.sku === "plan_pro";
+      return item.sku === "plan_plus" || item.sku === "plan_pro";
     });
+  const isPaid = planSku === "plan_plus" || planSku === "plan_pro";
+  const packs = isPaid ? catalog.filter((item) => item.kind === "pack") : [];
+  const addons = isPaid ? catalog.filter((item) => item.kind === "addon") : [];
 
   useEffect(() => {
     void loadDevices();
@@ -182,6 +288,10 @@ export function MobileSettings() {
   };
 
   const buy = async (sku: string) => {
+    if (!isPaid && (sku === "pack_10k" || sku === "addon_always_on")) {
+      setError("Cloud credits and Always-On workspaces are available on Plus and Pro.");
+      return;
+    }
     setBuying(sku);
     try {
       const result = await api.billingCheckout(sku, 1, current?.orgId);
@@ -210,40 +320,113 @@ export function MobileSettings() {
 
       {error ? <p style={{ color: "var(--red)", fontSize: 12, marginTop: 12 }}>{error}</p> : null}
 
-      <section className="mobile-section">
+      <section className="mobile-section" id="plans">
         <div className="mobile-card">
-          <p className="label">Plan & credits</p>
-          <p style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
-            {current?.name ?? "Default workspace"} · {planName} plan
-          </p>
-          <div style={{ display: "grid", gap: 8, marginTop: 12 }}>
-            {planSku === "plan_agency" ? (
-              <p style={{ color: "var(--muted)", fontSize: 12 }}>
-                Agency is your current plan. There is no higher plan to upgrade to.
-              </p>
-            ) : (
-              planUpgrades.map((item) => (
-                <button key={item.sku} className="btn secondary sm" disabled={buying === item.sku} onClick={() => void buy(item.sku)} style={{ justifyContent: "space-between" }}>
-                  <span>{planSku === "plan_pro" && item.sku === "plan_agency" ? "Upgrade to Agency" : item.name}</span>
-                  <span>{buying === item.sku ? "Opening…" : `$${(item.priceCents / 100).toFixed(0)}/mo`}</span>
-                </button>
-              ))
-            )}
-            {catalog.filter((item) => item.kind === "pack").map((item) => (
-              <button key={item.sku} className="btn ghost sm" disabled={buying === item.sku} onClick={() => void buy(item.sku)} style={{ justifyContent: "space-between" }}>
-                <span>{item.credits.toLocaleString()} credits{item.bonusPercent ? ` · +${item.bonusPercent}%` : ""}</span>
-                <span>{buying === item.sku ? "Opening…" : `$${(item.priceCents / 100).toFixed(0)}`}</span>
-              </button>
-            ))}
+          <div className="inline" style={{ justifyContent: "space-between" }}>
+            <p className="label">Plan &amp; credits</p>
+            <span className={`badge ${isPaid ? "blue" : ""}`}>{planName}</span>
           </div>
+          <p style={{ marginTop: 6, fontSize: 13, color: "var(--muted)" }}>
+            {current?.name ?? "Default workspace"} - {planName} plan
+          </p>
+          <p className="plan-balance" data-testid="pwa-credit-balance">
+            {creditBalance === null
+              ? "Credits load when the workspace is ready."
+              : `${formatCredits(creditBalance)} credits`}
+          </p>
+          <p className="plan-summary-copy">
+            {creditBalance === null
+              ? "Usage balance for cloud runs, managed AI and app actions."
+              : "Usage balance for cloud runs, managed AI and app actions."}
+          </p>
+          {planName === "Pro" ? <p className="plan-included">Includes 1 Always-On workspace</p> : null}
+          {planName === "Plus" ? (
+            <p className="plan-summary-copy">Always-On workspace add-on is $19/mo.</p>
+          ) : null}
+          {!isPaid ? (
+            <p className="plan-summary-copy">
+              Free includes local profiles, recording, tasks and 2,000 free AI credits each month.
+              Upgrade to unlock Keres Cloud, credits and Always-On workspaces.
+            </p>
+          ) : null}
         </div>
+
+        {planUpgrades.length > 0 ? (
+          <>
+            <div className="plan-section-title">
+              <span>{isPaid ? "Upgrade your plan" : "Unlock Cloud with Plus or Pro"}</span>
+            </div>
+            <div style={{ display: "grid", gap: 12 }}>
+              {planUpgrades.map((item) => (
+                <PlanUpgradeCard key={item.sku} item={item} buying={buying} onBuy={(sku) => void buy(sku)} />
+              ))}
+            </div>
+          </>
+        ) : null}
+
+        {isPaid && addons.length > 0 ? (
+          <div className="mobile-card" style={{ marginTop: 14 }}>
+            <div className="inline" style={{ justifyContent: "space-between" }}>
+              <p className="label">Always-On workspace</p>
+              <span className="badge">Runs 24/7</span>
+            </div>
+            <p className="plan-summary-copy">
+              Keep live watches running while this computer sleeps. One workspace per add-on.
+            </p>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+              {addons.map((item) => (
+                <button
+                  key={item.sku}
+                  type="button"
+                  className="btn secondary sm plan-cta"
+                  disabled={buying === item.sku}
+                  onClick={() => void buy(item.sku)}
+                  style={{ justifyContent: "space-between", marginTop: 0 }}
+                  data-testid={`pwa-buy-${item.sku}`}
+                >
+                  <span>{planSku === "plan_pro" ? "Add another Always-On" : "Buy Always-On"}</span>
+                  <span>{buying === item.sku ? "Opening..." : `${(item.priceCents / 100).toFixed(0)}/mo`}</span>
+                </button>
+              ))}
+            </div>
+            <p className="plan-summary-copy" style={{ marginTop: 8 }}>
+              Or bring your own server - free on Plus and Pro. You only pay your VPS provider.
+            </p>
+          </div>
+        ) : null}
+
+        {isPaid && packs.length > 0 ? (
+          <div className="mobile-card" style={{ marginTop: 12 }}>
+            <div className="inline" style={{ justifyContent: "space-between" }}>
+              <p className="label">Cloud credits</p>
+              <span className="badge">Never expire</span>
+            </div>
+            <p className="plan-summary-copy">Top up for cloud runs, managed AI and app actions.</p>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+              {packs.map((item) => (
+                <button
+                  key={item.sku}
+                  type="button"
+                  className="btn primary sm plan-cta"
+                  disabled={buying === item.sku}
+                  onClick={() => void buy(item.sku)}
+                  style={{ justifyContent: "space-between", marginTop: 0 }}
+                  data-testid={`pwa-buy-${item.sku}`}
+                >
+                  <span>Buy {item.credits.toLocaleString()} credits</span>
+                  <span>{buying === item.sku ? "Opening..." : `${(item.priceCents / 100).toFixed(0)}`}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section className="mobile-section">
         <div className="mobile-card">
           <div className="inline" style={{ justifyContent: "space-between" }}>
             <div>
-              <p className="badge blue">{session.entitlement?.plan === "pro" ? "Pro" : "Free"}</p>
+              <p className="badge blue">{planName}</p>
               <h2 style={{ marginTop: 10, fontSize: 15 }}>{session.displayLabel}</h2>
               <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
                 {session.deviceId} · {session.session.deviceName || "Keres Remote"}

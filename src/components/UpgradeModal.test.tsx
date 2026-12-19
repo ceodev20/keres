@@ -54,8 +54,8 @@ describe("UpgradeModal", () => {
       useUpgradeStore.getState().open("App integrations");
     });
     expect(screen.getByTestId("upgrade-modal")).toBeInTheDocument();
-    expect(screen.getByText(/App integrations needs Keres Pro/i)).toBeInTheDocument();
-    expect(screen.getByTestId("upgrade-checkout")).toHaveTextContent("$29/mo");
+    expect(screen.getByText(/App integrations needs Keres Plus or Pro/i)).toBeInTheDocument();
+    expect(screen.getByTestId("upgrade-checkout")).toHaveTextContent("$19/mo");
     fireEvent.click(screen.getByText("Not now"));
     expect(screen.queryByTestId("upgrade-modal")).not.toBeInTheDocument();
   });

@@ -64,7 +64,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         heading: "Free vs Pro in one line",
         steps: [
           "Everything above — profiles (3 on Free), recording, replays, tasks, schedules — is free, forever, on this machine.",
-          "Pro ($29/mo) adds the hardened Camoufox browser, unlimited profiles, unlimited integration runs, and cross-device backup sync.",
+          "Plus ($19/mo) and Pro ($49/mo) add Cloud runs, managed credits, unlimited profiles, and more. Pro also includes one Always-On workspace.",
           "Paywalled features are always visible with a Pro badge. You only meet the upgrade screen when you try to use one.",
         ],
       },
@@ -292,7 +292,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         heading: "Sign in and upgrade",
         steps: [
           "Open Settings → Keres account and press Email me a sign-in link. No password — the link signs you in, creating the account on first use.",
-          "Press Upgrade to Pro ($29/mo) to check out. Pro unlocks by itself when payment clears — or press Refresh.",
+          "Press Upgrade to Plus ($19/mo) or Pro ($49/mo) to check out. Your plan unlocks by itself when payment clears - or press Refresh.",
           "You can start the same flow from any upgrade screen: it signs you in first, then upgrades, without losing your place.",
         ],
         shot: {

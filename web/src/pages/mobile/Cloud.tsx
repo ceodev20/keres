@@ -1,22 +1,25 @@
 import { useEffect, useState } from "react";
 import { Cloud, FileText, MonitorSmartphone, RefreshCw } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../../lib/api";
-import { creditMoney, dateTime, minutes } from "../../lib/format";
+import { formatCredits, dateTime, minutes } from "../../lib/format";
 import { useLiveRefresh } from "../../lib/live";
 import type { CloudStatus } from "../../lib/types";
 import { ProfilePicker } from "../../components/ProfilePicker";
 import { CloudFilesPanel } from "./Files";
+import { useSession } from "../../lib/session";
 import { useWorkspace } from "../../lib/workspace";
 
 function creditRateForSize(size: string): number {
-  if (size === "light") return 1350;
-  if (size === "heavy") return 5400;
-  return 2700;
+  if (size === "light") return 30;
+  if (size === "heavy") return 120;
+  return 60;
 }
 
 export function MobileCloud() {
+  const { session } = useSession();
   const { current } = useWorkspace();
+  const cloudEnabled = session.entitlement?.cloudEnabled === true;
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "files" ? "files" : "browsers";
@@ -28,6 +31,11 @@ export function MobileCloud() {
   const [credits, setCredits] = useState<number | null>(null);
 
   const load = async (quiet = false) => {
+    if (!cloudEnabled) {
+      setLoading(false);
+      setError("");
+      return;
+    }
     if (!quiet) setLoading(true);
     setError("");
     try {
@@ -62,8 +70,32 @@ export function MobileCloud() {
 
   useEffect(() => {
     void load();
-  }, [current?.workspaceId]);
+  }, [current?.workspaceId, cloudEnabled]);
   useLiveRefresh(() => load(true));
+
+  if (!cloudEnabled) {
+    return (
+      <>
+        <div>
+          <p className="kicker">Cloud</p>
+          <h1 className="mobile-title" style={{ marginTop: 5 }}>Cloud workspace</h1>
+          <p className="mobile-sub">Run tasks and open a browser on a Keres workspace runner.</p>
+        </div>
+        <section className="mobile-section">
+          <div className="mobile-card plan-locked-card">
+            <h3>Keres Cloud is part of Plus and Pro</h3>
+            <p>
+              Upgrade to open cloud browsers, sync Cloud Files and run scheduled tasks while this
+              computer sleeps.
+            </p>
+            <Link className="btn primary sm" to="/mobile/settings" style={{ marginTop: 4, justifySelf: "start" }}>
+              See plans
+            </Link>
+          </div>
+        </section>
+      </>
+    );
+  }
 
   return (
     <>
@@ -125,7 +157,7 @@ export function MobileCloud() {
                     · {machine.keyMode === "escrow" ? "unattended ready" : "device key"}
                   </p>
                   <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
-                    ~{creditMoney(creditRateForSize(machine.size))}/hour · Cloud Files
+                    ~{formatCredits(creditRateForSize(machine.size))} credits/hour · Cloud Files
                     in R2
                   </p>
                   <div className="inline" style={{ marginTop: 14 }}>
@@ -152,7 +184,7 @@ export function MobileCloud() {
               <div className="mobile-card">
                 <p className="badge">Credits &amp; storage</p>
                 <p style={{ marginTop: 10, fontSize: 13, fontWeight: 700 }}>
-                  {credits !== null ? `${creditMoney(credits)} usage balance` : "Credits in Keres"}
+                  {credits !== null ? `${formatCredits(credits)} credits` : "Credits in Keres"}
                 </p>
                 <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 12 }}>
                   Cloud storage is persistent in R2 · next period{" "}

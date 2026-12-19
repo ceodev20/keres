@@ -78,10 +78,31 @@ impl OpenAiCompatAdapter {
                     "role": "system",
                     "content": message.text,
                 })),
-                ChatRole::User => messages.push(serde_json::json!({
-                    "role": "user",
-                    "content": message.text,
-                })),
+                ChatRole::User => {
+                    if message.images.is_empty() {
+                        messages.push(serde_json::json!({
+                            "role": "user",
+                            "content": message.text,
+                        }));
+                    } else {
+                        let mut parts = Vec::new();
+                        for image in &message.images {
+                            parts.push(serde_json::json!({
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": format!("data:{};base64,{}", image.mime, image.base64),
+                                },
+                            }));
+                        }
+                        if !message.text.is_empty() {
+                            parts.push(serde_json::json!({"type": "text", "text": message.text}));
+                        }
+                        messages.push(serde_json::json!({
+                            "role": "user",
+                            "content": parts,
+                        }));
+                    }
+                }
                 // Assistant history replays as plain text, PLUS its tool calls
                 // when it requested any: strict OpenAI-compatible endpoints
                 // (DeepSeek observed) reject a `tool`-role result that has no
@@ -153,25 +174,47 @@ impl OpenAiCompatAdapter {
         payload
     }
 
-    fn parse_response(body: &str) -> Result<ChatResponse, KeresError> {
+    pub(crate) fn parse_response(body: &str) -> Result<ChatResponse, KeresError> {
         let value: serde_json::Value = serde_json::from_str(body)
             .map_err(|error| invalid_response(format!("malformed JSON: {error}")))?;
+        if let Some(error) = value.get("error") {
+            let message = error
+                .get("message")
+                .and_then(|message| message.as_str())
+                .or_else(|| error.as_str())
+                .unwrap_or("the provider returned an error");
+            return Err(invalid_response(format!(
+                "the provider returned an error: {}",
+                message.chars().take(300).collect::<String>()
+            )));
+        }
         let choice = value
             .get("choices")
             .and_then(|choices| choices.get(0))
             .ok_or_else(|| invalid_response("response carries no choices"))?;
-        let message = choice
-            .get("message")
-            .ok_or_else(|| invalid_response("choice has no message"))?;
-        let mut response = ChatResponse {
-            text: message
-                .get("content")
-                .and_then(|content| content.as_str())
+        let finish_reason = choice
+            .get("finish_reason")
+            .and_then(|reason| reason.as_str())
+            .unwrap_or("unknown");
+        let message = choice.get("message");
+        let mut response = ChatResponse::default();
+        if finish_reason != "unknown" {
+            response.finish_reason = Some(finish_reason.to_string());
+        }
+        if let Some(message) = message {
+            response.text = message.get("content").and_then(text_from_content);
+        }
+        if response.text.is_none() {
+            response.text = choice
+                .get("text")
+                .and_then(|value| value.as_str())
                 .map(|text| text.trim().to_string())
-                .filter(|text| !text.is_empty()),
-            ..Default::default()
-        };
-        if let Some(tool_calls) = message.get("tool_calls").and_then(|calls| calls.as_array()) {
+                .filter(|text| !text.is_empty());
+        }
+        if let Some(tool_calls) = message
+            .and_then(|message| message.get("tool_calls"))
+            .and_then(|calls| calls.as_array())
+        {
             for call in tool_calls {
                 let function = call
                     .get("function")
@@ -180,7 +223,6 @@ impl OpenAiCompatAdapter {
                     .get("name")
                     .and_then(|name| name.as_str())
                     .ok_or_else(|| invalid_response("tool call has no name"))?;
-                // OpenAI encodes arguments as a JSON *string*; tolerate both.
                 let raw_arguments = function.get("arguments");
                 let arguments = match raw_arguments {
                     Some(serde_json::Value::String(text)) => {
@@ -206,6 +248,11 @@ impl OpenAiCompatAdapter {
         }
         response.input_tokens = usage(&value, "prompt_tokens");
         response.output_tokens = usage(&value, "completion_tokens");
+        if response.text.is_none() && response.tool_calls.is_empty() {
+            return Err(invalid_response(format!(
+                "response carried no final text (finish reason: {finish_reason})"
+            )));
+        }
         Ok(response)
     }
 }
@@ -213,6 +260,43 @@ impl OpenAiCompatAdapter {
 impl Default for OpenAiCompatAdapter {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+fn text_from_content(value: &serde_json::Value) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut push = |text: &str| {
+        let text = text.trim();
+        if !text.is_empty() && !parts.iter().any(|part: &String| part == text) {
+            parts.push(text.to_string());
+        }
+    };
+    match value {
+        serde_json::Value::String(text) => push(text),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                match item {
+                    serde_json::Value::String(text) => push(text),
+                    serde_json::Value::Object(object) => {
+                        if let Some(text) = object.get("text").and_then(|text| text.as_str()) {
+                            push(text);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        serde_json::Value::Object(object) => {
+            if let Some(text) = object.get("text").and_then(|text| text.as_str()) {
+                push(text);
+            }
+        }
+        _ => {}
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join("\n"))
     }
 }
 
@@ -535,6 +619,50 @@ mod tests {
         let response = OpenAiCompatAdapter::parse_response(body).unwrap();
         assert_eq!(response.text.as_deref(), Some("All done."));
         assert!(!response.has_tool_calls());
+    }
+
+    #[test]
+    fn parses_content_part_arrays() {
+        let body = serde_json::json!({
+            "choices": [{
+                "message": {
+                    "content": [
+                        {"type": "text", "text": "First line."},
+                        {"type": "text", "text": "Second line."}
+                    ]
+                }
+            }]
+        })
+        .to_string();
+        let response = OpenAiCompatAdapter::parse_response(&body).unwrap();
+        assert_eq!(response.text.as_deref(), Some("First line.\nSecond line."));
+    }
+
+    #[test]
+    fn reasoning_only_is_not_accepted_as_final_content() {
+        let body = serde_json::json!({
+            "choices": [{
+                "message": {"content": null, "reasoning_content": "Useful answer."},
+                "finish_reason": "length"
+            }]
+        })
+        .to_string();
+        let error = OpenAiCompatAdapter::parse_response(&body).unwrap_err();
+        assert!(error.message.contains("finish reason: length"));
+    }
+
+    #[test]
+    fn parses_legacy_choice_text() {
+        let body = r#"{"choices":[{"text":"Legacy answer."}]}"#;
+        let response = OpenAiCompatAdapter::parse_response(body).unwrap();
+        assert_eq!(response.text.as_deref(), Some("Legacy answer."));
+    }
+
+    #[test]
+    fn reports_provider_error_bodies() {
+        let body = r#"{"error":{"message":"upstream rejected the request"}}"#;
+        let error = OpenAiCompatAdapter::parse_response(body).unwrap_err();
+        assert!(error.message.contains("upstream rejected the request"));
     }
 
     #[test]

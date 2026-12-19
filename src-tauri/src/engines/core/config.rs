@@ -88,6 +88,7 @@ mod tests {
             headless: true,
             startup_url: Some("https://example.com".to_string()),
             environment: None,
+            downloads_dir: None,
             resource_limits: ResourceLimits::default(),
         }
     }

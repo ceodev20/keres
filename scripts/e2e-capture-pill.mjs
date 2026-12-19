@@ -54,6 +54,16 @@ async function main() {
     );
     if (!pill.includes("Capturing")) throw new Error(`pill not active: ${pill}`);
 
+    await page.locator("#keres-pill-watch").waitFor({ state: "visible", timeout: 10_000 });
+    await page.locator("#keres-pill-watch").click();
+    const watchQueued = await page.evaluate(() =>
+      JSON.stringify(
+        (window.__keresRecorderCommands || []).filter((command) => command.type === "watch_area"),
+      ),
+    );
+    if (watchQueued === "[]") throw new Error("Watch did not queue watch_area");
+    await page.screenshot({ path: "artifacts/e2e/capture-pill-watch.png" });
+
     await page.locator("#keres-pill-add").click();
     await page.locator("#keres-composer").waitFor({ state: "visible", timeout: 10_000 });
 

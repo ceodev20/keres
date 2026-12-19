@@ -99,6 +99,66 @@ describe("chat completion failover", () => {
     expect(calls).toBe(1);
   });
 
+  it("carries managed provider timeout configuration into attempts", () => {
+    const attempts = routeAttempts(
+      ENV,
+      { mode: "managed", messages: [{ role: "user", content: "hi" }] },
+      [
+        {
+          id: "custom",
+          label: "Custom",
+          baseUrl: "https://custom.test/v1",
+          model: "custom-model",
+          apiKey: "key",
+          supportsZdr: true,
+          timeoutMs: 120_000,
+        },
+      ],
+    );
+    expect(attempts).toHaveLength(1);
+    expect(attempts[0].timeoutMs).toBe(120_000);
+  });
+
+  it("fails over on provider timeouts and returns a clean 504 when exhausted", async () => {
+    let calls = 0;
+    await expect(
+      chatCompletion(
+        ENV,
+        { mode: "managed", messages: [{ role: "user", content: "hello" }] },
+        (async () => {
+          calls += 1;
+          const error = new Error("timed out");
+          error.name = "TimeoutError";
+          throw error;
+        }) as typeof fetch,
+        undefined,
+        { budgetMs: 60_000 },
+      ),
+    ).rejects.toMatchObject({ code: "LLM_TIMEOUT", status: 504 });
+    expect(calls).toBe(2);
+  });
+
+  it("stops failover when the overall request budget is exhausted", async () => {
+    let calls = 0;
+    let now = 0;
+    await expect(
+      chatCompletion(
+        ENV,
+        { mode: "managed", messages: [{ role: "user", content: "hello" }] },
+        (async () => {
+          calls += 1;
+          now += 80_000;
+          const error = new Error("timed out");
+          error.name = "TimeoutError";
+          throw error;
+        }) as typeof fetch,
+        undefined,
+        { budgetMs: 80_000, now: () => now },
+      ),
+    ).rejects.toMatchObject({ code: "LLM_TIMEOUT", status: 504 });
+    expect(calls).toBe(1);
+  });
+
   it("normalizes exhaustion without leaking keys", async () => {
     try {
       await chatCompletion(

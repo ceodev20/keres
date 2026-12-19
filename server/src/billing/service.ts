@@ -75,6 +75,7 @@ export class BillingService {
         period: product.period,
         workspaceLimit: product.workspaceLimit,
         bonusPercent: product.bonusPercent,
+        alwaysOnIncluded: product.alwaysOnIncluded,
       })),
     };
   }
@@ -139,6 +140,20 @@ export class BillingService {
     );
     if (membership.length === 0) {
       throw new BillingError("BILLING_FORBIDDEN", "You cannot bill this workspace.", 403);
+    }
+    if (sku === "pack_10k" || sku === "addon_always_on") {
+      const [billing] = await rows<{ plan_sku?: string }>(
+        this.env,
+        `/keres_org_billing?org_id=eq.${encodeURIComponent(orgId)}&select=plan_sku&limit=1`,
+      );
+      const planSku = String(billing?.plan_sku ?? "plan_free");
+      if (planSku !== "plan_plus" && planSku !== "plan_pro" && planSku !== "plan_agency") {
+        throw new BillingError(
+          "BILLING_PLAN_REQUIRED",
+          "Cloud credits and Always-On workspaces are available on Plus and Pro. Upgrade your plan first.",
+          402,
+        );
+      }
     }
     try {
       return await freemiusProvider.checkout(this.env, {
@@ -246,7 +261,22 @@ export class BillingService {
       await this.credits.revokeLot(orgId, "pack", `${event.sku}:${event.providerRef}`);
       return;
     }
-    const planSku = event.sku === "plan_agency" ? "plan_agency" : "plan_pro";
+    if (event.sku === "addon_always_on") {
+      const now = this.now();
+      const active = event.type !== "subscription.cancelled" && event.type !== "subscription.payment_failed";
+      const quantity = active ? Math.max(0, Math.floor(Number(event.quantity) || 1)) : 0;
+      const periodEnd =
+        event.periodEndMs && event.periodEndMs > now ? event.periodEndMs : now + 30 * 86_400_000;
+      await upsert(this.env, "keres_entitlements", {
+        account_id: accountId,
+        addon_always_on_active: active,
+        addon_always_on_quantity: quantity,
+        addon_always_on_period_end_ms: active ? periodEnd : 0,
+        updated_at_ms: now,
+      });
+      return;
+    }
+    const planSku = event.sku === "plan_pro" ? "plan_pro" : "plan_plus";
     const product = productFor(planSku);
     const now = this.now();
     const periodEnd = event.periodEndMs && event.periodEndMs > now ? event.periodEndMs : now + 30 * 86_400_000;
@@ -268,7 +298,9 @@ export class BillingService {
       workspace_limit: product.workspaceLimit,
       updated_at: new Date(now).toISOString(),
     });
-    const entitlement = entitlementForPlan(status === "active" ? "pro" : "free");
+    const entitlement = entitlementForPlan(
+      status === "active" ? (planSku === "plan_pro" ? "pro" : "plus") : "free",
+    );
     await upsert(this.env, "keres_entitlements", {
       account_id: accountId,
       plan: entitlement.plan,
@@ -277,6 +309,8 @@ export class BillingService {
       sync_enabled: entitlement.syncEnabled,
       cli_enabled: entitlement.cliEnabled,
       cloud_enabled: entitlement.cloudEnabled,
+      always_on_included: entitlement.alwaysOnIncluded ?? 0,
+      always_on_slots: entitlement.alwaysOnSlots ?? 0,
       updated_at_ms: now,
     });
     if (status === "active") {

@@ -3,37 +3,37 @@ import { Crown, Sparkles } from "lucide-react";
 
 import { Badge, Card, CardBody, CardHeader } from "../ui";
 import { useSettingsRefresh } from "../../lib/settingsRefresh";
-import { creditMoney } from "../../lib/cloudPacks";
+import { formatCredits } from "../../lib/cloudPacks";
 import { PricingTable } from "./PricingTable";
 import { getBillingSummary, type BillingSummary } from "../../services/billing";
 import { useAuthStore } from "../../stores/authStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
 
-type PlanState = "local" | "free" | "pro" | "agency";
+type PlanState = "local" | "free" | "plus" | "pro";
 
 const PLAN_STATE: Record<PlanState, { label: string; description: string }> = {
   local: {
-    label: "Local",
-    description: "Keres works without an account. Sign in to unlock Cloud runs and AI.",
+    label: "Guest",
+    description: "Keres works without an account. Sign in to unlock free AI and Cloud runs.",
   },
   free: {
     label: "Free",
-    description: "Local automation is unlimited. Cloud runs and managed AI use credits.",
+    description: "Local automation is unlimited. Includes 2,000 managed-AI credits each month.",
+  },
+  plus: {
+    label: "Plus",
+    description: "10,000 monthly credits for cloud, AI and app actions, with more workspaces.",
   },
   pro: {
     label: "Pro",
-    description: "Monthly credits, more workspaces, app integrations, and managed AI.",
-  },
-  agency: {
-    label: "Agency",
-    description: "Client workspaces, seats, messages, and shared credits in one place.",
+    description: "Unlimited workspaces, 50,000 credits, and one Always-On workspace included.",
   },
 };
 
 function planStateOf(summary: BillingSummary | null, signedIn: boolean, plan: string): PlanState {
   if (!signedIn) return "local";
-  if (summary?.plan.sku === "plan_agency") return "agency";
   if (summary?.plan.sku === "plan_pro" || plan === "pro") return "pro";
+  if (summary?.plan.sku === "plan_plus" || plan === "plus") return "plus";
   return "free";
 }
 
@@ -57,7 +57,7 @@ function PlanStateCard({ summary }: { summary: BillingSummary | null }) {
     >
       <div className="flex min-w-0 items-start gap-3">
         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500/10 text-brand-500">
-          {state === "pro" || state === "agency" ? (
+          {state === "plus" || state === "pro" ? (
             <Crown size={15} aria-hidden="true" />
           ) : (
             <Sparkles size={15} aria-hidden="true" />
@@ -68,14 +68,14 @@ function PlanStateCard({ summary }: { summary: BillingSummary | null }) {
             <p className="text-sm font-semibold text-text">
               {state === "local" ? "Using Keres locally" : `${meta.label} plan`}
             </p>
-            <Badge tone={state === "agency" || state === "pro" ? "brand" : "neutral"}>
+            <Badge tone={state === "plus" || state === "pro" ? "brand" : "neutral"}>
               {meta.label}
             </Badge>
           </div>
           <p className="mt-1 text-xs text-muted">{meta.description}</p>
           {summary ? (
             <p className="mt-1 text-xs text-faint">
-              {creditMoney(summary.credits.balance)} usage balance ({summary.credits.balance.toLocaleString()} credits)
+              {formatCredits(summary.credits.balance)} credits balance
               {renewal ? ` · renews ${renewal}` : ""}
               {summary.plan.workspaceLimit
                 ? ` · ${summary.plan.workspaceLimit} workspace${summary.plan.workspaceLimit === 1 ? "" : "s"}`

@@ -9,6 +9,26 @@ import type { CreditService } from "./billing/credits.js";
 import type { Env } from "./types.js";
 import type { ManagedProviderConfig } from "./integrations/llm-router.js";
 
+/** Normalize the OpenCode inference URL to the subscription endpoint. */
+function normalizeAiBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/$/, "");
+  if (!trimmed) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.endsWith("opencode.ai")) {
+      if (parsed.pathname.startsWith("/inference/openai")) {
+        return "https://opencode.ai/zen/go/v1";
+      }
+      if (parsed.pathname.startsWith("/zen/go")) {
+        return "https://opencode.ai/zen/go/v1";
+      }
+    }
+  } catch {
+    // The caller reports the invalid URL.
+  }
+  return trimmed;
+}
+
 const BOOTSTRAP_KEYS = new Set([
   "SUPABASE_URL",
   "SUPABASE_ANON_KEY",
@@ -273,7 +293,10 @@ export async function deleteVault(env: Env, keyId: string): Promise<void> {
   await audit(env, { action: "vault.delete", target: keyId });
 }
 
-export async function testVault(env: Env, keyId: string): Promise<{ ok: boolean; message: string }> {
+export async function testVault(
+  env: Env,
+  keyId: string,
+): Promise<{ ok: boolean; message: string }> {
   const row = (
     await rows<VaultRow>(
       env,
@@ -310,16 +333,76 @@ export interface VaultCatalogEntry {
 }
 
 export const VAULT_CATALOG: VaultCatalogEntry[] = [
-  { keyId: "FREEMIUS_SECRET_KEY", group: "Billing", label: "Freemius product secret key", provider: "freemius", required: true },
-  { keyId: "FREEMIUS_PUBLIC_KEY", group: "Billing", label: "Freemius product public key", provider: "freemius", required: true },
-  { keyId: "FREEMIUS_DEVELOPER_ID", group: "Billing", label: "Freemius developer id", provider: "freemius", required: false },
-  { keyId: "DEEPSEEK_API_KEY", group: "AI", label: "Official DeepSeek API key", provider: "deepseek", required: false },
-  { keyId: "OPENROUTER_API_KEY", group: "AI", label: "OpenRouter API key", provider: "openrouter", required: false },
-  { keyId: "OPENCODE_GO_API_KEY", group: "AI", label: "OpenCode Go API key", provider: "opencode_go", required: false },
-  { keyId: "OPENCODE_ZEN_API_KEY", group: "AI", label: "OpenCode Zen API key", provider: "opencode_zen", required: false },
-  { keyId: "COMPOSIO_API_KEY", group: "Integrations", label: "Composio platform project key", provider: "composio", required: false },
-  { keyId: "FLY_API_TOKEN", group: "Cloud", label: "Fly.io API token", provider: "fly", required: false },
-  { keyId: "VAPID_PRIVATE_KEY", group: "Push", label: "Web Push VAPID private key", provider: "web-push", required: false },
+  {
+    keyId: "FREEMIUS_SECRET_KEY",
+    group: "Billing",
+    label: "Freemius product secret key",
+    provider: "freemius",
+    required: true,
+  },
+  {
+    keyId: "FREEMIUS_PUBLIC_KEY",
+    group: "Billing",
+    label: "Freemius product public key",
+    provider: "freemius",
+    required: true,
+  },
+  {
+    keyId: "FREEMIUS_DEVELOPER_ID",
+    group: "Billing",
+    label: "Freemius developer id",
+    provider: "freemius",
+    required: false,
+  },
+  {
+    keyId: "DEEPSEEK_API_KEY",
+    group: "AI",
+    label: "Official DeepSeek API key",
+    provider: "deepseek",
+    required: false,
+  },
+  {
+    keyId: "OPENROUTER_API_KEY",
+    group: "AI",
+    label: "OpenRouter API key",
+    provider: "openrouter",
+    required: false,
+  },
+  {
+    keyId: "OPENCODE_GO_API_KEY",
+    group: "AI",
+    label: "OpenCode Go API key",
+    provider: "opencode_go",
+    required: false,
+  },
+  {
+    keyId: "OPENCODE_ZEN_API_KEY",
+    group: "AI",
+    label: "OpenCode Zen API key",
+    provider: "opencode_zen",
+    required: false,
+  },
+  {
+    keyId: "COMPOSIO_API_KEY",
+    group: "Integrations",
+    label: "Composio platform project key",
+    provider: "composio",
+    required: false,
+  },
+  {
+    keyId: "FLY_API_TOKEN",
+    group: "Cloud",
+    label: "Fly.io API token",
+    provider: "fly",
+    required: false,
+  },
+  {
+    keyId: "VAPID_PRIVATE_KEY",
+    group: "Push",
+    label: "Web Push VAPID private key",
+    provider: "web-push",
+    required: false,
+  },
 ];
 
 export async function vaultCatalog(env: Env) {
@@ -328,8 +411,12 @@ export async function vaultCatalog(env: Env) {
   return VAULT_CATALOG.map((entry) => ({
     ...entry,
     environment: env.KERES_ENVIRONMENT ?? "production",
-    configured: Boolean(map.get(entry.keyId)) || Boolean((env as unknown as Record<string, unknown>)[entry.keyId]),
-    status: map.get(entry.keyId)?.status ?? ((env as unknown as Record<string, unknown>)[entry.keyId] ? "env" : "missing"),
+    configured:
+      Boolean(map.get(entry.keyId)) ||
+      Boolean((env as unknown as Record<string, unknown>)[entry.keyId]),
+    status:
+      map.get(entry.keyId)?.status ??
+      ((env as unknown as Record<string, unknown>)[entry.keyId] ? "env" : "missing"),
     hint: map.get(entry.keyId)?.hint ?? "",
     lastRotatedMs: map.get(entry.keyId)?.lastRotatedMs ?? 0,
     lastTestStatus: map.get(entry.keyId)?.lastTestStatus ?? "",
@@ -340,8 +427,8 @@ export function providerIdFromLabel(label: string): string {
   const slug = label
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
     .slice(0, 32);
   return slug || `provider_${Date.now().toString(36)}`;
 }
@@ -483,7 +570,7 @@ export async function saveAiProvider(
       `/keres_ai_providers?provider_id=eq.${encodeURIComponent(providerId)}&select=*&limit=1`,
     )
   )[0];
-  const baseUrl = (input.baseUrl ?? current?.base_url ?? "").trim().replace(/\/$/, "");
+  const baseUrl = normalizeAiBaseUrl(input.baseUrl ?? current?.base_url ?? "");
   if (!baseUrl.startsWith("https://")) {
     throw new AdminConfigError("AI_INVALID_URL", "Provider base URL must use https://");
   }
@@ -508,7 +595,10 @@ export async function saveAiProvider(
     enabled: input.enabled !== false,
     priority: Math.max(1, Math.min(9999, Math.floor(input.priority ?? current?.priority ?? 100))),
     supports_zdr: input.supportsZdr === true,
-    timeout_ms: Math.max(1000, Math.min(180_000, Math.floor(input.timeoutMs ?? current?.timeout_ms ?? 60_000))),
+    timeout_ms: Math.max(
+      1000,
+      Math.min(180_000, Math.floor(input.timeoutMs ?? current?.timeout_ms ?? 60_000)),
+    ),
     available_models: current?.available_models ?? [],
     models_fetched_at: current?.models_fetched_at ?? 0,
     updated_at_ms: Date.now(),
@@ -516,7 +606,11 @@ export async function saveAiProvider(
   if (!(await write(env, "keres_ai_providers", row))) {
     throw new AdminConfigError("AI_WRITE_FAILED", "Could not save the provider.", 500);
   }
-  await audit(env, { action: "ai.provider.save", target: providerId, detail: { priority: row.priority } });
+  await audit(env, {
+    action: "ai.provider.save",
+    target: providerId,
+    detail: { priority: row.priority },
+  });
   return providerView(row as AiProviderRow);
 }
 
@@ -542,17 +636,21 @@ export async function discoverAiModels(
   }
   let response: Response;
   try {
-    response = await fetchImpl(`${row.base_url.replace(/\/$/, "")}/models`, {
+    response = await fetchImpl(`${normalizeAiBaseUrl(row.base_url)}/models`, {
       headers: {
         authorization: `Bearer ${apiKey}`,
         accept: "application/json",
         ...(row.base_url.includes("opencode.ai")
-          ? { "x-opencode-session": `keres-models-${providerId}` }
+          ? { "x-opencode-session": `keres-models-${providerId}`, "x-opencode-client": "keres" }
           : {}),
       },
     });
   } catch {
-    throw new AdminConfigError("AI_MODELS_UNREACHABLE", "Could not reach the provider model list.", 502);
+    throw new AdminConfigError(
+      "AI_MODELS_UNREACHABLE",
+      "Could not reach the provider model list.",
+      502,
+    );
   }
   if (!response.ok) {
     throw new AdminConfigError(
@@ -570,9 +668,9 @@ export async function discoverAiModels(
   const source = Array.isArray(body)
     ? body
     : Array.isArray((body as { data?: unknown })?.data)
-      ? ((body as { data: unknown[] }).data)
+      ? (body as { data: unknown[] }).data
       : Array.isArray((body as { models?: unknown })?.models)
-        ? ((body as { models: unknown[] }).models)
+        ? (body as { models: unknown[] }).models
         : [];
   const models = source
     .map((entry) => {
@@ -654,6 +752,60 @@ async function secretValue(env: Env, ref: string): Promise<string> {
   return String((env as unknown as Record<string, unknown>)[key] ?? "");
 }
 
+export interface AiRouteSetting {
+  mode: "auto" | "pinned";
+  providerId: string;
+}
+
+/**
+ * Persists the operator's managed-AI route. A pin is only accepted when the
+ * provider exists, is enabled, and has a readable secret; otherwise the next
+ * request would fail with an opaque LLM_NOT_CONFIGURED at runtime.
+ */
+export async function setAiRoute(
+  env: Env,
+  input: { mode?: unknown; providerId?: unknown },
+): Promise<AiRouteSetting> {
+  const mode = input.mode === "pinned" ? "pinned" : "auto";
+  if (mode === "auto") {
+    const route: AiRouteSetting = { mode, providerId: "" };
+    await setRuntimeSetting(env, "ai_route", { ...route });
+    return route;
+  }
+  const providerId = typeof input.providerId === "string" ? input.providerId.trim() : "";
+  if (!/^[a-z0-9][a-z0-9_-]{1,40}$/.test(providerId)) {
+    throw new AdminConfigError(
+      "AI_INVALID_PROVIDER",
+      "Choose a provider before pinning managed AI.",
+      400,
+    );
+  }
+  const row = (
+    await rows<AiProviderRow>(
+      env,
+      `/keres_ai_providers?provider_id=eq.${encodeURIComponent(providerId)}&select=*&limit=1`,
+    )
+  )[0];
+  if (!row || !row.enabled) {
+    throw new AdminConfigError(
+      "AI_PROVIDER_UNAVAILABLE",
+      "That provider is missing or disabled.",
+      400,
+    );
+  }
+  const apiKey = await secretValue(env, row.api_key_ref);
+  if (!apiKey) {
+    throw new AdminConfigError(
+      "AI_PROVIDER_KEY_MISSING",
+      "Save the provider API key before pinning managed AI.",
+      400,
+    );
+  }
+  const route: AiRouteSetting = { mode, providerId };
+  await setRuntimeSetting(env, "ai_route", { ...route });
+  return route;
+}
+
 export async function loadManagedProviders(env: Env): Promise<ManagedProviderConfig[]> {
   const [found, route] = await Promise.all([
     rows<AiProviderRow>(env, "/keres_ai_providers?enabled=eq.true&select=*&order=priority.asc"),
@@ -670,7 +822,7 @@ export async function loadManagedProviders(env: Env): Promise<ManagedProviderCon
     out.push({
       id: row.provider_id,
       label: row.label,
-      baseUrl: row.base_url,
+      baseUrl: normalizeAiBaseUrl(row.base_url),
       model: row.model,
       apiKey,
       supportsZdr: row.supports_zdr,
@@ -678,6 +830,156 @@ export async function loadManagedProviders(env: Env): Promise<ManagedProviderCon
     });
   }
   return out;
+}
+
+export interface AiToolProbe {
+  scenario: string;
+  ok: boolean;
+  status: number;
+  message: string;
+}
+
+function redactProviderText(value: string): string {
+  return value
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{8,})\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
+function targetSchema(withOneOf: boolean): Record<string, unknown> {
+  if (!withOneOf) {
+    return {
+      type: "object",
+      properties: { ref: { type: "string" }, selector: { type: "string" } },
+    };
+  }
+  return {
+    type: "object",
+    oneOf: [
+      { type: "object", properties: { ref: { type: "string" } }, required: ["ref"] },
+      { type: "object", properties: { selector: { type: "string" } }, required: ["selector"] },
+    ],
+  };
+}
+
+/**
+ * Diagnoses whether a managed provider accepts the exact tool shapes Keres
+ * sends. Never returns the provider key; optional baseUrl lets the operator
+ * compare the current and legacy endpoints without changing stored config.
+ */
+export async function testAiProviderTools(
+  env: Env,
+  providerId: string,
+  options: { baseUrl?: string } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ baseUrl: string; model: string; probes: AiToolProbe[] }> {
+  const row = (
+    await rows<AiProviderRow>(
+      env,
+      `/keres_ai_providers?provider_id=eq.${encodeURIComponent(providerId)}&select=*&limit=1`,
+    )
+  )[0];
+  if (!row) throw new AdminConfigError("AI_NOT_FOUND", "Provider not found.", 404);
+  const apiKey = await secretValue(env, row.api_key_ref);
+  if (!apiKey) {
+    throw new AdminConfigError(
+      "AI_KEY_MISSING",
+      "Save the provider API key before testing tools.",
+      400,
+    );
+  }
+  const baseUrl = normalizeAiBaseUrl(options.baseUrl?.trim() || row.base_url);
+  if (!baseUrl.startsWith("https://")) {
+    throw new AdminConfigError("AI_INVALID_URL", "Provider base URL must use https://");
+  }
+  const model =
+    row.model ||
+    (Array.isArray(row.available_models) ? String(row.available_models[0]?.id ?? "") : "");
+  if (!model) {
+    throw new AdminConfigError("AI_MODEL_MISSING", "Choose a provider model first.", 400);
+  }
+  const tool = (name: string, target: Record<string, unknown>, required = true) => ({
+    type: "function",
+    function: {
+      name,
+      description: "Keres tool-schema compatibility probe.",
+      parameters: {
+        type: "object",
+        properties: { target },
+        ...(required ? { required: ["target"] } : {}),
+      },
+    },
+  });
+  const scenarios: Array<{ name: string; tools: unknown[] }> = [
+    {
+      name: "simple",
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "keres_probe",
+            description: "Return ok.",
+            parameters: {
+              type: "object",
+              properties: { ok: { type: "boolean" } },
+              required: ["ok"],
+            },
+          },
+        },
+      ],
+    },
+    { name: "oneOf_target", tools: [tool("keres_target_probe", targetSchema(true))] },
+    { name: "flat_target", tools: [tool("keres_target_probe", targetSchema(false))] },
+    {
+      name: "tool_count_45",
+      tools: Array.from({ length: 45 }, (_, index) =>
+        tool("keres_tool_" + String(index + 1), {
+          type: "object",
+          properties: { value: { type: "string" } },
+        }),
+      ),
+    },
+  ];
+  const probes: AiToolProbe[] = [];
+  for (const scenario of scenarios) {
+    let status = 0;
+    let message = "";
+    try {
+      const response = await fetchImpl(baseUrl.replace(/\/$/, "") + "/chat/completions", {
+        method: "POST",
+        headers: {
+          authorization: "Bearer " + apiKey,
+          "content-type": "application/json",
+          ...(baseUrl.includes("opencode.ai")
+            ? {
+                "x-opencode-session": "keres-tool-probe-" + Date.now(),
+                "x-opencode-client": "keres",
+              }
+            : {}),
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "user",
+              content: "Call the available Keres probe tool exactly once and return its result.",
+            },
+          ],
+          tools: scenario.tools,
+          max_tokens: 2048,
+          temperature: 0,
+        }),
+      });
+      status = response.status;
+      const body = await response.text();
+      message = body ? redactProviderText(body) : response.ok ? "Provider answered." : "";
+    } catch {
+      message = "Could not reach the provider.";
+    }
+    probes.push({ scenario: scenario.name, ok: status >= 200 && status < 300, status, message });
+  }
+  return { baseUrl, model, probes };
 }
 
 export async function testAiProvider(
@@ -695,7 +997,13 @@ export async function testAiProvider(
   const apiKey = await secretValue(env, row.api_key_ref);
   if (!apiKey) {
     const message = `No secret found for ${row.api_key_ref || "this provider"}.`;
-    await write(env, "keres_ai_providers", { last_test_ms: Date.now(), last_test_status: message }, "PATCH", `?provider_id=eq.${encodeURIComponent(providerId)}`);
+    await write(
+      env,
+      "keres_ai_providers",
+      { last_test_ms: Date.now(), last_test_status: message },
+      "PATCH",
+      `?provider_id=eq.${encodeURIComponent(providerId)}`,
+    );
     return { ok: false, status: 0, latencyMs: 0, message };
   }
   const started = Date.now();
@@ -706,7 +1014,7 @@ export async function testAiProvider(
         authorization: `Bearer ${apiKey}`,
         "content-type": "application/json",
         ...(row.base_url.includes("opencode.ai")
-          ? { "x-opencode-session": `keres-admin-test-${Date.now()}` }
+          ? { "x-opencode-session": `keres-admin-test-${Date.now()}`, "x-opencode-client": "keres" }
           : {}),
       },
       body: JSON.stringify({
@@ -725,11 +1033,21 @@ export async function testAiProvider(
       "PATCH",
       `?provider_id=eq.${encodeURIComponent(providerId)}`,
     );
-    await audit(env, { action: "ai.provider.test", target: providerId, detail: { ok, status: response.status } });
+    await audit(env, {
+      action: "ai.provider.test",
+      target: providerId,
+      detail: { ok, status: response.status },
+    });
     return { ok, status: response.status, latencyMs, message };
   } catch {
     const message = "Could not reach the provider.";
-    await write(env, "keres_ai_providers", { last_test_ms: Date.now(), last_test_status: message }, "PATCH", `?provider_id=eq.${encodeURIComponent(providerId)}`);
+    await write(
+      env,
+      "keres_ai_providers",
+      { last_test_ms: Date.now(), last_test_status: message },
+      "PATCH",
+      `?provider_id=eq.${encodeURIComponent(providerId)}`,
+    );
     return { ok: false, status: 0, latencyMs: Date.now() - started, message };
   }
 }
@@ -780,17 +1098,23 @@ export async function listAdminOrgs(env: Env, search = "", limit = 100): Promise
       "/keres_credit_wallets?select=*&limit=2000",
     ),
     rows<{ org_id: string }>(env, "/keres_memberships?select=org_id&status=eq.active&limit=5000"),
-    rows<{ workspace_id: string; org_id: string; name: string; status: string; settings: { personal?: boolean } }>(
-      env,
-      "/keres_workspaces?select=workspace_id,org_id,name,status,settings&limit=5000",
-    ),
+    rows<{
+      workspace_id: string;
+      org_id: string;
+      name: string;
+      status: string;
+      settings: { personal?: boolean };
+    }>(env, "/keres_workspaces?select=workspace_id,org_id,name,status,settings&limit=5000"),
   ]);
   const billingOf = new Map(billing.map((row) => [row.org_id, row]));
   const walletOf = new Map(wallets.map((row) => [row.org_id, row]));
   const membersOf = new Map<string, number>();
   for (const row of members) membersOf.set(row.org_id, (membersOf.get(row.org_id) ?? 0) + 1);
   return orgs
-    .filter((org) => !term || org.name.toLowerCase().includes(term) || org.org_id.toLowerCase().includes(term))
+    .filter(
+      (org) =>
+        !term || org.name.toLowerCase().includes(term) || org.org_id.toLowerCase().includes(term),
+    )
     .map((org) => {
       const bill = billingOf.get(org.org_id);
       const wallet = walletOf.get(org.org_id);
@@ -832,9 +1156,10 @@ export async function grantOrgPlan(
   days: number,
   nowMs: number,
 ): Promise<{ plan: string; creditsGranted: number; periodEndMs: number }> {
-  if (sku !== "plan_pro" && sku !== "plan_agency") {
-    throw new AdminConfigError("ORG_INVALID_PLAN", "Choose plan_pro or plan_agency.");
+  if (sku !== "plan_plus" && sku !== "plan_pro") {
+    throw new AdminConfigError("ORG_INVALID_PLAN", "Choose plan_plus or plan_pro.");
   }
+  const plan = sku === "plan_pro" ? "pro" : "plus";
   const product = productFor(sku);
   const periodEndMs = days > 0 ? nowMs + days * 86_400_000 : 0;
   const ok = await write(env, "keres_org_billing", {
@@ -849,11 +1174,12 @@ export async function grantOrgPlan(
     workspace_limit: product.workspaceLimit,
     updated_at: new Date(nowMs).toISOString(),
   });
-  if (!ok) throw new AdminConfigError("ORG_GRANT_FAILED", "Could not update organization billing.", 500);
+  if (!ok)
+    throw new AdminConfigError("ORG_GRANT_FAILED", "Could not update organization billing.", 500);
   await write(
     env,
     "keres_organizations",
-    { plan: "pro", updated_at: new Date(nowMs).toISOString() },
+    { plan, updated_at: new Date(nowMs).toISOString() },
     "PATCH",
     `?org_id=eq.${encodeURIComponent(orgId)}`,
   );
@@ -862,7 +1188,7 @@ export async function grantOrgPlan(
     `/keres_memberships?org_id=eq.${encodeURIComponent(orgId)}&status=eq.active&select=account_id`,
   );
   for (const member of members) {
-    await setAccountPlan(env, member.account_id, "pro", days, nowMs);
+    await setAccountPlan(env, member.account_id, plan, days, nowMs);
   }
   if (product.credits > 0) {
     await credits.replacePlan({
@@ -1029,8 +1355,14 @@ export async function getAdminOrgLedger(
   const cap = Math.max(1, Math.min(500, Math.floor(limit)));
   const encoded = encodeURIComponent(orgId);
   const [wallets, lots, holds, ledger, jobs, sessions, usage, invariants] = await Promise.all([
-    rows<Record<string, unknown>>(env, `/keres_credit_wallets?org_id=eq.${encoded}&select=*&limit=1`),
-    rows<Record<string, unknown>>(env, `/keres_credit_lots?org_id=eq.${encoded}&select=*&order=created_at_ms.asc`),
+    rows<Record<string, unknown>>(
+      env,
+      `/keres_credit_wallets?org_id=eq.${encoded}&select=*&limit=1`,
+    ),
+    rows<Record<string, unknown>>(
+      env,
+      `/keres_credit_lots?org_id=eq.${encoded}&select=*&order=created_at_ms.asc`,
+    ),
     rows<Record<string, unknown>>(
       env,
       `/keres_credit_holds?org_id=eq.${encoded}&select=*&order=created_at.desc&limit=${cap}`,
@@ -1051,7 +1383,10 @@ export async function getAdminOrgLedger(
       env,
       `/keres_cloud_usage?org_id=eq.${encoded}&select=id,org_id,workspace_id,machine_id,job_id,kind,started_at,ended_at,seconds&order=started_at.desc&limit=${cap}`,
     ),
-    rows<Record<string, unknown>>(env, `/v_org_credit_invariants?org_id=eq.${encoded}&select=*&limit=1`),
+    rows<Record<string, unknown>>(
+      env,
+      `/v_org_credit_invariants?org_id=eq.${encoded}&select=*&limit=1`,
+    ),
   ]);
   const wallet = wallets[0] ?? {};
   return {
@@ -1210,5 +1545,3 @@ export async function listAdminAudit(
     atMs: row.at_ms,
   }));
 }
-
-

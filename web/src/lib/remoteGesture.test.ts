@@ -21,7 +21,7 @@ describe("remote gesture translation", () => {
   });
 
   it("emits fixed wheel steps and keeps the remainder", () => {
-    expect(takeWheelSteps(120)).toEqual({ steps: [50, 50], remainder: 20 });
-    expect(takeWheelSteps(-75)).toEqual({ steps: [-50], remainder: -25 });
+    expect(takeWheelSteps(30)).toEqual({ steps: [12, 12], remainder: 6 });
+    expect(takeWheelSteps(-30)).toEqual({ steps: [-12, -12], remainder: -6 });
   });
 });

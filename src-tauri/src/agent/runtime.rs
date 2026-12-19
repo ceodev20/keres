@@ -6239,6 +6239,7 @@ mod tests {
             tool_calls: calls,
             input_tokens: Some(10),
             output_tokens: Some(5),
+            finish_reason: None,
         }
     }
 
@@ -7099,6 +7100,8 @@ mod tests {
             tool_calls: vec![],
             input_tokens: None,
             output_tokens: None,
+
+            finish_reason: None,
         }));
         let mut io = FakeIo::new(completions).with_page_urls(vec![
             "https://emailnator.com/inbox".to_string(),

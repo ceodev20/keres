@@ -1,29 +1,35 @@
 // Internal catalog. Users and the frontend see these SKUs only; providers are
 // mapped in `keres_billing_products` / env, never exposed.
+//
+// Pricing v2: Free / Plus / Pro. Pro workspaces are unlimited (-1). Always-On
+// is a single add-on priced per workspace; BYO servers are free and not sold.
 
-export type PlanSku = "plan_free" | "plan_pro" | "plan_agency";
-export type PackSku = "pack_10k" | "pack_60k" | "pack_150k";
-export type BillingSku = PlanSku | PackSku;
+export type PlanSku = "plan_free" | "plan_plus" | "plan_pro";
+export type PackSku = "pack_10k";
+export type AddonSku = "addon_always_on";
+export type BillingSku = PlanSku | PackSku | AddonSku;
 
 export interface CatalogProduct {
   sku: BillingSku;
-  kind: "plan" | "pack";
+  kind: "plan" | "pack" | "addon";
   name: string;
   priceCents: number;
   currency: string;
   credits: number;
   period: "month" | "none";
+  /** -1 means unlimited (Pro). */
   workspaceLimit: number;
   bonusPercent: number;
+  /** Managed Always-On workspaces included with the plan. */
+  alwaysOnIncluded: number;
 }
 
 export const CATALOG: CatalogProduct[] = [
-  { sku: "plan_free", kind: "plan", name: "Free", priceCents: 0, currency: "usd", credits: 0, period: "month", workspaceLimit: 1, bonusPercent: 0 },
-  { sku: "plan_pro", kind: "plan", name: "Pro", priceCents: 2900, currency: "usd", credits: 10000, period: "month", workspaceLimit: 5, bonusPercent: 0 },
-  { sku: "plan_agency", kind: "plan", name: "Agency", priceCents: 14900, currency: "usd", credits: 50000, period: "month", workspaceLimit: 20, bonusPercent: 0 },
-  { sku: "pack_10k", kind: "pack", name: "10,000 credits", priceCents: 1000, currency: "usd", credits: 10000, period: "none", workspaceLimit: 1, bonusPercent: 0 },
-  { sku: "pack_60k", kind: "pack", name: "60,000 credits", priceCents: 5000, currency: "usd", credits: 60000, period: "none", workspaceLimit: 1, bonusPercent: 20 },
-  { sku: "pack_150k", kind: "pack", name: "150,000 credits", priceCents: 10000, currency: "usd", credits: 150000, period: "none", workspaceLimit: 1, bonusPercent: 50 },
+  { sku: "plan_free", kind: "plan", name: "Free", priceCents: 0, currency: "usd", credits: 0, period: "month", workspaceLimit: 1, bonusPercent: 0, alwaysOnIncluded: 0 },
+  { sku: "plan_plus", kind: "plan", name: "Plus", priceCents: 1900, currency: "usd", credits: 10000, period: "month", workspaceLimit: 5, bonusPercent: 0, alwaysOnIncluded: 0 },
+  { sku: "plan_pro", kind: "plan", name: "Pro", priceCents: 4900, currency: "usd", credits: 50000, period: "month", workspaceLimit: -1, bonusPercent: 0, alwaysOnIncluded: 1 },
+  { sku: "pack_10k", kind: "pack", name: "10,000 credits", priceCents: 1000, currency: "usd", credits: 10000, period: "none", workspaceLimit: 1, bonusPercent: 0, alwaysOnIncluded: 0 },
+  { sku: "addon_always_on", kind: "addon", name: "Always-On Workspace", priceCents: 1900, currency: "usd", credits: 0, period: "month", workspaceLimit: 1, bonusPercent: 0, alwaysOnIncluded: 1 },
 ];
 
 export function isSku(value: unknown): value is BillingSku {
@@ -40,4 +46,12 @@ export function isPlanSku(sku: BillingSku): sku is PlanSku {
 
 export function isPackSku(sku: BillingSku): sku is PackSku {
   return sku.startsWith("pack_");
+}
+
+export function isAddonSku(sku: BillingSku): sku is AddonSku {
+  return sku === "addon_always_on";
+}
+
+export function isUnlimitedWorkspaces(limit: number): boolean {
+  return limit < 0;
 }

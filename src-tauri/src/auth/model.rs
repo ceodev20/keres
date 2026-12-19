@@ -13,6 +13,11 @@ use serde::{Deserialize, Serialize};
 /// Free profiles before Pro is required (ADR-038 D1: the pricing table is
 /// the contract; was 5 under ADR-031 D4).
 pub const FREE_PROFILE_CAP: usize = 3;
+/// Profiles available without an account (Guest). Existing guests keep their
+/// profiles; only new creation above this cap is blocked.
+pub const GUEST_PROFILE_CAP: usize = 2;
+/// Guest is one install. Enforced from the install id, not account devices.
+pub const GUEST_DEVICE_CAP: usize = 1;
 /// Registered devices per account on the Free plan (user decision, Oct 2026:
 /// Free covers a personal pair of machines; Pro is unlimited). Pro has no
 /// cap — abuse is handled by device approval + the anomaly ladder, not a
@@ -27,13 +32,14 @@ pub const STALE_AFTER_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Schema version for persisted auth files. Bumped only additively.
 pub const AUTH_SCHEMA_VERSION: u32 = 1;
 /// Current entitlement plan schema. A future Team tier is additive.
-pub const PLAN_VERSION: u32 = 1;
+pub const PLAN_VERSION: u32 = 2;
 
-/// Billing plan. Only Free/Pro exist in Stage 26 (ADR-031 D4).
+/// Billing plan: Free, Plus, or Pro. Guest is the signed-out local mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Plan {
     Free,
+    Plus,
     Pro,
 }
 
@@ -41,8 +47,14 @@ impl Plan {
     pub fn as_str(&self) -> &'static str {
         match self {
             Plan::Free => "free",
+            Plan::Plus => "plus",
             Plan::Pro => "pro",
         }
+    }
+
+    /// Paid plans unlock the premium feature gates (Plus and Pro).
+    pub fn is_paid(&self) -> bool {
+        !matches!(self, Plan::Free)
     }
 }
 
@@ -144,8 +156,10 @@ impl Entitlement {
         }
     }
 
+    /// Paid gate: Plus and Pro both unlock the premium features the desktop
+    /// itself enforces. Server-side quotas still distinguish Plus from Pro.
     pub fn is_pro(&self) -> bool {
-        self.plan == Plan::Pro
+        self.plan.is_paid()
     }
 }
 

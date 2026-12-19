@@ -13,11 +13,11 @@ vi.mock("./humanRecording", () => ({
 const target = {
   selector: "main h3",
   tag: "h3",
-  text: "Welcome to the Nigerian Forum",
+  text: "Welcome to the Example Forum",
   role: null,
   name: null,
   href: null,
-  html: "<h3>Welcome to the Nigerian Forum</h3>",
+  html: "<h3>Welcome to the Example Forum</h3>",
 };
 
 const base = {
@@ -43,7 +43,7 @@ describe("stepAuthoring target grounding", () => {
       hash: "proof_hash",
       verified: true,
       syntaxOk: true,
-      output: "Welcome to the Nigerian Forum",
+      output: "Welcome to the Example Forum",
     });
 
     const preview = await authorStep(base);
@@ -246,7 +246,7 @@ describe("stepAuthoring target grounding", () => {
   it("retries the target recipe when refining a prior AI judgment", async () => {
     const previous: AuthoringPreview = {
       kind: "judgment",
-      output: '{"text": "Nairaland Forum"}',
+      output: '{"text": "Example Forum"}',
       vars: {},
       materialized: [],
       connectorCalls: [],
@@ -256,7 +256,7 @@ describe("stepAuthoring target grounding", () => {
       hash: "picked_hash",
       verified: true,
       syntaxOk: true,
-      output: "Welcome to the Nigerian Forum",
+      output: "Welcome to the Example Forum",
     });
 
     const preview = await refineStep(base, previous, "use the Rhai script");

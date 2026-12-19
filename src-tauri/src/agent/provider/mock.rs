@@ -55,6 +55,8 @@ impl MockAdapter {
             }],
             input_tokens: Some(1),
             output_tokens: Some(1),
+
+            finish_reason: None,
         }])
     }
 }

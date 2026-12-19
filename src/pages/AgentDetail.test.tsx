@@ -170,9 +170,9 @@ describe("AgentDetail", () => {
     expect(await screen.findByTestId("run-history")).toBeInTheDocument();
     expect(screen.getByTestId("delete-run-exec_1")).toBeInTheDocument();
     expect(screen.getByTestId("clear-history")).toBeInTheDocument();
-    // Billed spend renders on the run line: 1200+300 tok, 6000 micro = $0.0060.
+    // Primary run line shows token usage only; provider estimates stay in details.
     expect(
-      screen.getByText((content) => content.includes("1.5k tok · $0.0060")),
+      screen.getByText((content) => content.includes("1.5k tok")),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("delete-run-exec_1"));

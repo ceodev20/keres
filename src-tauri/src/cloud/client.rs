@@ -152,6 +152,27 @@ impl CloudClient {
         Ok(())
     }
 
+    /// Reports a workflow alert from a cloud runner. Machine-token auth;
+    /// the control plane resolves the account and workspace.
+    pub fn send_notification(&self, body: serde_json::Value) -> Result<(), KeresError> {
+        self.request("POST", "/v1/cloud/notifications")
+            .send_json(body)
+            .map_err(transport_error)?;
+        Ok(())
+    }
+
+    /// Latest encrypted bundle for an always-on runner (machine token).
+    pub fn latest_bundle(&self) -> Result<Option<serde_json::Value>, KeresError> {
+        let response = self
+            .request("GET", "/v1/cloud/runner/bundle")
+            .call()
+            .map_err(transport_error)?;
+        let body: serde_json::Value = response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(body.get("bundle").cloned().filter(|value| !value.is_null()))
+    }
+
     pub fn download_bundle(&self, path: &str, destination: &Path) -> Result<(), KeresError> {
         let response = self.request("GET", path).call().map_err(transport_error)?;
         let mut reader = response.into_reader();
@@ -174,6 +195,7 @@ impl CloudClient {
         bytes: u64,
         data_key_b64: &str,
         bundle_bytes: &[u8],
+        session_id: &str,
     ) -> Result<String, KeresError> {
         #[derive(serde::Deserialize)]
         #[serde(rename_all = "camelCase")]
@@ -204,11 +226,12 @@ impl CloudClient {
                 "keyMode": "escrow",
                 "dataKeyB64": data_key_b64,
                 "source": "cloud",
+                "sessionId": session_id,
             }))
             .map_err(transport_error)?
             .into_json()
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
-        if bundle_bytes.len() > 10_000_000 {
+        if bundle_bytes.len() > 90_000_000 {
             let started: Started = self
                 .request(
                     "POST",
@@ -242,18 +265,30 @@ impl CloudClient {
                     "etag": part.etag,
                 }));
             }
-            self.request(
-                "POST",
-                &format!("{}/complete", synced.upload_path.trim_end_matches('/')),
-            )
-            .timeout(Duration::from_secs(120))
-            .send_json(serde_json::json!({
-                "uploadId": started.upload_id,
-                "parts": parts,
-            }))
-            .map_err(transport_error)?;
+            let complete_path = format!("{}/complete", synced.upload_path.trim_end_matches('/'));
+            let complete_path = if session_id.is_empty() {
+                complete_path
+            } else {
+                format!("{complete_path}?sessionId={}", encode_query(session_id))
+            };
+            self.request("POST", &complete_path)
+                .timeout(Duration::from_secs(120))
+                .send_json(serde_json::json!({
+                    "uploadId": started.upload_id,
+                    "parts": parts,
+                }))
+                .map_err(transport_error)?;
         } else {
-            self.request("POST", &synced.upload_path)
+            let upload_path = if session_id.is_empty() {
+                synced.upload_path.clone()
+            } else {
+                format!(
+                    "{}?sessionId={}",
+                    synced.upload_path,
+                    encode_query(session_id)
+                )
+            };
+            self.request("POST", &upload_path)
                 .timeout(Duration::from_secs(300))
                 .set("content-type", "application/octet-stream")
                 .send_bytes(bundle_bytes)
@@ -262,8 +297,39 @@ impl CloudClient {
         Ok(synced.bundle_id)
     }
 
+    /// Reports interactive browser startup progress or a safe failure reason.
+    pub fn mark_session_phase(
+        &self,
+        session_id: &str,
+        phase: &str,
+        error_code: &str,
+        error_message: &str,
+    ) -> Result<(), KeresError> {
+        self.request(
+            "POST",
+            &format!(
+                "/v1/cloud/runner/sessions/{}/phase",
+                encode_query(session_id)
+            ),
+        )
+        .timeout(Duration::from_secs(10))
+        .send_json(serde_json::json!({
+            "phase": phase,
+            "errorCode": error_code,
+            "errorMessage": error_message,
+        }))
+        .map_err(transport_error)?;
+        Ok(())
+    }
+
     /// Acknowledges that an interactive session exported its profile state.
-    pub fn mark_session_state(&self, session_id: &str, bundle_id: &str) -> Result<(), KeresError> {
+    pub fn mark_session_state(
+        &self,
+        session_id: &str,
+        bundle_id: &str,
+        status: &str,
+        error_message: &str,
+    ) -> Result<(), KeresError> {
         self.request(
             "POST",
             &format!(
@@ -271,8 +337,12 @@ impl CloudClient {
                 encode_query(session_id)
             ),
         )
-        .timeout(Duration::from_secs(30))
-        .send_json(serde_json::json!({ "bundleId": bundle_id }))
+        .timeout(Duration::from_secs(10))
+        .send_json(serde_json::json!({
+            "bundleId": bundle_id,
+            "status": status,
+            "errorMessage": error_message,
+        }))
         .map_err(transport_error)?;
         Ok(())
     }

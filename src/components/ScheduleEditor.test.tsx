@@ -7,6 +7,8 @@ import type { TaskDefinition, TaskSchedule } from "../types";
 const mock = vi.hoisted(() => ({
   state: {
     busyId: null as string | null,
+    error: null as string | null,
+    clearError: vi.fn(),
     setSchedule: vi.fn(async () => true),
     pauseSchedule: vi.fn(async () => true),
     resumeSchedule: vi.fn(async () => true),
@@ -63,6 +65,7 @@ function dailySchedule(): TaskSchedule {
 
 describe("ScheduleEditor", () => {
   beforeEach(() => {
+    mock.state.error = null;
     Object.values(mock.state).forEach((value) => {
       if (typeof value === "function") value.mockClear();
     });
@@ -88,8 +91,7 @@ describe("ScheduleEditor", () => {
   it("saves a schedule through the store and collapses", async () => {
     render(<ScheduleEditor task={taskWithoutSchedule()} />);
     fireEvent.click(screen.getByTestId("schedule-open-task_a"));
-    // The open button unmounts once the form shows, so this is the Save button.
-    fireEvent.click(screen.getByText("Schedule"));
+    fireEvent.click(screen.getByTestId("schedule-save-task_a"));
     await waitFor(() => expect(mock.state.setSchedule).toHaveBeenCalled());
     const calls = mock.state.setSchedule.mock.calls as unknown as [string, object][];
     expect(calls[0]![0]).toBe("task_a");
@@ -141,7 +143,8 @@ describe("ScheduleEditor", () => {
     };
     render(<ScheduleEditor task={task} />);
     fireEvent.click(screen.getByTestId("schedule-change-task_a"));
-    expect(screen.getByTestId("schedule-change-form-task_a")).toBeInTheDocument();
+    expect(screen.getByTestId("schedule-dialog-task_a")).toBeInTheDocument();
+    expect(screen.getByTestId("schedule-form-task_a")).toBeInTheDocument();
   });
 
   it("read-only summary in compact rows", () => {
@@ -153,5 +156,46 @@ describe("ScheduleEditor", () => {
     render(<ScheduleEditor task={task} allowEdit={false} />);
     expect(screen.getByTestId("schedule-task_a")).toHaveTextContent(/every day/i);
     expect(screen.queryByTestId("schedule-pause-task_a")).toBeNull();
+  });
+
+  it("labels terminal tasks Schedule again and blocks running tasks", () => {
+    const completed = {
+      ...taskWithoutSchedule(),
+      status: "completed" as const,
+    };
+    const { rerender } = render(<ScheduleEditor task={completed} />);
+    expect(screen.getByTestId("schedule-open-task_a")).toHaveTextContent(/schedule again/i);
+
+    const running = {
+      ...taskWithoutSchedule(),
+      status: "running" as const,
+    };
+    rerender(<ScheduleEditor task={running} />);
+    expect(screen.getByTestId("schedule-open-task_a")).toBeDisabled();
+  });
+
+  it("keeps the dialog open and shows the error when saving fails", async () => {
+    mock.state.error = "stop the task before scheduling it";
+    mock.state.setSchedule.mockResolvedValueOnce(false);
+    render(<ScheduleEditor task={taskWithoutSchedule()} />);
+    fireEvent.click(screen.getByTestId("schedule-open-task_a"));
+    fireEvent.click(screen.getByTestId("schedule-save-task_a"));
+    await waitFor(() => expect(mock.state.setSchedule).toHaveBeenCalled());
+    expect(screen.getByTestId("schedule-dialog-task_a")).toBeInTheDocument();
+    expect(screen.getByTestId("schedule-error-task_a")).toHaveTextContent(
+      "stop the task before scheduling it",
+    );
+  });
+
+  it("offers Schedule again on an ended schedule", () => {
+    const task = {
+      ...taskWithoutSchedule(),
+      status: "expired" as const,
+      schedule: dailySchedule(),
+    };
+    render(<ScheduleEditor task={task} />);
+    expect(screen.getByTestId("schedule-task_a")).toHaveTextContent(/ended/i);
+    fireEvent.click(screen.getByTestId("schedule-again-task_a"));
+    expect(screen.getByTestId("schedule-dialog-task_a")).toBeInTheDocument();
   });
 });

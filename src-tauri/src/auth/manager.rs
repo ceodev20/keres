@@ -20,6 +20,7 @@ use super::entitlements::{self, REFRESH_TOKEN_CREDENTIAL_ID};
 use super::model::{
     AuthSession, AuthStatusDto, ClaimOutcome, Device, DeviceDto, Entitlement, Feature, Plan,
     SignInLink, AUTH_SCHEMA_VERSION, FREE_DEVICE_CAP, FREE_PROFILE_CAP, GRACE_PERIOD_MS,
+    GUEST_PROFILE_CAP,
 };
 use super::provider::{
     AuthProvider, BackendMode, DeviceInfo, DeviceStatus, MockAuthProvider, PendingLink,
@@ -36,6 +37,19 @@ const LINK_TTL_MS: u64 = 10 * 60 * 1000;
 /// 10 minutes while the app runs, plus one shot per CLI invocation. Coarse
 /// enough to stay telemetry, prompt enough that operator action lands.
 const HEARTBEAT_EVERY_MS: u64 = 10 * 60 * 1000;
+
+/// Safe, fixed messages for managed-route failures. The body and provider
+/// details stay server-side so a managed route cannot leak what backs it.
+fn managed_status_message(status: u16) -> &'static str {
+    match status {
+        400 => "Managed AI could not accept that request.",
+        402 => "Managed AI credits are exhausted for this workspace.",
+        408 | 429 => "Managed AI is busy right now. Try again shortly.",
+        503 => "Managed AI is not configured on this server yet.",
+        504 | 520 | 522 | 523 | 524 => "Managed AI took too long on this step. Try again.",
+        _ => "Managed AI is temporarily unavailable.",
+    }
+}
 
 /// Free-trial integration runs per calendar month (ADR-039). Sized as a
 /// taste — roughly two to three real workflows — not an allowance.
@@ -244,11 +258,10 @@ impl AuthManager {
                         .flatten()
                         .map(|(_, value)| value);
                     if current.as_deref() != Some(refresh.as_str()) {
-                        if let Err(error) = self.credentials.set(
-                            REFRESH_TOKEN_CREDENTIAL_ID,
-                            &account.id,
-                            &refresh,
-                        ) {
+                        if let Err(error) =
+                            self.credentials
+                                .set(REFRESH_TOKEN_CREDENTIAL_ID, &account.id, &refresh)
+                        {
                             log::info!("auth rotated refresh token persist failed: {error}");
                         }
                     }
@@ -810,6 +823,11 @@ impl AuthManager {
             .unwrap_or(false)
     }
 
+    /// Stable local install id, used to gate the monthly Free AI allowance.
+    pub fn install_id(&self) -> String {
+        self.device_info().install_id
+    }
+
     fn current_entitlement(&self) -> Entitlement {
         let now = self.now();
         let cached = self
@@ -898,7 +916,7 @@ impl AuthManager {
             profile_cap: if signed_in {
                 entitlement.profile_cap
             } else {
-                Some(FREE_PROFILE_CAP)
+                Some(GUEST_PROFILE_CAP)
             },
             sync_available: signed_in && entitlement.sync_enabled,
             // ADR-038 D1: the CLI is free, signed in or not (local-first:
@@ -1260,12 +1278,16 @@ impl AuthManager {
         if entitlement.is_pro() {
             return Ok(());
         }
-        let cap = entitlement.profile_cap.unwrap_or(FREE_PROFILE_CAP);
+        let (cap, label) = if self.is_signed_in() {
+            (entitlement.profile_cap.unwrap_or(FREE_PROFILE_CAP), "Free")
+        } else {
+            (GUEST_PROFILE_CAP, "Guest")
+        };
         if existing_count < cap {
             return Ok(());
         }
         Err(KeresError::entitlement_required(format!(
-            "profile limit reached: Free includes {cap} profiles — delete one or upgrade to Pro for unlimited"
+            "profile limit reached: {label} includes {cap} profiles — delete one or sign in or upgrade to Plus for unlimited"
         )))
     }
 
@@ -1306,8 +1328,104 @@ impl AuthManager {
         self.provider.inner_name()
     }
 
+    /// Authenticated Keres-managed AI request. The server owns provider keys,
+    /// routing, and metering; the desktop receives only the OpenAI-compatible
+    /// result body. No provider/model metadata is returned or logged.
+    pub fn managed_chat(
+        &self,
+        workspace_id: &str,
+        body: serde_json::Value,
+        timeout_secs: u64,
+    ) -> Result<serde_json::Value, KeresError> {
+        if !is_safe_id(workspace_id) {
+            return Err(KeresError::invalid_argument(
+                "workspace reference is invalid",
+            ));
+        }
+        let base = self
+            .backend_info()
+            .url
+            .ok_or_else(KeresError::backend_not_configured)?;
+        let token = self
+            .personal_feed_token()
+            .ok_or_else(KeresError::auth_required)?;
+        let url = format!("{}/v1/llm/chat", base.trim_end_matches('/'));
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(timeout_secs.clamp(20, 300)))
+            .build();
+        let response = agent
+            .post(&url)
+            .set("authorization", &format!("Bearer {token}"))
+            .set("content-type", "application/json")
+            .send_json(body);
+        match response {
+            Ok(response) => response
+                .into_json::<serde_json::Value>()
+                .map_err(|_| KeresError::internal("Managed AI returned an invalid reply")),
+            Err(ureq::Error::Status(401 | 403, _)) => Err(KeresError::auth_required()),
+            Err(ureq::Error::Status(402, _)) => Err(KeresError::entitlement_required(
+                "Managed AI credits are used up — upgrade to Plus or use your own key.",
+            )),
+            Err(ureq::Error::Status(status, _)) => {
+                // Never relay upstream details: a managed route must not leak
+                // the concrete provider or model behind it.
+                Err(KeresError::new(
+                    "MANAGED_AI_UNAVAILABLE",
+                    crate::errors::ErrorCategory::Agent,
+                    managed_status_message(status).to_string(),
+                )
+                .with_context(format!("status {status}")))
+            }
+            Err(_) => Err(KeresError::new(
+                "MANAGED_AI_UNAVAILABLE",
+                crate::errors::ErrorCategory::Agent,
+                "Managed AI is temporarily unavailable",
+            )),
+        }
+    }
+
     /// Authenticated tenancy request against the account server. Returns only
     /// JSON service metadata; never tokens, cookies, or workspace contents.
+    /// Unauthenticated request for public endpoints (pricing catalog). Uses
+    /// the configured backend URL, falling back to the default public backend
+    /// so signed-out/local installs can still show plans.
+    fn public_call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, KeresError> {
+        let info = self.backend_info();
+        let base = info.url.unwrap_or(info.default_url);
+        let url = format!("{}{}", base.trim_end_matches('/'), path);
+        let agent = ureq::AgentBuilder::new()
+            .timeout(std::time::Duration::from_secs(20))
+            .build();
+        let request = match method {
+            "POST" => agent.post(&url),
+            "PUT" => agent.put(&url),
+            "PATCH" => agent.patch(&url),
+            "DELETE" => agent.delete(&url),
+            _ => agent.get(&url),
+        }
+        .set("content-type", "application/json");
+        let response = match body {
+            Some(value) => request.send_json(value),
+            None => request.call(),
+        };
+        match response {
+            Ok(response) => response
+                .into_json::<serde_json::Value>()
+                .map_err(|_| KeresError::internal("the account server returned an invalid reply")),
+            Err(ureq::Error::Status(status, _)) => Err(KeresError::internal(format!(
+                "public request failed ({status})"
+            ))),
+            Err(_) => Err(KeresError::internal(
+                "the account server is unavailable right now",
+            )),
+        }
+    }
+
     fn tenancy_call(
         &self,
         method: &str,
@@ -1580,9 +1698,11 @@ impl AuthManager {
         self.tenancy_call("GET", &format!("/v1/orgs/{}/credits", encode(org_id)), None)
     }
 
-    /// Internal billing catalog (plans + credit packs). Provider-neutral.
+    /// Public billing catalog (plans + credit top-up + add-on). This is
+    /// readable before sign-in or with no backend configured so the pricing
+    /// table always renders; checkout and summary remain auth-gated.
     pub fn billing_catalog(&self) -> Result<serde_json::Value, KeresError> {
-        self.tenancy_call("GET", "/v1/billing/catalog", None)
+        self.public_call("GET", "/v1/billing/catalog", None)
     }
 
     /// Current plan and credit balance for an organization the caller owns.
@@ -2017,10 +2137,12 @@ mod tests {
         let status = manager.status();
         assert!(!status.signed_in);
         assert_eq!(status.plan, "free");
-        assert_eq!(status.profile_cap, Some(FREE_PROFILE_CAP));
-        // ADR-038 D1: the table contracts 3 free profiles.
+        assert_eq!(status.profile_cap, Some(GUEST_PROFILE_CAP));
+        // Guest is 2 profiles / 1 install; Free accounts get 3 / 2.
+        assert_eq!(GUEST_PROFILE_CAP, 2);
         assert_eq!(FREE_PROFILE_CAP, 3);
-        assert!(manager.check_profile_create(2).is_ok());
+        assert!(manager.check_profile_create(1).is_ok());
+        assert!(manager.check_profile_create(2).is_err());
         assert_eq!(
             manager.check_profile_create(3).unwrap_err().code,
             "ENTITLEMENT_REQUIRED"
@@ -2747,5 +2869,28 @@ mod tests {
         // The old mock link belongs to the previous server: unknown now.
         let error = manager.poll_sign_in(&link.link_id).unwrap_err();
         assert_eq!(error.code, "IPC_INVALID_ARGUMENT");
+    }
+}
+
+#[cfg(test)]
+mod managed_status_tests {
+    use super::managed_status_message;
+
+    #[test]
+    fn managed_status_messages_are_safe_and_actionable() {
+        assert_eq!(
+            managed_status_message(503),
+            "Managed AI is not configured on this server yet."
+        );
+        assert_eq!(
+            managed_status_message(402),
+            "Managed AI credits are exhausted for this workspace."
+        );
+        assert_eq!(
+            managed_status_message(429),
+            "Managed AI is busy right now. Try again shortly."
+        );
+        assert!(!managed_status_message(500).contains("deepseek"));
+        assert!(!managed_status_message(500).contains("openrouter"));
     }
 }

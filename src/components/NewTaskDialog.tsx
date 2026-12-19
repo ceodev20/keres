@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { ListPlus, Video } from "lucide-react";
 
 import { useHumanRecordingStore } from "../stores/humanRecordingStore";
+import { useHumanRecorderDraft } from "../stores/humanRecorderDraftStore";
 import { useTaskStore } from "../stores/taskStore";
+import { useWatchStore } from "../stores/watchStore";
 import { resolveRecordingOwner } from "../services/recordingTask";
 import type { DeliveryChannel, HumanRecording, ScheduleRequest } from "../types";
 import { Button, Field, Input, Modal, Select, Switch } from "./ui";
@@ -38,6 +40,8 @@ export function NewTaskDialog({
 }) {
   const recordings = useHumanRecordingStore((state) => state.recordings);
   const loadRecordings = useHumanRecordingStore((state) => state.load);
+  const watchDraft = useHumanRecorderDraft((state) => state.watchDraft);
+  const watchDraftRecordingId = useHumanRecorderDraft((state) => state.watchDraftRecordingId);
 
   const [name, setName] = useState("");
   const [recordingId, setRecordingId] = useState("");
@@ -47,6 +51,8 @@ export function NewTaskDialog({
   const [doneId, setDoneId] = useState<string | null>(null);
   const [remoteAlerts, setRemoteAlerts] = useState(true);
   const [alertChannels, setAlertChannels] = useState<DeliveryChannel[]>([]);
+  const [watchAfterCreate, setWatchAfterCreate] = useState(false);
+  const [watchError, setWatchError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -77,6 +83,14 @@ export function NewTaskDialog({
   const recording: HumanRecording | undefined = recordings.find(
     (entry) => entry.recordingId === recordingId,
   );
+  const availableWatch =
+    watchDraft && watchDraftRecordingId === recordingId ? watchDraft : null;
+  const watchMatchesRecording = availableWatch !== null;
+  useEffect(() => {
+    if (!open) return;
+    setWatchAfterCreate(watchMatchesRecording);
+    setWatchError(null);
+  }, [open, recordingId, watchMatchesRecording]);
   // Pure replays need no AI provider: when no agent exists, a local replay
   // owner is used. AI steps inside the workflow still need one at run time.
   const canSave = name.trim().length > 0 && recording !== undefined && !saving;
@@ -89,6 +103,10 @@ export function NewTaskDialog({
       const ownerId = await resolveRecordingOwner(recording);
       if (!ownerId) return;
       const tasks = useTaskStore.getState();
+      const watch =
+        watchAfterCreate && availableWatch
+          ? { ...availableWatch, watcherId: `watch_${Date.now()}` }
+          : null;
       const task =
         scheduled && when
           ? await tasks.scheduleRecordingReplay({
@@ -105,8 +123,19 @@ export function NewTaskDialog({
               name: name.trim(),
               agentId: ownerId,
               recordingId: recording.recordingId,
+              ...(watch ? { watches: [watch] } : {}),
             });
-      if (task) setDoneId(task.id);
+      if (task) {
+        setDoneId(task.id);
+        if (watch) {
+          const armed = await useWatchStore.getState().arm(task.id);
+          if (!armed) {
+            setWatchError(
+              useWatchStore.getState().error ?? "Task created, but the watch could not start.",
+            );
+          }
+        }
+      }
     } finally {
       setSaving(false);
     }
@@ -146,11 +175,16 @@ export function NewTaskDialog({
     >
       <div className="space-y-3" data-testid="new-task-dialog">
         {doneId ? (
-          <p className="text-sm text-text">
-            {startScheduled
-              ? "Schedule created. Find it under Schedules to run it now or change when it fires."
-              : "Task created. Find it under Tasks to run it now."}
-          </p>
+          <div className="space-y-2">
+            <p className="text-sm text-text">
+              {startScheduled
+                ? "Schedule created. Find it under Schedules to run it now or change when it fires."
+                : watchAfterCreate && availableWatch && !watchError
+                  ? "Task created and watching. Find it under Tasks to run it or manage the watch."
+                  : "Task created. Find it under Tasks to run it now."}
+            </p>
+            {watchError ? <p className="text-xs text-danger">{watchError}</p> : null}
+          </div>
         ) : (
           <>
             <Field label={startScheduled ? "Schedule name" : "Name"} htmlFor="new-task-name">
@@ -208,6 +242,33 @@ export function NewTaskDialog({
                 </Button>
               </div>
             </Field>
+            {availableWatch ? (
+              <div
+                className="rounded-xl border border-brand-500/30 bg-brand-500/5 px-3 py-2.5"
+                data-testid="new-task-watch"
+              >
+                <div className="flex items-center gap-3">
+                  <Switch
+                    checked={watchAfterCreate}
+                    onChange={(next) => {
+                      setWatchAfterCreate(next);
+                      setWatchError(null);
+                    }}
+                    label="Watch this page"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-text">Watch this page</p>
+                    <p
+                      className="truncate text-[11px] text-muted"
+                      
+                    >
+                      New items in the watched area
+                    </p>
+                  </div>
+                </div>
+                {watchError ? <p className="mt-1 text-xs text-danger">{watchError}</p> : null}
+              </div>
+            ) : null}
             {!startScheduled && allowSchedule ? (
               <div className="flex items-center gap-3">
                 <Switch checked={scheduled} onChange={setScheduled} label="Run on a schedule" />
@@ -238,3 +299,4 @@ export function NewTaskDialog({
     </Modal>
   );
 }
+

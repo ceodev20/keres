@@ -1,5 +1,5 @@
 export interface Entitlement {
-  plan: "free" | "pro";
+  plan: "free" | "plus" | "pro";
   cloudEnabled: boolean;
   profileCap: number | null;
   cloudPack?: string;
@@ -54,6 +54,8 @@ export interface CloudJob {
   state: string;
   errorCode: string | null;
   summary: string;
+  progressPhase?: string;
+  progressUpdatedAtMs?: number;
   createdAtMs: number;
   startedAtMs: number | null;
   finishedAtMs: number | null;
@@ -212,4 +214,15 @@ export interface AppNotification {
   createdAtMs?: number;
   createdAt?: string;
   read?: boolean;
+}
+export interface RemoteLoginStatus {
+  sessionId: string;
+  state: string;
+  phase?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  expiresAtMs: number;
+  stateStatus?: string;
+  stateError?: string;
+  stateSavedAtMs?: number;
 }

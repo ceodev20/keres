@@ -187,6 +187,19 @@ impl EngineManager for crate::engines::gecko::camoufox::manager::CamoufoxRuntime
         self.install()
     }
 
+    fn install_with_context(
+        &self,
+        context: &crate::engines::EngineInstallContext,
+    ) -> Result<crate::engines::EngineInstallResult, crate::errors::KeresError> {
+        crate::engines::gecko::camoufox::manager::CamoufoxRuntimeManager::install_with_context(
+            self, context,
+        )
+    }
+
+    fn partial_download(&self) -> Option<crate::engines::EnginePartialDownload> {
+        crate::engines::gecko::camoufox::manager::CamoufoxRuntimeManager::partial_download(self)
+    }
+
     fn latest_version(&self) -> Result<String, crate::errors::KeresError> {
         self.latest_version()
     }

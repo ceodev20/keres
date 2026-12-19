@@ -29,9 +29,13 @@ const mock = vi.hoisted(() => {
     state: {
       tasks: [] as TaskDefinition[],
       busyId: null as string | null,
+      error: null as string | null,
       run: vi.fn(),
       pauseSchedule: vi.fn(),
       resumeSchedule: vi.fn(),
+      enableSchedule: vi.fn(),
+      setSchedule: vi.fn(async () => true),
+      clearError: vi.fn(),
     },
   };
 });
@@ -104,18 +108,18 @@ describe("SchedulesTab", () => {
     mock.state.tasks = [daily("task_a")];
     render(<SchedulesTab onNewTask={() => undefined} />);
     // Closed by default; opens in place, never jumps tabs.
-    expect(screen.queryByTestId("schedule-editor-task_a")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("schedule-dialog-task_a")).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("schedule-edit-task_a"));
-    expect(screen.getByTestId("schedule-editor-task_a")).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("schedule-edit-task_a"));
-    expect(screen.queryByTestId("schedule-editor-task_a")).not.toBeInTheDocument();
+    expect(screen.getByTestId("schedule-dialog-task_a")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.queryByTestId("schedule-dialog-task_a")).not.toBeInTheDocument();
   });
 
   it("offers task creation in place when no schedule exists yet", () => {
     const onNewTask = vi.fn();
     render(<SchedulesTab onNewTask={onNewTask} />);
-    expect(screen.getByText(/No schedules yet/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByText(/New schedule/i));
+    expect(screen.getByText(/No scheduled tasks yet/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/New scheduled task/i));
     expect(onNewTask).toHaveBeenCalled();
   });
 });

@@ -275,6 +275,27 @@ impl ProfileManager {
     /// The engine preference (including `automatic`) is resolved by the engine
     /// selector; `automatic` picks the best compatible available engine.
     pub fn launch(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        self.launch_with_headless(id, None)
+    }
+
+    /// Launches a profile with a visible window regardless of the profile's
+    /// saved headless preference. Used by the cloud browser, where a headless
+    /// process would connect to noVNC as an empty black screen.
+    pub fn launch_headed(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        self.launch_with_headless(id, Some(false))
+    }
+
+    /// Starts a hidden runtime for background maintenance (for example
+    /// applying portable Cloud login state after a pull).
+    pub fn launch_headless(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        self.launch_with_headless(id, Some(true))
+    }
+
+    fn launch_with_headless(
+        &self,
+        id: &str,
+        headless_override: Option<bool>,
+    ) -> Result<ProfileDescriptor, KeresError> {
         let metadata = self.repository.load(id)?;
         if self.repository.browser_data_missing(id) {
             return Err(KeresError::profile_data_missing(id));
@@ -288,7 +309,7 @@ impl ProfileManager {
                 return Err(KeresError::profile_locked(id));
             }
         }
-        let outcome = self.launch_inner(id, &metadata);
+        let outcome = self.launch_inner(id, &metadata, headless_override);
         self.launching
             .lock()
             .expect("launching lock poisoned")
@@ -300,6 +321,7 @@ impl ProfileManager {
         &self,
         id: &str,
         metadata: &ProfileMetadata,
+        headless_override: Option<bool>,
     ) -> Result<ProfileDescriptor, KeresError> {
         if self.runtime.profile_has_active_runtime(id) {
             return Err(KeresError::profile_locked(id));
@@ -326,7 +348,7 @@ impl ProfileManager {
             Some(id.to_string()),
             Some(profile_data_dir),
             proxy_url,
-            metadata.headless,
+            headless_override.unwrap_or(metadata.headless),
             metadata.startup_url.clone(),
             Some(environment),
         )?;

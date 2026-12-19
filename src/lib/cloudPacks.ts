@@ -17,12 +17,12 @@ export interface CloudPackView {
   bestFor: string;
 }
 
-/** 45 credits/minute at 1x; sized machines burn proportionally. */
-export const BASE_COMPUTE_CREDITS_PER_MINUTE = 45;
+/** 1 credit/minute at Balanced (2 GB); sized machines burn proportionally. */
+export const BASE_COMPUTE_CREDITS_PER_MINUTE = 1;
 export const PLAN_CLOUD_FILES_GB = 10;
 export const PLAN_CREDITS: Record<string, number> = {
-  plan_pro: 10_000,
-  plan_agency: 50_000,
+  plan_plus: 10_000,
+  plan_pro: 50_000,
 };
 
 export const CLOUD_PACKS: CloudPackView[] = [
@@ -72,7 +72,12 @@ export function hoursForCredits(credits: number, creditsPerHour: number): number
   if (!Number.isFinite(credits) || credits <= 0 || creditsPerHour <= 0) return 0;
   return credits / creditsPerHour;
 }
-/** User-facing money display: 1 credit = $0.001. Keep the ledger integer. */
+/** User-facing credit display. Usage is always shown in credits, never dollars. */
+export function formatCredits(credits: number): string {
+  return Math.max(0, Math.round(credits)).toLocaleString();
+}
+
+/** Legacy dollar-equivalent formatter retained for internal/admin displays only. */
 export function creditMoney(credits: number): string {
   const cents = Math.max(0, credits) * 0.1;
   if (cents >= 100) return `$${(cents / 100).toFixed(2)}`;

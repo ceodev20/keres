@@ -53,22 +53,20 @@ export function billingConfigStatus(env: Env): {
 } {
   const missing: string[] = [];
   if (!env.FREEMIUS_PRODUCT_ID) missing.push("FREEMIUS_PRODUCT_ID");
+  if (!env.FREEMIUS_PLAN_PLUS_ID) missing.push("FREEMIUS_PLAN_PLUS_ID");
   if (!env.FREEMIUS_PLAN_PRO_ID) missing.push("FREEMIUS_PLAN_PRO_ID");
-  if (!env.FREEMIUS_PLAN_AGENCY_ID) missing.push("FREEMIUS_PLAN_AGENCY_ID");
   if (!env.FREEMIUS_PACK_10K_ID) missing.push("FREEMIUS_PACK_10K_ID");
-  if (!env.FREEMIUS_PACK_60K_ID) missing.push("FREEMIUS_PACK_60K_ID");
-  if (!env.FREEMIUS_PACK_150K_ID) missing.push("FREEMIUS_PACK_150K_ID");
+  if (!env.FREEMIUS_ADDON_ALWAYS_ON_ID) missing.push("FREEMIUS_ADDON_ALWAYS_ON_ID");
   if (!env.FREEMIUS_SECRET_KEY) missing.push("FREEMIUS_SECRET_KEY");
   if (!env.FREEMIUS_PUBLIC_KEY) missing.push("FREEMIUS_PUBLIC_KEY");
   return {
     mode: billingMode(env),
     productConfigured: Boolean(env.FREEMIUS_PRODUCT_ID),
     plansConfigured: Boolean(
-      env.FREEMIUS_PLAN_PRO_ID &&
-        env.FREEMIUS_PLAN_AGENCY_ID &&
+      env.FREEMIUS_PLAN_PLUS_ID &&
+        env.FREEMIUS_PLAN_PRO_ID &&
         env.FREEMIUS_PACK_10K_ID &&
-        env.FREEMIUS_PACK_60K_ID &&
-        env.FREEMIUS_PACK_150K_ID,
+        env.FREEMIUS_ADDON_ALWAYS_ON_ID,
     ),
     secretConfigured: Boolean(env.FREEMIUS_SECRET_KEY),
     publicKeyConfigured: Boolean(env.FREEMIUS_PUBLIC_KEY),
@@ -82,16 +80,14 @@ export function freemiusProductId(env: Env): string {
 
 export function freemiusPlanId(env: Env, sku: BillingSku): string {
   switch (sku) {
+    case "plan_plus":
+      return env.FREEMIUS_PLAN_PLUS_ID ?? "";
     case "plan_pro":
       return env.FREEMIUS_PLAN_PRO_ID ?? "";
-    case "plan_agency":
-      return env.FREEMIUS_PLAN_AGENCY_ID ?? "";
     case "pack_10k":
       return env.FREEMIUS_PACK_10K_ID ?? "";
-    case "pack_60k":
-      return env.FREEMIUS_PACK_60K_ID ?? "";
-    case "pack_150k":
-      return env.FREEMIUS_PACK_150K_ID ?? "";
+    case "addon_always_on":
+      return env.FREEMIUS_ADDON_ALWAYS_ON_ID ?? "";
     default:
       return "";
   }
@@ -99,11 +95,10 @@ export function freemiusPlanId(env: Env, sku: BillingSku): string {
 
 function skuForPlan(env: Env, planId: string): BillingSku | null {
   const mappings: Array<[BillingSku, string]> = [
+    ["plan_plus", env.FREEMIUS_PLAN_PLUS_ID ?? ""],
     ["plan_pro", env.FREEMIUS_PLAN_PRO_ID ?? ""],
-    ["plan_agency", env.FREEMIUS_PLAN_AGENCY_ID ?? ""],
     ["pack_10k", env.FREEMIUS_PACK_10K_ID ?? ""],
-    ["pack_60k", env.FREEMIUS_PACK_60K_ID ?? ""],
-    ["pack_150k", env.FREEMIUS_PACK_150K_ID ?? ""],
+    ["addon_always_on", env.FREEMIUS_ADDON_ALWAYS_ON_ID ?? ""],
   ];
   return mappings.find(([, id]) => id && id === planId)?.[0] ?? null;
 }

@@ -340,6 +340,7 @@ impl MockAuthProvider {
         let plan = *self.plan.lock().expect("mock plan lock poisoned");
         match plan {
             Plan::Free => Entitlement::free(now_ms),
+            Plan::Plus => plus_entitlement(now_ms),
             Plan::Pro => pro_entitlement(now_ms),
         }
     }
@@ -439,6 +440,7 @@ impl AuthProvider for MockAuthProvider {
         let plan = *self.plan.lock().expect("mock plan lock poisoned");
         Ok(match plan {
             Plan::Free => Entitlement::free(now_ms),
+            Plan::Plus => plus_entitlement(now_ms),
             Plan::Pro => pro_entitlement(now_ms),
         })
     }
@@ -520,10 +522,24 @@ impl AuthProvider for MockAuthProvider {
     }
 }
 
+fn plus_entitlement(now_ms: u64) -> Entitlement {
+    Entitlement {
+        plan: Plan::Plus,
+        plan_version: super::model::PLAN_VERSION,
+        profile_cap: None,
+        sync_enabled: true,
+        cli_enabled: true,
+        cloud_enabled: true,
+        cached_at_ms: now_ms,
+        valid_until_ms: now_ms.saturating_add(super::model::GRACE_PERIOD_MS),
+        stale: false,
+    }
+}
+
 fn pro_entitlement(now_ms: u64) -> Entitlement {
     Entitlement {
         plan: Plan::Pro,
-        plan_version: AUTH_SCHEMA_VERSION,
+        plan_version: super::model::PLAN_VERSION,
         profile_cap: None,
         sync_enabled: true,
         cli_enabled: true,
@@ -1077,6 +1093,7 @@ fn parse_entitlement_response(
 ) -> Result<super::model::Entitlement, KeresError> {
     let plan = match body.get("plan").and_then(|v| v.as_str()) {
         Some("pro") => super::model::Plan::Pro,
+        Some("plus") => super::model::Plan::Plus,
         Some("free") => super::model::Plan::Free,
         _ => {
             return Err(KeresError::internal(
@@ -1505,7 +1522,7 @@ impl AuthProvider for SupabaseAuthProvider {
             .set("Authorization", &format!("Bearer {token}"))
             .send_json(serde_json::json!({
                 "accountId": account_id,
-                "sku": "plan_pro",
+                "sku": "plan_plus",
                 "deviceId": device_id,
                 "installId": install_id,
             }))

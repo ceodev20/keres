@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Crown } from "lucide-react";
 
-import { PRO_FEATURES, PRO_PRICE } from "../lib/pricing";
+import { PLUS_FEATURES, PLUS_PRICE } from "../lib/pricing";
 import { useAuthStore } from "../stores/authStore";
 import { useUpgradeStore } from "../stores/upgradeStore";
 import { Button, Field, Input, Modal } from "./ui";
@@ -65,7 +65,7 @@ export function UpgradeModal() {
       title={
         <span className="flex items-center gap-2">
           <Crown size={15} className="text-brand-500" aria-hidden="true" />
-          {feature} needs Keres Pro
+          {feature} needs Keres Plus or Pro
         </span>
       }
       footer={
@@ -88,7 +88,7 @@ export function UpgradeModal() {
               }}
               data-testid="upgrade-checkout"
             >
-              {checkingOut ? "Opening…" : `Upgrade to Pro · ${PRO_PRICE}`}
+              {checkingOut ? "Opening…" : `Upgrade to Plus · ${PLUS_PRICE}`}
             </Button>
           )}
         </div>
@@ -96,7 +96,7 @@ export function UpgradeModal() {
     >
       <div className="space-y-3" data-testid="upgrade-modal">
         <p className="text-sm text-text">
-          {feature} is part of Keres Pro. Everything else — browsing, automation, agents, tasks,
+          {feature} is part of Keres Plus and Pro. Everything else — browsing, automation, agents, tasks,
           schedules — stays free forever.
         </p>
         {needSignIn ? (
@@ -166,7 +166,7 @@ export function UpgradeModal() {
           </div>
         ) : null}
         <ul className="space-y-1.5">
-          {PRO_FEATURES.map((name) => (
+          {PLUS_FEATURES.map((name) => (
             <li key={name} className="flex items-center gap-2 text-xs text-muted">
               <Crown size={11} aria-hidden="true" className="shrink-0 text-brand-500" />
               {name}
@@ -176,7 +176,7 @@ export function UpgradeModal() {
         {checkoutUrl ? (
           <div className="space-y-1.5 rounded border border-line p-2">
             <p className="text-xs text-muted">
-              Your Pro checkout is ready — finish paying there, then Pro unlocks by itself.
+              Your Plus checkout is ready — finish paying there, then Plus unlocks by itself.
             </p>
             <p className="break-all text-xs text-faint">{checkoutUrl}</p>
             <div className="flex flex-wrap items-center gap-2">
