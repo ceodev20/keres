@@ -857,6 +857,8 @@ export async function handleCloudRequest(
           profileDownloadPath: claimed.profileBundleId
             ? `/v1/cloud/profiles/${encodeURIComponent(claimed.profileBundleId)}/download`
             : null,
+          triggerVars: claimed.job.triggerVars ?? {},
+          triggerEventId: claimed.job.triggerEventId ?? "",
         },
       });
     }
@@ -2107,6 +2109,7 @@ function publicJob(job: CloudJob): Record<string, unknown> {
     progressPhase: job.progressPhase ?? "",
     progressUpdatedAtMs: job.progressUpdatedAtMs ?? 0,
     failureContext: job.failureContext ?? null,
+    triggerId: job.triggerId ?? "",
   };
 }
 

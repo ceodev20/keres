@@ -146,7 +146,7 @@ export interface CloudJob {
   /** Human-readable schedule label for scheduled runs; "Run now" for manual. */
   scheduleLabel: string;
   occurrenceId: string;
-  kind: "scheduled" | "manual" | "interactive";
+  kind: "scheduled" | "manual" | "interactive" | "event";
   state: CloudJobState;
   bundleId: string | null;
   jobTokenHash: string;
@@ -164,6 +164,10 @@ export interface CloudJob {
   progressUpdatedAtMs?: number;
   /** Private failure screenshot/URL/profile context for page recovery. */
   failureContext?: Record<string, unknown> | null;
+  /** Event trigger origin; runner-only variables are never listed publicly. */
+  triggerId?: string;
+  triggerEventId?: string;
+  triggerVars?: Record<string, string>;
 }
 
 export interface CloudUsageEntry {

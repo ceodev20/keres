@@ -527,6 +527,10 @@ pub struct AttemptTrigger {
     pub watch_event_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch_event_type: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +539,7 @@ pub enum TriggerSource {
     Manual,
     Scheduled,
     Watch,
+    Event,
 }
 
 /// A live session/page a watch-triggered replay should use instead of opening

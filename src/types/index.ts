@@ -2227,7 +2227,7 @@ export interface TaskDefinition {
 }
 
 /** Why an attempt exists. Absent on pre-scheduler attempts (= manual). */
-export type TriggerSource = "manual" | "scheduled" | "watch";
+export type TriggerSource = "manual" | "scheduled" | "watch" | "event";
 
 export interface AttemptTrigger {
   source: TriggerSource;
@@ -2236,6 +2236,8 @@ export interface AttemptTrigger {
   watcherId?: string | null;
   watchEventKey?: string | null;
   watchEventType?: string | null;
+  triggerId?: string | null;
+  eventId?: string | null;
 }
 
 /** One execution attempt of a task. Immutable once terminal. */
@@ -2818,7 +2820,7 @@ export interface CloudJob {
   taskName?: string;
   scheduleLabel?: string;
   occurrenceId: string;
-  kind: "scheduled" | "manual" | "interactive";
+  kind: "scheduled" | "manual" | "interactive" | "event";
   state:
     | "queued"
     | "waking"
@@ -3010,4 +3012,67 @@ export interface CloudRemoteLoginStatus {
   streamErrorMessage?: string;
   saveProgress?: string;
   saveRetryAvailable?: boolean;
+}
+
+export type TaskTriggerKind = "app_event" | "webhook";
+export type TaskTriggerState = "draft" | "active" | "paused" | "error";
+
+export interface TriggerSampleField {
+  path: string;
+  label: string;
+  value: string;
+  token: string;
+}
+
+export interface TaskTrigger {
+  triggerId: string;
+  workspaceId: string;
+  taskId: string;
+  taskName: string;
+  profileGroupId: string;
+  name: string;
+  kind: TaskTriggerKind;
+  provider: "composio" | "custom";
+  enabled: boolean;
+  state: TaskTriggerState;
+  providerSlug: string;
+  providerEventName: string;
+  connectedAccountId: string;
+  providerTriggerId: string;
+  publicId: string;
+  hookUrl?: string;
+  signingSecret?: string;
+  sampleFields: TriggerSampleField[];
+  sampleAtMs: number;
+  overlapPolicy: "queue" | "skip";
+  cooldownSeconds: number;
+  maxPending: number;
+  lastEventAtMs: number;
+  lastError: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface TriggerCatalogEvent {
+  slug: string;
+  name: string;
+  description: string;
+  toolkit: string;
+  toolkitName: string;
+  mechanism: "webhook" | "poll" | "unknown";
+  configSchema: Record<string, unknown>;
+  samplePayload: unknown;
+}
+
+export interface TriggerEventRecord {
+  eventId: string;
+  triggerId: string;
+  provider: "composio" | "custom";
+  providerEventId: string;
+  eventType: string;
+  status: "sample" | "queued" | "duplicate" | "ignored" | "skipped" | "failed";
+  summary: string;
+  jobId: string;
+  variables: Record<string, string>;
+  receivedAtMs: number;
 }

@@ -530,10 +530,10 @@ impl ControlClient {
                 "method must be GET, POST, PUT, PATCH, or DELETE",
             ));
         }
-        if !path.starts_with("/v1/cloud/") {
+        if !path.starts_with("/v1/cloud/") && !path.starts_with("/v1/triggers") {
             return Err(cloud_error(
                 "CLOUD_INVALID_REQUEST",
-                "path must start with /v1/cloud/",
+                "path must start with /v1/cloud/ or /v1/triggers",
             ));
         }
         let response = match body {

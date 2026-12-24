@@ -45,6 +45,12 @@ const TICK_MS: u64 = 200;
 const GRACE_TICKS: u32 = 2;
 
 #[derive(Debug, Clone)]
+struct EventContext {
+    trigger_id: String,
+    event_id: String,
+    vars: HashMap<String, String>,
+}
+
 struct QueuedEntry {
     task_id: String,
     /// Attempt number to assign when dispatched.
@@ -54,6 +60,7 @@ struct QueuedEntry {
     /// Present when a schedule occurrence (not a manual run) queued this.
     trigger: Option<ScheduledOccurrence>,
     watch: Option<crate::watch::model::WatchEvent>,
+    event: Option<EventContext>,
     replay_target: Option<crate::tasks::model::ReplayTarget>,
 }
 
@@ -397,6 +404,69 @@ impl TaskManager {
                     queued_at_ms: crate::runtime::model::now_millis(),
                     trigger,
                     watch: None,
+                    event: None,
+                    replay_target: None,
+                },
+            );
+        }
+        self.set_status(&mut definition, TaskStatus::Queued)?;
+        Ok(definition)
+    }
+
+    /// Queues a task from an app-event/webhook trigger. Variables are seeded
+    /// into recorded-step replay as `{{trigger.*}}` and injected into the
+    /// agent prompt as bounded context when the task is agent-driven.
+    pub fn queue_event(
+        &self,
+        task_id: &str,
+        trigger_id: &str,
+        event_id: &str,
+        vars: &HashMap<String, String>,
+    ) -> Result<TaskDefinition, KeresError> {
+        self.deny_if_suspended()?;
+        let mut definition = self.store.load(task_id)?;
+        match definition.status {
+            TaskStatus::Draft => {
+                return Err(KeresError::task_validation_failed(&[
+                    "validate the task before running it".to_string(),
+                ]));
+            }
+            TaskStatus::Disabled | TaskStatus::Expired => {
+                return Err(KeresError::task_state_invalid(
+                    definition.status.as_str(),
+                    TaskStatus::Queued.as_str(),
+                ));
+            }
+            TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Cancelled => {
+                definition = self.rearm(task_id)?;
+            }
+            TaskStatus::Queued
+            | TaskStatus::Running
+            | TaskStatus::Paused
+            | TaskStatus::Cancelling
+            | TaskStatus::Retrying => {
+                return Err(KeresError::task_already_queued(task_id));
+            }
+            _ => {}
+        }
+        preflight_for_dispatch(&definition, self.runner.as_ref())?;
+        let attempt_number = self.next_attempt_number(task_id);
+        {
+            let mut inner = self.lock();
+            Self::enqueue(
+                &mut inner,
+                QueuedEntry {
+                    task_id: task_id.to_string(),
+                    attempt_number,
+                    priority: definition.priority,
+                    queued_at_ms: crate::runtime::model::now_millis(),
+                    trigger: None,
+                    watch: None,
+                    event: Some(EventContext {
+                        trigger_id: trigger_id.to_string(),
+                        event_id: event_id.to_string(),
+                        vars: vars.clone(),
+                    }),
                     replay_target: None,
                 },
             );
@@ -455,6 +525,7 @@ impl TaskManager {
                     queued_at_ms: crate::runtime::model::now_millis(),
                     trigger: None,
                     watch: Some(event),
+                    event: None,
                     replay_target: Some(target),
                 },
             );
@@ -1252,6 +1323,7 @@ impl TaskManager {
                             // failed attempt's trigger stamp.
                             trigger: retry_trigger_for(&task_id, &self.store),
                             watch: None,
+                            event: None,
                             replay_target: None,
                         },
                     );
@@ -1362,7 +1434,11 @@ impl TaskManager {
             .as_ref()
             .map(|event| event.seed_vars())
             .unwrap_or_default();
-        if !definition.watches.is_empty() && entry.watch.is_none() {
+        if let Some(event) = entry.event.as_ref() {
+            watch_vars.extend(event.vars.clone());
+        }
+        let has_event_vars = entry.event.is_some();
+        if !definition.watches.is_empty() && entry.watch.is_none() && !has_event_vars {
             // "Run now" on a watch task is a manual preview, not a live
             // trigger. Dynamic item steps use the current first item instead
             // of requiring an event key that does not exist.
@@ -1374,8 +1450,9 @@ impl TaskManager {
             watch_vars.insert("task_id".to_string(), definition.id.clone());
             watch_vars.insert("task_name".to_string(), definition.name.clone());
         }
+        let has_vars = !definition.watches.is_empty() || has_event_vars;
         let started = if let Some(workflow_id) = workflow_id {
-            if !definition.watches.is_empty() {
+            if has_vars {
                 self.runner.start_workflow_with_vars(
                     workflow_id,
                     watch_profile,
@@ -1387,7 +1464,7 @@ impl TaskManager {
                 self.runner.start_workflow(workflow_id, None, replay_agent)
             }
         } else if let Some(recording_id) = recording_id {
-            if !definition.watches.is_empty() {
+            if has_vars {
                 self.runner.start_recording_with_vars(
                     recording_id,
                     watch_profile,
@@ -1770,6 +1847,7 @@ impl TaskManager {
                             .as_ref()
                             .and_then(|schedule| schedule.pending_occurrence.clone()),
                         watch: None,
+                        event: None,
                         replay_target: None,
                     },
                 );
@@ -2053,7 +2131,7 @@ fn retry_trigger_for(task_id: &str, store: &TaskStore) -> Option<ScheduledOccurr
             }),
             _ => None,
         },
-        TriggerSource::Manual | TriggerSource::Watch => None,
+        TriggerSource::Manual | TriggerSource::Watch | TriggerSource::Event => None,
     }
 }
 
@@ -2068,6 +2146,20 @@ fn trigger_for_entry(entry: &QueuedEntry) -> Option<AttemptTrigger> {
             watcher_id: Some(event.watcher_id.clone()),
             watch_event_key: Some(event.key.clone()),
             watch_event_type: Some(event.event.as_str().to_string()),
+            trigger_id: None,
+            event_id: None,
+        });
+    }
+    if let Some(event) = entry.event.as_ref() {
+        return Some(AttemptTrigger {
+            source: TriggerSource::Event,
+            scheduled_for_ms: None,
+            occurrence_id: None,
+            watcher_id: None,
+            watch_event_key: None,
+            watch_event_type: None,
+            trigger_id: Some(event.trigger_id.clone()),
+            event_id: Some(event.event_id.clone()),
         });
     }
     match entry.trigger.as_ref() {
@@ -2078,6 +2170,8 @@ fn trigger_for_entry(entry: &QueuedEntry) -> Option<AttemptTrigger> {
             watcher_id: None,
             watch_event_key: None,
             watch_event_type: None,
+            trigger_id: None,
+            event_id: None,
         }),
         None => Some(AttemptTrigger {
             source: TriggerSource::Manual,
@@ -2086,6 +2180,8 @@ fn trigger_for_entry(entry: &QueuedEntry) -> Option<AttemptTrigger> {
             watcher_id: None,
             watch_event_key: None,
             watch_event_type: None,
+            trigger_id: None,
+            event_id: None,
         }),
     }
 }

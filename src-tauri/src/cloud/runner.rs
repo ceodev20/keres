@@ -1304,7 +1304,21 @@ fn execute_job_inner(
             .into_iter()
             .map(|attempt| attempt.attempt_id)
             .collect();
-        core.tasks.queue(&job.task_id)?;
+        if !job.trigger_vars.is_empty() {
+            let vars: std::collections::HashMap<String, String> = job
+                .trigger_vars
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            core.tasks.queue_event(
+                &job.task_id,
+                &job.occurrence_id,
+                &job.trigger_event_id,
+                &vars,
+            )?;
+        } else {
+            core.tasks.queue(&job.task_id)?;
+        }
         let _ = client.heartbeat(job, "task_queued", now_ms());
         let deadline = now_ms() + max_job_minutes * 60_000;
         let failure_detail = || -> Option<String> {

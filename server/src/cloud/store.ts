@@ -674,6 +674,12 @@ function jobFromRow(row: Row): CloudJob {
     progressPhase: String(row.progress_phase ?? ""),
     progressUpdatedAtMs: row.progress_updated_at ? ms(row.progress_updated_at) : 0,
     failureContext: (row.failure_context as Record<string, unknown> | null) ?? null,
+    triggerId: String(row.trigger_id ?? ""),
+    triggerEventId: String(row.trigger_event_id ?? ""),
+    triggerVars:
+      row.trigger_vars && typeof row.trigger_vars === "object"
+        ? (row.trigger_vars as Record<string, string>)
+        : {},
   };
 }
 
@@ -703,6 +709,9 @@ function jobRow(job: CloudJob): Row {
     progress_phase: job.progressPhase ?? "",
     progress_updated_at: job.progressUpdatedAtMs ? iso(job.progressUpdatedAtMs) : null,
     failure_context: job.failureContext ?? null,
+    trigger_id: job.triggerId ?? "",
+    trigger_event_id: job.triggerEventId ?? "",
+    trigger_vars: job.triggerVars ?? {},
   };
 }
 

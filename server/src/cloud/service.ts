@@ -1221,6 +1221,108 @@ export class CloudService {
     return job;
   }
 
+  /**
+   * Enqueues an event-triggered browser run. Admission, credit reservation,
+   * bundle lookup, and machine wake mirror runNow so schedules, manual runs,
+   * and webhooks share one billing/lifecycle path.
+   */
+  async enqueueEventJob(input: {
+    accountId: string;
+    orgId: string;
+    workspaceId: string;
+    taskId: string;
+    taskName: string;
+    profileGroupId: string;
+    triggerId: string;
+    triggerName: string;
+    eventId: string;
+    variables: Record<string, string>;
+  }): Promise<{ job: CloudJob | null; skipped: string }> {
+    await this.ensureAllowance(input.accountId);
+    const candidates = (await this.store.listMachines(input.accountId)).filter(
+      (candidate) => !input.workspaceId || candidate.workspaceId === input.workspaceId,
+    );
+    const machine =
+      candidates.find((candidate) => candidate.profileGroupId === input.profileGroupId) ??
+      candidates.find((candidate) => candidate.executionMode === "persistent") ??
+      candidates[0];
+    if (!machine) {
+      return { job: null, skipped: "Cloud is not enabled for this workspace." };
+    }
+    const settings = await this.cloudSettings(input.accountId, machine.workspaceId);
+    this.ensureRunnerCompatible(machine);
+    const gate = await this.executionBlocked(machine.orgId, machine.workspaceId);
+    if (gate.blocked) return { job: null, skipped: gate.reason || "Workspace paused." };
+    const now = this.now();
+    const occurrenceId = `event:${input.triggerId}:${input.eventId}`.slice(0, 240);
+    if (this.creditHooks && machine.orgId && machine.provider !== "byo") {
+      try {
+        await this.creditHooks.reserve(
+          machine.orgId,
+          machine.workspaceId,
+          occurrenceId,
+          packForSize(machine.size).creditWeight,
+        );
+      } catch (error) {
+        return {
+          job: null,
+          skipped: error instanceof Error ? error.message : "Not enough credits.",
+        };
+      }
+    }
+    const profileGroupId = input.profileGroupId || machine.profileGroupId;
+    const bundle = await this.store.latestBundle(
+      input.accountId,
+      profileGroupId,
+      machine.workspaceId || input.workspaceId,
+      "workspace",
+    );
+    if (!bundle) {
+      return { job: null, skipped: "The task workspace has not been synced to Cloud yet." };
+    }
+    const runMachine =
+      machine.executionMode === "ephemeral"
+        ? await this.provisionEphemeralRun(machine, now, { KERES_MODE: "scheduled" })
+        : machine;
+    const baseJob = this.newJob(
+      input.accountId,
+      runMachine,
+      input.taskId,
+      occurrenceId,
+      "event",
+      now,
+      now,
+      bundle.bundleId,
+      input.taskName,
+      `Event: ${input.triggerName}`.slice(0, 160),
+      settings.maxJobMinutes,
+    );
+    const job = await this.store.createJob({
+      ...baseJob,
+      triggerId: input.triggerId,
+      triggerEventId: input.eventId,
+      triggerVars: input.variables,
+    });
+    if (machine.executionMode === "persistent") {
+      const activeJob = (await this.store.listJobs(input.accountId, 20)).some(
+        (candidate) =>
+          candidate.machineId === machine.machineId &&
+          (candidate.state === "claimed" || candidate.state === "running"),
+      );
+      if (!activeJob) {
+        try {
+          await this.ensureMachineReadyForJob(machine, now, true);
+        } catch (error) {
+          // The job stays queued; cron/tick recovers and wakes it.
+          console.warn(
+            `trigger_wake_failed trigger=${input.triggerId} ${error instanceof Error ? error.message : "unknown"}`,
+          );
+        }
+      }
+    }
+    return { job, skipped: "" };
+  }
+
   async syncBundle(accountId: string, input: SyncBundleInput): Promise<CloudBundle> {
     const now = this.now();
     const source = input.source === "cloud" ? "cloud" : "desktop";

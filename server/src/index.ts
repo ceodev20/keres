@@ -66,6 +66,8 @@ import {
 import type { Env, PollResponse, SignInLinkResponse } from "./types.js";
 import { handleCloudRequest } from "./cloud/handlers.js";
 import { handleIntegrationsRequest } from "./integrations/proxy.js";
+import { handleTriggerRequest } from "./triggers/handlers.js";
+import { MemoryTriggerStore, SupabaseTriggerStore, type TriggerStore } from "./triggers/store.js";
 import { FlyProvider } from "./cloud/provider.js";
 import { CLOUD_TASK_SCHEMA_VERSION, CloudService } from "./cloud/service.js";
 import { DEFAULT_CAPS } from "./cloud/model.js";
@@ -212,6 +214,8 @@ export function createApp(deps?: {
   cloudSession?: (req: Request, env: Env) => Promise<string | null>;
   tenancySession?: (req: Request, env: Env) => Promise<string | null>;
   integrationsFetch?: typeof fetch;
+  triggerStore?: TriggerStore;
+  triggersFetch?: typeof fetch;
   cloudEntitlement?: (
     env: Env,
     accountId: string,
@@ -383,6 +387,9 @@ export function createApp(deps?: {
   });
   // Cloud execution respects workspace availability (ADR-083). The gate is
   // installed on the service instance, so scheduler and run-now both use it.
+  const memoryTriggers = new MemoryTriggerStore();
+  const triggerStoreFor = (env: Env): TriggerStore =>
+    deps?.triggerStore ?? (configured(env) ? new SupabaseTriggerStore(env) : memoryTriggers);
   const cloudFor = (env: Env): CloudService | null => {
     const service = deps?.cloud ?? productionCloudService(env);
     if (!service) return null;
@@ -1970,6 +1977,43 @@ export function createApp(deps?: {
         if (notifMatch && req.method === "DELETE") {
           return handleBroadcastDelete(req, env, decodeURIComponent(notifMatch[1]));
         }
+      }
+      if (
+        path.startsWith("/v1/triggers") ||
+        path.startsWith("/v1/hooks/") ||
+        path === "/v1/webhooks/composio"
+      ) {
+        const triggerResponse = await handleTriggerRequest(
+          {
+            storeFor: triggerStoreFor,
+            cloudFor,
+            verifySession:
+              deps?.cloudSession ??
+              (async (request, workerEnv) => sessionAccount(request, workerEnv)),
+            resolveWorkspace: async (accountId, requested, permission) => {
+              const service = new TenancyService(tenancyFor(env), now);
+              const target = requested
+                ? requested
+                : (await service.ensurePersonal(accountId)).workspace.workspaceId;
+              const access = await service.workspaceFor(
+                accountId,
+                target,
+                permission ?? "cloud.read",
+              );
+              return {
+                orgId: access.org.orgId,
+                workspaceId: access.workspace.workspaceId,
+              };
+            },
+            now,
+            fetchImpl: deps?.triggersFetch,
+          },
+          req,
+          env,
+          path,
+          url,
+        );
+        if (triggerResponse) return triggerResponse;
       }
       if (path.startsWith("/v1/pwa")) {
         const pwaResponse = await pwa(req, env, path, url);

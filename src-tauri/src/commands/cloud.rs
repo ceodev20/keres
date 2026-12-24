@@ -798,6 +798,147 @@ pub async fn cloud_update_settings(
     .map_err(Into::into)
 }
 
+fn trigger_id_path(trigger_id: &str, suffix: &str) -> String {
+    format!(
+        "/v1/triggers/{}{}",
+        trigger_id.replace('%', "%25").replace('/', "%2F"),
+        suffix
+    )
+}
+
+#[tauri::command]
+pub async fn trigger_catalog(
+    state: State<'_, AppState>,
+    toolkit: Option<String>,
+    query: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut params: Vec<String> = Vec::new();
+        if let Some(toolkit) = toolkit.filter(|value| !value.trim().is_empty()) {
+            params.push(format!("toolkit={}", toolkit.replace('%', "%25")));
+        }
+        if let Some(query) = query.filter(|value| !value.trim().is_empty()) {
+            params.push(format!("query={}", query.replace('%', "%25").replace(' ', "%20")));
+        }
+        let path = if params.is_empty() {
+            "/v1/triggers/catalog".to_string()
+        } else {
+            format!("/v1/triggers/catalog?{}", params.join("&"))
+        };
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_list(
+    state: State<'_, AppState>,
+    task_id: Option<String>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut params: Vec<String> = Vec::new();
+        if let Some(task_id) = task_id.filter(|value| !value.trim().is_empty()) {
+            params.push(format!("taskId={}", task_id.replace('%', "%25")));
+        }
+        if let Some(workspace_id) = workspace_id.filter(|value| !value.trim().is_empty()) {
+            params.push(format!("workspaceId={}", workspace_id.replace('%', "%25")));
+        }
+        let path = if params.is_empty() {
+            "/v1/triggers".to_string()
+        } else {
+            format!("/v1/triggers?{}", params.join("&"))
+        };
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_create(
+    state: State<'_, AppState>,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.call_cloud_api("POST", "/v1/triggers", Some(&input))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_update(
+    state: State<'_, AppState>,
+    trigger_id: String,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = trigger_id_path(&trigger_id, "");
+        client(&auth)?.call_cloud_api("PATCH", &path, Some(&input))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_delete(
+    state: State<'_, AppState>,
+    trigger_id: String,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = trigger_id_path(&trigger_id, "");
+        client(&auth)?.call_cloud_api("DELETE", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_sample(
+    state: State<'_, AppState>,
+    trigger_id: String,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = trigger_id_path(&trigger_id, "/sample");
+        client(&auth)?.call_cloud_api("POST", &path, Some(&serde_json::json!({})))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn trigger_events(
+    state: State<'_, AppState>,
+    trigger_id: String,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = trigger_id_path(
+            &trigger_id,
+            &format!("/events?limit={}", limit.unwrap_or(30).clamp(1, 100)),
+        );
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
 #[tauri::command]
 pub async fn cloud_network_usage(
     state: State<'_, AppState>,

@@ -37,6 +37,11 @@ pub struct ClaimedJob {
     /// Earliest instant this occurrence may execute (its scheduled time).
     #[serde(default)]
     pub not_before_ms: u64,
+    /// Event trigger variables bound into recorded steps as `{{trigger.*}}`.
+    #[serde(default)]
+    pub trigger_vars: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub trigger_event_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
