@@ -52,10 +52,12 @@ import type {
   HumanStep,
   PromotedCandidate,
   TaskDefinition,
+  TriggerSampleField,
   WorkflowDefinition,
 } from "../types";
 import { runAutomationSoon } from "../services/automation";
 import { getTask, updateTask } from "../services/task";
+import { listTaskTriggers } from "../services/triggers";
 import {
   applyWorkflowPromotion,
   ensureWorkflow,
@@ -159,6 +161,7 @@ export function TaskStudio() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [editingStep, setEditingStep] = useState<HumanStep | null>(null);
   const [studioTask, setStudioTask] = useState<TaskDefinition | null>(null);
+  const [triggerFields, setTriggerFields] = useState<TriggerSampleField[]>([]);
   const [studioWorkflow, setStudioWorkflow] = useState<WorkflowDefinition | null>(null);
   const [studioLoading, setStudioLoading] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState("");
@@ -196,6 +199,7 @@ export function TaskStudio() {
     if (!taskId) {
       setStudioTask(null);
       setStudioWorkflow(null);
+      setTriggerFields([]);
       setSavedSnapshot("");
       return;
     }
@@ -248,6 +252,11 @@ export function TaskStudio() {
         draft.setName(name);
         draft.setSteps(steps);
         setStudioTask(task);
+        void listTaskTriggers(task.id)
+          .then((triggers) =>
+            setTriggerFields(triggers.flatMap((trigger) => trigger.sampleFields).slice(0, 60)),
+          )
+          .catch(() => setTriggerFields([]));
         setSavedSnapshot(
           JSON.stringify({ name, profileId: profileId || null, steps }),
         );
@@ -1374,6 +1383,7 @@ export function TaskStudio() {
       <TaskStepEditor
         open={editingStep !== null}
         step={editingStep}
+        triggerFields={triggerFields}
         onClose={() => setEditingStep(null)}
         onSave={(seq, patch) => draft.updateStep(seq, patch)}
       />

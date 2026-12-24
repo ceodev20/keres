@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { Sparkles, Wand2 } from "lucide-react";
 
 import { Button, Field, Input, Modal, Textarea, toast } from "./ui";
 import { KIND_LABEL } from "../lib/humanFlow";
-import type { HumanStep } from "../types";
+import { insertTriggerToken, suggestTriggerField, tokenFor } from "../lib/triggerMapping";
+import type { HumanStep, TriggerSampleField } from "../types";
 
 function metaValue(step: HumanStep, key: string): string {
   return step.meta?.[key] ?? "";
@@ -13,11 +15,13 @@ export function TaskStepEditor({
   step,
   onClose,
   onSave,
+  triggerFields = [],
 }: {
   open: boolean;
   step: HumanStep | null;
   onClose: () => void;
   onSave: (seq: number, patch: Partial<HumanStep>) => void;
+  triggerFields?: TriggerSampleField[];
 }) {
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
@@ -49,6 +53,23 @@ export function TaskStepEditor({
   }, [open, step]);
 
   if (!step) return null;
+
+  const targetIsUrl = step.kind === "navigate";
+  function insertField(field: TriggerSampleField) {
+    const token = tokenFor(field);
+    if (targetIsUrl) setUrl((current) => insertTriggerToken(current, token));
+    else setValue((current) => insertTriggerToken(current, token));
+  }
+
+  function autoMap() {
+    const field = suggestTriggerField(step!, triggerFields);
+    if (!field) {
+      toast("info", "No event field clearly matches this step. Pick one below.");
+      return;
+    }
+    insertField(field);
+    toast("success", `Mapped ${field.label}.`);
+  }
 
   function save() {
     const meta = { ...(step?.meta ?? {}) };
@@ -136,6 +157,36 @@ export function TaskStepEditor({
             />
           </Field>
         </div>
+        {triggerFields.length > 0 ? (
+          <div className="rounded-xl border border-brand-500/25 bg-brand-500/5 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-text">
+                  <Sparkles size={12} className="text-brand-500" /> Insert event data
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted">
+                  Click a field to use it in the {targetIsUrl ? "URL" : "value"} of this step.
+                </p>
+              </div>
+              <Button size="sm" variant="secondary" onClick={autoMap}>
+                <Wand2 size={12} /> Auto-map this step
+              </Button>
+            </div>
+            <div className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-auto">
+              {triggerFields.map((field) => (
+                <button
+                  key={field.token}
+                  type="button"
+                  onClick={() => insertField(field)}
+                  title={`${field.value} · ${tokenFor(field)}`}
+                  className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] text-text hover:border-brand-500/50 hover:bg-surface2"
+                >
+                  {field.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <Field
           label={step.kind === "ai" ? "AI prompt" : "Value"}
           htmlFor="step-edit-value"
