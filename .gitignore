@@ -27,7 +27,9 @@ dist-ssr
 opencode_input.txt
 opencode_input_bk.txt
 vallid_smtp.txt
+prompt_input.txt
 artifacts/
+.cargo/
 
 # Local opencode config containing a personal API key — never pushed
 opencode.json

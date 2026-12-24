@@ -18,12 +18,25 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use crate::engines::chromium::acquisition;
 use crate::engines::{EngineStatus, ResolvedExecutable, RuntimeSource};
 use crate::errors::KeresError;
 use crate::runtime::model::Engine;
 
 pub use crate::engines::EngineInstallResult;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChromiumCandidate {
+    pub id: String,
+    pub label: String,
+    pub version: String,
+    pub executable: String,
+    pub source: String,
+    pub recommended: bool,
+}
 
 #[derive(Clone)]
 pub struct ChromiumRuntimeManager {
@@ -121,6 +134,120 @@ impl ChromiumRuntimeManager {
             "no Chromium runtime is installed and none was found on this system; \
              run engine_install or set KERES_CHROMIUM_PATH",
         ))
+    }
+
+
+    pub fn candidates(&self) -> Vec<ChromiumCandidate> {
+        let mut out = Vec::new();
+        if let Some(managed) = self.discover_managed() {
+            out.push(ChromiumCandidate {
+                id: "managed".to_string(),
+                label: "Keres Chromium".to_string(),
+                version: managed.version,
+                executable: managed.path.display().to_string(),
+                source: "managed".to_string(),
+                recommended: true,
+            });
+        }
+        if let Some(path) = std::env::var_os("KERES_CHROMIUM_PATH").map(PathBuf::from) {
+            if path.is_file() {
+                let version = std::env::var("KERES_CHROMIUM_VERSION")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| system_version(&path))
+                    .unwrap_or_else(|| "unknown".to_string());
+                let executable = std::fs::canonicalize(&path).unwrap_or(path);
+                if !out.iter().any(|item| PathBuf::from(&item.executable) == executable) {
+                    out.push(ChromiumCandidate {
+                        id: "env".to_string(),
+                        label: "Configured Chromium".to_string(),
+                        version,
+                        executable: executable.display().to_string(),
+                        source: "env".to_string(),
+                        recommended: false,
+                    });
+                }
+            }
+        }
+        for (id, label, candidate) in system_chromium_entries() {
+            if !candidate.is_file() {
+                continue;
+            }
+            let canonical = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            if out.iter().any(|item| PathBuf::from(&item.executable) == canonical) {
+                continue;
+            }
+            let Some(version) = system_version(&canonical) else {
+                continue;
+            };
+            out.push(ChromiumCandidate {
+                id: id.to_string(),
+                label: label.to_string(),
+                version,
+                executable: canonical.display().to_string(),
+                source: "system".to_string(),
+                recommended: false,
+            });
+        }
+        out
+    }
+
+    pub fn resolve_candidate(&self, id: &str) -> Result<ResolvedExecutable, KeresError> {
+        let normalized = id.trim().to_ascii_lowercase();
+        if normalized.is_empty() || normalized == "automatic" || normalized == "recommended" {
+            let candidates = self.candidates();
+            let chosen = candidates
+                .iter()
+                .find(|item| item.recommended)
+                .or_else(|| candidates.first())
+                .ok_or_else(|| {
+                    KeresError::engine_runtime_unavailable(
+                        "no Chromium runtime is installed and none was found on this system",
+                    )
+                })?;
+            return self.resolve_candidate(&chosen.id);
+        }
+        if normalized == "managed" {
+            return self.discover_managed().ok_or_else(|| {
+                KeresError::engine_runtime_unavailable(
+                    "Keres Chromium is not installed; install it or choose a detected browser",
+                )
+            });
+        }
+        if normalized == "env" {
+            let path = std::env::var_os("KERES_CHROMIUM_PATH")
+                .map(PathBuf::from)
+                .ok_or_else(|| KeresError::engine_runtime_unavailable("KERES_CHROMIUM_PATH is not set"))?;
+            if !path.is_file() {
+                return Err(KeresError::engine_runtime_unavailable(
+                    "the configured Chromium executable does not exist",
+                ));
+            }
+            let version = system_version(&path).unwrap_or_else(|| "unknown".to_string());
+            return Ok(ResolvedExecutable {
+                path,
+                version,
+                source: RuntimeSource::EnvOverride,
+            });
+        }
+        for (candidate_id, label, path) in system_chromium_entries() {
+            if candidate_id != normalized || !path.is_file() {
+                continue;
+            }
+            let version = system_version(&path).ok_or_else(|| {
+                KeresError::engine_runtime_unavailable(format!(
+                    "{label} was found but its version could not be read"
+                ))
+            })?;
+            return Ok(ResolvedExecutable {
+                path,
+                version,
+                source: RuntimeSource::System,
+            });
+        }
+        Err(KeresError::engine_runtime_unavailable(format!(
+            "the selected Chromium browser `{id}` is no longer available"
+        )))
     }
 
     /// Finds the newest installed managed runtime whose executable exists.
@@ -250,73 +377,61 @@ fn extract_registry_version(output: &str) -> Option<String> {
 
 /// Well-known Chromium-family browser locations, most likely first.
 fn system_chromium_candidates() -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
+    system_chromium_entries()
+        .into_iter()
+        .map(|(_, _, path)| path)
+        .collect()
+}
+
+fn system_chromium_entries() -> Vec<(&'static str, &'static str, PathBuf)> {
+    let mut entries: Vec<(&'static str, &'static str, PathBuf)> = Vec::new();
 
     #[cfg(target_os = "windows")]
     {
         use std::env;
+        let mut push = |id: &'static str, label: &'static str, root: PathBuf, relative: &str| {
+            entries.push((id, label, root.join(relative)));
+        };
         if let Some(local) = env::var_os("LOCALAPPDATA") {
             let base = PathBuf::from(local);
-            candidates.push(
-                base.join("Google")
-                    .join("Chrome")
-                    .join("Application")
-                    .join("chrome.exe"),
-            );
-            candidates.push(
-                base.join("Microsoft")
-                    .join("Edge")
-                    .join("Application")
-                    .join("msedge.exe"),
-            );
-            candidates.push(base.join("Chromium").join("Application").join("chrome.exe"));
+            push("chrome", "Google Chrome", base.join("Google").join("Chrome").join("Application"), "chrome.exe");
+            push("edge", "Microsoft Edge", base.join("Microsoft").join("Edge").join("Application"), "msedge.exe");
+            push("chromium", "Chromium", base.join("Chromium").join("Application"), "chrome.exe");
+            push("brave", "Brave", base.join("BraveSoftware").join("Brave-Browser").join("Application"), "brave.exe");
         }
         for var in ["PROGRAMFILES", "PROGRAMFILES(X86)"] {
             if let Some(program_files) = env::var_os(var) {
                 let base = PathBuf::from(program_files);
-                candidates.push(
-                    base.join("Google")
-                        .join("Chrome")
-                        .join("Application")
-                        .join("chrome.exe"),
-                );
-                candidates.push(
-                    base.join("Microsoft")
-                        .join("Edge")
-                        .join("Application")
-                        .join("msedge.exe"),
-                );
+                push("chrome", "Google Chrome", base.join("Google").join("Chrome").join("Application"), "chrome.exe");
+                push("edge", "Microsoft Edge", base.join("Microsoft").join("Edge").join("Application"), "msedge.exe");
+                push("brave", "Brave", base.join("BraveSoftware").join("Brave-Browser").join("Application"), "brave.exe");
             }
         }
     }
 
     #[cfg(target_os = "macos")]
     {
-        candidates.push(PathBuf::from(
-            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        ));
-        candidates.push(PathBuf::from(
-            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        ));
-        candidates.push(PathBuf::from(
-            "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        ));
+        entries.push(("chrome", "Google Chrome", PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")));
+        entries.push(("edge", "Microsoft Edge", PathBuf::from("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")));
+        entries.push(("chromium", "Chromium", PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium")));
+        entries.push(("brave", "Brave", PathBuf::from("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser")));
     }
 
     #[cfg(target_os = "linux")]
     {
-        for name in [
-            "google-chrome",
-            "google-chrome-stable",
-            "chromium",
-            "chromium-browser",
-            "microsoft-edge",
+        for (id, label, names) in [
+            ("chrome", "Google Chrome", &["google-chrome", "google-chrome-stable"][..]),
+            ("chromium", "Chromium", &["chromium", "chromium-browser"][..]),
+            ("edge", "Microsoft Edge", &["microsoft-edge", "microsoft-edge-stable"][..]),
+            ("brave", "Brave", &["brave-browser", "brave"][..]),
         ] {
-            candidates.push(PathBuf::from("/usr/bin").join(name));
+            for name in names {
+                entries.push((id, label, PathBuf::from("/usr/bin").join(name)));
+            }
         }
     }
 
-    candidates
+    entries
 }
 
 #[cfg(test)]

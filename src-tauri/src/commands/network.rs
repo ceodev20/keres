@@ -203,7 +203,7 @@ pub fn credential_clear(state: State<AppState>, profile_id: String) -> Result<()
                 &UpdateProfileRequest {
                     network: Some(network),
                     ..Default::default()
-                },
+            },
             )
             .map_err(KeresErrorDto::from)?;
         state

@@ -9,6 +9,7 @@ import type {
   EngineInstallResult,
   EngineStatus,
   EngineUpdateInfo,
+  ChromiumCandidate,
 } from "../types";
 
 export function getEngineStatus(engine: Engine): Promise<EngineStatus> {
@@ -18,6 +19,10 @@ export function getEngineStatus(engine: Engine): Promise<EngineStatus> {
 /** Batch discovery of every engine: installation state, capabilities, compatibility. */
 export function discoverEngines(): Promise<EngineDescriptor[]> {
   return invoke("engine_discover");
+}
+
+export function discoverChromiumCandidates(): Promise<ChromiumCandidate[]> {
+  return invoke("engine_chromium_candidates");
 }
 
 export function getEngineDiagnostics(engine: Engine): Promise<EngineDiagnostics> {

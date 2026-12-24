@@ -15,7 +15,7 @@ import {
 import { EnvironmentCard } from "../components/EnvironmentCard";
 import { NetworkCard } from "../components/NetworkCard";
 import { ProfileWizard } from "../components/ProfileWizard";
-import { ENGINE_LABELS } from "../lib/engines";
+import { profileBrowserLabel } from "../lib/engines";
 import { initNetworkEvents, useNetworkStore } from "../stores/networkStore";
 import { initProfileEvents, useProfileStore } from "../stores/profileStore";
 import { useEnvironmentStore } from "../stores/environmentStore";
@@ -226,7 +226,7 @@ function ProfileCard({
               />
             </div>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-              <Badge tone="brand">{ENGINE_LABELS[profile.engine]}</Badge>
+              <Badge tone="brand">{profileBrowserLabel(profile)}</Badge>
               <span className="capitalize">{profile.environment}</span>
               <span aria-hidden="true">·</span>
               <span>{describeNetwork(profile)}</span>

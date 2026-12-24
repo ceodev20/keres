@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { AuditLog } from "../components/AuditLog";
+import { profileBrowserLabel } from "../lib/engines";
 import { SessionSection } from "../components/SessionSection";
 import {
   Badge,
@@ -367,7 +368,7 @@ export function Diagnostics() {
                   <option value="">None — temporary runtime</option>
                   {profiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>
-                      {profile.name} ({profile.id})
+                      {profile.name} · {profileBrowserLabel(profile)} ({profile.id})
                     </option>
                   ))}
                 </Select>

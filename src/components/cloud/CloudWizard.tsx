@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -70,6 +71,13 @@ export function CloudWizard({
   onEnable,
   onEnroll,
 }: CloudWizardProps) {
+  const [publicUrl, setPublicUrl] = useState("");
+  const publicUrlSuffix = (() => {
+    const value = publicUrl.trim();
+    if (!value) return "";
+    if (!/^https:\/\/[^\s]+$/i.test(value) || /\s/.test(value)) return "";
+    return ` --public-url ${value}`;
+  })();
   const selectedLocation = cloudLocations.find((entry) => entry.code === cloudLocation);
   const selectedPack = CLOUD_PACKS.find((pack) => pack.key === cloudPack) ?? CLOUD_PACKS[1]!;
   const hours =
@@ -493,10 +501,22 @@ export function CloudWizard({
                   data-testid="cloud-enroll-command"
                 >
                   {enroll.runCommand}
+                  {publicUrlSuffix}
                 </pre>
+                <label className="field">
+                  <span>Browser address (optional, HTTPS)</span>
+                  <input
+                    className="input"
+                    value={publicUrl}
+                    onChange={(event) => setPublicUrl(event.target.value)}
+                    placeholder="https://browser.example.com"
+                    data-testid="cloud-enroll-public-url"
+                  />
+                </label>
                 <p className="text-xs text-muted">
-                  Run the command once, then press Refresh at the top of this page when the server
-                  checks in.
+                  Add a public HTTPS address that reaches this server to open the cloud browser on
+                  it. The command above updates as you type. Run it once, then press Refresh here
+                  when the server checks in.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button

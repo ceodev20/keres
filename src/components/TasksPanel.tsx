@@ -28,7 +28,12 @@ import { useTaskStore } from "../stores/taskStore";
 import { CloudRunSheet } from "./cloud/CloudRunSheet";
 import { ScheduleEditor } from "./ScheduleEditor";
 import { LOCAL_REPLAY_AGENT_ID } from "../services/recordingTask";
-import type { AgentSummary, TaskDefinition, TaskStatus } from "../types";
+import {
+  getAttemptFailureArtifact,
+  openAttemptFailurePage,
+  type AttemptFailureArtifact,
+} from "../services/task";
+import type { AgentSummary, AttemptRecord, TaskDefinition, TaskStatus } from "../types";
 
 const STATUS_LABELS: Record<TaskStatus, string> = {
   draft: "Draft",
@@ -432,7 +437,20 @@ function TaskRow({
                     task.status === "scheduled" ? (
                     <IconAction
                       label="Run again"
-                      onClick={() => void useTaskStore.getState().run(task.id)}
+                      onClick={() => {
+                        void useTaskStore
+                          .getState()
+                          .run(task.id)
+                          .then((ok) => {
+                            if (ok) toast("success", `"${task.name}" started.`);
+                            else {
+                              toast(
+                                "error",
+                                useTaskStore.getState().error ?? `Could not start "${task.name}".`,
+                              );
+                            }
+                          });
+                      }}
                       disabled={busy}
                     >
                       <Play size={14} aria-hidden="true" />
@@ -548,6 +566,9 @@ function TaskRow({
                           {attempt.error.message}
                         </p>
                       ) : null}
+                      {attempt.status === "failed" && attempt.agentExecutionId ? (
+                        <AttemptFailureInbox task={task} attempt={attempt} />
+                      ) : null}
                       {(attempt.runLog ?? []).length > 0 ? (
                         <details
                           className="mt-1"
@@ -574,6 +595,100 @@ function TaskRow({
         </div>
       </Card>
     </li>
+  );
+}
+
+function AttemptFailureInbox({
+  task,
+  attempt,
+}: {
+  task: TaskDefinition;
+  attempt: AttemptRecord;
+}) {
+  const [artifact, setArtifact] = useState<AttemptFailureArtifact | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const busy = useTaskStore((state) => state.busyId) === task.id;
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setArtifact(await getAttemptFailureArtifact(task.id, attempt.attemptId));
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "No failure screenshot was captured.",
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <div className="mt-1.5 space-y-1" data-testid={`task-failure-inbox-${attempt.attemptNumber}`}>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={loading}
+          onClick={() => void load()}
+          data-testid={`task-failure-shot-${attempt.attemptNumber}`}
+        >
+          {loading ? "Loading screenshot..." : "Show screenshot"}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={loading}
+          onClick={() => {
+            setLoading(true);
+            setError("");
+            void openAttemptFailurePage(task.id, attempt.attemptId)
+              .catch((cause) => {
+                setError(cause instanceof Error ? cause.message : "Could not open the failure page.");
+              })
+              .finally(() => setLoading(false));
+          }}
+          data-testid={`task-failure-open-${attempt.attemptNumber}`}
+        >
+          Open page to fix
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => void useTaskStore.getState().run(task.id)}
+          data-testid={`task-failure-rerun-${attempt.attemptNumber}`}
+        >
+          <Play size={12} aria-hidden="true" /> Run task again
+        </Button>
+      </div>
+      {artifact ? (
+        <div className="space-y-1">
+          {artifact.screenshotBase64 ? (
+            <a
+              href={`data:${artifact.screenshotMime};base64,${artifact.screenshotBase64}`}
+              target="_blank"
+              rel="noreferrer"
+              title="Open failure screenshot"
+            >
+              <img
+                src={`data:${artifact.screenshotMime};base64,${artifact.screenshotBase64}`}
+                alt="Failure screenshot"
+                className="max-h-56 rounded-lg border border-line"
+                data-testid={`task-failure-image-${attempt.attemptNumber}`}
+              />
+            </a>
+          ) : (
+            <p className="text-muted">No screenshot was captured.</p>
+          )}
+          {artifact.failureUrl || artifact.startUrl ? (
+            <p className="break-all text-[11px] text-faint">
+              {artifact.failureUrl || artifact.startUrl}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? <p className="text-[11px] text-faint">{error}</p> : null}
+    </div>
   );
 }
 

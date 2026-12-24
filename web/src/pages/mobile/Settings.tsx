@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
+import { PWA_BUILD } from "../../lib/build";
 import { ago, formatCredits } from "../../lib/format";
 import { canInstall, isStandalone, promptInstall } from "../../lib/install";
 import { disablePush, enablePush, ensurePushRegistration, pushState } from "../../lib/push";
@@ -635,6 +636,9 @@ export function MobileSettings() {
         >
           Download Keres Desktop
         </button>
+        <p style={{ marginTop: 10, textAlign: "center", color: "var(--faint)", fontSize: 11 }}>
+          {PWA_BUILD}
+        </p>
       </section>
     </>
   );

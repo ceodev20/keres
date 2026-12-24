@@ -142,6 +142,10 @@ impl EngineManager for crate::engines::chromium::manager::ChromiumRuntimeManager
     fn rollback(&self) -> Result<String, crate::errors::KeresError> {
         self.rollback()
     }
+
+    fn chromium_candidates(&self) -> Vec<crate::engines::chromium::manager::ChromiumCandidate> {
+        self.candidates()
+    }
 }
 
 impl EngineManager for crate::engines::gecko::manager::GeckoRuntimeManager {

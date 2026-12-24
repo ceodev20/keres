@@ -157,6 +157,7 @@ fn soak_keeps_concurrent_runtimes_stable() {
             startup_url: None,
             environment: None,
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         };
         match provider.spawn(&config) {

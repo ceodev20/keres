@@ -155,6 +155,7 @@ impl AnthropicAdapter {
                             .get("input")
                             .cloned()
                             .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
+                        thought_signature: None,
                     });
                 }
                 _ => {}
@@ -249,6 +250,7 @@ mod tests {
                         id: "toolu_1".to_string(),
                         name: "snapshot".to_string(),
                         arguments: serde_json::json!({"level": "standard"}),
+                        thought_signature: None,
                     }],
                 ),
                 ChatMessage::tool_result("toolu_1", "snapshot", "{\"url\":\"https://x\"}"),

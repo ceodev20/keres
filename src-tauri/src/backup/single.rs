@@ -368,7 +368,7 @@ pub fn restore_single_profile(
                     &crate::profile::model::UpdateProfileRequest {
                         name: Some(new_name.to_string()),
                         ..Default::default()
-                    },
+            },
                 ) {
                     descriptor = updated;
                 }

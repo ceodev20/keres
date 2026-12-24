@@ -10,13 +10,15 @@ import { createAlert } from "../pwa/store.js";
 import { notifyAccount } from "../pwa/push.js";
 import { CLOUD_PACKS, COMPUTE_ADDON_MINUTES, STORAGE_ADDON_GB, isCloudPack } from "./packs.js";
 import {
+  CLOUD_SAVE_RETRY_GRACE_MS,
   CloudError,
   CloudService,
+  normalizePublicBaseUrl,
   type JobResultInput,
   type SyncBundleInput,
   type SyncScheduleInput,
 } from "./service.js";
-import type { CloudJob, CloudMachine, CloudScheduleDefinition } from "./model.js";
+import type { CloudJob, CloudMachine, CloudScheduleDefinition, CloudSession } from "./model.js";
 import { isPlausibleScheduleDefinition } from "./timezone.js";
 import {
   deleteTaskCatalogEntry,
@@ -28,6 +30,7 @@ import {
 import {
   cloudFilesQuota,
   cloudFilesUsage,
+  contentTypeFor,
   copyCloudPath,
   createCloudFolder,
   deleteCloudPath,
@@ -70,16 +73,25 @@ export function publicOrigin(req: Request, env: Env): string {
   if (configured && /^https:\/\//i.test(configured)) return configured;
   return new URL(req.url).origin;
 }
-const INSTALL_SCRIPT = `#!/usr/bin/env bash
+const DEFAULT_BYO_IMAGE =
+  "ghcr.io/tunagy/keres-runner@sha256:6a40a881aff9ee9a9edc9a14fc80f70b8ba4d1985c7d188ec8ff12464e32655b";
+
+function installScript(env: Env): string {
+  const image = (env.KERES_BYO_IMAGE ?? DEFAULT_BYO_IMAGE).replace(/[^A-Za-z0-9@:/._-]/g, "");
+  return `#!/usr/bin/env bash
 set -euo pipefail
 TOKEN=""
 MODE="byo"
 CONTROL_URL="https://api.keresruntime.com"
+PUBLIC_URL=""
+STREAM_PORT="6080"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --token) TOKEN="$2"; shift 2 ;;
     --mode) MODE="$2"; shift 2 ;;
     --control-url) CONTROL_URL="$2"; shift 2 ;;
+    --public-url) PUBLIC_URL="$2"; shift 2 ;;
+    --stream-port) STREAM_PORT="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -88,13 +100,21 @@ if ! command -v docker >/dev/null 2>&1; then
   curl -fsSL https://get.docker.com | sh
   systemctl enable --now docker
 fi
-docker pull ghcr.io/tunagy/keres-runner@sha256:3543cf367df7d9cdd1c75d3e5436f13734b6261d7a6801b56bf10bcf0c8c0c93
+docker pull ${image}
 docker rm -f keres-runner >/dev/null 2>&1 || true
-docker run -d --name keres-runner --restart unless-stopped \
-  -e KERES_CONTROL_URL="$CONTROL_URL" -e KERES_ENROLL_TOKEN="$TOKEN" -e KERES_MODE="$MODE" \
-  -v keres-data:/data ghcr.io/tunagy/keres-runner@sha256:3543cf367df7d9cdd1c75d3e5436f13734b6261d7a6801b56bf10bcf0c8c0c93
-echo "Keres runner started."
+docker run -d --name keres-runner --restart unless-stopped \\
+  --shm-size=2g \\
+  -p "127.0.0.1:\${STREAM_PORT}:6080" \\
+  -e KERES_CONTROL_URL="$CONTROL_URL" -e KERES_ENROLL_TOKEN="$TOKEN" -e KERES_MODE="$MODE" \\
+  -e KERES_CLOUD_TRANSPORT=selkies -e KERES_PUBLIC_URL="$PUBLIC_URL" \\
+  -v keres-data:/data ${image}
+if [ -z "$PUBLIC_URL" ]; then
+  echo "Keres runner started. Cloud tasks are ready; add --public-url https://<your-domain> to enable the cloud browser."
+else
+  echo "Keres runner started with cloud browser endpoint $PUBLIC_URL."
+fi
 `;
+}
 export async function handleCloudRequest(
   ctx: CloudRequestContext,
   req: Request,
@@ -200,6 +220,29 @@ export async function handleCloudRequest(
       await service.deleteTask(accountId, taskId);
       await deleteTaskCatalogEntry(env, accountId, "", taskId);
       return json({ ok: true });
+    }
+    if (path === "/v1/cloud/settings" && req.method === "GET") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const scope = await workspaceScope(
+        ctx,
+        accountId,
+        url.searchParams.get("workspaceId") ?? "",
+        "cloud.read",
+      );
+      return json(await service.cloudSettings(accountId, scope.workspaceId));
+    }
+    if (path === "/v1/cloud/settings" && req.method === "PATCH") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const body = await readJson(req);
+      const scope = await workspaceScope(
+        ctx,
+        accountId,
+        typeof body.workspaceId === "string"
+          ? body.workspaceId
+          : (url.searchParams.get("workspaceId") ?? ""),
+        "cloud.manage",
+      );
+      return json(await service.updateCloudSettings(accountId, scope.workspaceId, body));
     }
     if (req.method === "GET" && path === "/v1/cloud/status") {
       return await handleStatus(ctx, service, req, env, url);
@@ -343,7 +386,22 @@ export async function handleCloudRequest(
     }
     if (path === "/v1/cloud/jobs/clear" && req.method === "POST") {
       const accountId = await cloudAccount(ctx, req, env);
-      return json({ cleared: await service.clearJobs(accountId) });
+      const body = await readJson(req);
+      const scope = await workspaceScope(
+        ctx,
+        accountId,
+        typeof body.workspaceId === "string"
+          ? body.workspaceId
+          : (url.searchParams.get("workspaceId") ?? ""),
+        "cloud.manage",
+      );
+      const jobs = (await service.listJobs(accountId, 1000)).filter(
+        (job) =>
+          (!scope.workspaceId || job.workspaceId === scope.workspaceId) &&
+          !["queued", "claimed", "running", "waking"].includes(job.state),
+      );
+      await cleanupJobArtifacts(env, accountId, scope.workspaceId, jobs);
+      return json({ cleared: await service.clearJobs(accountId, scope.workspaceId) });
     }
     if (req.method === "POST" && path === "/v1/cloud/disable") {
       return await handleDisable(ctx, service, req, env);
@@ -358,8 +416,8 @@ export async function handleCloudRequest(
       return await handleRunNow(ctx, service, req, env);
     }
     if (req.method === "GET" && path === "/v1/cloud/install") {
-      return new Response(INSTALL_SCRIPT, {
-        headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "public, max-age=300" },
+      return new Response(installScript(env), {
+        headers: { "content-type": "text/x-shellscript; charset=utf-8", "cache-control": "no-store" },
       });
     }
 
@@ -454,7 +512,22 @@ export async function handleCloudRequest(
     const jobDelete = /^\/v1\/cloud\/jobs\/([^/]+)\/?$/.exec(path);
     if (jobDelete && req.method === "DELETE") {
       const accountId = await sessionAccount(ctx, req, env);
-      await service.deleteJob(accountId, decode(jobDelete[1]));
+      const scope = await workspaceScope(
+        ctx,
+        accountId,
+        url.searchParams.get("workspaceId") ?? "",
+        "cloud.manage",
+      );
+      const jobId = decode(jobDelete[1]);
+      const job = await service.getJob(accountId, jobId);
+      if (!job || (scope.workspaceId && job.workspaceId !== scope.workspaceId)) {
+        return fail("CLOUD_JOB_NOT_FOUND", "Job not found.", 404);
+      }
+      if (["queued", "claimed", "running", "waking"].includes(job.state)) {
+        return fail("CLOUD_JOB_ACTIVE", "Cancel this run before deleting it.", 409);
+      }
+      await cleanupJobArtifacts(env, accountId, scope.workspaceId, [job]);
+      await service.deleteJob(accountId, jobId, scope.workspaceId);
       return json({ ok: true });
     }
 
@@ -473,14 +546,30 @@ export async function handleCloudRequest(
     if (sessionHeartbeat && req.method === "POST") {
       const accountId = await sessionAccount(ctx, req, env);
       const body = await readJson(req);
+      const background = ctx.waitUntil
+        ? (task: Promise<void>) => ctx.waitUntil?.(task)
+        : undefined;
       const session = await service.heartbeatSession(
         decode(sessionHeartbeat[1]),
         String(body.token ?? ""),
+        background,
       );
       if (session.accountId !== accountId) {
         return fail("CLOUD_SESSION_EXPIRED", "Session not found.", 404);
       }
-      return json(publicSession(session));
+      return json(await publicSessionResponse(service, env, session, ctx.now));
+    }
+
+    const retrySave = /^\/v1\/cloud\/remote-login\/([^/]+)\/retry-save\/?$/.exec(path);
+    if (retrySave && req.method === "POST") {
+      const accountId = await sessionAccount(ctx, req, env);
+      const body = await readJson(req);
+      const retried = await service.retrySessionSave(
+        accountId,
+        decode(retrySave[1]),
+        String(body.token ?? ""),
+      );
+      return json(await publicSessionResponse(service, env, retried, ctx.now));
     }
 
     const close = /^\/v1\/cloud\/remote-login\/([^/]+)\/close\/?$/.exec(path);
@@ -489,14 +578,43 @@ export async function handleCloudRequest(
       const background = ctx.waitUntil
         ? (task: Promise<void>) => ctx.waitUntil?.(task)
         : undefined;
-      return json(
-        publicSession(await service.closeRemoteLogin(accountId, decode(close[1]), background)),
+      const body = (await req.json().catch(() => ({}))) as { skipSave?: boolean };
+      const closed = await service.closeRemoteLogin(
+        accountId,
+        decode(close[1]),
+        background,
+        body.skipSave === true,
       );
+      return json(await publicSessionResponse(service, env, closed, ctx.now));
     }
 
     const vnc = /^\/v1\/cloud\/sessions\/([^/]+)\/vnc(\/.*)?$/.exec(path);
     if (vnc) {
-      return await handleVncProxy(ctx, service, req, env, url, decode(vnc[1]), vnc[2] ?? "");
+      return await handleVncProxy(
+        ctx,
+        service,
+        req,
+        env,
+        url,
+        decode(vnc[1]),
+        vnc[2] ?? "",
+        false,
+      );
+    }
+    const selkiesStream = /^\/v1\/cloud\/sessions\/([^/]+)\/stream(\/.*)?$/.exec(path);
+    if (selkiesStream) {
+      // Selkies is configured with --subfolder equal to this full external
+      // route, and its client derives asset/WebSocket URLs from the page URL.
+      return await handleVncProxy(
+        ctx,
+        service,
+        req,
+        env,
+        url,
+        decode(selkiesStream[1]),
+        "",
+        true,
+      );
     }
 
     const uploadStart = /^\/v1\/cloud\/profiles\/([^/]+)\/upload\/start\/?$/.exec(path);
@@ -530,6 +648,7 @@ export async function handleCloudRequest(
         bundleId: bundle.bundleId,
         profileGroupId: bundle.profileGroupId,
         source: bundle.source ?? "desktop",
+        bundleScope: bundle.bundleScope ?? "workspace",
         revision: bundle.revision,
         sha256: bundle.sha256,
         bytes: bundle.bytes,
@@ -572,9 +691,63 @@ export async function handleCloudRequest(
               typeof body.taskSchemaVersion === "number"
                 ? body.taskSchemaVersion
                 : undefined,
+            publicBaseUrl:
+              typeof body.publicBaseUrl === "string" ? body.publicBaseUrl : undefined,
           }),
         ),
       );
+    }
+    if (req.method === "POST" && path === "/v1/cloud/runner/interactive/claim") {
+      const machine = await machineFromRequest(service, req);
+      const claimed = await service.claimInteractiveSession(machine);
+      if (!claimed) return json({ session: null });
+      const launch = claimed.launch;
+      return json({
+        session: {
+          sessionId: claimed.session.sessionId,
+          profileId: launch.profileId,
+          loginUrl: launch.loginUrl,
+          mobile: launch.mobile,
+          viewportWidth: launch.viewportWidth,
+          viewportHeight: launch.viewportHeight,
+          viewportDpr: launch.viewportDpr,
+          x11Mode: launch.x11Mode,
+          transport: launch.transport,
+          streamOrigin: launch.streamOrigin,
+          bundleId: launch.bundleId,
+          bundleDownloadPath: claimed.bundleDownloadPath,
+          bundleKey: claimed.bundleKey,
+          bundleSource: launch.bundleSource ?? "",
+          workspaceId: launch.workspaceId,
+          imageVersion: launch.imageVersion,
+        },
+      });
+    }
+    const runnerSessionStatus =
+      /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/status\/?$/.exec(path);
+    if (runnerSessionStatus && req.method === "GET") {
+      const machine = await machineFromRequest(service, req);
+      const session = await service.runnerSessionStatus(machine, decode(runnerSessionStatus[1]));
+      const latestBundle = session.launchConfig
+        ? await service.latestBundle(
+            session.accountId,
+            session.launchConfig.profileId,
+            session.workspaceId,
+          )
+        : null;
+      return json({
+        sessionId: session.sessionId,
+        state: session.state,
+        phase: session.phase ?? "",
+        stateStatus: session.stateStatus ?? "none",
+        stateError: session.stateError ?? "",
+        saveProgress: session.saveProgress ?? "",
+        saveRetryRequestedAtMs: session.saveRetryRequestedAtMs ?? 0,
+        latestBundleId: latestBundle?.bundleId ?? "",
+        errorCode: session.errorCode ?? "",
+        errorMessage: session.errorMessage ?? "",
+        runnerClaimedAtMs: session.runnerClaimedAtMs ?? 0,
+      });
     }
     const controlAuth = /^\/v1\/cloud\/runner\/sessions\/([^/]+)\/authorize\/?$/.exec(path);
     if (controlAuth && req.method === "POST") {
@@ -599,7 +772,15 @@ export async function handleCloudRequest(
       const bundleId = typeof body.bundleId === "string" ? body.bundleId.slice(0, 128) : "";
       const status = optionalText(body.status, 20);
       const stateError = optionalText(body.errorMessage ?? body.error, 300);
-      await service.markSessionState(machine, decode(stateSync[1]), bundleId, status, stateError);
+      const progress = optionalText(body.progress, 80);
+      await service.markSessionState(
+        machine,
+        decode(stateSync[1]),
+        bundleId,
+        status,
+        stateError,
+        progress,
+      );
       return json({ ok: true });
     }
 
@@ -671,6 +852,11 @@ export async function handleCloudRequest(
           downloadPath: claimed.job.bundleId
             ? `/v1/cloud/profiles/${encodeURIComponent(claimed.job.bundleId)}/download`
             : null,
+          profileBundleId: claimed.profileBundleId || null,
+          profileBundleKey: claimed.profileBundleKey,
+          profileDownloadPath: claimed.profileBundleId
+            ? `/v1/cloud/profiles/${encodeURIComponent(claimed.profileBundleId)}/download`
+            : null,
         },
       });
     }
@@ -702,6 +888,10 @@ export async function handleCloudRequest(
         finishedAtMs: Number(body.finishedAtMs) || 0,
         summary: String(body.summary ?? "").slice(0, 500),
         errorCode: body.errorCode ? String(body.errorCode).slice(0, 80) : null,
+        failureContext:
+          body.failureContext && typeof body.failureContext === "object"
+            ? (body.failureContext as Record<string, unknown>)
+            : null,
       };
       return json(publicJob(await service.reportResult(machine, jobId, input)));
     }
@@ -717,8 +907,84 @@ export async function handleCloudRequest(
     if (error instanceof CloudError) {
       return fail(error.code, error.message, error.status);
     }
+    console.error(
+      "cloud_operation_failed",
+      error instanceof Error ? error.message.slice(0, 400) : String(error).slice(0, 400),
+    );
     return fail("CLOUD_PROVIDER_ERROR", "Cloud operation failed.", 502);
   }
+}
+
+function sessionClosedFailure(session: CloudSession): Response | null {
+  if (session.state === "closed") {
+    return fail("CLOUD_SESSION_CLOSED", "This cloud browser session has ended.", 410);
+  }
+  if (session.state === "expired") {
+    return fail("CLOUD_SESSION_EXPIRED", "This cloud browser session expired.", 410);
+  }
+  return null;
+}
+
+function streamErrorStatus(code: string): number {
+  if (code === "CLOUD_SESSION_CLOSED" || code === "CLOUD_SESSION_EXPIRED") return 410;
+  if (code === "CLOUD_BROWSER_UNSUPPORTED" || code === "CLOUD_BROWSER_ENDPOINT_REQUIRED") {
+    return 409;
+  }
+  return 503;
+}
+
+function resolveUpstreamBase(
+  machine: CloudMachine,
+  env: Env,
+): { https: string; http: string } | null {
+  if (machine.provider === "byo") {
+    const raw = machine.publicBaseUrl ?? "";
+    if (!raw) return null;
+    let origin: string;
+    try {
+      origin = normalizePublicBaseUrl(raw);
+    } catch {
+      return null;
+    }
+    return { https: origin, http: origin };
+  }
+  if (machine.provider !== "fly") return null;
+  const app = machine.workspaceAppName || env.FLY_APP_NAME;
+  if (!app) return null;
+  return { https: `https://${app}.fly.dev`, http: `http://${app}.fly.dev` };
+}
+
+function upstreamHeaders(req: Request, machine: CloudMachine): Headers {
+  const headers = new Headers(req.headers);
+  headers.delete("host");
+  if (machine.provider === "fly" && !machine.workspaceAppName) {
+    // A workspace app has one active machine and its own *.fly.dev host; the
+    // cross-app instance header makes the Fly router hang. Shared-app machines
+    // still need it to select the right instance.
+    headers.set("fly-force-instance-id", machine.providerMachineId);
+  } else {
+    headers.delete("fly-force-instance-id");
+  }
+  if (machine.provider === "byo") {
+    // Never forward control-plane credentials or proxy metadata to a
+    // self-hosted runner. The session token is already in the query string.
+    const removals: string[] = [];
+    headers.forEach((_value, key) => {
+      const name = key.toLowerCase();
+      if (
+        name === "cookie" ||
+        name === "authorization" ||
+        name.startsWith("cf-") ||
+        name.startsWith("x-forwarded-") ||
+        name.startsWith("x-keres-") ||
+        name.startsWith("fly-")
+      ) {
+        removals.push(key);
+      }
+    });
+    for (const key of removals) headers.delete(key);
+  }
+  return headers;
 }
 
 async function handleControlProxy(
@@ -729,29 +995,31 @@ async function handleControlProxy(
   sessionId: string,
 ): Promise<Response> {
   const token = url.searchParams.get("token") ?? "";
-  let session;
-  try {
-    session = await service.authenticateSessionToken(sessionId, token);
-  } catch {
-    return fail("CLOUD_UNAUTHORIZED", "Session token is invalid.", 401);
-  }
+  const session = await service.authenticateSessionToken(sessionId, token);
+  const closed = sessionClosedFailure(session);
+  if (closed) return closed;
   const machine = await service.getMachine(session.accountId, session.machineId);
-  if (!machine || machine.provider !== "fly" || !env.FLY_APP_NAME) {
-    return fail("CLOUD_NOT_CONFIGURED", "Native input is not available.", 503);
+  const availability = service.streamAvailability(session, machine, env.FLY_APP_NAME);
+  if (!availability.available || !machine) {
+    return fail(
+      availability.code || "CLOUD_BROWSER_UNAVAILABLE",
+      availability.message || "Native input is not available.",
+      streamErrorStatus(availability.code),
+    );
   }
-  const upstreamApp = machine.workspaceAppName || env.FLY_APP_NAME;
+  const base = resolveUpstreamBase(machine, env);
+  if (!base) {
+    return fail(
+      "CLOUD_NOT_CONFIGURED",
+      "Cloud browser streaming is not configured on this deployment.",
+      503,
+    );
+  }
   const query =
     `?sessionId=${encodeURIComponent(sessionId)}&token=${encodeURIComponent(token)}`;
-  const upstreamHttps = `https://${upstreamApp}.fly.dev/control${query}`;
-  const upstreamHttp = `http://${upstreamApp}.fly.dev/control${query}`;
-  const headers = new Headers(req.headers);
-  // A workspace app has one active machine and its own *.fly.dev host; the
-  // cross-app instance header makes the Fly router hang. Shared-app machines
-  // still need it to select the right instance.
-  if (!machine.workspaceAppName) {
-    headers.set("fly-force-instance-id", machine.providerMachineId);
-  }
-  headers.delete("host");
+  const upstreamHttps = `${base.https}/control${query}`;
+  const upstreamHttp = `${base.http}/control${query}`;
+  const headers = upstreamHeaders(req, machine);
   let upstream: Response;
   try {
     upstream = await fetch(upstreamHttps, {
@@ -760,10 +1028,14 @@ async function handleControlProxy(
       redirect: "manual",
     });
   } catch (error) {
-    console.error("fly_control_upstream_failed", upstreamHttps, String(error));
+    console.error("cloud_control_upstream_failed", machine.provider, String(error));
     throw error;
   }
-  if (upstream.status !== 101 && upstream.status >= 500) {
+  if (
+    upstream.status !== 101 &&
+    upstream.status >= 500 &&
+    upstreamHttp !== upstreamHttps
+  ) {
     // New workspace apps may still be provisioning their managed certificate.
     // The HTTP edge is up as soon as the shared ingress IP exists.
     try {
@@ -777,10 +1049,97 @@ async function handleControlProxy(
     }
   }
   if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+    if (upstream.status !== 101 || !upstream.webSocket) {
+      return fail("CLOUD_CONTROL_UNAVAILABLE", "Native input is not reachable.", 502);
+    }
     await service.markSessionConnected(sessionId, token);
     return new Response(null, { status: 101, webSocket: upstream.webSocket });
   }
   return upstream;
+}
+
+const STREAM_RETRY_DELAYS_MS = [250, 500, 1000, 1500];
+
+export function isStreamOriginAllowed(
+  browserOrigin: string | null,
+  requestOrigin: string,
+): boolean {
+  return !browserOrigin || browserOrigin === requestOrigin;
+}
+
+export function streamTokenFromProtocols(header: string | null): string {
+  if (!header) return "";
+  for (const raw of header.split(",")) {
+    const protocol = raw.trim();
+    if (!protocol.startsWith("selkies.token.")) continue;
+    const encoded = protocol.slice("selkies.token.".length);
+    try {
+      const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+      const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+      const bytes = Uint8Array.from(binary, (value) => value.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+export function isTransientStreamStatus(status: number): boolean {
+  return (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    (status >= 520 && status <= 524)
+  );
+}
+
+export async function fetchStreamUpstream(
+  upstreamHttps: string,
+  upstreamHttp: string,
+  init: RequestInit,
+  websocket: boolean,
+  fetcher: typeof fetch = fetch,
+  sleep: (ms: number) => Promise<void> = (ms) =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const retryable = websocket || method === "GET" || method === "HEAD";
+  let lastResponse: Response | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt <= STREAM_RETRY_DELAYS_MS.length; attempt += 1) {
+    let response: Response | null = null;
+    try {
+      response = await fetcher(upstreamHttps, init);
+    } catch (error) {
+      lastError = error;
+    }
+    if (response && retryable && !websocket && response.status !== 101 && response.status >= 500) {
+      try {
+        const fallback = await fetcher(upstreamHttp, init);
+        if (fallback.ok) response = fallback;
+      } catch {
+        // Keep the primary response and let the retry loop decide.
+      }
+    }
+    if (response) {
+      lastResponse = response;
+      lastError = null;
+    }
+    const transient = response
+      ? websocket
+        ? response.status !== 101 && isTransientStreamStatus(response.status)
+        : isTransientStreamStatus(response.status)
+      : true;
+    if (!retryable || !transient || attempt >= STREAM_RETRY_DELAYS_MS.length) break;
+    await sleep(STREAM_RETRY_DELAYS_MS[attempt]);
+  }
+  if (!lastResponse) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("fly_stream_upstream_unavailable");
+  }
+  return lastResponse;
 }
 
 async function handleVncProxy(
@@ -791,27 +1150,68 @@ async function handleVncProxy(
   url: URL,
   sessionId: string,
   rest: string,
+  keepPrefix = false,
 ): Promise<Response> {
+  const websocket = req.headers.get("upgrade")?.toLowerCase() === "websocket";
+  const browserOrigin = req.headers.get("origin");
+  if (!isStreamOriginAllowed(browserOrigin, url.origin)) {
+    if (websocket) console.warn("cloud_stream_ws_origin_rejected", sessionId);
+    return fail("AUTH_FORBIDDEN", "Cross-origin browser streaming is not allowed.", 403);
+  }
   const cookie = (req.headers.get("cookie") ?? "")
     .split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith("keres_cloud_session="));
-  const token = url.searchParams.get("token") ?? cookie?.slice("keres_cloud_session=".length) ?? "";
+  const queryToken = url.searchParams.get("token") ?? "";
+  const cookieToken = cookie?.slice("keres_cloud_session=".length) ?? "";
+  let token = queryToken || cookieToken;
+  let tokenSource = queryToken ? "query" : cookieToken ? "cookie" : "none";
+  if (!token && websocket) {
+    const protocolToken = streamTokenFromProtocols(
+      req.headers.get("sec-websocket-protocol"),
+    );
+    if (protocolToken) {
+      token = protocolToken;
+      tokenSource = "protocol";
+    }
+  }
+  if (websocket) {
+    console.log(
+      "cloud_stream_ws_request",
+      sessionId,
+      tokenSource,
+      browserOrigin ? "origin-present" : "origin-absent",
+    );
+  }
   const session = await service.authenticateSessionToken(sessionId, token);
+  const closed = sessionClosedFailure(session);
+  if (closed) return closed;
   const machine = await service.getMachine(session.accountId, session.machineId);
-  if (!machine || machine.provider !== "fly" || !env.FLY_APP_NAME) {
-    return fail("CLOUD_NOT_CONFIGURED", "Remote browser is not available.", 503);
+  const availability = service.streamAvailability(session, machine, env.FLY_APP_NAME);
+  if (!availability.available || !machine) {
+    return fail(
+      availability.code || "CLOUD_BROWSER_UNAVAILABLE",
+      availability.message || "Remote browser is not available.",
+      streamErrorStatus(availability.code),
+    );
   }
-  const upstreamPath = rest && rest !== "/" ? rest : "/vnc.html";
-  const upstreamApp = machine.workspaceAppName || env.FLY_APP_NAME;
+  const base = resolveUpstreamBase(machine, env);
+  if (!base) {
+    return fail(
+      "CLOUD_NOT_CONFIGURED",
+      "Cloud browser streaming is not configured on this deployment.",
+      503,
+    );
+  }
+  const upstreamPath = keepPrefix
+    ? url.pathname
+    : rest && rest !== "/"
+      ? rest
+      : "/vnc.html";
   const suffix = `${upstreamPath}${url.search}`;
-  const upstreamHttps = `https://${upstreamApp}.fly.dev${suffix}`;
-  const upstreamHttp = `http://${upstreamApp}.fly.dev${suffix}`;
-  const headers = new Headers(req.headers);
-  if (!machine.workspaceAppName) {
-    headers.set("fly-force-instance-id", machine.providerMachineId);
-  }
-  headers.delete("host");
+  const upstreamHttps = `${base.https}${suffix}`;
+  const upstreamHttp = `${base.http}${suffix}`;
+  const headers = upstreamHeaders(req, machine);
   const init: RequestInit = {
     method: req.method,
     headers,
@@ -820,21 +1220,24 @@ async function handleVncProxy(
   };
   let upstream: Response;
   try {
-    upstream = await fetch(upstreamHttps, init);
+    upstream = await fetchStreamUpstream(upstreamHttps, upstreamHttp, init, websocket);
   } catch (error) {
-    console.error("fly_vnc_upstream_failed", upstreamHttps, String(error));
+    console.error("cloud_stream_upstream_failed", machine.provider, String(error));
     throw error;
   }
-  if (upstream.status !== 101 && upstream.status >= 500) {
-    try {
-      upstream = await fetch(upstreamHttp, init);
-    } catch {
-      // Keep the original response; VNC still reports a clear upstream error.
-    }
-  }
-  if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+  if (websocket) {
+    console.log(
+      "cloud_stream_ws_upstream",
+      sessionId,
+      upstream.status,
+      Boolean(upstream.webSocket),
+    );
     if (upstream.status !== 101 || !upstream.webSocket) {
-      console.error("fly_vnc_upstream_not_websocket", upstream.status, upstreamHttps);
+      console.error(
+        "cloud_stream_ws_upstream_not_websocket",
+        machine.provider,
+        upstream.status,
+      );
       return upstream;
     }
     await service.markSessionConnected(sessionId, token);
@@ -842,9 +1245,13 @@ async function handleVncProxy(
   }
   const responseHeaders = new Headers(upstream.headers);
   responseHeaders.delete("content-security-policy");
+  responseHeaders.delete("x-frame-options");
+  const cookiePath = keepPrefix
+    ? `/v1/cloud/sessions/${sessionId}/stream/`
+    : `/v1/cloud/sessions/${sessionId}/vnc/`;
   responseHeaders.append(
     "set-cookie",
-    `keres_cloud_session=${encodeURIComponent(token)}; Path=/v1/cloud/sessions/${sessionId}/vnc/; HttpOnly; Secure; SameSite=None`,
+    `keres_cloud_session=${encodeURIComponent(token)}; Path=${cookiePath}; HttpOnly; Secure; SameSite=None`,
   );
   return new Response(upstream.body, {
     status: upstream.status,
@@ -955,8 +1362,10 @@ async function handleStatus(
     }
   }
   const profiles = await profileCatalog(env, accountId, scope.workspaceId).catch(() => []);
+  const settings = await service.cloudSettings(accountId, scope.workspaceId);
   return json({
     enabled: status.machines.length > 0,
+    settings,
     machines: status.machines.map((machine) => publicMachine(machine, machine.volumeGb)),
     profiles: profiles.map(({ profileId, profileName, engine }) => ({
       profileId,
@@ -1133,6 +1542,7 @@ async function handleProfileSync(
     dataKeyB64: body.dataKeyB64 ? String(body.dataKeyB64).slice(0, 256) : undefined,
     keyEnvelope: envelope ? { ...envelope, createdAtMs: ctx.now(), revokedAtMs: null } : undefined,
     source: body.source === "cloud" ? "cloud" : "desktop",
+    bundleScope: body.bundleScope === "profile" ? "profile" : "workspace",
     baseBundleId: typeof body.baseBundleId === "string" ? body.baseBundleId.slice(0, 128) : "",
   });
   return json({
@@ -1330,13 +1740,27 @@ async function handleRemoteLogin(
   if (!/^https?:\/\//i.test(loginUrl) && loginUrl !== "about:blank") {
     return fail("CLOUD_INVALID_REQUEST", "loginUrl must be an http(s) URL.", 400);
   }
+  const requestedViewport = mobileViewport(body);
   const viewport = mobile
-    ? mobileViewport(body)
+    ? requestedViewport ?? { width: 393, height: 792 }
     : mobileViewport(body, 2560, 1600);
+  const requestedDpr = Number(body.viewportDpr);
+  const viewportDpr =
+    mobile && Number.isFinite(requestedDpr) && requestedDpr > 0
+      ? Math.round(Math.min(4, Math.max(1, requestedDpr)) * 100) / 100
+      : mobile
+        ? 2.75
+        : 1;
   const profiles = await profileCatalog(env, accountId, machine.workspaceId);
   const engine = profiles.find((entry) => entry.profileId === profileId)?.engine ?? "";
+  const transport = env.CLOUD_STREAM_TRANSPORT === "selkies" ? "selkies" : "novnc";
   const x11Mode =
-    engine.includes("gecko") || engine.includes("camoufox") ? "xvfb" : "tigervnc";
+    transport === "selkies" ||
+    engine.includes("gecko") ||
+    engine.includes("camoufox")
+      ? "xvfb"
+      : "tigervnc";
+  const origin = publicOrigin(req, env);
   const created = await service.createRemoteLogin(
     accountId,
     machineId,
@@ -1345,14 +1769,37 @@ async function handleRemoteLogin(
     mobile,
     viewport,
     x11Mode,
+    transport,
+    origin,
+    viewportDpr,
   );
   const sessionId = encodeURIComponent(created.session.sessionId);
   const cloudToken = encodeURIComponent(created.token);
+  const controlUrl =
+    `${origin.replace(/^http/i, "ws")}/v1/cloud/sessions/${sessionId}/control` +
+    `?token=${cloudToken}`;
+  if (transport === "selkies") {
+    const streamQuery = new URLSearchParams({ token: created.token });
+    // Desktop uses direct pointer events; phone sessions default to trackpad.
+    streamQuery.set("keresTrackpad", mobile ? "1" : "0");
+    const streamUrl = `${origin}/v1/cloud/sessions/${sessionId}/stream/?${streamQuery.toString()}`;
+    return json({
+      sessionId: created.session.sessionId,
+      profileId,
+      transport,
+      streamUrl,
+      viewUrl: streamUrl,
+      websocketUrl: "",
+      wsUrl: "",
+      controlUrl,
+      token: created.token,
+      expiresAtMs: created.session.expiresAtMs,
+    });
+  }
   // noVNC builds its WebSocket URL as `<scheme>://<host>[:port]/<path>`, so
   // `path` must be the full Worker-relative proxy path, not the upstream
   // `websockify` name. A bare `websockify` connects to the site root and fails.
   const vncPath = `v1/cloud/sessions/${sessionId}/vnc/websockify?token=${created.token}`;
-  const origin = publicOrigin(req, env);
   const viewUrl =
     `${origin}/v1/cloud/sessions/${sessionId}/vnc/vnc.html?token=${cloudToken}` +
     `&path=${encodeURIComponent(vncPath)}&resize=scale&autoconnect=true&reconnect=true`;
@@ -1362,12 +1809,11 @@ async function handleRemoteLogin(
   return json({
     sessionId: created.session.sessionId,
     profileId,
+    transport,
     viewUrl,
     websocketUrl,
     wsUrl: websocketUrl,
-    controlUrl:
-      `${origin.replace(/^http/i, "ws")}/v1/cloud/sessions/${sessionId}/control` +
-      `?token=${cloudToken}`,
+    controlUrl,
     token: created.token,
     expiresAtMs: created.session.expiresAtMs,
   });
@@ -1509,6 +1955,8 @@ function publicMachine(machine: CloudMachine, volumeGb = 3): Record<string, unkn
     keyMode: machine.keyMode,
     connectionMode: machine.connectionMode ?? "automatic",
     fixedIp: machine.fixedIp ?? "",
+    publicBaseUrl: machine.provider === "byo" ? machine.publicBaseUrl ?? "" : "",
+    browserStreaming: machine.provider === "byo" ? Boolean(machine.publicBaseUrl) : true,
     state: machine.state,
     alwaysOn: machine.alwaysOn === true,
     imageVersion: machine.imageVersion,
@@ -1547,16 +1995,53 @@ async function handleCloudFileDownload(
   );
   const name = cleanPath.slice(cleanPath.lastIndexOf("/") + 1);
   const encoded = encodeURIComponent(name);
-  const contentType = object.httpMetadata?.contentType ?? "application/octet-stream";
+  const storedType = object.httpMetadata?.contentType ?? "";
+  const contentType =
+    !storedType || storedType === "application/octet-stream"
+      ? contentTypeFor(cleanPath)
+      : storedType;
+  const inline = /^(image\/|application\/pdf|text\/)/i.test(contentType);
   return new Response(object.body, {
     headers: {
       "content-type": contentType,
       "content-length": String(object.size),
-      "content-disposition": `attachment; filename="download"; filename*=UTF-8''${encoded}`,
+      "content-disposition": `${inline ? "inline" : "attachment"}; filename="download"; filename*=UTF-8''${encoded}`,
       "x-content-type-options": "nosniff",
       "cache-control": "private, no-store",
     },
   });
+}
+
+async function cleanupJobArtifacts(
+  env: Env,
+  accountId: string,
+  machineWorkspaceId: string,
+  jobs: CloudJob[],
+): Promise<void> {
+  const storage = env.CLOUD_BUNDLES;
+  if (!storage) return;
+  const paths = new Set<string>();
+  for (const job of jobs) {
+    const context = job.failureContext as Record<string, unknown> | null | undefined;
+    if (!context) continue;
+    const workspaceId = job.workspaceId || machineWorkspaceId;
+    if (typeof context.screenshotPath === "string" && context.screenshotPath) {
+      paths.add(`${workspaceId}\u0000${context.screenshotPath}`);
+    }
+    if (typeof context.executionId === "string" && context.executionId) {
+      paths.add(`${workspaceId}\u0000failures/${context.executionId}.png`);
+      paths.add(`${workspaceId}\u0000failures/${context.executionId}.json`);
+    }
+  }
+  for (const entry of paths) {
+    const [workspaceId, path] = entry.split("\u0000");
+    if (!workspaceId || !path) continue;
+    try {
+      await deleteCloudPath(storage, accountId, workspaceId, path);
+    } catch {
+      // A missing/already-deleted artifact must not block run history cleanup.
+    }
+  }
 }
 
 function publicSchedule(schedule: {
@@ -1621,6 +2106,7 @@ function publicJob(job: CloudJob): Record<string, unknown> {
     summary: job.summary,
     progressPhase: job.progressPhase ?? "",
     progressUpdatedAtMs: job.progressUpdatedAtMs ?? 0,
+    failureContext: job.failureContext ?? null,
   };
 }
 
@@ -1636,6 +2122,11 @@ function publicSession(session: {
   phase?: string;
   errorCode?: string;
   errorMessage?: string;
+  streamAvailable?: boolean;
+  streamErrorCode?: string;
+  streamErrorMessage?: string;
+  saveProgress?: string;
+  saveRetryAvailable?: boolean;
 }) {
   return {
     sessionId: session.sessionId,
@@ -1649,7 +2140,39 @@ function publicSession(session: {
     stateStatus: session.stateStatus ?? "none",
     stateError: session.stateError ?? "",
     stateSavedAtMs: session.stateSavedAtMs ?? 0,
+    saveProgress: session.saveProgress ?? "",
+    saveRetryAvailable: session.saveRetryAvailable === true,
+    streamAvailable: session.streamAvailable !== false,
+    streamErrorCode: session.streamErrorCode ?? "",
+    streamErrorMessage: session.streamErrorMessage ?? "",
   };
+}
+
+async function publicSessionResponse(
+  service: CloudService,
+  env: Env,
+  session: CloudSession,
+  now: () => number,
+): Promise<Record<string, unknown>> {
+  let machine = null;
+  if (session.accountId && session.machineId) {
+    machine = await service.getMachine(session.accountId, session.machineId);
+  }
+  const availability = service.streamAvailability(session, machine, env.FLY_APP_NAME);
+  const retryAge =
+    now() - (session.saveProgressAtMs || session.closedAtMs || session.createdAtMs);
+  const saveRetryAvailable =
+    session.stateStatus === "failed" &&
+    Boolean(machine) &&
+    retryAge <= CLOUD_SAVE_RETRY_GRACE_MS;
+  return publicSession({
+    ...session,
+    streamAvailable: availability.available,
+    streamErrorCode: availability.code,
+    streamErrorMessage: availability.message,
+    saveProgress: session.saveProgress,
+    saveRetryAvailable,
+  });
 }
 
 function bundleKey(accountId: string, bundleId: string): string {

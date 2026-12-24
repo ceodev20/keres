@@ -74,6 +74,7 @@ export interface RunEventInput {
   runNumber: number;
   summary?: string;
   policy?: unknown;
+  deepLink?: string;
 }
 
 export interface RunTerminalInput extends RunEventInput {
@@ -153,7 +154,8 @@ export async function onRunStarted(env: Env, input: RunEventInput): Promise<void
     body:
       (input.summary ?? "").trim().slice(0, 280) ||
       `Run #${input.runNumber} is running.`,
-    deepLink: `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+    deepLink:
+      input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
     dedupeKey: `${input.scheduleId}:${input.runId}:started`,
   });
   if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);
@@ -190,7 +192,8 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
       body: wantsRecovery
         ? `${taskLabel} recovered on ${runLabel}. The machine finished and is asleep.${successSummary ? ` ${successSummary}` : ""}`
         : `${taskLabel} completed successfully on ${runLabel}. The machine finished and is asleep.${successSummary ? ` ${successSummary}` : ""}`,
-      deepLink: `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+      deepLink:
+        input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
       dedupeKey: `${input.scheduleId}:${input.runId}:${wantsRecovery ? "recovered" : "completed"}`,
     });
     if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);
@@ -216,14 +219,20 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
           ? `${taskLabel} needs the profile key`
           : `${taskLabel} failed`;
   const reason = (input.summary ?? "").trim();
+  const preExecution = ["TASK_NOT_FOUND", "PROFILE_NOT_FOUND", "WORKFLOW_NOT_FOUND"].includes(
+    input.errorCode ?? "",
+  );
+  const billingNote = preExecution
+    ? ""
+    : " Keres closed the machine for this task to stop billing. You can run it again from Keres Remote.";
   const body = (
     input.status === "missed"
       ? "The scheduled run was missed. Keres did not start the machine for this occurrence, so nothing is billing."
       : input.status === "needs_login"
-        ? "This task needs your attention: the browser profile needs a login. Keres closed the machine for this task to stop billing. Run it again from Keres Remote when you are ready."
+        ? `This task needs your attention: the browser profile needs a login.${billingNote} Run it again from Keres Remote when you are ready.`
         : input.status === "needs_unlock"
-          ? "This task needs your attention: the encrypted profile could not be unlocked. Keres closed the machine for this task to stop billing. Run it again after unlocking the profile."
-          : `${reason || "The run did not finish successfully."} Keres closed the machine for this task to stop billing. You can run it again from Keres Remote.`
+          ? `This task needs your attention: the encrypted profile could not be unlocked.${billingNote} Run it again after unlocking the profile.`
+          : `${reason || "The run did not finish successfully."}${billingNote}`
   ).slice(0, 900);
 
   const alert = await createAlert(env, {
@@ -233,7 +242,8 @@ export async function onRunTerminal(env: Env, input: RunTerminalInput): Promise<
     title,
     body,
     errorCode: input.errorCode ?? "",
-    deepLink: `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
+    deepLink:
+      input.deepLink || `/mobile/schedules/${encodeURIComponent(input.scheduleId)}`,
     dedupeKey: `${input.scheduleId}:${input.runId}:${input.status}`,
   });
   if (alert && remoteEnabled(policy)) await pushAlert(env, input.accountId, alert);

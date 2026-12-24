@@ -2247,6 +2247,19 @@ The runner now supports `KERES_MODE=interactive`:
 - Closing marks the session closed immediately and returns; runner stop, bounded
   state-sync wait, and ephemeral retirement continue in the background. Cloud
   bundles include `workflows/` so workflow-backed tasks resolve on the runner.
+- Interactive saves have a 300-second server budget and report granular
+  `saveProgress` (`capturing profile state`, `stopping browser`, `packing`,
+  `uploading`, `retrying upload`, `rebasing bundle`, `waiting for retry`,
+  `saved`/`failed`). The runner uploads once, retries transient failures with
+  backoff, rebases on `CLOUD_PROFILE_CONFLICT` using `latestBundleId`, and keeps
+  the packed bundle on disk for 170 seconds after a terminal failure so the
+  client's "Try saving again" action can trigger `/retry-save` without
+  recapturing the stopped browser. The control plane accepts retries for 180
+  seconds after failure; a late runner failure can never overwrite a durable
+  `saved` state.
+- Save archives use deflate level 1 for text and `Stored` (no compression
+  level) for already-compressed binary extensions such as `.ldb`, `.bin`,
+  `.sqlite`, images, and fonts; browser caches remain excluded.
 - `KERES_INTERACTIVE_SCREEN=WIDTHxHEIGHT` selects the exact interactive
   resolution (PWA measures its visible stage; desktop defaults to 1920x1080).
   The runner clamps it to 320..2560 x 360..1600.
@@ -2341,3 +2354,36 @@ a WebSocket `open` against `/websockify`.
 - `GET /v1/cloud/runner/bundle` lets a BYO runner fetch the latest bundle and
   escrow key. `POST /v1/cloud/notifications` delivers Keres alerts with the
   machine token.
+
+## Self-hosted (BYO) interactive browser
+
+BYO runners can serve the same Selkies cloud browser as managed machines:
+
+- The install script accepts `--public-url https://<host>` and
+  `--stream-port <port>` (default 6080). It maps the container stream port to
+  `127.0.0.1` only and passes `KERES_PUBLIC_URL`. The runner registers the
+  validated HTTPS origin through `POST /v1/cloud/runner/ready`; the Worker never
+  downgrades BYO streaming to plain HTTP.
+- `POST /v1/cloud/remote-login` stores a non-secret `launch_config` on the
+  session. A BYO runner claims it with
+  `POST /v1/cloud/runner/interactive/claim`; the escrow bundle key is unwrapped
+  on claim and never persisted. One live interactive session per machine is
+  enforced (`0051_cloud_one_active_session.sql`), and an active cloud job blocks
+  opening a browser with `CLOUD_BUSY`.
+- The runner spawns an embedded interactive child which installs only the
+  selected profile state, reports phases through the existing runner routes,
+  and polls `GET /v1/cloud/runner/sessions/:id/status` for close/expiry. Closing
+  never calls Fly APIs or stops the self-hosted machine; the child captures
+  portable login state, stops the browser, uploads a profile-scoped bundle, and
+  returns to the polling loop.
+- `/stream/*` and `/control` are proxied to `machine.publicBaseUrl`. Control
+  WebSocket authentication validates the session token through the control
+  plane before accepting input. Stream/control errors distinguish
+  `CLOUD_SESSION_CLOSED` (410), `CLOUD_BROWSER_MACHINE_GONE`,
+  `CLOUD_BROWSER_UNSUPPORTED`, and `CLOUD_BROWSER_ENDPOINT_REQUIRED`.
+- Heartbeat responses include `streamAvailable` and `streamErrorCode`; desktop
+  and PWA only mount the iframe after the Worker confirms the stream can be
+  proxied, and keep the save overlay mounted on save failure instead of
+  remounting a dead session.
+- Self-hosted stream helpers are cleaned up across sessions (`nginx -s quit` +
+  helper cleanup) so repeated opens on the same container keep port 6080 free.

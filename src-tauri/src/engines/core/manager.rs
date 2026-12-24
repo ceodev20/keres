@@ -48,6 +48,10 @@ pub trait EngineManager: Send + Sync {
         None
     }
 
+    fn chromium_candidates(&self) -> Vec<crate::engines::chromium::manager::ChromiumCandidate> {
+        Vec::new()
+    }
+
     /// The latest upstream version from this engine's acquisition feed
     /// (Stage 17 update check). Read-only; engines without a feed return a
     /// structured error rather than guessing.

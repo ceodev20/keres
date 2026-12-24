@@ -147,6 +147,10 @@ export interface Env {
   CLOUD_CREDITS_ENFORCED?: string;
   /** "1" forces managed Cloud to ephemeral per-run machines (no volumes). */
   CLOUD_EPHEMERAL_ONLY?: string;
+  /** Interactive streaming transport: "selkies" (default) or "novnc". */
+  CLOUD_STREAM_TRANSPORT?: string;
+  /** Public pinned image for self-hosted (BYO) runners. */
+  KERES_BYO_IMAGE?: string;
   /** Retail markup over raw COGS (default 3). */
   CLOUD_CREDIT_MARKUP?: string;
   /** Cloud Files quota per account; defaults to 10 GiB. */

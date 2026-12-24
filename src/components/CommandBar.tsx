@@ -10,6 +10,7 @@ import {
   TerminalSquare,
 } from "lucide-react";
 
+import { profileBrowserLabel } from "../lib/engines";
 import { useProfileStore } from "../stores/profileStore";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 
@@ -91,7 +92,7 @@ export function CommandBar({ open, onClose }: { open: boolean; onClose: () => vo
     const profileCommands: Command[] = profiles.map((profile) => ({
       id: `launch-${profile.id}`,
       label: `Launch ${profile.name}`,
-      hint: busyId === profile.id ? "launching..." : profile.engine,
+      hint: busyId === profile.id ? "launching..." : profileBrowserLabel(profile),
       icon: LayoutGrid,
       run: () => {
         // A second invoke while the first is still launching would spawn a

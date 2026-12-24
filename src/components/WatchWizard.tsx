@@ -8,6 +8,7 @@ import { Button, Field, Input, Modal, Select, toast } from "./ui";
 import { createAlertOnlyWatchTask } from "../services/watchTask";
 import { openWatchPreview, pickWatchArea, releaseWatchPreview } from "../services/watch";
 import { pickElement } from "../services/pagePicker";
+import { profileBrowserLabel } from "../lib/engines";
 import { toKeresError } from "../lib/errors";
 import { normalizeWatchUrl } from "../lib/url";
 
@@ -355,7 +356,7 @@ export function WatchWizard({
               <option value="">Choose a browser...</option>
               {profiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>
-                  {profile.name}
+                  {profile.name} · {profileBrowserLabel(profile)}
                 </option>
               ))}
             </Select>

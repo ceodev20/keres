@@ -7,7 +7,7 @@ import { EnvironmentCard } from "../components/EnvironmentCard";
 import { HumanRecordingsPanel } from "../components/HumanRecordingsPanel";
 import { NetworkCard } from "../components/NetworkCard";
 import { SessionSection } from "../components/SessionSection";
-import { ENGINE_LABELS } from "../lib/engines";
+import { profileBrowserLabel } from "../lib/engines";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useProfileStore } from "../stores/profileStore";
 import { initRuntimeEvents, useRuntimeStore } from "../stores/runtimeStore";
@@ -136,7 +136,7 @@ export function ProfileDetail() {
 
       <div className="flex flex-wrap items-center gap-3">
         <StatusDot state={DOT_FOR_STATE[profile.status]} label={profile.status.toLowerCase()} />
-        <Badge tone="brand">{ENGINE_LABELS[profile.engine]}</Badge>
+        <Badge tone="brand">{profileBrowserLabel(profile)}</Badge>
         <Badge tone="neutral" testId="detail-environment">
           <span className="capitalize">{profile.environment}</span>
         </Badge>
@@ -265,7 +265,7 @@ function OverviewTab({ profile }: { profile: ProfileDescriptor }) {
         <CardHeader title="At a glance" />
         <CardBody>
           <dl className="space-y-2.5 text-sm">
-            <Fact label="Browser" value={ENGINE_LABELS[profile.engine]} />
+            <Fact label="Browser" value={profileBrowserLabel(profile)} />
             <Fact
               label="Identity preset"
               value={<span className="capitalize">{profile.environment}</span>}

@@ -1720,6 +1720,7 @@ impl RunContext {
                     id: format!("replay-{}-{}", step.seq, attempts),
                     name: step.tool.clone(),
                     arguments: arguments.clone(),
+                    thought_signature: None,
                 };
                 let attempt_result = self.invoke_tool(&call, max_tier, remaining_ms(deadline));
                 if nav_attempts + 1 < MAX_NAV_ATTEMPTS
@@ -1919,6 +1920,7 @@ impl RunContext {
                             id: format!("replay-{}-jump", step.seq),
                             name: step.tool.clone(),
                             arguments: jumped_args,
+                            thought_signature: None,
                         };
                         match self.invoke_tool(&jump_call, max_tier, remaining_ms(deadline)) {
                             Ok(jumped_live) => {
@@ -1983,6 +1985,7 @@ impl RunContext {
                             id: format!("replay-{}-ai-{attempt}", step.seq),
                             name: step.tool.clone(),
                             arguments: retry_args,
+                            thought_signature: None,
                         };
                         if let Ok(ai_live) =
                             self.invoke_tool(&ai_call, max_tier, remaining_ms(deadline))
@@ -4486,6 +4489,7 @@ impl LoopIo for RunContext {
                                     id: format!("auto-submit-{}", candidate.ref_id),
                                     name: "click".to_string(),
                                     arguments: serde_json::json!({ "target": { "ref": candidate.ref_id } }),
+                                    thought_signature: None,
                                 });
                             }
                         }
@@ -4516,6 +4520,7 @@ impl LoopIo for RunContext {
                                     id: format!("auto-submit-enter-{}", self.execution_id),
                                     name: "press_key".to_string(),
                                     arguments,
+                                    thought_signature: None,
                                 });
                             }
                         }
@@ -4560,6 +4565,7 @@ impl LoopIo for RunContext {
                                         id: format!("auto-emailnator-{}", self.execution_id),
                                         name: "evaluate".to_string(),
                                         arguments: serde_json::json!({"script": "(() => { const chips=Array.from(document.querySelectorAll('.mf-chip')); let log=[]; chips.forEach(b=>{const t=b.textContent.trim().toLowerCase(); const isGoogle=t.includes('googlemail'); const pressed=b.getAttribute('aria-pressed')==='true'; log.push(t+':'+pressed); if(isGoogle && !pressed){b.click();} if(!isGoogle && pressed){b.click();}}); const go=document.querySelector('button[name=\"goBtn\"], .mf-btn-go'); if(go) go.click(); return 'emailnator_fix:'+log.join(','); })()"}),
+                                        thought_signature: None,
                                     });
                                 }
                             }
@@ -4604,6 +4610,7 @@ impl LoopIo for RunContext {
                         id: format!("auto-navigate-{}", self.execution_id),
                         name: "navigate".to_string(),
                         arguments: serde_json::json!({ "url": url }),
+                        thought_signature: None,
                     });
                 }
             }
@@ -4665,6 +4672,7 @@ impl LoopIo for RunContext {
             id: format!("auto-click-{}", element.ref_id),
             name: "click".to_string(),
             arguments: serde_json::json!({ "target": { "ref": element.ref_id } }),
+            thought_signature: None,
         })
     }
 
@@ -6248,6 +6256,7 @@ mod tests {
             id: format!("call_{name}"),
             name: name.to_string(),
             arguments: args,
+            thought_signature: None,
         }
     }
 
@@ -6692,6 +6701,7 @@ mod tests {
             id: "auto-click-el_12".to_string(),
             name: "click".to_string(),
             arguments: serde_json::json!({ "target": { "ref": "el_12" } }),
+            thought_signature: None,
         });
         io.invocations
             .push_back(Ok("{\"clicked\":true}".to_string()));
@@ -6721,6 +6731,7 @@ mod tests {
             id: "auto-navigate-e1".to_string(),
             name: "navigate".to_string(),
             arguments: serde_json::json!({ "url": "https://example.com" }),
+            thought_signature: None,
         });
         io.invocations.push_back(Ok("{\"ok\":true}".to_string()));
         let outcome = run(&mut io, &ok_limits()).unwrap();

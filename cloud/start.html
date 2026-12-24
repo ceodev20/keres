@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Keres Cloud Browser</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+      * {
+        scrollbar-width: auto;
+        scrollbar-color: rgba(255, 255, 255, 0.48) rgba(255, 255, 255, 0.08);
+      }
+      ::-webkit-scrollbar {
+        width: 14px;
+        height: 14px;
+      }
+      ::-webkit-scrollbar-track {
+        background: rgba(255, 255, 255, 0.08);
+      }
+      ::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        border: 2px solid transparent;
+        background-clip: padding-box;
+        background-color: rgba(255, 255, 255, 0.48);
+      }
+      ::-webkit-scrollbar-thumb:active {
+        background-color: rgba(255, 255, 255, 0.72);
+      }
+      body {
+        min-height: 145vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 14vh 24px 12vh;
+        background:
+          radial-gradient(900px 480px at 15% 0%, rgba(155, 102, 111, 0.32), transparent 68%),
+          radial-gradient(720px 420px at 88% 18%, rgba(56, 189, 248, 0.16), transparent 70%),
+          #0d0b13;
+        color: #f5f1f6;
+      }
+      main {
+        width: min(680px, 100%);
+        text-align: center;
+      }
+      .mark {
+        width: 54px;
+        height: 54px;
+        margin: 0 auto 22px;
+        display: grid;
+        place-items: center;
+        border-radius: 16px;
+        background: linear-gradient(135deg, #9b666f, #5f3940);
+        box-shadow: 0 16px 44px rgba(0, 0, 0, 0.38);
+        font-size: 26px;
+        font-weight: 800;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(28px, 6vw, 42px);
+        letter-spacing: -0.04em;
+      }
+      p {
+        margin: 12px auto 0;
+        max-width: 520px;
+        color: rgba(245, 241, 246, 0.68);
+        font-size: 15px;
+        line-height: 1.6;
+      }
+      form {
+        margin: 34px auto 0;
+        display: flex;
+        gap: 8px;
+        padding: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.06);
+        box-shadow: 0 18px 50px rgba(0, 0, 0, 0.3);
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        height: 46px;
+        padding: 0 15px;
+        border: 0;
+        outline: 0;
+        border-radius: 11px;
+        background: transparent;
+        color: #fff;
+        font: inherit;
+        font-size: 15px;
+      }
+      input::placeholder {
+        color: rgba(255, 255, 255, 0.42);
+      }
+      button {
+        height: 46px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 11px;
+        background: #f5f1f6;
+        color: #1a1218;
+        font: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .links {
+        margin-top: 24px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+      .links a {
+        padding: 9px 14px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 999px;
+        color: rgba(255, 255, 255, 0.82);
+        text-decoration: none;
+        font-size: 13px;
+      }
+      .links a:hover {
+        background: rgba(255, 255, 255, 0.08);
+      }
+      footer {
+        margin-top: auto;
+        padding-top: 22vh;
+        color: rgba(255, 255, 255, 0.34);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="mark" aria-hidden="true">K</div>
+      <h1>Keres Cloud Browser</h1>
+      <p>
+        Saved tabs are restored when available. Type an address below or use the browser address bar to
+        continue browsing.
+      </p>
+      <form id="search">
+        <input
+          id="query"
+          type="text"
+          inputmode="url"
+          enterkeyhint="go"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search or enter address"
+          aria-label="Search or enter address"
+        />
+        <button id="go" type="submit">Go</button>
+      </form>
+      <div class="links">
+        <a href="https://example.com">Open example.com</a>
+      </div>
+    </main>
+    <footer>Cloud browser ready</footer>
+    <script>
+      const form = document.getElementById("search");
+      const input = document.getElementById("query");
+      const button = document.getElementById("go");
+      let submitting = false;
+      let resetTimer = 0;
+
+      const resetForm = () => {
+        submitting = false;
+        form.removeAttribute("aria-busy");
+        button.disabled = false;
+        button.textContent = "Go";
+        window.clearTimeout(resetTimer);
+      };
+
+      const submit = () => {
+        if (submitting) return;
+        const value = input.value.trim();
+        if (!value) {
+          input.focus();
+          return;
+        }
+        let target;
+        if (/^https?:\/\//i.test(value)) {
+          target = value;
+        } else if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?(\/.*)?$/i.test(value)) {
+          target = "https://" + value;
+        } else {
+          target = "https://www.google.com/search?q=" + encodeURIComponent(value);
+        }
+        submitting = true;
+        form.setAttribute("aria-busy", "true");
+        button.disabled = true;
+        button.textContent = "Opening...";
+        window.location.assign(target);
+        // If navigation is blocked or slow, let the user retry without
+        // having to reload the start page.
+        resetTimer = window.setTimeout(resetForm, 6000);
+      };
+
+      let lastEnterAt = 0;
+      const handleEnter = (event) => {
+        const isEnter =
+          event.key === "Enter" ||
+          event.code === "Enter" ||
+          event.keyCode === 13 ||
+          event.which === 13;
+        if (!isEnter || event.isComposing || event.keyCode === 229) return;
+        const now = Date.now();
+        if (now - lastEnterAt < 300) return;
+        lastEnterAt = now;
+        event.preventDefault();
+        submit();
+      };
+
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submit();
+      });
+      input.addEventListener("keydown", handleEnter);
+      input.addEventListener("keyup", handleEnter);
+      input.addEventListener("input", () => {
+        if (submitting) resetForm();
+      });
+    </script>
+  </body>
+</html>

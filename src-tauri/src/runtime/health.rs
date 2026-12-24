@@ -220,6 +220,7 @@ mod tests {
             false,
             None,
             None,
+            None,
         ));
         runtime.set_state_unchecked(RuntimeState::Running);
         runtime

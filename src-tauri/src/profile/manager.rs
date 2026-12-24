@@ -159,6 +159,12 @@ impl ProfileManager {
             now,
         );
         metadata.auto_restart = request.auto_restart.unwrap_or(false);
+        metadata.chromium_browser = request
+            .chromium_browser
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
         self.repository.create(&metadata)?;
         if let Err(error) = self.environments.generate_with_os_and_device(
             &id,
@@ -242,6 +248,9 @@ impl ProfileManager {
         if let Some(auto_restart) = request.auto_restart {
             metadata.auto_restart = auto_restart;
         }
+        if let Some(browser) = request.chromium_browser.as_deref() {
+            metadata.chromium_browser = browser.trim().to_ascii_lowercase();
+        }
         metadata.updated_at_ms = now_millis();
         self.repository.save(&metadata)?;
         self.events.publish(ProfileEvent::Updated {
@@ -275,26 +284,39 @@ impl ProfileManager {
     /// The engine preference (including `automatic`) is resolved by the engine
     /// selector; `automatic` picks the best compatible available engine.
     pub fn launch(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
-        self.launch_with_headless(id, None)
+        self.launch_with_headless(id, None, false)
+    }
+
+    /// Launches without opening the saved startup URL. Used when portable
+    /// Cloud login state must be applied before the first navigation.
+    pub fn launch_deferred_startup(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        self.launch_with_headless(id, None, true)
     }
 
     /// Launches a profile with a visible window regardless of the profile's
     /// saved headless preference. Used by the cloud browser, where a headless
     /// process would connect to noVNC as an empty black screen.
     pub fn launch_headed(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
-        self.launch_with_headless(id, Some(false))
+        self.launch_with_headless(id, Some(false), false)
+    }
+
+    /// Headed launch with no startup URL, so saved login state can be applied
+    /// before the cloud browser opens its login page.
+    pub fn launch_headed_deferred(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
+        self.launch_with_headless(id, Some(false), true)
     }
 
     /// Starts a hidden runtime for background maintenance (for example
     /// applying portable Cloud login state after a pull).
     pub fn launch_headless(&self, id: &str) -> Result<ProfileDescriptor, KeresError> {
-        self.launch_with_headless(id, Some(true))
+        self.launch_with_headless(id, Some(true), false)
     }
 
     fn launch_with_headless(
         &self,
         id: &str,
         headless_override: Option<bool>,
+        suppress_startup: bool,
     ) -> Result<ProfileDescriptor, KeresError> {
         let metadata = self.repository.load(id)?;
         if self.repository.browser_data_missing(id) {
@@ -309,7 +331,7 @@ impl ProfileManager {
                 return Err(KeresError::profile_locked(id));
             }
         }
-        let outcome = self.launch_inner(id, &metadata, headless_override);
+        let outcome = self.launch_inner(id, &metadata, headless_override, suppress_startup);
         self.launching
             .lock()
             .expect("launching lock poisoned")
@@ -322,6 +344,7 @@ impl ProfileManager {
         id: &str,
         metadata: &ProfileMetadata,
         headless_override: Option<bool>,
+        suppress_startup: bool,
     ) -> Result<ProfileDescriptor, KeresError> {
         if self.runtime.profile_has_active_runtime(id) {
             return Err(KeresError::profile_locked(id));
@@ -343,14 +366,23 @@ impl ProfileManager {
         let environment =
             self.environments
                 .manifest_for_launch(id, metadata.environment, metadata.engine)?;
-        let created = self.runtime.create_runtime(
+        let created = self.runtime.create_runtime_with_browser(
             engine,
             Some(id.to_string()),
             Some(profile_data_dir),
             proxy_url,
             headless_override.unwrap_or(metadata.headless),
-            metadata.startup_url.clone(),
+            if suppress_startup {
+                None
+            } else {
+                metadata.startup_url.clone()
+            },
             Some(environment),
+            if engine == Engine::Chromium {
+                Some(metadata.chromium_browser.clone())
+            } else {
+                None
+            },
         )?;
         let runtime = self.runtime.start_runtime(&created.runtime_id)?;
         self.publish_runtime_lifecycle(id, &runtime);
@@ -513,6 +545,7 @@ impl ProfileManager {
             startup_url: metadata.startup_url.clone(),
             headless: metadata.headless,
             auto_restart: metadata.auto_restart,
+            chromium_browser: metadata.chromium_browser.clone(),
             status,
             runtime_id,
             error: None,
@@ -539,6 +572,7 @@ impl ProfileManager {
             startup_url: None,
             headless: false,
             auto_restart: false,
+            chromium_browser: String::new(),
             status: ProfileState::Error,
             runtime_id: None,
             error: Some(error_code.to_string()),
@@ -682,7 +716,8 @@ mod tests {
             headless: Some(true),
             startup_url: Some("https://example.com".to_string()),
             auto_restart: None,
-        };
+                chromium_browser: None,
+            };
         let descriptor = manager.create(&request).unwrap();
         assert_eq!(descriptor.engine, ProfileEngine::Chromium);
         assert_eq!(descriptor.environment, ProfileEnvironment::Private);
@@ -711,7 +746,8 @@ mod tests {
             headless: None,
             startup_url: None,
             auto_restart: None,
-        };
+                chromium_browser: None,
+            };
         let descriptor = manager.create(&request).unwrap();
         let environment = manager.environments.get(&descriptor.id).unwrap();
         assert_eq!(environment.os.device_class, "mobile");
@@ -734,7 +770,8 @@ mod tests {
             headless: None,
             startup_url: None,
             auto_restart: None,
-        };
+                chromium_browser: None,
+            };
         let error = manager.create(&request).unwrap_err();
         assert_eq!(error.code, "ENVIRONMENT_GENERATION_FAILED");
         // The half-created profile is rolled back.
@@ -752,7 +789,7 @@ mod tests {
             name: "x".to_string(),
             startup_url: Some("file:///etc/passwd".to_string()),
             ..Default::default()
-        };
+            };
         assert_eq!(
             manager.create(&bad_url).unwrap_err().code,
             "INVALID_PROFILE"
@@ -810,7 +847,7 @@ mod tests {
             engine: Some(ProfileEngine::Gecko),
             headless: Some(true),
             ..Default::default()
-        };
+            };
         let updated = manager.update(&created.id, &request).unwrap();
         assert_eq!(updated.name, "Ads");
         assert_eq!(updated.engine, ProfileEngine::Gecko);
@@ -826,7 +863,7 @@ mod tests {
             name: "x".to_string(),
             startup_url: Some("https://example.com".to_string()),
             ..Default::default()
-        };
+            };
         let created = manager.create(&request).unwrap();
         assert!(created.startup_url.is_some());
         let updated = manager
@@ -835,7 +872,7 @@ mod tests {
                 &UpdateProfileRequest {
                     clear_startup_url: Some(true),
                     ..Default::default()
-                },
+            },
             )
             .unwrap();
         assert!(updated.startup_url.is_none());
@@ -852,7 +889,7 @@ mod tests {
                 &UpdateProfileRequest {
                     name: Some("Renamed".to_string()),
                     ..Default::default()
-                },
+            },
             )
             .unwrap_err();
         assert_eq!(error.code, "PROFILE_ACTIVE");
@@ -933,7 +970,7 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             ..Default::default()
-        };
+            };
         let created = manager.create(&request).unwrap();
         let launched = manager.launch(&created.id).unwrap();
         let runtime_id = launched.runtime_id.clone().unwrap();
@@ -966,7 +1003,7 @@ mod tests {
             engine: Some(ProfileEngine::Gecko),
             network: Some(network),
             ..Default::default()
-        };
+            };
         let created = manager.create(&request).unwrap();
         let error = manager.launch(&created.id).unwrap_err();
         assert_eq!(error.code, "NETWORK_PROXY_UNSUPPORTED");
@@ -987,7 +1024,7 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(network),
             ..Default::default()
-        };
+            };
         let created = manager.create(&request).unwrap();
         let error = manager.launch(&created.id).unwrap_err();
         assert_eq!(error.code, "NETWORK_CREDENTIAL_NOT_FOUND");
@@ -1006,7 +1043,7 @@ mod tests {
                 dns_mode: crate::profile::model::DnsMode::Automatic,
             }),
             ..Default::default()
-        };
+            };
         let error = manager.create(&request).unwrap_err();
         assert_eq!(error.code, "NETWORK_CONFIGURATION_INVALID");
     }
@@ -1019,13 +1056,13 @@ mod tests {
             engine: Some(ProfileEngine::Chromium),
             network: Some(proxy_network(ProxyProtocol::Socks5, ProxyAuth::None)),
             ..Default::default()
-        };
+            };
         let direct = CreateProfileRequest {
             name: "Direct".to_string(),
             engine: Some(ProfileEngine::Chromium),
             network: None,
             ..Default::default()
-        };
+            };
         let a = manager.create(&proxied).unwrap();
         let b = manager.create(&direct).unwrap();
         let launched_a = manager.launch(&a.id).unwrap();

@@ -185,10 +185,37 @@ pub struct CloudUsageBreakdownDto {
     pub remaining_minutes: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudWorkspaceSettingsDto {
+    #[serde(default)]
+    pub account_id: String,
+    #[serde(default)]
+    pub workspace_id: String,
+    #[serde(default = "default_max_job_minutes")]
+    pub max_job_minutes: u32,
+    #[serde(default = "default_browser_session_minutes")]
+    pub browser_session_minutes: u32,
+    #[serde(default)]
+    pub default_profile_id: String,
+    #[serde(default)]
+    pub updated_at_ms: u64,
+}
+
+fn default_max_job_minutes() -> u32 {
+    5
+}
+
+fn default_browser_session_minutes() -> u32 {
+    30
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudStatusDto {
     pub enabled: bool,
+    #[serde(default)]
+    pub settings: Option<CloudWorkspaceSettingsDto>,
     pub machines: Vec<CloudMachineDto>,
     pub jobs: Vec<CloudJobDto>,
     #[serde(default)]
@@ -301,6 +328,10 @@ pub struct RemoteLoginDto {
     #[serde(default)]
     pub profile_id: String,
     #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub stream_url: String,
+    #[serde(default)]
     pub websocket_url: String,
     #[serde(default)]
     pub ws_url: String,
@@ -329,6 +360,16 @@ pub struct RemoteLoginStatusDto {
     pub state_error: String,
     #[serde(default)]
     pub state_saved_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_available: Option<bool>,
+    #[serde(default)]
+    pub stream_error_code: String,
+    #[serde(default)]
+    pub stream_error_message: String,
+    #[serde(default)]
+    pub save_progress: String,
+    #[serde(default)]
+    pub save_retry_available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -782,15 +823,33 @@ impl ControlClient {
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
 
-    pub fn close_remote_login(&self, session_id: &str) -> Result<(), KeresError> {
+    pub fn close_remote_login(&self, session_id: &str, skip_save: bool) -> Result<(), KeresError> {
         self.request(
             "POST",
             &format!("/v1/cloud/remote-login/{session_id}/close"),
         )
         .timeout(Duration::from_secs(20))
-        .send_json(serde_json::json!({}))
+        .send_json(serde_json::json!({ "skipSave": skip_save }))
         .map_err(transport)?;
         Ok(())
+    }
+
+    pub fn retry_remote_login_save(
+        &self,
+        session_id: &str,
+        token: &str,
+    ) -> Result<RemoteLoginStatusDto, KeresError> {
+        let response = self
+            .request(
+                "POST",
+                &format!("/v1/cloud/remote-login/{session_id}/retry-save"),
+            )
+            .timeout(Duration::from_secs(20))
+            .send_json(serde_json::json!({ "token": token }))
+            .map_err(transport)?;
+        response
+            .into_json()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
     pub fn list_cloud_files(
         &self,
@@ -1113,16 +1172,22 @@ impl ControlClient {
             .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
     }
 
-    pub fn disable(&self, machine_id: &str) -> Result<(), KeresError> {
+    pub fn disable(&self, machine_id: &str, workspace_id: Option<&str>) -> Result<(), KeresError> {
         self.request("POST", "/v1/cloud/disable")
-            .send_json(serde_json::json!({ "machineId": machine_id }))
+            .send_json(serde_json::json!({
+                "machineId": machine_id,
+                "workspaceId": workspace_id.filter(|id| !id.is_empty()),
+            }))
             .map_err(transport)?;
         Ok(())
     }
 
-    pub fn remove(&self, machine_id: &str) -> Result<(), KeresError> {
+    pub fn remove(&self, machine_id: &str, workspace_id: Option<&str>) -> Result<(), KeresError> {
         self.request("POST", "/v1/cloud/remove")
-            .send_json(serde_json::json!({ "machineId": machine_id }))
+            .send_json(serde_json::json!({
+                "machineId": machine_id,
+                "workspaceId": workspace_id.filter(|id| !id.is_empty()),
+            }))
             .map_err(transport)?;
         Ok(())
     }
@@ -1154,7 +1219,7 @@ impl ControlClient {
         profile_id: &str,
         login_url: &str,
     ) -> Result<RemoteLoginDto, KeresError> {
-        self.remote_login_with_viewport(machine_id, profile_id, login_url, None, None)
+        self.remote_login_with_viewport(machine_id, profile_id, login_url, None, None, None)
     }
 
     pub fn remote_login_with_viewport(
@@ -1164,6 +1229,7 @@ impl ControlClient {
         login_url: &str,
         viewport_width: Option<u32>,
         viewport_height: Option<u32>,
+        viewport_dpr: Option<f64>,
     ) -> Result<RemoteLoginDto, KeresError> {
         let response = self
             .request("POST", "/v1/cloud/remote-login")
@@ -1174,6 +1240,7 @@ impl ControlClient {
                 "loginUrl": login_url,
                 "viewportWidth": viewport_width,
                 "viewportHeight": viewport_height,
+                "viewportDpr": viewport_dpr,
             }))
             .map_err(transport)?;
         response
@@ -1240,4 +1307,88 @@ fn transport(error: ureq::Error) -> KeresError {
 
 fn cloud_error(code: &'static str, message: &str) -> KeresError {
     KeresError::new(code, ErrorCategory::Cloud, message.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CloudStatusDto, RemoteLoginDto};
+
+    #[test]
+    fn cloud_status_preserves_workspace_settings() {
+        let status: CloudStatusDto = serde_json::from_str(
+            r#"{
+                "enabled": true,
+                "settings": {
+                    "accountId": "acct-1",
+                    "workspaceId": "ws-1",
+                    "maxJobMinutes": 15,
+                    "browserSessionMinutes": 60,
+                    "defaultProfileId": "profile_1",
+                    "updatedAtMs": 42
+                },
+                "machines": [],
+                "jobs": [],
+                "usageMinutes": 0,
+                "caps": { "monthlyMinutes": 0, "maxJobMinutes": 30, "wakeBufferMs": 0, "bootDeadlineMs": 0 }
+            }"#,
+        )
+        .expect("cloud status payload should deserialize");
+        let settings = status.settings.as_ref().expect("settings should be present");
+        assert_eq!(settings.max_job_minutes, 15);
+        assert_eq!(settings.browser_session_minutes, 60);
+        assert_eq!(settings.default_profile_id, "profile_1");
+        let serialized = serde_json::to_value(&status).expect("status should serialize");
+        assert_eq!(serialized["settings"]["defaultProfileId"], "profile_1");
+        assert_eq!(serialized["settings"]["browserSessionMinutes"], 60);
+    }
+
+    #[test]
+    fn remote_login_dto_preserves_selkies_stream_fields() {
+        let dto: RemoteLoginDto = serde_json::from_str(
+            r#"{
+                "sessionId": "session-1",
+                "profileId": "profile-1",
+                "transport": "selkies",
+                "streamUrl": "https://api.keresruntime.com/v1/cloud/sessions/session-1/stream/",
+                "websocketUrl": "",
+                "wsUrl": "",
+                "controlUrl": "",
+                "viewUrl": "https://api.keresruntime.com/v1/cloud/sessions/session-1/vnc/",
+                "token": "token-1",
+                "expiresAtMs": 1234
+            }"#,
+        )
+        .expect("cloud login payload should deserialize");
+
+        assert_eq!(dto.transport, "selkies");
+        assert_eq!(
+            dto.stream_url,
+            "https://api.keresruntime.com/v1/cloud/sessions/session-1/stream/"
+        );
+
+        let serialized = serde_json::to_value(&dto).expect("cloud login dto should serialize");
+        assert_eq!(serialized["transport"], "selkies");
+        assert_eq!(
+            serialized["streamUrl"],
+            "https://api.keresruntime.com/v1/cloud/sessions/session-1/stream/"
+        );
+    }
+
+    #[test]
+    fn remote_login_dto_defaults_transport_fields_for_legacy_payloads() {
+        let dto: RemoteLoginDto = serde_json::from_str(
+            r#"{
+                "sessionId": "session-2",
+                "websocketUrl": "wss://example.test/ws",
+                "viewUrl": "https://example.test/vnc.html",
+                "token": "token-2",
+                "expiresAtMs": 5678
+            }"#,
+        )
+        .expect("legacy cloud login payload should deserialize");
+
+        assert!(dto.transport.is_empty());
+        assert!(dto.stream_url.is_empty());
+        assert_eq!(dto.websocket_url, "wss://example.test/ws");
+    }
 }

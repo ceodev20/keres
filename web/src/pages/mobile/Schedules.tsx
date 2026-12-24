@@ -87,7 +87,13 @@ function scheduleLabel(
   return `Every ${intervalHours} hour${intervalHours === 1 ? "" : "s"}`;
 }
 
-export function MobileSchedules() {
+export function MobileSchedules({
+  embedded = false,
+  onRunStarted,
+}: {
+  embedded?: boolean;
+  onRunStarted?: (job: CloudJob) => void;
+} = {}) {
   const { scheduleId } = useParams();
   const { session } = useSession();
   const cloudEnabled = session.entitlement?.cloudEnabled === true;
@@ -96,7 +102,6 @@ export function MobileSchedules() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [taskError, setTaskError] = useState("");
-  const [clearing, setClearing] = useState(false);
   const [editing, setEditing] = useState<CloudSchedule | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -132,24 +137,7 @@ export function MobileSchedules() {
   const visibleSchedules = scheduleId
     ? schedules.filter((schedule) => schedule.scheduleId === scheduleId)
     : schedules;
-  const recentJobs = [...(status?.jobs ?? [])]
-    .filter((job) => !["queued", "claimed", "running", "waking"].includes(job.state))
-    .sort((a, b) => (b.finishedAtMs ?? b.createdAtMs) - (a.finishedAtMs ?? a.createdAtMs))
-    .slice(0, 8);
-  const activeJobs = (status?.jobs ?? []).filter((job) =>
-    ["queued", "claimed", "running", "waking"].includes(job.state),
-  );
   const openForm = creating || editing !== null;
-  const clearRuns = async () => {
-    if (!window.confirm("Clear recent run history? Active runs are not deleted.")) return;
-    setClearing(true);
-    try {
-      await api.clearJobs();
-      await load(true);
-    } finally {
-      setClearing(false);
-    }
-  };
 
   if (!cloudEnabled) {
     return (
@@ -172,22 +160,24 @@ export function MobileSchedules() {
 
   return (
     <>
-      <div className="inline" style={{ justifyContent: "space-between" }}>
-        <div>
-          <p className="kicker">Schedules</p>
-          <h1 className="mobile-title" style={{ marginTop: 5 }}>
-            Every run, in reach
-          </h1>
-          <p className="mobile-sub">Pause, run now, or edit. Alerts follow the current run.</p>
+      {!embedded ? (
+        <div className="inline" style={{ justifyContent: "space-between" }}>
+          <div>
+            <p className="kicker">Schedules</p>
+            <h1 className="mobile-title" style={{ marginTop: 5 }}>
+              Every run, in reach
+            </h1>
+            <p className="mobile-sub">Pause, run now, or edit. Alerts follow the current run.</p>
+          </div>
+          <button
+            className="btn ghost icon"
+            onClick={() => void load()}
+            aria-label="Refresh schedules"
+          >
+            <RefreshCw size={16} />
+          </button>
         </div>
-        <button
-          className="btn ghost icon"
-          onClick={() => void load()}
-          aria-label="Refresh schedules"
-        >
-          <RefreshCw size={16} />
-        </button>
-      </div>
+      ) : null}
 
       {error ? <p style={{ color: "var(--red)", fontSize: 12, marginTop: 12 }}>{error}</p> : null}
       {taskError ? (
@@ -234,28 +224,6 @@ export function MobileSchedules() {
         />
       ) : null}
 
-      {activeJobs.length > 0 ? (
-        <section className="mobile-section">
-          <div className="mobile-section-head">
-            <h2>Cloud queue</h2>
-            <span className="badge">{activeJobs.length}</span>
-          </div>
-          <div className="list">
-            {activeJobs.map((job) => (
-              <div className="mobile-card" key={job.jobId}>
-                <div className="inline" style={{ justifyContent: "space-between" }}>
-                  <strong style={{ fontSize: 13 }}>{job.taskName || job.taskId}</strong>
-                  <span className="badge blue">{job.state}</span>
-                </div>
-                <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 11.5 }}>
-                  {job.scheduleLabel || "Cloud run"} - {dateTime(job.createdAtMs)}
-                </p>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
       <section className="mobile-section">
         {loading ? (
           <div className="list">
@@ -281,81 +249,41 @@ export function MobileSchedules() {
               <ScheduleCard
                 key={schedule.scheduleId}
                 schedule={schedule}
-                lastRun={recentJobs.find((job) => job.taskId === schedule.taskId)}
                 busy={false}
                 onEdit={() => {
                   setCreating(false);
                   setEditing(schedule);
                 }}
                 onChanged={() => void load()}
+                onRunStarted={onRunStarted}
               />
             ))}
           </div>
         )}
       </section>
 
-      {recentJobs.length > 0 ? (
-        <section className="mobile-section">
-          <div className="mobile-section-head">
-            <h2>Recent runs</h2>
-            <button
-              className="btn ghost sm"
-              type="button"
-              disabled={clearing}
-              onClick={() => void clearRuns()}
-            >
-              {clearing ? "Clearing..." : "Clear"}
-            </button>
-            <span className="badge">{recentJobs.length}</span>
-          </div>
-          <div className="list">
-            {recentJobs.map((job) => (
-              <div className="mobile-card" key={job.jobId}>
-                <div className="inline" style={{ justifyContent: "space-between" }}>
-                  <strong style={{ fontSize: 13 }}>{job.taskName || job.taskId}</strong>
-                  <span
-                    className={`badge ${job.state === "completed" ? "green" : job.state === "failed" ? "red" : ""}`}
-                  >
-                    {job.state}
-                  </span>
-                </div>
-                <p style={{ marginTop: 4, color: "var(--muted)", fontSize: 11.5 }}>
-                  {job.scheduleLabel || "Cloud run"} ·{" "}
-                  {dateTime(job.finishedAtMs ?? job.createdAtMs)}
-                  {job.finishedAtMs && job.startedAtMs
-                    ? ` · ${formatDuration(job.startedAtMs, job.finishedAtMs)}`
-                    : ""}
-                </p>
-                {job.summary ? <p className="muted small">{job.summary}</p> : null}
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
+
     </>
   );
 }
 
-function formatDuration(startedAtMs: number, finishedAtMs: number): string {
-  const seconds = Math.max(0, Math.round((finishedAtMs - startedAtMs) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}m ${seconds % 60}s`;
-}
 
 function ScheduleCard({
   schedule,
-  lastRun,
   onEdit,
   onChanged,
+  onRunStarted,
 }: {
   schedule: CloudSchedule;
-  lastRun?: CloudJob;
   busy: boolean;
   onEdit: () => void;
   onChanged: () => void;
+  onRunStarted?: (job: CloudJob) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"" | "pause" | "resume" | "run" | "delete">("");
+  const [message, setMessage] = useState("");
+  const [actionError, setActionError] = useState("");
   const policyEvents = schedule.alertPolicy?.events ?? [
     "failed",
     "missed",
@@ -363,22 +291,43 @@ function ScheduleCard({
     "recovered",
   ];
   const remote = (schedule.alertPolicy?.destinations ?? []).includes("keres_remote");
-  const run = async (action: "pause" | "resume" | "run" | "delete") => {
+  const run = async (next: "pause" | "resume" | "run" | "delete") => {
+    setAction(next);
     setBusy(true);
+    setMessage("");
+    setActionError("");
     try {
-      if (action === "pause") await api.scheduleAction(schedule.scheduleId, "pause");
-      else if (action === "resume") {
+      if (next === "pause") {
+        await api.scheduleAction(schedule.scheduleId, "pause");
+        setMessage("Schedule paused.");
+      } else if (next === "resume") {
         await api.scheduleAction(schedule.scheduleId, "resume");
-        await api.runNow(schedule.taskId, schedule.taskName, schedule.profileGroupId);
-      } else if (action === "run")
-        await api.runNow(schedule.taskId, schedule.taskName, schedule.profileGroupId);
-      else {
+        const job = await api.runNow(
+          schedule.taskId,
+          schedule.taskName,
+          schedule.profileGroupId,
+        );
+        onRunStarted?.(job);
+        setMessage("Schedule started and the task is running.");
+      } else if (next === "run") {
+        const job = await api.runNow(
+          schedule.taskId,
+          schedule.taskName,
+          schedule.profileGroupId,
+        );
+        onRunStarted?.(job);
+        setMessage("Run started.");
+      } else {
         if (!window.confirm(`Delete the schedule for ${schedule.taskName || "this task"}?`)) return;
         await api.deleteSchedule(schedule.scheduleId);
+        setMessage("Schedule deleted.");
       }
       onChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Could not complete that action.");
     } finally {
       setBusy(false);
+      setAction("");
     }
   };
   const paused = schedule.state === "paused";
@@ -404,11 +353,7 @@ function ScheduleCard({
           {schedule.scheduleLabel} in {schedule.timezone} · {dateTime(schedule.runAtMs)} your time
         </p>
       ) : null}
-      <p style={{ marginTop: 6, color: "var(--muted)", fontSize: 11.5 }}>
-        {lastRun
-          ? `Last run ${lastRun.state} · ${dateTime(lastRun.finishedAtMs ?? lastRun.createdAtMs)}`
-          : "No completed run is visible yet"}
-      </p>
+
       {schedule.state === "queued" ? (
         <p style={{ marginTop: 5, color: "var(--brand-strong)", fontSize: 12, fontWeight: 650 }}>
           Next {countdown(schedule.runAtMs)} - {dateTime(schedule.runAtMs)}
@@ -432,18 +377,51 @@ function ScheduleCard({
           disabled={busy}
           onClick={() => void run(paused ? "resume" : "pause")}
         >
-          {paused ? <Play size={13} /> : <Pause size={13} />} {paused ? "Start schedule" : "Pause"}
+          {action === "pause" || action === "resume" ? (
+            <Loader2 size={13} className="spin" />
+          ) : paused ? (
+            <Play size={13} />
+          ) : (
+            <Pause size={13} />
+          )}{" "}
+          {action === "pause"
+            ? "Pausing..."
+            : action === "resume"
+              ? "Starting..."
+              : paused
+                ? "Start schedule"
+                : "Pause"}
         </button>
         <button className="btn ghost sm" disabled={busy} onClick={() => void run("run")}>
-          <Play size={13} /> Run now
+          {action === "run" ? (
+            <Loader2 size={13} className="spin" />
+          ) : (
+            <Play size={13} />
+          )}{" "}
+          {action === "run" ? "Starting..." : "Run now"}
         </button>
         <button className="btn ghost sm" disabled={busy} onClick={onEdit}>
           <CalendarClock size={13} /> Edit
         </button>
         <button className="btn danger sm" disabled={busy} onClick={() => void run("delete")}>
-          <Trash2 size={13} />
+          {action === "delete" ? <Loader2 size={13} className="spin" /> : <Trash2 size={13} />}
         </button>
       </div>
+      {message ? (
+        <p role="status" style={{ marginTop: 8, color: "var(--brand)", fontSize: 12 }}>
+          {message}{" "}
+          {message.startsWith("Run started") || message.startsWith("Schedule started") ? (
+            <Link to="/mobile/work?tab=runs" style={{ textDecoration: "underline" }}>
+              View run
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
+      {actionError ? (
+        <p role="alert" style={{ marginTop: 8, color: "var(--red)", fontSize: 12 }}>
+          {actionError}
+        </p>
+      ) : null}
     </div>
   );
 }

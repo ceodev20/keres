@@ -56,6 +56,7 @@ export function MobileCloud() {
         return (
           valid(selected) ||
           valid(saved) ||
+          valid(next.settings?.defaultProfileId) ||
           next.profiles?.[0]?.profileId ||
           next.machines[0]?.profileGroupId ||
           ""

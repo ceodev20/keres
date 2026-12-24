@@ -3,6 +3,7 @@ import { Cloud, Loader2, LogIn, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { PLAN_CREDITS } from "../lib/cloudPacks";
+import { profileBrowserLabel } from "../lib/engines";
 import { CloudRemoteLoginModal } from "../components/CloudRemoteLogin";
 import { EmptyState } from "../components/EmptyState";
 import { PricingTable } from "../components/billing/PricingTable";
@@ -21,6 +22,7 @@ import {
   ConfirmDialog,
   Modal,
   SectionHeader,
+  toast,
 } from "../components/ui";
 import { toKeresError } from "../lib/errors";
 import {
@@ -30,12 +32,12 @@ import {
   getCloudNetworkRuns,
   getCloudNetworkUsage,
   getCloudStatus,
+  updateCloudSettings,
   startCloudScheduleOnServer,
   runCloudTaskNow,
   pauseCloudSchedule,
   resumeCloudSchedule,
   syncCloudProfiles,
-  syncCloudProfile,
   syncCloudProfileCatalog,
   enrollCloudServer,
   openCloudRemoteLogin,
@@ -50,7 +52,11 @@ import {
   removeCloudSchedule,
   cloudCheckout,
 } from "../services/cloud";
-import { getCloudProfileSyncStatus } from "../services/cloudProfileSync";
+import {
+  getCloudProfileSyncStatus,
+  prepareCloudProfileLaunch,
+  publishCloudProfile,
+} from "../services/cloudProfileSync";
 import { tryOpenExternalUrl } from "../services/opener";
 import { listHumanRecordings } from "../services/humanRecording";
 import { listTasks } from "../services/task";
@@ -97,11 +103,6 @@ export function CloudPage() {
   const [recordings, setRecordings] = useState<HumanRecording[]>([]);
   const [loading, setLoading] = useState(true);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
-  const [syncProgress, setSyncProgress] = useState<{
-    done: number;
-    total: number;
-    label: string;
-  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [enroll, setEnroll] = useState<CloudEnrollResult | null>(null);
@@ -112,6 +113,7 @@ export function CloudPage() {
     result: CloudProfilePullResult;
   } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmDisable, setConfirmDisable] = useState(false);
   const [deletingCloudTask, setDeletingCloudTask] = useState<TaskDefinition | null>(null);
   const [jobBusyId, setJobBusyId] = useState<string | null>(null);
   const [browserProfileId, setBrowserProfileId] = useState("");
@@ -121,6 +123,7 @@ export function CloudPage() {
   const [cloudPack, setCloudPack] = useState<"efficient" | "balanced" | "power">("balanced");
   const [cloudLocation, setCloudLocation] = useState("fra");
   const [cloudLocations, setCloudLocations] = useState<CloudLocation[]>([]);
+  const cloudSettings = status?.settings;
   const [connectionMode, setConnectionMode] = useState<CloudConnectionMode>("automatic");
   const [profilePickerOpen, setProfilePickerOpen] = useState(false);
   const [scheduleBusyId, setScheduleBusyId] = useState<string | null>(null);
@@ -198,6 +201,8 @@ export function CloudPage() {
     setPurpose("on_demand");
     setActiveTab("overview");
     setEnroll(null);
+    setConfirmDisable(false);
+    setConfirmRemove(false);
     setNetworkUsage(null);
     setNetworkRuns(null);
     setNetworkLoaded(false);
@@ -402,13 +407,15 @@ export function CloudPage() {
   const disable = async () => {
     if (!machine) return;
     if (machine.provider !== "byo" && machine.state === "stopped") {
-      setNotice("Cloud is already asleep. It wakes automatically when a scheduled task is due.");
+      setConfirmDisable(false);
+      setNotice("Cloud is already off. It wakes automatically when a scheduled task is due.");
       return;
     }
     setPendingAction("disable");
     setError(null);
     try {
-      await disableCloud(machine.machineId);
+      await disableCloud(machine.machineId, cloudSettings?.workspaceId || selectedWorkspaceId || undefined);
+      setConfirmDisable(false);
       if (machine.provider === "byo") {
         setWizardStage("choosePurpose");
         setPurpose("on_demand");
@@ -418,7 +425,7 @@ export function CloudPage() {
       setNotice(
         machine.provider === "byo"
           ? "Server removed. You can choose Enable Cloud or use another server."
-          : "Cloud is asleep. Scheduled tasks will wake it automatically.",
+          : "Cloud is off. Scheduled tasks will wake it automatically.",
       );
     } catch (cause) {
       setError(toKeresError(cause).message);
@@ -432,7 +439,7 @@ export function CloudPage() {
     setPendingAction("remove");
     setError(null);
     try {
-      await removeCloud(machine.machineId);
+      await removeCloud(machine.machineId, cloudSettings?.workspaceId || selectedWorkspaceId || undefined);
       setConfirmRemove(false);
       setWizardStage("choosePurpose");
       setPurpose("on_demand");
@@ -451,13 +458,7 @@ export function CloudPage() {
     setError(null);
     try {
       const ids = profiles.map((entry) => entry.id);
-      const count = await syncCloudProfiles(ids, "escrow", (done, total, profileId) => {
-        setSyncProgress({
-          done,
-          total,
-          label: profiles.find((entry) => entry.id === profileId)?.name ?? profileId,
-        });
-      });
+      const count = await syncCloudProfiles(ids, "escrow");
       setNotice(
         count > 0
           ? `${count} profile${count === 1 ? "" : "s"} synced to this workspace runner.`
@@ -466,14 +467,24 @@ export function CloudPage() {
     } catch (cause) {
       setError(toKeresError(cause).message);
     } finally {
-      setSyncProgress(null);
       if (!background) setPendingAction(null);
     }
   };
 
-  const syncProfile = async () => {
-    if (!machine) return;
-    await syncAllProfiles(false);
+  const updateSettings = async (
+    input: Parameters<typeof updateCloudSettings>[0],
+  ) => {
+    setError(null);
+    try {
+      const next = await updateCloudSettings(input);
+      setStatus((previous) => (previous ? { ...previous, settings: next } : previous));
+      setNotice("Cloud settings saved.");
+    } catch (cause) {
+      const message = toKeresError(cause).message;
+      setError(message);
+      toast("error", message);
+      throw cause;
+    }
   };
 
   const clearRuns = async () => {
@@ -536,27 +547,63 @@ export function CloudPage() {
     }
   };
 
-  const openCloudBrowser = async (profileId: string) => {
+  const openCloudBrowser = async (profileId: string, overrideUrl?: string) => {
     if (!machine) return;
     const profile = profiles.find((item) => item.id === profileId) ?? profiles[0];
-    const loginUrl = profile?.startupUrl?.trim() || "about:blank";
+    // Cloud browser sessions restore the last saved tabs. Only an explicit
+    // recovery URL overrides that; the local profile's start page must not
+    // replace the Cloud session's last active tab.
+    const loginUrl = overrideUrl?.trim() || "about:blank";
     setPendingAction("open");
     setError(null);
     try {
-      const sync = await getCloudProfileSyncStatus(profileId).catch(() => null);
-      if (!sync || ["noCloud", "localNewer", "pending"].includes(sync.state)) {
-        setNotice(`Syncing "${profile?.name ?? profileId}" to Cloud...`);
-        await syncCloudProfile(profileId, "escrow");
+      const plan = await prepareCloudProfileLaunch(profileId).catch(() => null);
+      if (!plan) {
+        setError("Could not check this profile's Cloud state. Try opening it again.");
+        return;
+      }
+      if (plan.state === "running" || plan.state === "unavailable") {
+        setError(plan.message || "This profile's Cloud state is not ready to open.");
+        return;
+      }
+      if (plan.state === "noCloud") {
+        setNotice(`Saving "${profile?.name ?? profileId}" to Cloud...`);
+        const published = await publishCloudProfile(profileId, false);
+        if (published.state === "conflict" || published.state === "pending") {
+          setError(published.message || "Cloud profile state could not be updated.");
+          return;
+        }
+      } else if (plan.state === "pulled") {
+        await Promise.all([loadProfiles(), refresh()]);
+      } else if (plan.state === "conflict" || plan.state === "localNewer" || plan.state === "pending") {
+        // Never let opening Cloud overwrite a newer PWA-saved session with
+        // local desktop state. Open the latest Cloud bundle; local changes
+        // stay local until an explicit publish/close sync.
+        setNotice("Opening the latest saved Cloud state. Local desktop changes were not uploaded.");
       }
       setNotice(
         "Opening your Cloud browser. Your saved profile and sign-ins will be loaded automatically.",
       );
-      setRemoteLogin(
-        await openCloudRemoteLogin(machine.machineId, profileId, loginUrl, {
-          width: Math.round(window.innerWidth),
-          height: Math.max(360, Math.round(window.innerHeight - 56)),
-        }),
-      );
+      let login: CloudRemoteLogin | null = null;
+      for (let attempt = 0; attempt < 320; attempt += 1) {
+        try {
+          login = await openCloudRemoteLogin(machine.machineId, profileId, loginUrl, {
+            width: Math.round(window.innerWidth),
+            height: Math.max(360, Math.round(window.innerHeight - 56)),
+            dpr: window.devicePixelRatio || 1,
+          });
+          break;
+        } catch (cause) {
+          if ((cause as { code?: string } | null)?.code !== "CLOUD_SAVE_IN_PROGRESS") throw cause;
+          setNotice("Finishing the previous Cloud browser save. Opening as soon as it completes...");
+          await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        }
+      }
+      if (!login) {
+        setError("The previous Cloud browser is still saving. Try opening again shortly.");
+        return;
+      }
+      setRemoteLogin(login);
       await refresh();
     } catch (cause) {
       setError(toKeresError(cause).message);
@@ -613,7 +660,7 @@ export function CloudPage() {
         return;
       }
       setNotice("Saved to Cloud. Updating this computer's profile...");
-      const pulled = await pullCloudProfile(profileId);
+      const pulled = await pullCloudProfile(profileId, true);
       if (pulled.state === "conflict" || pulled.state === "localNewer") {
         setCloudConflict({ profileId, login, result: pulled });
         return;
@@ -704,23 +751,35 @@ export function CloudPage() {
     try {
       await runCloudTaskNow(schedule.taskId, schedule.profileGroupId);
       setNotice(`"${schedule.taskName || schedule.taskId}" queued to run now.`);
+      toast("success", `"${schedule.taskName || schedule.taskId}" started in Cloud. Follow it in Runs.`);
       await refresh();
     } catch (cause) {
-      setError(toKeresError(cause).message);
+      const message = toKeresError(cause).message;
+      setError(message);
+      toast("error", message);
     } finally {
       setScheduleBusyId(null);
     }
   };
 
-  const runCloudTaskAction = async (taskId: string, label: string) => {
+  const runCloudTaskAction = async (taskId: string, label: string, profileGroupId = "") => {
     setPendingAction("run-task");
     setError(null);
     try {
-      await runCloudTaskNow(taskId);
+      const resolved =
+        profileGroupId ||
+        (cloudTasks.find((task) => task.id === taskId) as { profileGroupId?: string } | undefined)
+          ?.profileGroupId ||
+        machine?.profileGroupId ||
+        "";
+      await runCloudTaskNow(taskId, resolved);
       setNotice(`"${label}" queued in Cloud. Follow it in Runs.`);
+      toast("success", `"${label}" started in Cloud. Follow it in Runs.`);
       await refresh();
     } catch (cause) {
-      setError(toKeresError(cause).message);
+      const message = toKeresError(cause).message;
+      setError(message);
+      toast("error", message);
     } finally {
       setPendingAction(null);
     }
@@ -867,6 +926,11 @@ export function CloudPage() {
           status={status}
           machine={machine}
           profilesCount={profiles.length}
+          profiles={profiles.map((profile) => ({
+            id: profile.id,
+            name: profile.name,
+            browserLabel: profileBrowserLabel(profile),
+          }))}
           credits={credits}
           planCredits={planCredits}
           networkUsage={networkUsage}
@@ -877,15 +941,23 @@ export function CloudPage() {
           tasks={tasks}
           cloudTasks={cloudTasks}
           pendingAction={pendingAction}
-          syncProgress={syncProgress}
+          settings={cloudSettings}
+          onUpdateSettings={updateSettings}
           scheduleBusyId={scheduleBusyId}
           clearingRuns={clearingRuns}
           jobBusyId={jobBusyId}
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          onSync={() => void syncProfile()}
-          onOpenBrowser={() => setProfilePickerOpen(true)}
-          onDisable={() => void disable()}
+          onOpenBrowser={() => {
+            const preferred = cloudSettings?.defaultProfileId;
+            if (preferred && profiles.some((profile) => profile.id === preferred)) {
+              void openCloudBrowser(preferred);
+              return;
+            }
+            if (preferred) setBrowserProfileId(preferred);
+            setProfilePickerOpen(true);
+          }}
+          onDisable={() => setConfirmDisable(true)}
           onRemove={() => setConfirmRemove(true)}
           onEnableAlwaysOn={(execution) => void enableAlwaysOn(execution)}
           onStartSchedule={(schedule) => void startSchedule(schedule)}
@@ -901,8 +973,20 @@ export function CloudPage() {
           onScheduleTask={(task) => openCloudTaskSchedule(task)}
           onDeleteTask={(task) => setDeletingCloudTask(task)}
           onRetryRun={(job: CloudJob) =>
-            void runCloudTaskAction(job.taskId, job.taskName || job.taskId)
+            void runCloudTaskAction(
+              job.taskId,
+              job.taskName || job.taskId,
+              (job.failureContext as { profileId?: string } | null | undefined)?.profileId || "",
+            )
           }
+          onOpenRecovery={(job: CloudJob) => {
+            const failure = job.failureContext;
+            if (!failure?.profileId) return;
+            void openCloudBrowser(
+              failure.profileId,
+              failure.failureUrl || failure.startUrl || undefined,
+            );
+          }}
           onRemoveJob={(jobId, live) => void removeQueuedJob(jobId, live)}
           onClearRuns={() => void clearRuns()}
         />
@@ -989,7 +1073,7 @@ export function CloudPage() {
             >
               {profiles.map((profile) => (
                 <option key={profile.id} value={profile.id}>
-                  {profile.name}
+                  {profile.name} · {profileBrowserLabel(profile)}
                 </option>
               ))}
             </select>
@@ -1030,6 +1114,11 @@ export function CloudPage() {
           login={remoteLogin}
           onClose={() => setRemoteLogin(null)}
           onClosed={(login) => void applyCloudBrowserState(login)}
+          onStartNewSession={async (login) => {
+            const profileId = login.profileId;
+            setRemoteLogin(null);
+            if (profileId) await openCloudBrowser(profileId);
+          }}
         />
       ) : null}
 
@@ -1058,6 +1147,26 @@ export function CloudPage() {
       />
 
       <ConfirmDialog
+        open={confirmDisable && machine !== null}
+        onClose={() => setConfirmDisable(false)}
+        onConfirm={() => void disable()}
+        title={machine?.provider === "byo" ? "Remove your server?" : "Turn off Cloud?"}
+        message={
+          machine?.provider === "byo"
+            ? "This removes this server's Cloud enrollment and cancels its Cloud schedules. Local profiles, tasks, and Cloud Files stay."
+            : "This stops your Cloud runner. It wakes automatically when a scheduled task is due or when you open the Cloud browser."
+        }
+        confirmLabel={machine?.provider === "byo" ? "Remove server" : "Turn off Cloud"}
+        busy={pendingAction === "disable"}
+        verificationText={machine?.provider === "byo" ? "REMOVE" : undefined}
+        verificationLabel={
+          machine?.provider === "byo"
+            ? "Type REMOVE to confirm removing this server."
+            : undefined
+        }
+      />
+
+      <ConfirmDialog
         open={confirmRemove}
         onClose={() => setConfirmRemove(false)}
         onConfirm={() => void removeSetup()}
@@ -1065,6 +1174,8 @@ export function CloudPage() {
         message="This deletes the cloud machine and its schedules. Your persistent Cloud Files, local profiles, tasks, and recordings stay. You can set cloud up again afterward."
         confirmLabel="Remove setup"
         busy={pendingAction === "remove"}
+        verificationText="REMOVE"
+        verificationLabel="Type REMOVE to confirm removing your Cloud setup."
       />
 
       <Modal

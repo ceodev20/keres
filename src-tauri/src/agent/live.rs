@@ -158,7 +158,7 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent live".to_string(),
             ..Default::default()
-        })
+            })
         .expect("profile created");
 
     // Provider manager with the scripted mock injected (tests only).
@@ -175,6 +175,7 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                     id: "live_nav".to_string(),
                     name: "navigate".to_string(),
                     arguments: serde_json::json!({"url": "about:blank"}),
+                    thought_signature: None,
                 }],
                 input_tokens: Some(10),
                 output_tokens: Some(4),
@@ -187,6 +188,7 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                     id: "live_snap".to_string(),
                     name: "snapshot".to_string(),
                     arguments: serde_json::json!({}),
+                    thought_signature: None,
                 }],
                 input_tokens: Some(12),
                 output_tokens: Some(4),
@@ -202,6 +204,7 @@ fn full_agent_runtime_completes_bounded_task_over_real_chromium() {
                         "summary": "observed the blank page",
                         "success": true
                     }),
+                    thought_signature: None,
                 }],
                 input_tokens: Some(14),
                 output_tokens: Some(6),
@@ -401,7 +404,7 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Replay live".to_string(),
             ..Default::default()
-        })
+            })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -417,6 +420,7 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
                     id: "replay_nav".to_string(),
                     name: "navigate".to_string(),
                     arguments: serde_json::json!({"url": "https://example.com"}),
+                    thought_signature: None,
                 }],
                 input_tokens: None,
                 output_tokens: None,
@@ -432,6 +436,7 @@ fn recording_replays_the_same_steps_llm_free_over_real_chromium() {
                         "summary": "reached the blank page",
                         "success": true
                     }),
+                    thought_signature: None,
                 }],
                 input_tokens: None,
                 output_tokens: None,
@@ -636,7 +641,7 @@ fn recording_replay_flows_generated_values_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Replay flow live".to_string(),
             ..Default::default()
-        })
+            })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -1023,7 +1028,7 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent memory live".to_string(),
             ..Default::default()
-        })
+            })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -1039,6 +1044,7 @@ fn agent_memory_persists_across_executions_over_real_chromium() {
                 id: id.to_string(),
                 name,
                 arguments,
+                thought_signature: None,
             }],
             input_tokens: Some(10),
             output_tokens: Some(4),
@@ -1323,7 +1329,7 @@ fn agent_approval_flow_over_real_chromium() {
         .create(&CreateProfileRequest {
             name: "Agent approval live".to_string(),
             ..Default::default()
-        })
+            })
         .expect("profile created");
 
     let store = Arc::new(crate::agent::store::AgentStore::new(
@@ -1340,6 +1346,7 @@ fn agent_approval_flow_over_real_chromium() {
                 id: id.to_string(),
                 name,
                 arguments,
+                thought_signature: None,
             }],
             input_tokens: Some(10),
             output_tokens: Some(4),

@@ -1,10 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  CSSProperties,
-  PointerEvent as ReactPointerEvent,
-} from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { Power, RefreshCw } from "lucide-react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
   CloudBrowserBar,
   type CloudKey,
@@ -35,6 +32,7 @@ type ControlResponse = {
   activeRegion?: EditableRegion | null;
   length?: number;
   collapsed?: boolean;
+  url?: string;
   error?: string;
 };
 type PendingControl = {
@@ -44,6 +42,36 @@ type PendingControl = {
 
 const MAX_CLIPBOARD = 64_000;
 const SESSION_KEY = "keres.cloud.remote.session";
+const SELKIES_VIEWPORT =
+  "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=overlays-content";
+const MOBILE_BROWSER_CHROME_HEIGHT = 48;
+const CLOUD_START_PAGE = "http://127.0.0.1:6080/__keres/start";
+
+function pwaSelkiesStreamUrl(url: string): string {
+  try {
+    const next = new URL(url);
+    next.searchParams.set("keresTrackpad", "1");
+    return next.toString();
+  } catch {
+    return url;
+  }
+}
+
+function cloudBootTitle(phase: string): string {
+  if (phase === "previous_save") return "Finishing previous save";
+  if (phase === "browser_starting") return "Starting the browser";
+  if (phase === "browser_ready" || phase === "vnc_starting") return "Preparing the screen";
+  return "Preparing your Cloud browser";
+}
+
+function cloudBootNote(phase: string): string {
+  if (phase === "previous_save") return "Your previous browser is still saving. Opening as soon as it finishes.";
+  if (phase === "browser_starting") return "Opening your saved profile in the browser.";
+  if (phase === "bundle_installed" || phase === "bundle_downloaded" || phase === "core_ready") {
+    return "Loading your saved profile and sign-ins.";
+  }
+  return "Getting your saved profile ready.";
+}
 const IS_IOS =
   /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -111,10 +139,12 @@ const EMPTY_MODIFIERS: Record<CloudModifier, boolean> = {
 };
 
 export function BrowserSession() {
-  const navigate = useNavigate();
   const [params] = useSearchParams();
   const machine = params.get("machine") ?? "";
   const profile = params.get("profile") ?? "";
+  const initialUrl = params.get("url")?.trim() || "about:blank";
+  const recoveryStartUrl = params.get("start")?.trim() || initialUrl;
+  const pageOnly = params.get("mode") === "page";
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
@@ -145,12 +175,21 @@ export function BrowserSession() {
   const chromeTextRef = useRef("");
   const [login, setLogin] = useState<RemoteLogin | null>(null);
   const closingRef = useRef(false);
+  const createSessionRef = useRef<Promise<RemoteLogin> | null>(null);
+  const effectRunRef = useRef(0);
   const staleCloseRef = useRef<Promise<void>>(Promise.resolve());
   const [state, setState] = useState<State>("starting");
   const [phase, setPhase] = useState("");
+  const [selkiesStreamUrl, setSelkiesStreamUrl] = useState("");
+  const [selkiesReady, setSelkiesReady] = useState(false);
+  const [selkiesFrameLoaded, setSelkiesFrameLoaded] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [closing, setClosing] = useState(false);
+  const [closeFailed, setCloseFailed] = useState(false);
+  const [closeError, setCloseError] = useState("");
+  const [closeRetryAvailable, setCloseRetryAvailable] = useState(true);
+  const [saveProgress, setSaveProgress] = useState("");
   const [closingMessage, setClosingMessage] = useState("");
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -194,12 +233,71 @@ export function BrowserSession() {
   const [clipboardOpen, setClipboardOpen] = useState(false);
   const [clipboardText, setClipboardText] = useState("");
   const [toast, setToast] = useState("");
+  const browserDirtyRef = useRef(false);
+  const browserHookReadyRef = useRef(false);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "keres-browser-hook-ready") browserHookReadyRef.current = true;
+      if (event.data?.type === "keres-browser-dirty") browserDirtyRef.current = true;
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  useEffect(() => {
+    browserDirtyRef.current = false;
+    browserHookReadyRef.current = false;
+  }, [login?.sessionId]);
 
   const showToast = useCallback((message: string) => {
     window.clearTimeout(toastTimerRef.current);
     setToast(message);
     toastTimerRef.current = window.setTimeout(() => setToast(""), 2200);
   }, []);
+
+  useEffect(() => {
+    if (selkiesStreamUrl && selkiesFrameLoaded && phase === "connected") {
+      setState("connected");
+    }
+  }, [phase, selkiesFrameLoaded, selkiesStreamUrl]);
+
+  useEffect(() => {
+    if (
+      !selkiesStreamUrl ||
+      !selkiesReady ||
+      !selkiesFrameLoaded ||
+      state === "connected" ||
+      state === "error"
+    ) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setError("The cloud browser stream did not connect. Start a new session.");
+      setState("error");
+    }, 20_000);
+    return () => window.clearTimeout(timer);
+  }, [selkiesFrameLoaded, selkiesReady, selkiesStreamUrl, state]);
+
+  useEffect(() => {
+    if (!selkiesStreamUrl) return;
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+    const previousViewport = meta?.getAttribute("content") ?? null;
+    meta?.setAttribute("content", SELKIES_VIEWPORT);
+    const virtualKeyboard = (
+      navigator as Navigator & {
+        virtualKeyboard?: { overlaysContent?: boolean };
+      }
+    ).virtualKeyboard;
+    const previousOverlays = virtualKeyboard?.overlaysContent;
+    if (virtualKeyboard) virtualKeyboard.overlaysContent = true;
+    return () => {
+      if (meta && previousViewport !== null) meta.setAttribute("content", previousViewport);
+      if (virtualKeyboard && previousOverlays !== undefined) {
+        virtualKeyboard.overlaysContent = previousOverlays;
+      }
+    };
+  }, [selkiesStreamUrl]);
 
   useEffect(() => {
     const viewport = window.visualViewport;
@@ -285,7 +383,7 @@ export function BrowserSession() {
     const poll = async () => {
       try {
         const status = await api.heartbeatRemoteLogin(login.sessionId, login.token);
-        if (cancelled) return;
+        if (cancelled || closingRef.current) return;
         setPhase(status.phase ?? "");
         if (status.phase === "failed") {
           const detail =
@@ -294,21 +392,55 @@ export function BrowserSession() {
           setState("error");
           return;
         }
-        if (status.state === "closed") {
-          setError("This cloud browser session was closed.");
+        if (status.state === "closed" || status.state === "expired") {
+          setError(
+            status.state === "expired"
+              ? "This cloud browser session expired. Start a new session."
+              : "This cloud browser session was closed.",
+          );
           setState("error");
           return;
         }
-      } catch {
-        // Keep retrying the connection; transient status errors can happen while booting.
+        if (status.streamAvailable === false) {
+          setError(
+            status.streamErrorMessage || "The remote browser is not available. Start a new session.",
+          );
+          setState("error");
+          return;
+        }
+        if (
+          selkiesStreamUrl &&
+          (status.phase === "ready" || status.phase === "connected")
+        ) {
+          setSelkiesReady(true);
+        }
+      } catch (cause) {
+        const code = (cause as { code?: string } | null)?.code;
+        if (code === "CLOUD_SESSION_EXPIRED") {
+          setError("This cloud browser session expired. Start a new session.");
+          setState("error");
+          return;
+        }
+        // Keep retrying transient status errors while booting.
       }
-      if (!cancelled) timer = window.setTimeout(() => void poll(), 1200);
+      if (!cancelled) timer = window.setTimeout(() => void poll(), 350);
     };
     void poll();
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
+  }, [login, selkiesStreamUrl, state]);
+
+  useEffect(() => {
+    if (!login || state === "connected" || state === "error") return;
+    const timer = window.setTimeout(() => {
+      setError(
+        "The cloud browser did not finish starting in time. Start a new session.",
+      );
+      setState("error");
+    }, 250_000);
+    return () => window.clearTimeout(timer);
   }, [login, state]);
 
   useEffect(() => {
@@ -554,6 +686,34 @@ export function BrowserSession() {
     let connected = false;
     let retryCount = 0;
     let failedConnects = 0;
+    const runId = ++effectRunRef.current;
+    const createSharedSession = () => {
+      if (!createSessionRef.current) {
+        const promise = api.remoteLogin(machine, profile, initialUrl, true, viewport());
+        createSessionRef.current = promise;
+        void promise.then(
+          () => {
+            if (createSessionRef.current === promise) createSessionRef.current = null;
+          },
+          () => {
+            if (createSessionRef.current === promise) createSessionRef.current = null;
+          },
+        );
+      }
+      return createSessionRef.current;
+    };
+    const createSessionWithRetry = async () => {
+      for (;;) {
+        try {
+          return await createSharedSession();
+        } catch (err) {
+          if ((err as { code?: string } | null)?.code !== "CLOUD_SAVE_IN_PROGRESS") throw err;
+          setPhase("previous_save");
+          createSessionRef.current = null;
+          await new Promise((resolve) => window.setTimeout(resolve, 1000));
+        }
+      }
+    };
     let needsRefresh = false;
     let refreshing = false;
     let offlineSince = 0;
@@ -614,17 +774,27 @@ export function BrowserSession() {
         }
         controlPendingRef.current.clear();
         if (controlRef.current === socket) controlRef.current = null;
-        if (!cancelled) {
-          controlTimer = window.setTimeout(() => openControl(info), 1_200);
+        if (!cancelled && !closingRef.current) {
+          controlTimer = window.setTimeout(() => openControl(info), 400);
         }
       });
       socket.addEventListener("error", () => socket.close());
     };
     const viewport = () => {
-      const rect = stageRef.current?.getBoundingClientRect();
+      const dpr = Number.isFinite(window.devicePixelRatio) ? window.devicePixelRatio : 2.75;
       return {
-        width: Math.max(320, Math.round(rect?.width || window.innerWidth)),
-        height: Math.max(360, Math.round(rect?.height || window.innerHeight - 48)),
+        width: Math.max(
+          320,
+          Math.round(window.innerWidth || document.documentElement.clientWidth || 393),
+        ),
+        height: Math.max(
+          360,
+          Math.round(
+            (window.innerHeight || document.documentElement.clientHeight || 840) -
+              MOBILE_BROWSER_CHROME_HEIGHT,
+          ),
+        ),
+        dpr: Math.max(1, Math.min(4, dpr)),
       };
     };
 
@@ -807,9 +977,11 @@ export function BrowserSession() {
           loginRef.current = null;
           await api.closeRemoteLogin(previous.sessionId).catch(() => undefined);
         }
-        const created = await api.remoteLogin(machine, profile, "about:blank", true, viewport());
+        const created = await createSessionWithRetry();
         if (cancelled) {
-          await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
+          if (effectRunRef.current === runId) {
+            await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
+          }
           return;
         }
         loginRef.current = created;
@@ -846,6 +1018,15 @@ export function BrowserSession() {
     window.addEventListener("offline", onOffline);
     const start = async () => {
       setState("starting");
+      setPhase("");
+      setSelkiesStreamUrl("");
+      setSelkiesReady(false);
+      setSelkiesFrameLoaded(false);
+      setClosing(false);
+      setCloseFailed(false);
+      setCloseError("");
+      setCloseRetryAvailable(true);
+      setSaveProgress("");
       setError("");
       setLogin(null);
       remoteClipboardRef.current = "";
@@ -853,14 +1034,23 @@ export function BrowserSession() {
       try {
         if (!machine || !profile) throw new Error("Choose a cloud browser first.");
         await staleCloseRef.current;
-        const created = await api.remoteLogin(machine, profile, "about:blank", true, viewport());
+        const created = await createSessionWithRetry();
         if (cancelled) {
-          await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
+          if (effectRunRef.current === runId) {
+            await api.closeRemoteLogin(created.sessionId).catch(() => undefined);
+          }
           return;
         }
         loginRef.current = created;
         setLogin(created);
         openControl(created);
+        if (created.transport === "selkies" && (created.streamUrl || created.viewUrl)) {
+          setSelkiesStreamUrl(pwaSelkiesStreamUrl(created.streamUrl || created.viewUrl));
+          setSelkiesReady(false);
+          setSelkiesFrameLoaded(false);
+          setState("connecting");
+          return;
+        }
         const module = await import("@novnc/novnc");
         Rfb = module.default;
         const direct = created.wsUrl || created.websocketUrl || "";
@@ -904,7 +1094,7 @@ export function BrowserSession() {
           .catch(() => undefined);
       }
     };
-  }, [machine, profile, attempt, applyDesktopScale, releaseModifiers, closeKeyboardInput]);
+  }, [machine, profile, initialUrl, attempt, applyDesktopScale, releaseModifiers, closeKeyboardInput]);
 
   useEffect(() => {
     if (state !== "connected" || !controlReady) return;
@@ -1626,55 +1816,94 @@ export function BrowserSession() {
     setGuideOpen(false);
   };
 
-  const close = async () => {
+  const close = async (retry = false) => {
     if (closingRef.current) return;
     closingRef.current = true;
     const current = loginRef.current;
     if (!current) {
       localStorage.removeItem(SESSION_KEY);
-      navigate("/mobile/cloud");
+      window.location.replace("/mobile/cloud");
       return;
     }
+    const skipSave = !(browserHookReadyRef.current && browserDirtyRef.current);
     setClosing(true);
+    setCloseFailed(false);
+    setCloseError("");
     setClosingMessage("Saving your browser profile...");
     setError("");
+    controlRef.current?.close();
+    controlRef.current = null;
+    const leaveClosedSession = () => {
+      loginRef.current = null;
+      localStorage.removeItem(SESSION_KEY);
+      window.location.replace("/mobile/cloud");
+    };
     try {
-      await api.closeRemoteLogin(current.sessionId);
+      if (retry) {
+        await api.retryRemoteLoginSave(current.sessionId, current.token);
+      } else {
+        await api.closeRemoteLogin(current.sessionId, skipSave);
+      }
       let saved = false;
       let failure = "";
-      for (let attempt = 0; attempt < 90; attempt += 1) {
+      let retryAvailable = true;
+      let lastProgress = "";
+      const deadline = Date.now() + 330_000;
+      while (Date.now() < deadline) {
         const status = await api
           .heartbeatRemoteLogin(current.sessionId, current.token)
           .catch(() => null);
+        if (status?.saveProgress && status.saveProgress !== lastProgress) {
+          lastProgress = status.saveProgress;
+          setSaveProgress(status.saveProgress.replace(/_/g, " "));
+        }
         if (status?.stateStatus === "saved") {
           saved = true;
           break;
         }
         if (status?.stateStatus === "failed") {
           failure = status.stateError || "Cloud could not save your browser profile.";
+          retryAvailable = status.saveRetryAvailable !== false;
           break;
         }
-        await new Promise((resolve) => window.setTimeout(resolve, 300));
+        await new Promise((resolve) => window.setTimeout(resolve, 400));
       }
       if (!saved) {
         closingRef.current = false;
-        setClosing(false);
         const message =
           failure ||
-          "Cloud did not confirm that your profile was saved. Stay here and try Quit again.";
+          "Cloud did not confirm that your profile was saved. Try saving again.";
+        setCloseRetryAvailable(retryAvailable);
+        setCloseFailed(true);
+        setCloseError(message);
         setError(message);
-        showToast(message);
         return;
       }
-      loginRef.current = null;
-      localStorage.removeItem(SESSION_KEY);
-      navigate("/mobile/cloud");
+      leaveClosedSession();
     } catch (cause) {
       closingRef.current = false;
-      setClosing(false);
+      const code = (cause as { code?: string } | null)?.code;
+      if (code === "CLOUD_SESSION_CLOSED" || code === "CLOUD_SESSION_EXPIRED") {
+        leaveClosedSession();
+        return;
+      }
       const message = cause instanceof Error ? cause.message : "Could not save and quit.";
+      const unavailable = code === "CLOUD_SESSION_SAVE_UNAVAILABLE";
+      setCloseRetryAvailable(!unavailable);
+      setCloseFailed(true);
+      setCloseError(message);
       setError(message);
-      showToast(message);
+    }
+  };
+
+  const openCloudStartPage = async () => {
+    if (!controlReady) return;
+    const target = /^https?:\/\//i.test(recoveryStartUrl.trim())
+      ? recoveryStartUrl.trim()
+      : CLOUD_START_PAGE;
+    const response = await controlRequest("navigate", 3_500, { url: target });
+    if (!response?.ok) {
+      showToast(response?.error || "Could not open the start page.");
     }
   };
 
@@ -1695,6 +1924,122 @@ export function BrowserSession() {
     ? (scrollInfo.x / Math.max(1, scrollInfo.width - scrollInfo.viewWidth)) *
       (100 - horizontalThumbWidth)
     : 0;
+
+  if (selkiesStreamUrl) {
+    return (
+      <div className="session-screen selkies-session">
+        <header className="selkies-chrome selkies-page-chrome">
+          {pageOnly ? (
+            <>
+              <button
+                type="button"
+                className="selkies-page-btn"
+                disabled={!controlReady || state !== "connected"}
+                onClick={() => void openCloudStartPage()}
+              >
+                Start page
+              </button>
+              <span className="selkies-page-title">Fix this page</span>
+            </>
+          ) : (
+            <span className="selkies-page-title">Cloud browser</span>
+          )}
+          <button
+            type="button"
+            className="selkies-page-btn primary"
+            disabled={closing}
+            onClick={() => void close()}
+          >
+            {closing ? "Closing..." : "Save & close"}
+          </button>
+        </header>
+        <div className="selkies-stage">
+          {selkiesReady && state !== "error" && !closing ? (
+            <iframe
+              src={selkiesStreamUrl}
+              title="Cloud browser"
+              className="selkies-frame"
+              allow="clipboard-read; clipboard-write; fullscreen; autoplay"
+              onLoad={() => setSelkiesFrameLoaded(true)}
+              onError={() => {
+                setError("The cloud browser stream could not be loaded. Start a new session.");
+                setState("error");
+              }}
+            />
+          ) : closing ? null : state === "error" ? (
+            <div className="session-overlay" role="alert">
+              <div>
+                <p style={{ fontWeight: 700 }}>Could not connect</p>
+                <p style={{ marginTop: 6, color: "rgba(255,255,255,.7)", fontSize: 12 }}>{error}</p>
+                <div className="inline" style={{ justifyContent: "center", marginTop: 14 }}>
+                  <button className="btn ghost sm" onClick={() => setAttempt((value) => value + 1)}>
+                    <RefreshCw size={13} /> Start new session
+                  </button>
+                  <button className="btn ghost sm" onClick={() => void close()}>
+                    <Power size={13} /> Quit
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="session-overlay" role="status" aria-live="polite">
+              <div>
+                <div className="spinner" />
+                <p style={{ fontWeight: 700 }}>{cloudBootTitle(phase)}</p>
+                <p style={{ marginTop: 6, color: "rgba(255,255,255,.7)", fontSize: 12 }}>
+                  {cloudBootNote(phase)}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+        {closing ? (
+          <div className="session-saving-overlay" role="status" aria-live="polite">
+            {closeFailed ? (
+              <>
+                <p role="alert">{closeError}</p>
+                <div className="inline" style={{ justifyContent: "center", marginTop: 8 }}>
+                  {closeRetryAvailable ? (
+                    <button className="btn ghost sm" onClick={() => void close(true)}>
+                      <RefreshCw size={13} /> Try saving again
+                    </button>
+                  ) : (
+                    <button
+                      className="btn ghost sm"
+                      onClick={() => {
+                        setClosing(false);
+                        setCloseFailed(false);
+                        setSaveProgress("");
+                        setAttempt((value) => value + 1);
+                      }}
+                    >
+                      <RefreshCw size={13} /> Start new session
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="spinner" />
+                <p>{closingMessage}</p>
+                {saveProgress ? (
+                  <p className="session-saving-note">Step: {saveProgress}</p>
+                ) : null}
+                <p className="session-saving-note">
+                  Keep this screen open. The next launch will use this saved profile.
+                </p>
+              </>
+            )}
+          </div>
+        ) : null}
+        {toast ? (
+          <div className="session-toast" role="status">
+            {toast}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -1797,11 +2142,7 @@ export function BrowserSession() {
                     ? online
                       ? "Reconnecting..."
                       : "Waiting for internet"
-                    : phase === "browser_starting"
-                      ? "Starting the browser"
-                      : phase === "browser_ready" || phase === "vnc_starting"
-                        ? "Preparing the screen"
-                        : "Preparing your Cloud browser"}
+                    : cloudBootTitle(phase)}
               </p>
               <p style={{ marginTop: 6, color: "rgba(255,255,255,.7)", fontSize: 12 }}>
                 {state === "error"
@@ -1810,18 +2151,12 @@ export function BrowserSession() {
                     ? online
                       ? "The connection was interrupted. Retrying automatically."
                       : "Your connection is unavailable. We will reconnect automatically."
-                    : phase === "browser_starting"
-                      ? "Opening your saved profile in the browser."
-                      : phase === "bundle_installed" ||
-                          phase === "bundle_downloaded" ||
-                          phase === "core_ready"
-                        ? "Loading your saved profile and sign-ins."
-                        : "Getting your saved profile ready."}
+                    : cloudBootNote(phase)}
               </p>
               {state === "error" ? (
                 <div className="inline" style={{ justifyContent: "center", marginTop: 14 }}>
                   <button className="btn ghost sm" onClick={() => setAttempt((value) => value + 1)}>
-                    <RefreshCw size={13} /> Retry
+                    <RefreshCw size={13} /> Start new session
                   </button>
                   {login ? (
                     <a
@@ -1914,29 +2249,61 @@ export function BrowserSession() {
         }}
       />
 
-      <CloudBrowserBar
-        state={state}
-        keyboardOpen={keyboardOpen}
-        modifiers={modifiers}
-        canCopy={state === "connected"}
-        blocked={state !== "connected"}
-        onToggleKeyboard={toggleKeyboard}
-        onModifier={toggleModifier}
-        onKey={sendToolbarKey}
-        onMacro={runMacro}
-        onPaste={() => void pasteFromPhone()}
-        onCopy={() => void copyFromBrowser()}
-        onFullscreen={() => rootRef.current?.requestFullscreen?.()}
-        onClose={() => void close()}
-      />
+      {login ? (
+        <CloudBrowserBar
+          state={state}
+          keyboardOpen={keyboardOpen}
+          modifiers={modifiers}
+          canCopy={state === "connected"}
+          blocked={state !== "connected"}
+          onToggleKeyboard={toggleKeyboard}
+          onModifier={toggleModifier}
+          onKey={sendToolbarKey}
+          onMacro={runMacro}
+          onPaste={() => void pasteFromPhone()}
+          onCopy={() => void copyFromBrowser()}
+          onFullscreen={() => rootRef.current?.requestFullscreen?.()}
+          onClose={() => void close()}
+        />
+      ) : null}
 
       {closing ? (
         <div className="session-saving-overlay" role="status" aria-live="polite">
-          <div className="spinner" />
-          <p>{closingMessage}</p>
-          <p className="session-saving-note">
-            Keep this screen open. The next launch will use this saved profile.
-          </p>
+          {closeFailed ? (
+            <>
+              <p role="alert">{closeError}</p>
+              <div className="inline" style={{ justifyContent: "center", marginTop: 8 }}>
+                {closeRetryAvailable ? (
+                  <button className="btn ghost sm" onClick={() => void close(true)}>
+                    <RefreshCw size={13} /> Try saving again
+                  </button>
+                ) : (
+                  <button
+                    className="btn ghost sm"
+                    onClick={() => {
+                      setClosing(false);
+                      setCloseFailed(false);
+                      setSaveProgress("");
+                      setAttempt((value) => value + 1);
+                    }}
+                  >
+                    <RefreshCw size={13} /> Start new session
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="spinner" />
+              <p>{closingMessage}</p>
+              {saveProgress ? (
+                <p className="session-saving-note">Step: {saveProgress}</p>
+              ) : null}
+              <p className="session-saving-note">
+                Keep this screen open. The next launch will use this saved profile.
+              </p>
+            </>
+          )}
         </div>
       ) : null}
 

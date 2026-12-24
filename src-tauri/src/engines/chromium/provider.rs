@@ -105,7 +105,12 @@ impl RuntimeProvider for ChromiumProvider {
 
     fn spawn(&self, config: &RuntimeConfig) -> Result<SpawnedRuntime, KeresError> {
         let launch_started = Instant::now();
-        let resolved = self.resolved_executable()?;
+        let resolved = match config.chromium_browser.as_deref() {
+            Some(value) if !value.trim().is_empty() && value != "automatic" => {
+                self.manager.resolve_candidate(value)?
+            }
+            _ => self.resolved_executable()?,
+        };
         let resolve_elapsed = launch_started.elapsed();
 
         // Profile-bound runtimes use the profile's browser-data directory;
@@ -173,10 +178,20 @@ impl RuntimeProvider for ChromiumProvider {
         let deadline = Instant::now() + Duration::from_millis(startup_timeout);
         let mut poll = AdaptivePoll::new();
         loop {
-            if process.poll().is_some() {
-                return Err(KeresError::engine_startup_failed(
-                    "the browser process exited during startup",
-                ));
+            if let Some(status) = process.poll() {
+                let reason = match status.code() {
+                    Some(code) => format!("exit code {code}"),
+                    None => status.to_string(),
+                };
+                log::warn!(
+                    "chromium runtime {} exited during startup ({reason}) executable={}",
+                    config.runtime_id,
+                    resolved.path.display()
+                );
+                return Err(KeresError::engine_startup_failed(format!(
+                    "the browser process exited during startup ({reason}) using {}",
+                    resolved.path.display()
+                )));
             }
             if cdp::status::is_endpoint_ready(&endpoint) {
                 log::info!(
@@ -258,6 +273,7 @@ mod tests {
             startup_url: None,
             environment: None,
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         }
     }

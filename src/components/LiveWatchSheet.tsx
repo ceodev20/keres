@@ -14,6 +14,7 @@ import type {
 import { Badge, Button, Field, Input, Modal, Select, Switch, toast } from "./ui";
 import { PageOutlinePicker } from "./PageOutlinePicker";
 import { getCloudStatus, syncCloudProfile, syncCloudWatch } from "../services/cloud";
+import { profileBrowserLabel } from "../lib/engines";
 import { normalizeWatchUrl } from "../lib/url";
 
 const EVENT_OPTIONS: Array<{ value: WatchEventKind; label: string }> = [
@@ -459,7 +460,7 @@ export function LiveWatchSheet({
             <option value="">Choose a profile...</option>
             {profiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
-                {profile.name}
+                {profile.name} · {profileBrowserLabel(profile)}
               </option>
             ))}
           </Select>

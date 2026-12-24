@@ -1,7 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 
-import { APPEARANCE_CHOICES, BROWSER_CHOICES, DEVICE_CHOICES, ENGINE_LABELS } from "../lib/engines";
+import {
+  APPEARANCE_CHOICES,
+  BROWSER_CHOICES,
+  DEVICE_CHOICES,
+  ENGINE_LABELS,
+  chromiumBrowserLabel,
+} from "../lib/engines";
 import { useIsKnownFree } from "../lib/entitlement";
 import { useDeveloperMode } from "../hooks/useDeveloperMode";
 import { useUpgradeStore } from "../stores/upgradeStore";
@@ -22,11 +28,14 @@ type WizardStep = "name" | "browser" | "device" | "system" | "review";
 export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () => void }) {
   const create = useProfileStore((state) => state.create);
   const descriptors = useEngineStore((state) => state.descriptors);
+  const chromiumCandidates = useEngineStore((state) => state.chromiumCandidates);
+  const loadEngines = useEngineStore((state) => state.loadAll);
   const developerMode = useDeveloperMode();
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
   const [engine, setEngine] = useState<ProfileEngine | null>(null);
+  const [chromiumBrowser, setChromiumBrowser] = useState("");
   const [device, setDevice] = useState<ProfileDevice>("desktop");
   const [appearance, setAppearance] = useState<PinnedOs>("host");
   const [creating, setCreating] = useState(false);
@@ -47,6 +56,23 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
 
   // The browser is the only identity decision the user makes (ADR-070).
   const environment: ProfileEnvironment = engine === "camoufox" ? "private" : "standard";
+  const selectedChromium =
+    chromiumBrowser ||
+    chromiumCandidates.find((candidate) => candidate.recommended)?.id ||
+    chromiumCandidates[0]?.id ||
+    "";
+  const selectedBrowserLabel =
+    engine === "chromium"
+      ? (chromiumCandidates.find((candidate) => candidate.id === selectedChromium)?.label ??
+        chromiumBrowserLabel(selectedChromium))
+      : engine === null
+        ? "Not chosen"
+        : ENGINE_LABELS[engine];
+
+  useEffect(() => {
+    if (!open) return;
+    void loadEngines(true).catch(() => undefined);
+  }, [open, loadEngines]);
 
   // ADR-038: Camoufox is Pro. The option stays visible for everyone; picking
   // it without Pro (and without a confirmed installed runtime, which
@@ -105,6 +131,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
     setStep(0);
     setName("");
     setEngine(null);
+    setChromiumBrowser("");
     setDevice("desktop");
     setAppearance("host");
     setError(null);
@@ -130,6 +157,8 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
         appearance: developerMode && appearance !== "host" ? appearance : undefined,
         device: developerMode && device !== "desktop" ? device : undefined,
         network: { mode: "direct", proxy: null, dnsMode: "automatic" },
+        chromiumBrowser:
+          engine === "chromium" && selectedChromium ? selectedChromium : undefined,
       });
       if (created === null) {
         // Null with no store error means the upgrade funnel opened (over-cap
@@ -147,7 +176,11 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
   }
 
   const canAdvance =
-    current === "name" ? name.trim().length > 0 : current === "browser" ? engine !== null : true;
+    current === "name"
+      ? name.trim().length > 0
+      : current === "browser"
+        ? engine !== null && (engine !== "chromium" || Boolean(selectedChromium))
+        : true;
 
   return (
     <Modal open={open} onClose={close} title="Create a profile" wide>
@@ -217,6 +250,42 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
               })}
             </div>
           </div>
+          {engine === "chromium" ? (
+            <div className="rounded-xl border border-line bg-surface2/60 p-3">
+              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-faint">
+                Which Chromium browser?
+              </p>
+              <p className="mb-2.5 text-xs text-muted">
+                Keres uses a separate profile folder for either choice, so your everyday browser
+                tabs and logins stay untouched.
+              </p>
+              {chromiumCandidates.length > 0 ? (
+                <div className="grid gap-2">
+                  {chromiumCandidates.map((candidate) => (
+                    <ChoiceCard
+                      key={candidate.id}
+                      selected={selectedChromium === candidate.id}
+                      onClick={() => setChromiumBrowser(candidate.id)}
+                      title={candidate.label}
+                      description={`Version ${candidate.version}`}
+                      badge={candidate.recommended ? "Recommended" : undefined}
+                      hint={
+                        candidate.recommended
+                          ? "Managed by Keres for consistent profiles."
+                          : "Uses your installed browser. Updates independently."
+                      }
+                      testId={`chromium-browser-${candidate.id}`}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning-strong">
+                  No Chromium browser was detected. Install Keres Chromium from the Browsers page,
+                  or install Chrome, Edge, Brave or Chromium, then reopen this window.
+                </p>
+              )}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -277,9 +346,7 @@ export function ProfileWizard({ open, onClose }: { open: boolean; onClose: () =>
             </div>
             <div>
               <dt className="text-xs text-faint">Browser</dt>
-              <dd className="font-medium text-text">
-                {engine === null ? "Not chosen" : ENGINE_LABELS[engine]}
-              </dd>
+              <dd className="font-medium text-text">{selectedBrowserLabel}</dd>
             </div>
             {developerMode ? (
               <>

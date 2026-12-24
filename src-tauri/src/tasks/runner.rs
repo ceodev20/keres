@@ -41,6 +41,94 @@ fn scheduled_run_log_line(event: &crate::human::playback::PlaybackProgress) -> O
     })
 }
 
+fn capture_failure_artifact(
+    automation: &crate::automation::manager::AutomationManager,
+    storage: &crate::storage::StoragePaths,
+    session_id: &str,
+    page_id: &str,
+    execution_id: &str,
+    profile_id: Option<&str>,
+    recording: &crate::human::recording::HumanRecording,
+    summary: &str,
+) {
+    use base64::Engine;
+    let request = |operation| crate::automation::model::AutomationRequest {
+        session_id: session_id.to_string(),
+        action_id: None,
+        operation,
+    };
+    let failure_url = automation
+        .execute(request(
+            crate::automation::model::AutomationOperation::Evaluate {
+                page_id: page_id.to_string(),
+                script: "location.href".to_string(),
+            },
+        ))
+        .ok()
+        .and_then(|result| result.data)
+        .and_then(|data| {
+            data.as_str().map(str::to_string).or_else(|| {
+                data.get("value")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_default();
+    let screenshot = automation.execute(request(
+        crate::automation::model::AutomationOperation::Screenshot {
+            page_id: page_id.to_string(),
+            options: crate::automation::model::ScreenshotOptions {
+                mode: crate::automation::model::ScreenshotMode::Viewport,
+                format: crate::automation::model::ScreenshotFormat::Png,
+                quality: None,
+                full_page: false,
+            },
+        },
+    ));
+    let mut screenshot_path = String::new();
+    if let Ok(outcome) = screenshot {
+        if let Some(data) = outcome.data {
+            if let Ok(shot) =
+                serde_json::from_value::<crate::automation::model::ScreenshotData>(data)
+            {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&shot.base64) {
+                    let rel = format!("failures/{execution_id}.png");
+                    let target = storage.ai_files_dir.join(&rel);
+                    if let Some(parent) = target.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if crate::storage::atomic_write(&target, &bytes).is_ok() {
+                        screenshot_path = rel;
+                    }
+                }
+            }
+        }
+    }
+    let start_url = recording
+        .steps
+        .iter()
+        .find_map(|step| step.url.clone())
+        .unwrap_or_default();
+    let context = serde_json::json!({
+        "executionId": execution_id,
+        "profileId": profile_id.unwrap_or(&recording.profile_id),
+        "startUrl": start_url,
+        "failureUrl": failure_url,
+        "screenshotPath": screenshot_path,
+        "summary": summary.chars().take(500).collect::<String>(),
+        "errorCode": "HUMAN_REPLAY_FAILED",
+        "capturedAtMs": crate::runtime::model::now_millis(),
+    });
+    let target = storage
+        .ai_files_dir
+        .join("failures")
+        .join(format!("{execution_id}.json"));
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = crate::storage::atomic_write(&target, context.to_string().as_bytes());
+}
+
 fn failed_human_replay_record(
     execution_id: &str,
     agent_id: &str,
@@ -662,6 +750,18 @@ impl RecordingRunner {
                 ),
             }
         };
+        if failed && needs_browser {
+            capture_failure_artifact(
+                &self.automation,
+                &self.storage,
+                &session_id,
+                &page_id,
+                &execution_id,
+                stop_profile.as_deref(),
+                &recording,
+                &summary,
+            );
+        }
         log::info!(
             "scheduled replay: recording {} finished: {summary}",
             recording.recording_id

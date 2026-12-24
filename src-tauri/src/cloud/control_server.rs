@@ -15,6 +15,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::errors::KeresError;
 use crate::session::manager::SessionManager;
 
+use super::client::CloudClient;
+
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
 #[serde(
@@ -39,6 +41,18 @@ enum ControlCommand {
     Navigate {
         request_id: Option<String>,
         url: String,
+    },
+    NewTab {
+        request_id: Option<String>,
+    },
+    Back {
+        request_id: Option<String>,
+    },
+    Forward {
+        request_id: Option<String>,
+    },
+    Reload {
+        request_id: Option<String>,
     },
     SelectAll {
         request_id: Option<String>,
@@ -300,7 +314,11 @@ impl FocusProbe {
     }
 }
 
-pub fn start_control_server(focus: Option<Arc<FocusProbe>>) {
+pub fn start_control_server(
+    focus: Option<Arc<FocusProbe>>,
+    client: Arc<CloudClient>,
+    expected_session_id: String,
+) {
     let _ = std::thread::Builder::new()
         .name("cloud-native-input".to_string())
         .spawn(move || {
@@ -332,8 +350,12 @@ pub fn start_control_server(focus: Option<Arc<FocusProbe>>) {
                         }
                     };
                     let focus = focus.clone();
+                    let client = Arc::clone(&client);
+                    let expected_session_id = expected_session_id.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = handle_connection(stream, focus).await {
+                        if let Err(error) =
+                            handle_connection(stream, focus, client, expected_session_id).await
+                        {
                             log::warn!("cloud_control_connection_failed: {error}");
                         }
                     });
@@ -345,6 +367,8 @@ pub fn start_control_server(focus: Option<Arc<FocusProbe>>) {
 async fn handle_connection(
     stream: tokio::net::TcpStream,
     focus: Option<Arc<FocusProbe>>,
+    client: Arc<CloudClient>,
+    expected_session_id: String,
 ) -> Result<(), KeresError> {
     let websocket = tokio_tungstenite::accept_async(stream)
         .await
@@ -370,11 +394,37 @@ async fn handle_connection(
             ))
         }
     };
-    if !matches!(auth, ControlCommand::Auth { .. }) {
+    let ControlCommand::Auth { session_id, token } = auth else {
         return Err(input_error(
             "CLOUD_CONTROL_AUTH",
             "expected input authentication",
         ));
+    };
+    if token.trim().is_empty()
+        || (!expected_session_id.is_empty() && session_id != expected_session_id)
+    {
+        let _ = sink
+            .send(Message::Text(
+                serde_json::json!({ "ok": false, "type": "auth" }).to_string(),
+            ))
+            .await;
+        return Ok(());
+    }
+    let authorize_client = Arc::clone(&client);
+    let authorize_session = session_id.clone();
+    let authorize_token = token.clone();
+    let authorized = tokio::task::spawn_blocking(move || {
+        authorize_client.authorize_control(&authorize_session, &authorize_token)
+    })
+    .await
+    .map_err(|error| input_error("CLOUD_CONTROL_AUTH_TASK", &error.to_string()))?;
+    if authorized.is_err() {
+        let _ = sink
+            .send(Message::Text(
+                serde_json::json!({ "ok": false, "type": "auth" }).to_string(),
+            ))
+            .await;
+        return Ok(());
     }
     let _ = sink
         .send(Message::Text(
@@ -492,12 +542,42 @@ async fn handle_connection(
             let _ = sink.send(Message::Text(response)).await;
             continue;
         }
+        if let ControlCommand::NewTab { request_id }
+        | ControlCommand::Back { request_id }
+        | ControlCommand::Forward { request_id }
+        | ControlCommand::Reload { request_id } = &command
+        {
+            let (kind, xdotool_key) = match &command {
+                ControlCommand::NewTab { .. } => ("newTab", "ctrl+t"),
+                ControlCommand::Back { .. } => ("back", "alt+Left"),
+                ControlCommand::Forward { .. } => ("forward", "alt+Right"),
+                ControlCommand::Reload { .. } => ("reload", "ctrl+r"),
+                _ => unreachable!(),
+            };
+            let window = browser_window();
+            focus_browser(window.as_deref());
+            let response = match run_xdotool(&["key", "--clearmodifiers", xdotool_key]) {
+                Ok(()) => serde_json::json!({ "ok": true, "type": kind, "requestId": request_id }),
+                Err(error) => serde_json::json!({
+                    "ok": false,
+                    "type": kind,
+                    "requestId": request_id,
+                    "error": error.message,
+                }),
+            };
+            let _ = sink.send(Message::Text(response.to_string())).await;
+            continue;
+        }
         let result = match command {
             ControlCommand::Auth { .. } => Ok(()),
             ControlCommand::Regions { .. }
             | ControlCommand::Focus { .. }
             | ControlCommand::FocusPage { .. }
             | ControlCommand::Navigate { .. }
+            | ControlCommand::NewTab { .. }
+            | ControlCommand::Back { .. }
+            | ControlCommand::Forward { .. }
+            | ControlCommand::Reload { .. }
             | ControlCommand::SelectAll { .. }
             | ControlCommand::ClearSelection { .. }
             | ControlCommand::Selection { .. } => Ok(()),

@@ -57,6 +57,31 @@ export interface CloudProvider {
   regions?(): Promise<CloudRegion[]>;
 }
 
+const EPHEMERAL_START_ENV_KEYS = new Set([
+  "KERES_MODE",
+  "KERES_PROFILE_ID",
+  "KERES_LOGIN_URL",
+  "KERES_INTERACTIVE_MOBILE",
+  "KERES_INTERACTIVE_SCREEN",
+  "KERES_BUNDLE_DOWNLOAD_PATH",
+  "KERES_BUNDLE_KEY",
+  "KERES_INTERACTIVE_X11",
+  "KERES_INTERACTIVE_DPR",
+  "KERES_CLOUD_TRANSPORT",
+  "SELKIES_ALLOWED_ORIGINS",
+]);
+
+/** Merge one wake's launch env over the machine's retained env. */
+export function mergeStartMachineEnv(
+  existing: Record<string, string> | undefined,
+  incoming: Record<string, string>,
+): Record<string, string> {
+  const retained = Object.fromEntries(
+    Object.entries(existing ?? {}).filter(([key]) => !EPHEMERAL_START_ENV_KEYS.has(key)),
+  );
+  return { ...retained, ...incoming };
+}
+
 export interface CloudRegion {
   code: string;
   name: string;
@@ -134,7 +159,10 @@ export class FlyProvider implements CloudProvider {
           },
         }),
       });
-      if (!machine.ok) throw new Error(`fly machine create failed (${machine.status})`);
+      if (!machine.ok) {
+        const detail = (await machine.text().catch(() => "")).slice(0, 240);
+        throw new Error(`fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`);
+      }
       const machineBody = (await machine.json()) as { id: string };
       return { providerMachineId: machineBody.id, volumeId: "" };
     }
@@ -147,7 +175,10 @@ export class FlyProvider implements CloudProvider {
         size_gb: input.volumeGb || this.config.volumeSizeGb,
       }),
     });
-    if (!volume.ok) throw new Error(`fly volume create failed (${volume.status})`);
+    if (!volume.ok) {
+      const detail = (await volume.text().catch(() => "")).slice(0, 240);
+      throw new Error(`fly volume create failed (${volume.status})${detail ? `: ${detail}` : ""}`);
+    }
     const volumeBody = (await volume.json()) as { id: string };
 
     const machine = await this.call(`/apps/${encodeURIComponent(appName)}/machines`, {
@@ -178,7 +209,10 @@ export class FlyProvider implements CloudProvider {
         },
       }),
     });
-    if (!machine.ok) throw new Error(`fly machine create failed (${machine.status})`);
+    if (!machine.ok) {
+      const detail = (await machine.text().catch(() => "")).slice(0, 240);
+      throw new Error(`fly machine create failed (${machine.status})${detail ? `: ${detail}` : ""}`);
+    }
     const machineBody = (await machine.json()) as { id: string };
     return { providerMachineId: machineBody.id, volumeId: volumeBody.id };
   }
@@ -215,22 +249,9 @@ export class FlyProvider implements CloudProvider {
             // Interactive launch data is scoped to one wake. Merging it
             // blindly would carry a PWA's mobile viewport (or an old profile
             // and bundle key) into the next desktop session.
-            const ephemeral = new Set([
-              "KERES_MODE",
-              "KERES_PROFILE_ID",
-              "KERES_LOGIN_URL",
-              "KERES_INTERACTIVE_MOBILE",
-              "KERES_INTERACTIVE_SCREEN",
-              "KERES_BUNDLE_DOWNLOAD_PATH",
-              "KERES_BUNDLE_KEY",
-              "KERES_INTERACTIVE_X11",
-            ]);
-            const retained = Object.fromEntries(
-              Object.entries(body.config.env ?? {}).filter(([key]) => !ephemeral.has(key)),
-            );
             const config = {
               ...body.config,
-              env: { ...retained, ...env },
+              env: mergeStartMachineEnv(body.config.env, env),
             };
             // Updating env replaces the Machine instance. Do it once, then
             // wait for the replacement to settle before starting it.
@@ -539,7 +560,7 @@ export class MemoryProvider implements CloudProvider {
   private counter = 0;
 
   async createMachine(input: CreateMachineInput): Promise<CreatedMachine> {
-    this.calls.push({ op: "create", machineId: input.machineId });
+    this.calls.push({ op: "create", machineId: input.machineId, env: input.env });
     this.counter += 1;
     return {
       providerMachineId: `mem_machine_${this.counter}`,

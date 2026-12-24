@@ -166,6 +166,8 @@ pub struct ProfileMetadata {
     /// Default off. Never restores sessions; capped by an in-memory budget.
     #[serde(default)]
     pub auto_restart: bool,
+    #[serde(default)]
+    pub chromium_browser: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -192,6 +194,7 @@ impl ProfileMetadata {
             startup_url,
             headless,
             auto_restart: false,
+            chromium_browser: String::new(),
             created_at_ms,
             updated_at_ms: created_at_ms,
         }
@@ -239,6 +242,7 @@ pub struct ProfileDescriptor {
     pub startup_url: Option<String>,
     pub headless: bool,
     pub auto_restart: bool,
+    pub chromium_browser: String,
     pub status: ProfileState,
     pub runtime_id: Option<String>,
     pub error: Option<String>,
@@ -267,6 +271,7 @@ pub struct CreateProfileRequest {
     pub startup_url: Option<String>,
     pub headless: Option<bool>,
     pub auto_restart: Option<bool>,
+    pub chromium_browser: Option<String>,
 }
 
 /// Partial update applied to a profile. `None` fields are left unchanged;
@@ -283,6 +288,7 @@ pub struct UpdateProfileRequest {
     pub clear_startup_url: Option<bool>,
     pub headless: Option<bool>,
     pub auto_restart: Option<bool>,
+    pub chromium_browser: Option<String>,
 }
 
 /// Validates the metadata schema version. Unknown versions are rejected instead

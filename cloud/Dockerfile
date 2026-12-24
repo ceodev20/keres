@@ -69,6 +69,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     nginx \
     chromium \
     firefox-esr \
+    python3 \
+    python3-pip \
     x11vnc \
     websockify \
     novnc \
@@ -106,12 +108,16 @@ COPY --from=build /src/src-tauri/target/release/keres-runner /usr/local/bin/kere
 COPY cloud/entrypoint.sh /usr/local/bin/keres-entrypoint
 COPY cloud/keres-nginx.conf /etc/nginx/keres.conf
 COPY cloud/keres-openbox.xml /etc/keres-openbox.xml
-RUN chmod +x /usr/local/bin/keres-runner /usr/local/bin/keres-entrypoint \
+COPY cloud/start.html /usr/share/keres/start.html
+RUN pip3 install --no-cache-dir --break-system-packages selkies==2.3.1 \
+    && chmod +x /usr/local/bin/keres-runner /usr/local/bin/keres-entrypoint \
     && command -v openbox >/dev/null \
     && command -v xdotool >/dev/null \
     && command -v import >/dev/null \
     && command -v xprop >/dev/null \
+    && test -x /usr/local/bin/selkies \
     && test -f /etc/keres-openbox.xml \
+    && test -f /usr/share/keres/start.html \
     && (ldd /usr/local/bin/keres-runner | grep -q 'not found' && ldd /usr/local/bin/keres-runner && exit 1 || true) \
     && (ldd /opt/camoufox/camoufox 2>&1 | grep -q 'not found' && ldd /opt/camoufox/camoufox && exit 1 || true) \
     && (ldd /usr/bin/firefox-esr 2>&1 | grep -q 'not found' && ldd /usr/bin/firefox-esr && exit 1 || true) \

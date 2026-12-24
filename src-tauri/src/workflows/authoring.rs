@@ -2414,6 +2414,7 @@ pub fn generate_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::provider::ChatResponse;
     use crate::human::recording::HumanStepKind;
     use crate::workflows::model::step_map;
 
@@ -2619,13 +2620,13 @@ mod tests {
         assert!(requests[0]
             .messages
             .first()
-            .and_then(|message| message.text.as_deref())
+            .map(|message| message.text.as_str())
             .unwrap_or("")
             .contains("up to 4 workflow steps"));
         assert!(requests[1]
             .messages
             .first()
-            .and_then(|message| message.text.as_deref())
+            .map(|message| message.text.as_str())
             .unwrap_or("")
             .contains("at most 3 workflow steps"));
         assert!(requests[1].max_tokens <= 4_096);

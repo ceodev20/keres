@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUpRight,
   CalendarClock,
   Cloud,
   FileText,
   MonitorSmartphone,
-  Play,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -13,8 +11,8 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../lib/api";
 import { ProfilePicker } from "../../components/ProfilePicker";
-import { ago, countdown, formatCredits, dateTime } from "../../lib/format";
-import type { AlertItem, CloudStatus } from "../../lib/types";
+import { countdown, formatCredits, dateTime } from "../../lib/format";
+import type { CloudStatus } from "../../lib/types";
 import { useSession } from "../../lib/session";
 import { useLiveRefresh } from "../../lib/live";
 import { useWorkspace } from "../../lib/workspace";
@@ -25,7 +23,6 @@ export function MobileHome() {
   const cloudEnabled = session.entitlement?.cloudEnabled === true;
   const { current } = useWorkspace();
   const [status, setStatus] = useState<CloudStatus | null>(null);
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [credits, setCredits] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [picker, setPicker] = useState(false);
@@ -33,13 +30,11 @@ export function MobileHome() {
 
   const load = async (quiet = false) => {
     if (!quiet) setLoading(true);
-    const [cloud, feed, wallet] = await Promise.allSettled([
+    const [cloud, wallet] = await Promise.allSettled([
       api.cloudStatus(current?.workspaceId),
-      api.alerts("current"),
       current?.orgId ? api.orgCredits(current.orgId) : Promise.resolve(null),
     ]);
     if (cloud.status === "fulfilled") setStatus(cloud.value);
-    if (feed.status === "fulfilled") setAlerts(feed.value.alerts.slice(0, 3));
     if (wallet.status === "fulfilled") setCredits(wallet.value?.wallet.balanceCredits ?? null);
     if (cloud.status === "fulfilled") {
       setProfileId(
@@ -131,7 +126,7 @@ export function MobileHome() {
               enabled on your account.
             </p>
             <div className="inline" style={{ marginTop: 12 }}>
-              <Link className="btn primary sm" to="/mobile/schedules">
+              <Link className="btn primary sm" to="/mobile/work?tab=schedules">
                 <CalendarClock size={14} /> Schedules
               </Link>
               <Link className="btn ghost sm" to="/desktop">
@@ -152,11 +147,6 @@ export function MobileHome() {
                 ? `${next.taskName || "Scheduled task"} · ${dateTime(next.runAtMs)}`
                 : "Create a schedule to get started"}
             </p>
-          </div>
-          <div className="stat-tile">
-            <p className="label">Needs attention</p>
-            <p className="value">{alerts.length}</p>
-            <p className="detail">{alerts.length ? "From the current run" : "All clear"}</p>
           </div>
           <div className="stat-tile">
             <p className="label">Active work</p>
@@ -184,7 +174,7 @@ export function MobileHome() {
             <MonitorSmartphone size={18} />
             Browser
           </button>
-          <Link className="quick" to="/mobile/schedules">
+          <Link className="quick" to="/mobile/work?tab=schedules">
             <CalendarClock size={18} />
             Schedules
           </Link>
@@ -197,50 +187,6 @@ export function MobileHome() {
             Security
           </Link>
         </div>
-      </section>
-
-      <section className="mobile-section">
-        <div className="mobile-section-head">
-          <h2>Needs attention</h2>
-          <Link
-            to="/mobile/alerts"
-            style={{ color: "var(--brand-strong)", fontSize: 12, fontWeight: 700 }}
-          >
-            View all <ArrowUpRight size={12} style={{ display: "inline" }} />
-          </Link>
-        </div>
-        {alerts.length === 0 ? (
-          <div className="mobile-card">
-            <div className="empty" style={{ padding: "18px 10px" }}>
-              <div className="icon">
-                <Play size={18} />
-              </div>
-              <h3>All clear</h3>
-              <p>No schedule alerts from the current run.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="list">
-            {alerts.map((alert) => (
-              <Link className={`alert-card ${alert.severity}`} key={alert.id} to="/mobile/alerts">
-                <div className="top">
-                  <div style={{ flex: 1 }}>
-                    <div className="title">{alert.title}</div>
-                    <div className="meta">
-                      {alert.taskName || "Scheduled task"} - {ago(alert.createdAt)}
-                    </div>
-                  </div>
-                  <span
-                    className={`badge ${alert.severity === "error" || alert.severity === "critical" ? "red" : "amber"}`}
-                  >
-                    {alert.severity}
-                  </span>
-                </div>
-                <div className="body">{alert.body}</div>
-              </Link>
-            ))}
-          </div>
-        )}
       </section>
 
       <section className="mobile-section">

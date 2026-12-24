@@ -35,6 +35,17 @@ pub fn engine_discover(state: State<AppState>) -> Vec<EngineDescriptor> {
     state.engines.descriptors()
 }
 
+#[tauri::command]
+pub fn engine_chromium_candidates(
+    state: State<AppState>,
+) -> Vec<crate::engines::chromium::manager::ChromiumCandidate> {
+    state
+        .engines
+        .get(Engine::Chromium)
+        .map(|entry| entry.manager.chromium_candidates())
+        .unwrap_or_default()
+}
+
 /// Standardized diagnostics for one engine, for the diagnostics screen.
 #[tauri::command]
 pub fn engine_diagnostics(

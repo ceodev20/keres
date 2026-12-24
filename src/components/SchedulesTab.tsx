@@ -182,11 +182,21 @@ function ScheduleRow({
               variant="secondary"
               size="sm"
               disabled={busy}
-              onClick={() => void store.run(task.id)}
+              onClick={() => {
+                void store.run(task.id).then((ok) => {
+                  if (ok) toast("success", `"${task.name}" started.`);
+                  else {
+                    toast(
+                      "error",
+                      useTaskStore.getState().error ?? `Could not start "${task.name}".`,
+                    );
+                  }
+                });
+              }}
               data-testid={`schedule-run-${task.id}`}
               title="Run now, outside the schedule"
             >
-              <Play size={12} aria-hidden="true" /> Run now
+              <Play size={12} aria-hidden="true" /> {busy ? "Starting..." : "Run now"}
             </Button>
             <Button
               variant="secondary"

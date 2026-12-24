@@ -45,9 +45,54 @@ pub fn interactive_screen_size() -> (u32, u32) {
     }
 }
 
+/// Maximum Xvfb framebuffer edge used by the interactive runner.
+pub const MAX_INTERACTIVE_FRAMEBUFFER: u32 = 4096;
+
+/// Resolves the effective mobile device scale factor. Desktop remains at 1.
+pub fn effective_interactive_scale(mobile: bool, requested: f64, css_size: (u32, u32)) -> f64 {
+    if !mobile || !requested.is_finite() {
+        return 1.0;
+    }
+    let requested = requested.clamp(1.0, 4.0);
+    let max_width_scale = MAX_INTERACTIVE_FRAMEBUFFER as f64 / css_size.0.max(1) as f64;
+    let max_height_scale = MAX_INTERACTIVE_FRAMEBUFFER as f64 / css_size.1.max(1) as f64;
+    requested
+        .min(max_width_scale)
+        .min(max_height_scale)
+        .max(1.0)
+}
+
+pub fn interactive_device_scale_factor() -> f64 {
+    let mobile = std::env::var("KERES_INTERACTIVE_MOBILE").as_deref() == Ok("1");
+    let requested = std::env::var("KERES_INTERACTIVE_DPR")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .unwrap_or(1.0);
+    effective_interactive_scale(mobile, requested, interactive_screen_size())
+}
+
+pub fn interactive_physical_screen_size() -> (u32, u32) {
+    let (width, height) = interactive_screen_size();
+    let scale = interactive_device_scale_factor();
+    (
+        ((width as f64 * scale).round() as u32).max(1),
+        ((height as f64 * scale).round() as u32).max(1),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scales_mobile_physical_size_but_not_desktop() {
+        assert_eq!(effective_interactive_scale(false, 2.75, (393, 792)), 1.0);
+        assert_eq!(effective_interactive_scale(true, 2.75, (393, 792)), 2.75);
+        assert_eq!(
+            effective_interactive_scale(true, 4.0, (1200, 1200)),
+            4096.0 / 1200.0
+        );
+    }
 
     #[test]
     fn parses_common_viewports() {

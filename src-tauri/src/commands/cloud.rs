@@ -662,20 +662,6 @@ pub async fn task_report_remote_alert(
         }
         let attempts = tasks.attempts(&task_id)?;
         let last = attempts.last();
-        if status != "missed" && status != "started" && status != "triggered" {
-            let expected = if watching {
-                crate::tasks::model::TriggerSource::Watch
-            } else {
-                crate::tasks::model::TriggerSource::Scheduled
-            };
-            let matched = last
-                .and_then(|attempt| attempt.trigger.as_ref())
-                .map(|trigger| trigger.source == expected)
-                .unwrap_or(false);
-            if !matched {
-                return Ok(());
-            }
-        }
         let summary = summary
             .filter(|value| !value.trim().is_empty())
             .or_else(|| {
@@ -774,6 +760,45 @@ pub async fn cloud_locations(
 }
 
 #[tauri::command]
+pub async fn cloud_get_settings(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let workspace_id = workspace_id.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = format!(
+            "/v1/cloud/settings?workspaceId={}",
+            workspace_id.replace('%', "%25")
+        );
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
+pub async fn cloud_update_settings(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+    input: serde_json::Value,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    let workspace_id = workspace_id.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = format!(
+            "/v1/cloud/settings?workspaceId={}",
+            workspace_id.replace('%', "%25")
+        );
+        client(&auth)?.call_cloud_api("PATCH", &path, Some(&input))
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn cloud_network_usage(
     state: State<'_, AppState>,
     workspace_id: Option<String>,
@@ -845,13 +870,19 @@ pub async fn cloud_sync_profile(
                 Err(error) => log::warn!("cloud_portable_state_capture_failed {}", error.message),
             }
         }
+        let base_bundle_id = client(&auth)?
+            .latest_bundle_optional(&storage.workspace_id, &profile_group_id)
+            .ok()
+            .flatten()
+            .map(|latest| latest.bundle_id)
+            .unwrap_or_default();
         let result = upload_profile_bundle(
             &auth,
             &storage,
             &composio,
             &profile_group_id,
             &key_mode,
-            "",
+            &base_bundle_id,
             "desktop",
         )?;
         let local_updated_at_ms =
@@ -1457,12 +1488,30 @@ pub async fn cloud_remote_login_status(
 pub async fn cloud_close_remote_login(
     state: State<'_, AppState>,
     session_id: String,
+    skip_save: Option<bool>,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.close_remote_login(&session_id))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    let skip_save = skip_save.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.close_remote_login(&session_id, skip_save)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+#[tauri::command]
+pub async fn cloud_retry_remote_login(
+    state: State<'_, AppState>,
+    session_id: String,
+    token: String,
+) -> Result<crate::cloud::control::RemoteLoginStatusDto, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.retry_remote_login_save(&session_id, &token)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 #[tauri::command]
 pub async fn cloud_files_list(
@@ -1872,24 +1921,30 @@ pub async fn cloud_sync_watch(
 pub async fn cloud_disable(
     state: State<'_, AppState>,
     machine_id: String,
+    workspace_id: Option<String>,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.disable(&machine_id))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.disable(&machine_id, workspace_id.as_deref())
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
 pub async fn cloud_remove(
     state: State<'_, AppState>,
     machine_id: String,
+    workspace_id: Option<String>,
 ) -> Result<(), KeresErrorDto> {
     let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || client(&auth)?.remove(&machine_id))
-        .await
-        .map_err(join_error)?
-        .map_err(Into::into)
+    tauri::async_runtime::spawn_blocking(move || {
+        client(&auth)?.remove(&machine_id, workspace_id.as_deref())
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -1926,6 +1981,7 @@ pub async fn cloud_remote_login(
     login_url: Option<String>,
     viewport_width: Option<u32>,
     viewport_height: Option<u32>,
+    viewport_dpr: Option<f64>,
 ) -> Result<RemoteLoginDto, KeresErrorDto> {
     let auth = state.auth.clone();
     let login_url = login_url.unwrap_or_else(|| "about:blank".to_string());
@@ -1936,6 +1992,7 @@ pub async fn cloud_remote_login(
             &login_url,
             viewport_width,
             viewport_height,
+            viewport_dpr,
         )
     })
     .await

@@ -10,7 +10,18 @@ import type {
   CloudSchedule,
   CloudSession,
   CloudUsageEntry,
+  CloudWorkspaceSettings,
 } from "./model.js";
+
+export class CloudStoreError extends Error {
+  constructor(
+    readonly table: string,
+    readonly status: number,
+    readonly detail: string,
+  ) {
+    super(`cloud store ${table} failed (${status})`);
+  }
+}
 
 export interface CloudStore {
   ensureMachine(machine: CloudMachine): Promise<CloudMachine>;
@@ -34,7 +45,7 @@ export interface CloudStore {
   claimNextJob(machineId: string, nowMs: number, leaseMs: number): Promise<CloudJob | null>;
   updateJob(job: CloudJob): Promise<void>;
   deleteJob(accountId: string, jobId: string): Promise<boolean>;
-  clearTerminalJobs(accountId: string): Promise<number>;
+  clearTerminalJobs(accountId: string, workspaceId?: string): Promise<number>;
   runningJobs(nowMs: number): Promise<CloudJob[]>;
   overdueJobs(nowMs: number): Promise<CloudJob[]>;
   staleQueuedJobs(nowMs: number, maxAgeMs: number): Promise<CloudJob[]>;
@@ -54,6 +65,7 @@ export interface CloudStore {
     accountId: string,
     profileGroupId: string,
     workspaceId?: string,
+    scope?: "workspace" | "profile",
   ): Promise<CloudBundle | null>;
 
   saveSession(session: CloudSession): Promise<void>;
@@ -66,6 +78,9 @@ export interface CloudStore {
   saveNetworkUsage(entry: CloudNetworkUsage): Promise<void>;
   latestNetworkUsage(accountId: string, appName: string, kind: CloudNetworkUsage["kind"]): Promise<CloudNetworkUsage | null>;
   listNetworkUsage(accountId: string, workspaceId: string, limit: number): Promise<CloudNetworkUsage[]>;
+
+  getCloudSettings(accountId: string, workspaceId: string): Promise<CloudWorkspaceSettings | null>;
+  saveCloudSettings(settings: CloudWorkspaceSettings): Promise<void>;
 }
 
 function clone<T>(value: T): T {
@@ -80,6 +95,7 @@ export class MemoryCloudStore implements CloudStore {
   private bundles = new Map<string, CloudBundle>();
   private sessions = new Map<string, CloudSession>();
   private networkUsage: CloudNetworkUsage[] = [];
+  private cloudSettings = new Map<string, CloudWorkspaceSettings>();
 
   private static machineKey(accountId: string, machineId: string): string {
     return `${accountId}/${machineId}`;
@@ -119,6 +135,12 @@ export class MemoryCloudStore implements CloudStore {
 
   async deleteMachine(accountId: string, machineId: string): Promise<void> {
     this.machines.delete(MemoryCloudStore.machineKey(accountId, machineId));
+    // Mirrors `keres_cloud_sessions.machine_id ... ON DELETE SET NULL`.
+    for (const [sessionId, session] of this.sessions) {
+      if (session.accountId === accountId && session.machineId === machineId) {
+        this.sessions.set(sessionId, clone({ ...session, machineId: "" }));
+      }
+    }
   }
 
   async findMachineByToken(tokenHash: string): Promise<CloudMachine | null> {
@@ -211,7 +233,7 @@ export class MemoryCloudStore implements CloudStore {
     return this.jobs.delete(jobId);
   }
 
-  async clearTerminalJobs(accountId: string): Promise<number> {
+  async clearTerminalJobs(accountId: string, workspaceId?: string): Promise<number> {
     const terminal = new Set([
       "completed",
       "failed",
@@ -222,7 +244,11 @@ export class MemoryCloudStore implements CloudStore {
     ]);
     let cleared = 0;
     for (const [jobId, job] of this.jobs) {
-      if (job.accountId === accountId && terminal.has(job.state)) {
+      if (
+        job.accountId === accountId &&
+        (!workspaceId || job.workspaceId === workspaceId) &&
+        terminal.has(job.state)
+      ) {
         this.jobs.delete(jobId);
         cleared += 1;
       }
@@ -314,13 +340,17 @@ export class MemoryCloudStore implements CloudStore {
     accountId: string,
     profileGroupId: string,
     workspaceId?: string,
+    scope?: "workspace" | "profile",
   ): Promise<CloudBundle | null> {
     const found = [...this.bundles.values()]
       .filter(
         (bundle) =>
           bundle.accountId === accountId &&
           bundle.profileGroupId === profileGroupId &&
-          (workspaceId ? bundle.workspaceId === workspaceId : true) &&
+          (workspaceId
+            ? bundle.workspaceId === workspaceId || bundle.workspaceId === ""
+            : true) &&
+          (scope ? (bundle.bundleScope ?? "workspace") === scope : true) &&
           bundle.revokedAtMs === null &&
           bundle.objectKey.length > 0,
       )
@@ -370,6 +400,18 @@ export class MemoryCloudStore implements CloudStore {
       .filter((session) => session.state === "closed" || session.state === "expired")
       .slice(0, Math.max(1, Math.min(limit, 100)))
       .map(clone);
+  }
+
+  async getCloudSettings(
+    accountId: string,
+    workspaceId: string,
+  ): Promise<CloudWorkspaceSettings | null> {
+    const found = this.cloudSettings.get(`${accountId}/${workspaceId}`);
+    return found ? clone(found) : null;
+  }
+
+  async saveCloudSettings(settings: CloudWorkspaceSettings): Promise<void> {
+    this.cloudSettings.set(`${settings.accountId}/${settings.workspaceId}`, clone(settings));
   }
 
   async saveNetworkUsage(entry: CloudNetworkUsage): Promise<void> {
@@ -453,6 +495,7 @@ function machineFromRow(row: Row): CloudMachine {
     connectionMode: row.connection_mode === "fixed" ? "fixed" : "automatic",
     fixedIp: String(row.fixed_ip ?? ""),
     workspaceAppName: String(row.workspace_app_name ?? ""),
+    publicBaseUrl: String(row.public_base_url ?? ""),
     networkBilledAtMs: Number(row.network_billed_at_ms) || 0,
     state: String(row.state) as CloudMachine["state"],
     imageVersion: String(row.image_version),
@@ -525,6 +568,7 @@ function machineRow(machine: CloudMachine): Row {
     connection_mode: machine.connectionMode ?? "automatic",
     fixed_ip: machine.fixedIp ?? "",
     workspace_app_name: machine.workspaceAppName ?? "",
+    public_base_url: machine.publicBaseUrl ?? "",
     network_billed_at_ms: machine.networkBilledAtMs ?? 0,
     state: machine.state,
     image_version: machine.imageVersion,
@@ -629,6 +673,7 @@ function jobFromRow(row: Row): CloudJob {
     summary: String(row.summary ?? ""),
     progressPhase: String(row.progress_phase ?? ""),
     progressUpdatedAtMs: row.progress_updated_at ? ms(row.progress_updated_at) : 0,
+    failureContext: (row.failure_context as Record<string, unknown> | null) ?? null,
   };
 }
 
@@ -657,6 +702,7 @@ function jobRow(job: CloudJob): Row {
     summary: job.summary,
     progress_phase: job.progressPhase ?? "",
     progress_updated_at: job.progressUpdatedAtMs ? iso(job.progressUpdatedAtMs) : null,
+    failure_context: job.failureContext ?? null,
   };
 }
 
@@ -673,6 +719,7 @@ function bundleFromRow(row: Row): CloudBundle {
     objectKey: String(row.object_key),
     keyEnvelope: row.key_envelope as CloudBundle["keyEnvelope"],
     source: row.source === "cloud" ? "cloud" : "desktop",
+    bundleScope: row.bundle_scope === "profile" ? "profile" : "workspace",
     baseBundleId: String(row.base_bundle_id ?? ""),
     createdAtMs: ms(row.created_at),
     revokedAtMs: row.revoked_at ? ms(row.revoked_at) : null,
@@ -692,6 +739,7 @@ function bundleRow(bundle: CloudBundle): Row {
     object_key: bundle.objectKey,
     key_envelope: bundle.keyEnvelope,
     source: bundle.source ?? "desktop",
+    bundle_scope: bundle.bundleScope === "profile" ? "profile" : "workspace",
     base_bundle_id: bundle.baseBundleId ?? "",
     created_at: iso(bundle.createdAtMs),
     revoked_at: bundle.revokedAtMs ? iso(bundle.revokedAtMs) : null,
@@ -704,7 +752,9 @@ function sessionFromRow(row: Row): CloudSession {
     accountId: String(row.account_id),
     orgId: String(row.org_id ?? ""),
     workspaceId: String(row.workspace_id ?? ""),
-    machineId: String(row.machine_id),
+    // Nullable once the ephemeral machine is retired; the closed session row
+    // stays readable so clients can observe saved/failed save state.
+    machineId: String(row.machine_id ?? ""),
     tokenHash: String(row.token_hash),
     purpose: "remote_login",
     state: String(row.state) as CloudSession["state"],
@@ -720,6 +770,16 @@ function sessionFromRow(row: Row): CloudSession {
     phase: String(row.phase ?? ""),
     errorCode: String(row.error_code ?? ""),
     errorMessage: String(row.error_message ?? ""),
+    launchConfig:
+      row.launch_config && typeof row.launch_config === "object"
+        ? (row.launch_config as CloudSession["launchConfig"])
+        : null,
+    runnerClaimedAtMs: row.runner_claimed_at ? ms(row.runner_claimed_at) : 0,
+    saveProgress: String(row.save_progress ?? ""),
+    saveProgressAtMs: row.save_progress_at ? ms(row.save_progress_at) : 0,
+    saveRetryRequestedAtMs: row.save_retry_requested_at
+      ? ms(row.save_retry_requested_at)
+      : 0,
     createdAtMs: ms(row.created_at),
   };
 }
@@ -730,7 +790,7 @@ function sessionRow(session: CloudSession): Row {
     account_id: session.accountId,
     org_id: session.orgId,
     workspace_id: session.workspaceId,
-    machine_id: session.machineId,
+    machine_id: session.machineId || null,
     token_hash: session.tokenHash,
     purpose: session.purpose,
     state: session.state,
@@ -746,6 +806,17 @@ function sessionRow(session: CloudSession): Row {
     phase: session.phase ?? "",
     error_code: session.errorCode ?? "",
     error_message: session.errorMessage ?? "",
+    launch_config: session.launchConfig ?? null,
+    runner_claimed_at: session.runnerClaimedAtMs
+      ? iso(session.runnerClaimedAtMs)
+      : null,
+    save_progress: session.saveProgress ?? "",
+    save_progress_at: session.saveProgressAtMs
+      ? iso(session.saveProgressAtMs)
+      : null,
+    save_retry_requested_at: session.saveRetryRequestedAtMs
+      ? iso(session.saveRetryRequestedAtMs)
+      : null,
     created_at: iso(session.createdAtMs),
   };
 }
@@ -760,9 +831,16 @@ export class SupabaseCloudStore implements CloudStore {
     });
   }
 
+  private async failure(table: string, res: Response): Promise<CloudStoreError> {
+    const detail = (await res.text().catch(() => "")).slice(0, 400);
+    console.warn(`cloud_store_failed ${table} ${res.status} ${detail}`);
+    return new CloudStoreError(table, res.status, detail);
+  }
+
   private async rows(path: string): Promise<Row[]> {
+    const table = path.split("/")[1] ?? "unknown";
     const res = await this.request(path);
-    if (!res.ok) return [];
+    if (!res.ok) throw await this.failure(table, res);
     return (await res.json()) as Row[];
   }
 
@@ -775,11 +853,7 @@ export class SupabaseCloudStore implements CloudStore {
       },
       body: JSON.stringify(row),
     });
-    if (!res.ok) {
-      console.warn(
-        `cloud_store_insert_failed ${table} ${res.status} ${(await res.text()).slice(0, 1200)}`,
-      );
-    }
+    if (!res.ok) throw await this.failure(table, res);
   }
 
   private async patch(table: string, filter: string, row: Row): Promise<void> {
@@ -788,11 +862,7 @@ export class SupabaseCloudStore implements CloudStore {
       headers: { prefer: "return=minimal" },
       body: JSON.stringify(row),
     });
-    if (!res.ok) {
-      console.warn(
-        `cloud_store_patch_failed ${table} ${res.status} ${(await res.text()).slice(0, 1200)}`,
-      );
-    }
+    if (!res.ok) throw await this.failure(table, res);
   }
 
   async ensureMachine(machine: CloudMachine): Promise<CloudMachine> {
@@ -830,10 +900,11 @@ export class SupabaseCloudStore implements CloudStore {
   }
 
   async deleteMachine(accountId: string, machineId: string): Promise<void> {
-    await this.request(
+    const res = await this.request(
       `/keres_cloud_machines?account_id=eq.${encodeURIComponent(accountId)}&machine_id=eq.${encodeURIComponent(machineId)}`,
       { method: "DELETE", headers: { prefer: "return=minimal" } },
     );
+    if (!res.ok) throw await this.failure("keres_cloud_machines", res);
   }
 
   async findMachineByToken(tokenHash: string): Promise<CloudMachine | null> {
@@ -863,9 +934,11 @@ export class SupabaseCloudStore implements CloudStore {
   }
 
   async deleteSchedule(scheduleId: string): Promise<void> {
-    await this.request(`/keres_cloud_schedules?schedule_id=eq.${encodeURIComponent(scheduleId)}`, {
-      method: "DELETE",
-    });
+    const res = await this.request(
+      `/keres_cloud_schedules?schedule_id=eq.${encodeURIComponent(scheduleId)}`,
+      { method: "DELETE" },
+    );
+    if (!res.ok) throw await this.failure("keres_cloud_schedules", res);
   }
 
   async listSchedules(accountId: string): Promise<CloudSchedule[]> {
@@ -914,7 +987,7 @@ export class SupabaseCloudStore implements CloudStore {
         p_lease_ms: leaseMs,
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) throw await this.failure("keres_claim_cloud_job", res);
     const body = await res.json();
     const row = Array.isArray(body) ? (body[0] as Row | undefined) : (body as Row);
     return row ? jobFromRow(row) : null;
@@ -934,10 +1007,10 @@ export class SupabaseCloudStore implements CloudStore {
     return rows.length > 0;
   }
 
-  async clearTerminalJobs(accountId: string): Promise<number> {
+  async clearTerminalJobs(accountId: string, workspaceId?: string): Promise<number> {
     const states = "completed,failed,cancelled,missed,needs_login,needs_unlock";
     const res = await this.request(
-      `/keres_cloud_jobs?account_id=eq.${encodeURIComponent(accountId)}&state=in.(${states})`,
+      `/keres_cloud_jobs?account_id=eq.${encodeURIComponent(accountId)}${workspaceId ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}` : ""}&state=in.(${states})`,
       { method: "DELETE", headers: { prefer: "return=representation" } },
     );
     if (!res.ok) return 0;
@@ -1085,19 +1158,21 @@ export class SupabaseCloudStore implements CloudStore {
   }
 
   async deleteBundle(accountId: string, bundleId: string): Promise<void> {
-    await this.request(
+    const res = await this.request(
       `/keres_cloud_bundles?account_id=eq.${encodeURIComponent(accountId)}&bundle_id=eq.${encodeURIComponent(bundleId)}`,
       { method: "DELETE" },
     );
+    if (!res.ok) throw await this.failure("keres_cloud_bundles", res);
   }
 
   async latestBundle(
     accountId: string,
     profileGroupId: string,
     workspaceId?: string,
+    scope?: "workspace" | "profile",
   ): Promise<CloudBundle | null> {
     const rows = await this.rows(
-      `/keres_cloud_bundles?account_id=eq.${encodeURIComponent(accountId)}&profile_group_id=eq.${encodeURIComponent(profileGroupId)}${workspaceId ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}` : ""}&revoked_at=is.null&order=created_at.desc&limit=10`,
+      `/keres_cloud_bundles?account_id=eq.${encodeURIComponent(accountId)}&profile_group_id=eq.${encodeURIComponent(profileGroupId)}${workspaceId ? `&workspace_id=eq.${encodeURIComponent(workspaceId)}` : ""}${scope ? `&bundle_scope=eq.${scope}` : ""}&revoked_at=is.null&order=created_at.desc&limit=10`,
     );
     const uploaded = rows.filter((row) => String(row.object_key ?? "").length > 0);
     const escrow = uploaded.find((row) => {
@@ -1147,6 +1222,40 @@ export class SupabaseCloudStore implements CloudStore {
       `/keres_cloud_sessions?state=in.(closed,expired)&order=created_at.desc&limit=${Math.max(1, Math.min(limit, 100))}`,
     );
     return rows.map(sessionFromRow);
+  }
+
+  async getCloudSettings(
+    accountId: string,
+    workspaceId: string,
+  ): Promise<CloudWorkspaceSettings | null> {
+    const rows = await this.rows(
+      `/keres_cloud_workspace_settings?account_id=eq.${encodeURIComponent(accountId)}&workspace_id=eq.${encodeURIComponent(workspaceId)}&limit=1`,
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      accountId: String(row.account_id),
+      workspaceId: String(row.workspace_id),
+      maxJobMinutes: Number(row.max_job_minutes) || 5,
+      browserSessionMinutes: Number(row.browser_session_minutes) || 30,
+      defaultProfileId: String(row.default_profile_id ?? ""),
+      updatedAtMs: ms(row.updated_at),
+    };
+  }
+
+  async saveCloudSettings(settings: CloudWorkspaceSettings): Promise<void> {
+    await this.insert(
+      "keres_cloud_workspace_settings",
+      {
+        account_id: settings.accountId,
+        workspace_id: settings.workspaceId,
+        max_job_minutes: settings.maxJobMinutes,
+        browser_session_minutes: settings.browserSessionMinutes,
+        default_profile_id: settings.defaultProfileId,
+        updated_at: iso(settings.updatedAtMs),
+      },
+      "account_id,workspace_id",
+    );
   }
 
   async saveNetworkUsage(entry: CloudNetworkUsage): Promise<void> {

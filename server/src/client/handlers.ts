@@ -15,7 +15,7 @@ import {
 } from "./model.js";
 import { ClientAccessError, ClientAccessService } from "./service.js";
 import { pushConfigured, validPushEndpoint } from "../pwa/push.js";
-import type { CloudService } from "../cloud/service.js";
+import { CloudError, type CloudService } from "../cloud/service.js";
 
 const CLIENT_COOKIE = "keres_client";
 const windows = new Map<string, { count: number; resetMs: number }>();
@@ -372,6 +372,9 @@ export function createClientAccessGateway(deps: ClientAccessDeps) {
 
   function failure(error: unknown): Response {
     if (error instanceof ClientAccessError) {
+      return fail(error.code, error.message, error.status);
+    }
+    if (error instanceof CloudError) {
       return fail(error.code, error.message, error.status);
     }
     return fail("CLIENT_ERROR", "Something went wrong.", 500);

@@ -198,7 +198,36 @@ The URL is single-use, account-bound, and expires in five minutes.
 
 ### `POST /v1/cloud/remote-login/:sessionId/close`
 
-Gracefully close the browser, flush cookies, and return the machine to sleep. The runner is stopped with SIGTERM and gets up to 45 seconds to close Chromium normally, so persistent cookies (including Cloudflare clearance) are written to disk before shutdown.
+Close the session and save the current profile state. The response returns
+immediately with `state: "closed"` and `stateStatus: "saving"` (or `"saved"`
+when no save is needed). Clients poll `POST .../heartbeat` with the session
+token and follow `saveProgress` until `stateStatus` becomes `"saved"` or
+`"failed"`.
+
+Managed interactive save allows 300 seconds for capture, upload, and
+retirement. On transient failures the runner keeps the packed bundle alive and
+waits up to 170 seconds for a retry request; the control plane accepts retries
+for 180 seconds after the failure.
+
+### `POST /v1/cloud/remote-login/:sessionId/retry-save`
+
+Re-arm a closed session whose save failed or timed out. Requires the session
+token in the JSON body:
+
+```json
+{ "token": "..." }
+```
+
+The response is the session in `stateStatus: "saving"` with
+`saveProgress: "retrying"` and a fresh `saveRetryRequestedAtMs`. Calling it on
+an already saved session is idempotent (200). It returns 409
+`CLOUD_SESSION_SAVE_UNAVAILABLE` when the retry grace has elapsed, the machine
+is gone, or the session is still active.
+
+Heartbeat responses expose `saveProgress`, `saveRetryAvailable`,
+`stateStatus`, and `stateError`; runner session status exposes
+`saveProgress`, `saveRetryRequestedAtMs`, and `latestBundleId` so the runner can
+rebase a conflicted upload onto the newest bundle.
 
 ### `GET /v1/cloud/usage`
 
@@ -325,6 +354,13 @@ Provider lifecycle events (if the provider supports them). HMAC-verified.
 | `CLOUD_PROVIDER_UNAVAILABLE` | Provider API is unreachable                       |
 | `CLOUD_DECRYPT_FAILED`       | Wrong key or tampered bundle                      |
 | `CLOUD_SESSION_EXPIRED`      | Remote-login token is no longer valid             |
+| `CLOUD_SESSION_CLOSED`       | Remote-login session already ended (410)          |
+| `CLOUD_BROWSER_MACHINE_GONE` | Machine disappeared while the session was live    |
+| `CLOUD_BROWSER_UNSUPPORTED`  | Runner/provider cannot stream a browser           |
+| `CLOUD_BROWSER_ENDPOINT_REQUIRED` | BYO runner has no public HTTPS browser URL   |
+| `CLOUD_RUNNER_OFFLINE`       | BYO runner has not checked in or is expired       |
+| `CLOUD_RUNNER_OUTDATED`      | Runner image does not support the requested task  |
+| `CLOUD_BUSY`                 | Machine already has a browser or cloud job        |
 | `CLOUD_RATE_LIMITED`         | Too many requests                                 |
 
 Errors are structured as:

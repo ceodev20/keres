@@ -120,7 +120,14 @@ export function MobileShell() {
 }
 
 function WorkspaceOutlet() {
-  const { current } = useWorkspace();
+  const { current, loading } = useWorkspace();
+  if (loading && !current) {
+    return (
+      <div className="list">
+        <div className="skeleton" style={{ height: 150 }} />
+      </div>
+    );
+  }
   return (
     <div key={current?.workspaceId ?? "none"}>
       <Outlet />

@@ -20,7 +20,7 @@ import { Button, Card, CardBody, SectionHeader, StatCard, StatusDot } from "../c
 import { EmptyState } from "../components/EmptyState";
 import { LoadingState } from "../components/LoadingState";
 import { TourOffer } from "../components/TourOffer";
-import { ENGINE_LABELS, RUNTIME_ENGINE_LABELS } from "../lib/engines";
+import { profileBrowserLabel, RUNTIME_ENGINE_LABELS } from "../lib/engines";
 import type { Engine, ProfileDescriptor, ProfileState } from "../types";
 
 function greeting(): string {
@@ -205,7 +205,7 @@ export function Home() {
               description={
                 lastUsed.status === "RUNNING"
                   ? "Currently running."
-                  : `Launch this ${ENGINE_LABELS[lastUsed.engine] ?? ""} profile.`
+                  : `Launch this ${profileBrowserLabel(lastUsed)} profile.`
               }
               onClick={() => void launchLastUsed()}
               testId="action-open-recent"
@@ -280,7 +280,7 @@ export function Home() {
                         <ProfileDot status={profile.status} />
                       </div>
                       <p className="mt-1 flex items-center gap-1.5 text-xs text-faint">
-                        <span>{ENGINE_LABELS[profile.engine] ?? "Automatic"}</span>
+                        <span>{profileBrowserLabel(profile)}</span>
                         <span aria-hidden="true">·</span>
                         <span className="capitalize">{profile.environment}</span>
                       </p>

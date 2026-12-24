@@ -252,8 +252,19 @@ export const api = {
       workspaceId,
     );
   },
-  clearJobs() {
-    return request<{ cleared: number }>("/v1/cloud/jobs/clear", { method: "POST" });
+  clearJobs(workspaceId = activeWorkspace) {
+    return request<{ cleared: number }>(
+      "/v1/cloud/jobs/clear",
+      { method: "POST", body: JSON.stringify({ workspaceId }) },
+      workspaceId,
+    );
+  },
+  deleteJob(jobId: string, workspaceId = activeWorkspace) {
+    return request<{ ok: true }>(
+      `/v1/cloud/jobs/${encodeURIComponent(jobId)}?workspaceId=${encodeURIComponent(workspaceId)}`,
+      { method: "DELETE" },
+      workspaceId,
+    );
   },
   acknowledgeAlert(id: string, workspaceId = activeWorkspace) {
     return request<{ alert: AlertItem }>(
@@ -395,7 +406,7 @@ export const api = {
     profileId: string,
     loginUrl = "about:blank",
     mobile = false,
-    viewport?: { width: number; height: number },
+    viewport?: { width: number; height: number; dpr?: number },
   ) {
     return request<RemoteLogin>("/v1/cloud/remote-login", {
       method: "POST",
@@ -406,6 +417,7 @@ export const api = {
         mobile,
         viewportWidth: viewport?.width,
         viewportHeight: viewport?.height,
+        viewportDpr: viewport?.dpr,
       }),
     });
   },
@@ -415,10 +427,16 @@ export const api = {
       { method: "POST", body: JSON.stringify({ token }) },
     );
   },
-  closeRemoteLogin(sessionId: string) {
+  closeRemoteLogin(sessionId: string, skipSave = false) {
     return request<{ sessionId: string }>(
       `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/close`,
-      { method: "POST", keepalive: true },
+      { method: "POST", keepalive: true, body: JSON.stringify({ skipSave }) },
+    );
+  },
+  retryRemoteLoginSave(sessionId: string, token: string) {
+    return request<RemoteLoginStatus>(
+      `/v1/cloud/remote-login/${encodeURIComponent(sessionId)}/retry-save`,
+      { method: "POST", body: JSON.stringify({ token }) },
     );
   },
   files(path: string, workspaceId = activeWorkspace) {

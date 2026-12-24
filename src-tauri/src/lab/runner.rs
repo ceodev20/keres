@@ -102,6 +102,7 @@ impl LabProvider {
             startup_url: None,
             environment: Some(manifest.clone()),
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         };
         let spawned = match self {

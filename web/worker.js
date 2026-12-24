@@ -89,6 +89,15 @@ async function serveStatic(request, env, url) {
     headers.set("service-worker-allowed", "/mobile/");
     headers.set("cache-control", "no-cache");
   }
+  if (
+    url.pathname === "/" ||
+    url.pathname === "/index.html" ||
+    (url.pathname.startsWith("/mobile") && !url.pathname.includes("."))
+  ) {
+    // Navigation shells must always fetch the latest hashed bundle so an
+    // installed PWA cannot keep running an older cached frontend.
+    headers.set("cache-control", "no-store");
+  }
   if (url.pathname === "/mobile/manifest.webmanifest") {
     headers.set("content-type", "application/manifest+json");
   }

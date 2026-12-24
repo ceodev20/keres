@@ -127,6 +127,7 @@ impl RuntimeProvider for GeckoProvider {
                 ))
             })?;
         }
+        profile_adapter::append_gecko_cloud_mobile_prefs(&profile_dir)?;
 
         let port = launcher::pick_free_port()?;
         let prepare_elapsed = launch_started.elapsed() - resolve_elapsed;
@@ -242,6 +243,7 @@ mod tests {
             startup_url: None,
             environment: None,
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         }
     }

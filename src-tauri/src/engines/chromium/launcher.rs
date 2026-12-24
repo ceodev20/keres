@@ -77,6 +77,23 @@ pub struct LaunchSpec {
 pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     let mut command = Command::new(&spec.executable);
     command.args(CHROMIUM_LAUNCH_ARGS);
+    // Edge de-elevates by relaunching itself when started from an elevated
+    // Windows process. The process Keres spawned then exits successfully while
+    // the real browser lives under a new PID, which looks like a startup
+    // failure before CDP ever appears. Keep the launched process as the
+    // browser; Edge also needs its compat-layer relaunch suppressed.
+    #[cfg(target_os = "windows")]
+    if !spec.chrome_for_testing {
+        command.arg("--do-not-de-elevate");
+        let is_edge = spec
+            .executable
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.eq_ignore_ascii_case("msedge.exe"));
+        if is_edge {
+            command.arg("--edge-skip-compat-layer-relaunch");
+        }
+    }
     // The managed cloud runner is a container running Chromium as an
     // unprivileged user without user-namespace privileges; the sandbox and
     // /dev/shm defaults make launches fail there. Desktop keeps both.
@@ -89,7 +106,11 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
         // that automation infobar; it does not enable the sandbox.
         command.arg("--test-type");
     }
-    if std::env::var_os("KERES_INTERACTIVE_SESSION").is_some() {
+    let interactive = std::env::var_os("KERES_INTERACTIVE_SESSION").is_some();
+    let cloud_runner = std::env::var_os("KERES_CLOUD_RUNNER").is_some();
+    let mobile = std::env::var("KERES_INTERACTIVE_MOBILE").as_deref() == Ok("1");
+    let cloud_interactive = interactive && cloud_runner;
+    if interactive {
         command.arg("--restore-last-session");
     }
     command
@@ -112,18 +133,26 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     if let Some(proxy) = &spec.proxy {
         command.arg(format!("--proxy-server={proxy}"));
     }
-    if let Some(url) = &spec.startup_url {
-        command.arg(url);
+    if !interactive {
+        if let Some(url) = &spec.startup_url {
+            command.arg(url);
+        }
     }
     if let Some(environment) = &spec.environment {
         environment::apply_environment(&mut command, environment);
     }
-    if std::env::var_os("KERES_INTERACTIVE_SESSION").is_some()
-        && std::env::var_os("KERES_CLOUD_RUNNER").is_some()
-    {
+    if cloud_interactive {
         let (width, height) = crate::display::interactive_screen_size();
+        let scale = crate::display::interactive_device_scale_factor();
         command.arg(format!("--window-size={width},{height}"));
-        command.arg("--force-device-scale-factor=1");
+        command.arg(format!("--force-device-scale-factor={scale}"));
+        if mobile {
+            // Keep the native Chromium toolbar/tabs/omnibox visible so Keres
+            // does not need to duplicate a browser menu bar over Selkies.
+            // Touch-friendly, always-visible scrollbars for phone sessions.
+            // The default Linux overlay scrollbar is too thin to tap/drag.
+            command.arg("--disable-features=OverlayScrollbar");
+        }
     }
     command
 }
@@ -234,5 +263,32 @@ mod tests {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
         assert!(!args.iter().any(|arg| arg == "--disable-infobars"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn edge_launch_prevents_de_elevation_relaunch() {
+        let mut edge = spec(9222);
+        edge.executable = PathBuf::from(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
+        let command = build_launch_command(&edge);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--do-not-de-elevate".to_string()));
+        assert!(args.contains(&"--edge-skip-compat-layer-relaunch".to_string()));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn managed_cft_does_not_get_elevation_flags() {
+        let mut managed = spec(9222);
+        managed.chrome_for_testing = true;
+        let command = build_launch_command(&managed);
+        let args: Vec<String> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(!args.iter().any(|arg| arg == "--do-not-de-elevate"));
     }
 }

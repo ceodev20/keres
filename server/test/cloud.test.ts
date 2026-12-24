@@ -36,7 +36,8 @@ function harness(start = 10_000_000, entitlement: Record<string, unknown> = {}) 
   const call = (
     req: Request,
     ctx?: { waitUntil(task: Promise<unknown>): void },
-  ) => app(req, {}, ctx);
+    envOverride: Record<string, string> = {},
+  ) => app(req, envOverride, ctx);
   return {
     store,
     provider,
@@ -809,6 +810,73 @@ describe("remote login profile selection", () => {
     expect(ops.filter((call) => call.op === "stop")).toHaveLength(1);
   });
 
+  it("passes the public stream origin to Selkies and omits it when unknown", async () => {
+    const h = harness();
+    const machine = await enable(h);
+    await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+      false,
+      null,
+      "xvfb",
+      "selkies",
+      "https://api.example.test",
+    );
+    const withOrigin = h.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(withOrigin?.env?.SELKIES_ALLOWED_ORIGINS).toBe("https://api.example.test");
+
+    const other = harness();
+    const otherMachine = await enable(other);
+    await other.service.createRemoteLogin(
+      "acct_1",
+      otherMachine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    const withoutOrigin = other.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(withoutOrigin?.env?.SELKIES_ALLOWED_ORIGINS).toBeUndefined();
+  });
+
+  it("passes mobile device pixel ratio only to mobile interactive launches", async () => {
+    const h = harness();
+    const machine = await enable(h);
+    await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+      true,
+      { width: 393, height: 792 },
+      "xvfb",
+      "selkies",
+      "https://api.example.test",
+      2.75,
+    );
+    const mobile = h.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(mobile?.env?.KERES_INTERACTIVE_MOBILE).toBe("1");
+    expect(mobile?.env?.KERES_INTERACTIVE_DPR).toBe("2.75");
+    expect(mobile?.env?.KERES_INTERACTIVE_SCREEN).toBe("393x792");
+
+    const desktopHarness = harness();
+    const desktopMachine = await enable(desktopHarness);
+    await desktopHarness.service.createRemoteLogin(
+      "acct_1",
+      desktopMachine.machineId,
+      "profile_one",
+      "about:blank",
+      false,
+      { width: 1920, height: 1024 },
+      "tigervnc",
+      "selkies",
+      "https://api.example.test",
+      2.75,
+    );
+    const desktop = desktopHarness.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(desktop?.env?.KERES_INTERACTIVE_DPR).toBeUndefined();
+  });
+
   it("refuses to replace an interactive session while a cloud job is active", async () => {
     const h = harness();
     const machine = await enable(h);
@@ -970,6 +1038,58 @@ describe("remote login viewport", () => {
     const start = h.provider.calls.find((call) => call.op === "start");
     expect(start?.env?.KERES_INTERACTIVE_SCREEN).toBe("1024x360");
     expect(start?.env?.KERES_INTERACTIVE_MOBILE).toBe("1");
+  });
+
+  it("defaults phone scale and server-issues the trackpad marker for cached clients", async () => {
+    const h = harness();
+    const machine = await enable(h);
+    const mobile = await h.call(
+      new Request("https://backend/v1/cloud/remote-login", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          machineId: machine.machineId,
+          profileId: "profile_one",
+          mobile: true,
+        }),
+      }),
+      undefined,
+      { CLOUD_STREAM_TRANSPORT: "selkies" },
+    );
+    expect(mobile.status).toBe(200);
+    const mobileBody = (await mobile.json()) as { streamUrl: string; transport: string };
+    expect(mobileBody.transport).toBe("selkies");
+    expect(mobileBody.streamUrl).toContain("keresTrackpad=1");
+    expect(mobileBody.streamUrl).toContain("token=");
+    const mobileStart = h.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(mobileStart?.env?.KERES_INTERACTIVE_MOBILE).toBe("1");
+    expect(mobileStart?.env?.KERES_INTERACTIVE_DPR).toBe("2.75");
+    expect(mobileStart?.env?.KERES_INTERACTIVE_SCREEN).toBe("393x792");
+
+    const desktop = harness();
+    const desktopMachine = await enable(desktop);
+    const desktopRes = await desktop.call(
+      new Request("https://backend/v1/cloud/remote-login", {
+        method: "POST",
+        headers: auth(),
+        body: JSON.stringify({
+          machineId: desktopMachine.machineId,
+          profileId: "profile_one",
+          mobile: false,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          viewportDpr: 2.75,
+        }),
+      }),
+      undefined,
+      { CLOUD_STREAM_TRANSPORT: "selkies" },
+    );
+    expect(desktopRes.status).toBe(200);
+    const desktopBody = (await desktopRes.json()) as { streamUrl: string };
+    expect(desktopBody.streamUrl).toContain("keresTrackpad=0");
+    const desktopStart = desktop.provider.calls.filter((call) => call.op === "start").at(-1);
+    expect(desktopStart?.env?.KERES_INTERACTIVE_MOBILE).toBeUndefined();
+    expect(desktopStart?.env?.KERES_INTERACTIVE_DPR).toBeUndefined();
   });
 });
 
@@ -1388,6 +1508,8 @@ describe("ephemeral interactive live view", () => {
     expect(login.status).toBe(200);
     const session = (await login.json()) as { sessionId: string };
     expect(h.provider.calls.filter((call) => call.op === "create")).toHaveLength(1);
+    const provisioned = h.provider.calls.find((call) => call.op === "create");
+    expect(provisioned?.env?.SELKIES_ALLOWED_ORIGINS).toBe("https://backend");
     expect(h.provider.calls.filter((call) => call.op === "start")).toHaveLength(0);
     await h.service.closeRemoteLogin("acct_1", session.sessionId);
     expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
@@ -1423,9 +1545,87 @@ describe("ephemeral interactive live view", () => {
     expect((await closed.json()) as { state: string }).toMatchObject({
       state: "closed",
       phase: "closed",
+      stateStatus: "saved",
     });
     expect(tasks).toHaveLength(1);
     await Promise.all(tasks);
     expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
+  });
+
+  it("returns saved immediately and retires the machine in the background", async () => {
+    const h = harness();
+    const machine = await h.service.enable("acct_1", {
+      mode: "managed",
+      profileGroupId: "pg_fast_saved",
+      region: "fra",
+      size: "standard",
+      keyMode: "device",
+      execution: "ephemeral",
+    });
+    const opened = await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    const sessionId = opened.session.sessionId;
+    const session = await h.store.getSession(sessionId);
+    await h.store.updateSession({
+      ...session!,
+      state: "closed",
+      phase: "closed",
+      closedAtMs: h.now(),
+      stateStatus: "saved",
+      stateBundleId: "bundle_fast",
+    });
+    const background: Promise<void>[] = [];
+    const heartbeat = await h.service.heartbeatSession(sessionId, opened.token, (task) =>
+      background.push(task),
+    );
+    expect(heartbeat.stateStatus).toBe("saved");
+    expect(background).toHaveLength(1);
+    await Promise.all(background);
+    expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
+  });
+
+  it("keeps the closed session row readable as saved after machine retirement", async () => {
+    const h = harness();
+    const machine = await h.service.enable("acct_1", {
+      mode: "managed",
+      profileGroupId: "pg_saved",
+      region: "fra",
+      size: "standard",
+      keyMode: "device",
+      execution: "ephemeral",
+    });
+    const opened = await h.service.createRemoteLogin(
+      "acct_1",
+      machine.machineId,
+      "profile_one",
+      "about:blank",
+    );
+    const sessionId = opened.session.sessionId;
+    const run = await h.store.getMachine("acct_1", opened.session.machineId);
+    expect(run).toBeTruthy();
+    const stored = await h.store.getSession(sessionId);
+    expect(stored).toBeTruthy();
+    await h.store.updateSession({
+      ...stored!,
+      state: "closed",
+      phase: "closed",
+      closedAtMs: h.now(),
+      stateStatus: "saving",
+    });
+    await h.service.markSessionState(run!, sessionId, "bundle_saved", "saved", "");
+    // This heartbeat finalizes and destroys the ephemeral machine. The
+    // session row must survive with machine_id cleared and remain `saved`;
+    // deleting it here was the Quit false-error race.
+    const heartbeat = await h.service.heartbeatSession(sessionId, opened.token);
+    expect(heartbeat.stateStatus).toBe("saved");
+    expect(heartbeat.stateBundleId).toBe("bundle_saved");
+    expect(h.provider.calls.some((call) => call.op === "destroy")).toBe(true);
+    const again = await h.service.heartbeatSession(sessionId, opened.token);
+    expect(again.stateStatus).toBe("saved");
+    expect(again.machineId).toBe("");
   });
 });

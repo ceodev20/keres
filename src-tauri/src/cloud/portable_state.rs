@@ -86,6 +86,12 @@ pub fn load(
     Ok(Some(state))
 }
 
+pub fn clear(storage: &StoragePaths, profile_id: &str) {
+    if let Some(path) = state_path(storage, profile_id) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 pub fn save(
     storage: &StoragePaths,
     profile_id: &str,
@@ -193,6 +199,7 @@ pub fn apply(
     }
     let (session_id, page_ids) = live_pages(runtime, sessions, profile_id, true)?;
     let mut last_error = None;
+    let mut applied = 0usize;
     for page_id in page_ids {
         match automation.execute(AutomationRequest {
             session_id: session_id.clone(),
@@ -203,15 +210,23 @@ pub fn apply(
             },
         }) {
             Ok(_) => {
+                applied += 1;
                 last_error = None;
-                break;
             }
             Err(error) => last_error = Some(error),
         }
     }
     let _ = sessions.close_session(&session_id);
-    if let Some(error) = last_error {
-        log::warn!("cloud_portable_state_import_failed {}", error.message);
+    log::info!(
+        "cloud_portable_state_imported cookies={} origins={} pages={}",
+        state.cookies.len(),
+        state.origins.len(),
+        applied
+    );
+    if applied == 0 {
+        if let Some(error) = last_error {
+            log::warn!("cloud_portable_state_import_failed {}", error.message);
+        }
     }
     Ok(())
 }

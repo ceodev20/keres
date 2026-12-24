@@ -9,10 +9,13 @@ import {
   Square,
   Trash2,
   UploadCloud,
+  X,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { PLAN_CLOUD_FILES_GB, creditsPerHourForSize, formatCredits, packForSize } from "../../lib/cloudPacks";
+import { previewCloudFile } from "../../services/cloud";
 import type { CreditSummary } from "../../services/tenancy";
 import type {
   CloudLocation,
@@ -22,9 +25,10 @@ import type {
   CloudJob,
   CloudSchedule,
   CloudStatus,
+  CloudWorkspaceSettings,
   TaskDefinition,
 } from "../../types";
-import { Badge, Button, Card, CardBody, CardHeader, Tabs } from "../ui";
+import { Badge, Button, Card, CardBody, CardHeader, Field, Select, Tabs } from "../ui";
 import { CloudStats } from "./CloudStats";
 import { formatBytes, formatMinutes, stateTone } from "./helpers";
 
@@ -32,6 +36,7 @@ export interface CloudDashboardProps {
   status: CloudStatus;
   machine: CloudMachine;
   profilesCount: number;
+  profiles: Array<{ id: string; name: string; browserLabel?: string }>;
   credits: CreditSummary | null;
   planCredits: number;
   networkUsage: CloudNetworkUsageSummary | null;
@@ -42,13 +47,17 @@ export interface CloudDashboardProps {
   tasks: TaskDefinition[];
   cloudTasks: TaskDefinition[];
   pendingAction: string | null;
-  syncProgress: { done: number; total: number; label: string } | null;
+  settings?: CloudWorkspaceSettings;
+  onUpdateSettings: (
+    input: Partial<
+      Pick<CloudWorkspaceSettings, "maxJobMinutes" | "browserSessionMinutes" | "defaultProfileId">
+    >,
+  ) => Promise<void>;
   scheduleBusyId: string | null;
   clearingRuns: boolean;
   jobBusyId: string | null;
   activeTab: string;
   onTabChange: (tab: string) => void;
-  onSync: () => void;
   onOpenBrowser: () => void;
   onDisable: () => void;
   onRemove: () => void;
@@ -64,6 +73,7 @@ export interface CloudDashboardProps {
   onScheduleTask: (task: TaskDefinition) => void;
   onDeleteTask: (task: TaskDefinition) => void;
   onRetryRun: (job: CloudJob) => void;
+  onOpenRecovery?: (job: CloudJob) => void;
   onRemoveJob: (jobId: string, live: boolean) => void;
   onClearRuns: () => void;
 }
@@ -77,7 +87,7 @@ function locationLabel(locations: CloudLocation[], code: string): string {
 }
 
 function OverviewPanel(props: P) {
-  const { status, machine, pendingAction, syncProgress } = props;
+  const { status, machine, pendingAction } = props;
   const storageQuota =
     status.addons?.cloudFilesQuotaBytes ??
     status.caps?.cloudFilesQuotaBytes ??
@@ -134,38 +144,7 @@ function OverviewPanel(props: P) {
               <dd className="font-medium text-text">{machine.alwaysOn ? "Active" : "Not active"}</dd>
             </div>
           </dl>
-          {syncProgress ? (
-            <div className="rounded-lg border border-brand-500/20 bg-brand-500/5 px-3 py-2">
-              <p className="text-xs font-medium text-text">
-                Syncing {syncProgress.label} ({syncProgress.done}/{syncProgress.total})
-              </p>
-              <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface2">
-                <div
-                  className="h-full rounded-full bg-brand-gradient transition-all"
-                  style={{
-                    width: `${Math.round(
-                      (syncProgress.done / Math.max(1, syncProgress.total)) * 100,
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              onClick={props.onSync}
-              disabled={pendingAction === "sync"}
-            >
-              {pendingAction === "sync" ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <UploadCloud className="h-4 w-4" />
-              )}
-              {syncProgress
-                ? `Syncing ${syncProgress.done}/${syncProgress.total}...`
-                : "Sync all profiles"}
-            </Button>
             <Button
               variant="secondary"
               onClick={props.onOpenBrowser}
@@ -192,8 +171,8 @@ function OverviewPanel(props: P) {
             </p>
           ) : null}
           <p className="text-xs text-muted">
-            Sync uploads encrypted copies of every local profile, its tasks, and workflows. Cloud
-            escrow lets a scheduled run unlock it while this device is asleep.
+            Keres saves your profiles, tasks and schedules to Cloud automatically when you run,
+            schedule or open them.
           </p>
         </CardBody>
       </Card>
@@ -276,6 +255,12 @@ function jobErrorText(job: CloudJob): string {
   }
   if (code === "TASK_DATA_CORRUPTED") {
     return "The Cloud task copy is unreadable. Remove it from Cloud and run the task again.";
+  }
+  if (code === "TASK_NOT_FOUND" || code === "PROFILE_NOT_FOUND") {
+    return "The Cloud workspace copy was incomplete. Sync this profile and its task from Keres Desktop, then retry.";
+  }
+  if (code === "HUMAN_REPLAY_FAILED" || code === "CLOUD_TASK_FAILED") {
+    return job.summary || "The task failed during replay. Open the page to fix it, then retry.";
   }
   if (/WORKFLOW_NOT_FOUND/i.test(`${code} ${job.summary ?? ""}`)) {
     return "The workflow was missing from the Cloud profile copy. Sync this profile from Keres Desktop, then retry.";
@@ -457,7 +442,8 @@ function WorkPanel(props: P) {
                         onClick={() => props.onRunTask(task)}
                         data-testid={`cloud-run-task-${task.id}`}
                       >
-                        <Play className="h-3.5 w-3.5" /> Run now
+                        <Play className="h-3.5 w-3.5" />{" "}
+                        {props.pendingAction === "run-task" ? "Starting..." : "Run now"}
                       </Button>
                       <Button
                         size="sm"
@@ -520,7 +506,7 @@ function ActivityPanel(props: P) {
           <p className="text-sm text-muted">No cloud runs yet.</p>
         ) : (
           <ul className="divide-y divide-line">
-            {jobs.slice(0, 8).map((job) => {
+            {jobs.map((job) => {
               const jobTask = tasks.find((task) => task.id === job.taskId);
               const parentSchedule = (status.schedules ?? []).find(
                 (schedule) => schedule.taskId === job.taskId,
@@ -570,6 +556,9 @@ function ActivityPanel(props: P) {
                         {job.errorCode ? (
                           <p className="mt-0.5 text-[11px] text-faint">Details: {job.errorCode}</p>
                         ) : null}
+                        {job.failureContext?.screenshotPath ? (
+                          <JobFailureScreenshot path={job.failureContext.screenshotPath} />
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -617,7 +606,22 @@ function ActivityPanel(props: P) {
                         onClick={() => props.onRetryRun(job)}
                         data-testid={`cloud-retry-job-${job.jobId}`}
                       >
-                        <RotateCcw className="h-3.5 w-3.5" /> Retry
+                        <RotateCcw className="h-3.5 w-3.5" />{" "}
+                        {props.pendingAction === "run-task" ? "Starting..." : "Retry"}
+                      </Button>
+                    ) : null}
+                    {!live &&
+                    job.failureContext?.profileId &&
+                    (job.failureContext.failureUrl || job.failureContext.startUrl) &&
+                    props.onOpenRecovery ? (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={props.pendingAction === "open"}
+                        onClick={() => props.onOpenRecovery?.(job)}
+                        data-testid={`cloud-fix-job-${job.jobId}`}
+                      >
+                        Open page to fix
                       </Button>
                     ) : null}
                     <Button
@@ -811,144 +815,245 @@ function UsagePanel(props: P) {
 }
 
 function SettingsPanel(props: P) {
-  const { status, machine, pendingAction, syncProgress } = props;
-  const storageQuota =
-    status.addons?.cloudFilesQuotaBytes ??
-    status.caps?.cloudFilesQuotaBytes ??
-    PLAN_CLOUD_FILES_GB * 1024 * 1024 * 1024;
+  const { machine, pendingAction } = props;
+  const [saving, setSaving] = useState("");
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const settings = props.settings ?? {
+    maxJobMinutes: 5,
+    browserSessionMinutes: 30,
+    defaultProfileId: "",
+  };
+  const save = async (
+    field: string,
+    patch: Partial<{
+      maxJobMinutes: number;
+      browserSessionMinutes: number;
+      defaultProfileId: string;
+    }>,
+  ) => {
+    setSaving(field);
+    setError("");
+    setSaved(false);
+    try {
+      await props.onUpdateSettings(patch);
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1800);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save this setting.");
+    } finally {
+      setSaving("");
+    }
+  };
   return (
-    <Card>
-      <CardHeader
-        title="Runner settings"
-        description={
-          machine.provider === "byo" ? "Your workspace runner" : "Private workspace runner"
-        }
-        actions={<Badge tone={stateTone(machine.state)}>{machine.state}</Badge>}
-      />
-      <CardBody className="space-y-4 text-sm">
-        <dl className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <dt className="text-xs text-muted">Machine size</dt>
-            <dd className="font-medium text-text">
-              {machine.provider === "byo" ? "Your hardware" : packForSize(machine.size).label}
-            </dd>
+    <div className="space-y-4">
+      <Card>
+        <CardHeader
+          title="Cloud settings"
+          description="Simple choices that control how Cloud runs for this workspace."
+          actions={
+            saving ? (
+              <span className="flex items-center gap-1.5 text-xs text-muted">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Saving...
+              </span>
+            ) : saved ? (
+              <span className="text-xs text-success">Saved</span>
+            ) : undefined
+          }
+        />
+        <CardBody className="space-y-4">
+          {error ? (
+            <p role="alert" className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
+              {error}
+            </p>
+          ) : null}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Default browser profile">
+              <Select
+                value={settings.defaultProfileId}
+                disabled={saving === "profile"}
+                onChange={(event) => void save("profile", { defaultProfileId: event.target.value })}
+              >
+                <option value="">Choose each time</option>
+                {props.profiles.map((profile) => (
+                  <option key={profile.id} value={profile.id}>
+                    {profile.name}
+                    {profile.browserLabel ? ` · ${profile.browserLabel}` : ""}
+                  </option>
+                ))}
+              </Select>
+              <p className="mt-1.5 text-xs text-muted">
+                Used when you open the Cloud browser from Keres.
+              </p>
+            </Field>
+            <Field label="Cloud browser session length">
+              <Select
+                value={String(settings.browserSessionMinutes)}
+                disabled={saving === "session"}
+                onChange={(event) =>
+                  void save("session", { browserSessionMinutes: Number(event.target.value) })
+                }
+              >
+                <option value="30">30 minutes</option>
+                <option value="60">1 hour</option>
+                <option value="120">2 hours</option>
+                <option value="240">4 hours</option>
+              </Select>
+              <p className="mt-1.5 text-xs text-muted">
+                Saves and closes the Cloud browser automatically after this time.
+              </p>
+            </Field>
+            <Field label="Maximum time per task">
+              <Select
+                value={String(settings.maxJobMinutes)}
+                disabled={saving === "task"}
+                onChange={(event) =>
+                  void save("task", { maxJobMinutes: Number(event.target.value) })
+                }
+              >
+                <option value="5">5 minutes - recommended</option>
+                <option value="10">10 minutes</option>
+                <option value="15">15 minutes</option>
+                <option value="30">30 minutes</option>
+              </Select>
+              <p className="mt-1.5 text-xs text-muted">
+                If a task takes longer, Keres stops it to protect your credits.
+              </p>
+            </Field>
           </div>
-          <div>
-            <dt className="text-xs text-muted">Location</dt>
-            <dd className="font-medium text-text">
-              {locationLabel(props.cloudLocations, machine.region)}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Connection</dt>
-            <dd className="font-medium text-text">
-              {(machine.connectionMode ?? "automatic") === "fixed"
-                ? `Fixed IP${machine.fixedIp ? ` - ${machine.fixedIp}` : ""}`
-                : "Automatic"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Hardware</dt>
-            <dd className="font-medium text-text">
-              {machine.specs
-                ? `${machine.specs.cpu} - ${machine.specs.memoryMb} MB RAM`
-                : machine.provider === "byo"
-                  ? "Your hardware"
-                  : "-"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Cloud storage</dt>
-            <dd className="font-medium text-text">
-              {machine.provider === "byo"
-                ? "Cloud Files in R2"
-                : `${formatBytes(storageQuota)} - persistent`}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Credit rate</dt>
-            <dd className="font-medium text-text">
-              {machine.provider === "byo"
-                ? "No managed compute credits"
-                : `~${formatCredits(creditsPerHourForSize(machine.size))} credits / hour`}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Key mode</dt>
-            <dd className="font-medium text-text">
-              {machine.keyMode === "escrow" ? "Cloud escrow" : "This device"}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted">Profiles</dt>
-            <dd className="font-medium text-text">{props.profilesCount} available</dd>
-          </div>
-        </dl>
-        <p className="text-xs text-muted">
-          Opening the cloud browser lets you choose the profile for this session.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="secondary"
-            onClick={props.onSync}
-            disabled={pendingAction === "sync"}
-          >
-            {pendingAction === "sync" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <UploadCloud className="h-4 w-4" />
-            )}
-            {syncProgress ? `Syncing ${syncProgress.done}/${syncProgress.total}...` : "Sync all profiles"}
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={props.onOpenBrowser}
-            disabled={pendingAction === "open"}
-          >
-            {pendingAction === "open" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Cloud className="h-4 w-4" />
-            )}
-            {pendingAction === "open" ? "Opening..." : "Open cloud browser"}
-          </Button>
-          <Link
-            to="/files?tab=cloud"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2"
-          >
-            <UploadCloud className="h-4 w-4" /> Cloud files
-          </Link>
-        </div>
-        <div className="flex flex-wrap gap-2 border-t border-line pt-3">
-          <Button
-            variant="secondary"
-            onClick={props.onDisable}
-            disabled={pendingAction === "disable" || pendingAction === "open"}
-          >
-            {pendingAction === "disable" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Power className="h-4 w-4" />
-            )}
-            {machine.provider === "byo" ? "Remove server" : "Turn off"}
-          </Button>
-          {machine.provider !== "byo" ? (
+        </CardBody>
+      </Card>
+
+      <Card>
+        <CardHeader title="Danger zone" description="These actions affect this workspace's Cloud setup." />
+        <CardBody className="space-y-3">
+          <div className="flex flex-wrap gap-2">
             <Button
-              variant="ghost"
-              onClick={props.onRemove}
-              disabled={pendingAction === "remove" || pendingAction === "open"}
+              variant="secondary"
+              onClick={props.onDisable}
+              disabled={
+                pendingAction === "disable" ||
+                pendingAction === "open" ||
+                (machine.provider !== "byo" && machine.state === "stopped")
+              }
             >
-              {pendingAction === "remove" ? (
+              {pendingAction === "disable" ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Trash2 className="h-4 w-4" />
+                <Power className="h-4 w-4" />
               )}
-              Remove setup
+              {machine.provider === "byo"
+                ? "Remove server"
+                : machine.state === "stopped"
+                  ? "Cloud is off"
+                  : "Turn off"}
             </Button>
+            {machine.provider !== "byo" ? (
+              <Button
+                variant="ghost"
+                onClick={props.onRemove}
+                disabled={pendingAction === "remove" || pendingAction === "open"}
+              >
+                {pendingAction === "remove" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Trash2 className="h-4 w-4" />
+                )}
+                Remove setup
+              </Button>
+            ) : null}
+          </div>
+        </CardBody>
+      </Card>
+    </div>
+  );
+}
+
+function JobFailureScreenshot({ path }: { path: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [viewer, setViewer] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!viewer) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setViewer(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [viewer]);
+  const load = async () => {
+    if (src || loading) return;
+    setLoading(true);
+    setError("");
+    try {
+      const preview = await previewCloudFile(path);
+      if (preview.kind !== "media" || !preview.base64) {
+        setError("Screenshot preview unavailable.");
+        return;
+      }
+      setSrc(`data:${preview.mime || "image/png"};base64,${preview.base64}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load screenshot.");
+    } finally {
+      setLoading(false);
+    }
+  };
+  return (
+    <div className="mt-2">
+      {src ? (
+        <>
+          <button
+            type="button"
+            onClick={() => setViewer(true)}
+            title="Open screenshot"
+            className="cursor-zoom-in rounded-lg border border-line"
+          >
+            <img
+              src={src}
+              alt="Failure screenshot"
+              className="max-h-56 rounded-lg"
+              data-testid="cloud-failure-screenshot"
+            />
+          </button>
+          {viewer ? (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Failure screenshot"
+              onClick={() => setViewer(false)}
+              className="fixed inset-0 z-[150] flex items-center justify-center bg-black/90 p-5"
+            >
+              <button
+                type="button"
+                aria-label="Close screenshot"
+                onClick={() => setViewer(false)}
+                className="absolute right-4 top-4 rounded-full bg-white/15 p-2 text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+              <img
+                src={src}
+                alt="Failure screenshot"
+                onClick={(event) => event.stopPropagation()}
+                className="max-h-full max-w-full rounded-lg object-contain"
+              />
+            </div>
           ) : null}
-        </div>
-      </CardBody>
-    </Card>
+        </>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={loading}
+          onClick={() => void load()}
+          data-testid="cloud-failure-screenshot-load"
+        >
+          {loading ? "Loading screenshot..." : "Show screenshot"}
+        </Button>
+      )}
+      {error ? <p className="mt-1 text-[11px] text-faint">{error}</p> : null}
+    </div>
   );
 }
 

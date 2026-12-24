@@ -139,7 +139,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
         }
         CloudCmd::Disable => {
             let machine = machine_id(&client)?;
-            client.disable(&machine).map_err(CliError::from)?;
+            client.disable(&machine, None).map_err(CliError::from)?;
             print_success(
                 format,
                 "Cloud is asleep.",
@@ -149,7 +149,7 @@ pub fn cloud(ctx: &Ctx, action: &CloudCmd) -> Result<(), CliError> {
         }
         CloudCmd::Remove => {
             let machine = machine_id(&client)?;
-            client.remove(&machine).map_err(CliError::from)?;
+            client.remove(&machine, None).map_err(CliError::from)?;
             print_success(
                 format,
                 "Cloud setup removed.",

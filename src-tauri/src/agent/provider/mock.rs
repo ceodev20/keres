@@ -52,6 +52,7 @@ impl MockAdapter {
                 id: format!("mock_{name}"),
                 name: name.to_string(),
                 arguments,
+                thought_signature: None,
             }],
             input_tokens: Some(1),
             output_tokens: Some(1),

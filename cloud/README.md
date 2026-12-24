@@ -8,12 +8,12 @@ Desktop/CLI, reports its result, and exits. Exiting is the sleep signal.
 ## Build
 
 ```sh
-docker build -f cloud/Dockerfile -t registry.fly.io/keres-cloud-runner-staging:v0.1.25 .
-docker push registry.fly.io/keres-cloud-runner-staging:v0.1.25
+docker build -f cloud/Dockerfile -t registry.fly.io/keres-cloud-runner-staging:v0.1.85 .
+docker push registry.fly.io/keres-cloud-runner-staging:v0.1.85
 
 # Or build remotely (no local Docker needed):
 flyctl deploy --remote-only --build-only --push \
-  -c fly.cloud.toml --app keres-cloud-runner-staging --image-label v0.1.25
+  -c fly.cloud.toml --app keres-cloud-runner-staging --image-label v0.1.85
 ```
 
 CI builds this image on release tags; machines never compile or download the
@@ -60,7 +60,7 @@ docker run --rm \
   -e KERES_MACHINE_TOKEN=... \
   -e KERES_MODE=sync \
   -v keres-data:/data \
-  registry.fly.io/keres-cloud-runner-staging:v0.1.25
+  registry.fly.io/keres-cloud-runner-staging:v0.1.85
 ```
 
 ## Boundaries
@@ -77,16 +77,23 @@ Create an enrollment from the desktop Cloud page, then run:
 
 ```sh
 docker build -f cloud/Dockerfile -t ghcr.io/tunagy/keres-runner:latest .
-docker run -d --name keres-runner \
+docker run -d --name keres-runner --restart unless-stopped \
+  --shm-size=2g -p 127.0.0.1:6080:6080 \
   -e KERES_CONTROL_URL=https://staging-api.keresruntime.com \
   -e KERES_ENROLL_TOKEN=<token> \
+  -e KERES_CLOUD_TRANSPORT=selkies \
+  -e KERES_PUBLIC_URL=https://browser.example.com \
   -v keres-data:/data \
   ghcr.io/tunagy/keres-runner:latest
 ```
 
 The runner keeps polling the control plane and executes queued jobs. It does
 not call a provider sleep endpoint. Use escrow bundle sync so unattended jobs
-can unlock the profile; device-key mode reports `needs_unlock` instead.
+can unlock the profile; device-key mode reports `needs_unlock` instead. To open
+the cloud browser on a self-hosted runner, terminate TLS in front of
+`127.0.0.1:6080` (Caddy/Cloudflare Tunnel) and pass `--public-url` to the
+installer so the runner registers that HTTPS origin. Without it, scheduled
+tasks still work and browser opens return `CLOUD_BROWSER_ENDPOINT_REQUIRED`.
 
 ## Cloud packs and add-ons
 

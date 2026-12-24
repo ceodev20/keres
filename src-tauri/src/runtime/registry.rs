@@ -25,6 +25,7 @@ pub struct Runtime {
     pub proxy_url: Option<String>,
     pub headless: bool,
     pub startup_url: Option<String>,
+    pub chromium_browser: Option<String>,
     /// Immutable environment manifest the runtime was created with (Stage 7).
     pub environment: Option<EnvironmentManifest>,
     pub capabilities: RuntimeCapabilities,
@@ -54,6 +55,7 @@ impl Runtime {
         headless: bool,
         startup_url: Option<String>,
         environment: Option<EnvironmentManifest>,
+        chromium_browser: Option<String>,
     ) -> Self {
         let state = RuntimeState::Created;
         let health = RuntimeHealth {
@@ -74,6 +76,7 @@ impl Runtime {
             proxy_url,
             headless,
             startup_url,
+            chromium_browser,
             environment,
             capabilities,
             limits,
@@ -327,6 +330,7 @@ mod tests {
             RuntimeCapabilities::default(),
             ResourceLimits::default(),
             false,
+            None,
             None,
             None,
         ))

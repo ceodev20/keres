@@ -89,6 +89,7 @@ mod tests {
             startup_url: Some("https://example.com".to_string()),
             environment: None,
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         }
     }

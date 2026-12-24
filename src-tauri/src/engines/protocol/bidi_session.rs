@@ -1303,6 +1303,30 @@ impl AutomationBackend for BidiSession {
             .collect())
     }
 
+    fn get_all_cookies(&self, context: &str) -> Result<Vec<CookieModel>, KeresError> {
+        let result = self
+            .client
+            .command("storage.getCookies", serde_json::json!({ "filter": {} }))
+            .or_else(|_| {
+                self.client.command(
+                    "storage.getCookies",
+                    serde_json::json!({
+                        "filter": {},
+                        "partition": { "type": "context", "context": context }
+                    }),
+                )
+            })?;
+        let cookies = result
+            .get("cookies")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(cookies
+            .into_iter()
+            .filter_map(|cookie| bidi_cookie_to_model(&cookie))
+            .collect())
+    }
+
     fn set_cookie(&self, context: &str, cookie: &CookieModel) -> Result<(), KeresError> {
         self.client.command(
             "storage.setCookie",

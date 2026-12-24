@@ -20,11 +20,30 @@ export type CloudSessionState = "pending" | "active" | "closed" | "expired";
 
 export type CloudConnectionMode = "automatic" | "fixed";
 
+export interface CloudInteractiveLaunch {
+  profileId: string;
+  loginUrl: string;
+  mobile: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+  viewportDpr: number;
+  x11Mode: string;
+  transport: "selkies" | "novnc";
+  streamOrigin: string;
+  bundleId: string;
+  bundleDownloadPath: string;
+  bundleSource?: "desktop" | "cloud" | "";
+  workspaceId: string;
+  imageVersion: string;
+  maxMinutes?: number;
+}
+
 export interface CloudMachine {
   machineId: string;
   accountId: string;
   orgId: string;
   workspaceId: string;
+  /** `fly` (managed) or `byo` (self-hosted runner). */
   provider: string;
   providerMachineId: string;
   volumeId: string;
@@ -42,6 +61,8 @@ export interface CloudMachine {
   fixedIp?: string;
   /** Fly app that owns this machine. Fixed-IP workspaces get their own app. */
   workspaceAppName?: string;
+  /** Public HTTPS origin of a self-hosted runner used for browser streaming. */
+  publicBaseUrl?: string;
   /** Last time fixed-IP/network usage was settled, in epoch milliseconds. */
   networkBilledAtMs?: number;
   state: CloudMachineState;
@@ -141,6 +162,8 @@ export interface CloudJob {
   /** Latest durable runner phase reported with a heartbeat. */
   progressPhase?: string;
   progressUpdatedAtMs?: number;
+  /** Private failure screenshot/URL/profile context for page recovery. */
+  failureContext?: Record<string, unknown> | null;
 }
 
 export interface CloudUsageEntry {
@@ -201,6 +224,8 @@ export interface CloudBundle {
   keyEnvelope: CloudKeyEnvelope;
   /** Where this bundle came from. Cloud bundles carry browser state changes. */
   source?: "desktop" | "cloud";
+  /** Workspace bundles include tasks/workflows; profile bundles only carry browser state. */
+  bundleScope?: "workspace" | "profile";
   /** Bundle this cloud-state upload was based on (stale-upload protection). */
   baseBundleId?: string;
   createdAtMs: number;
@@ -234,8 +259,32 @@ export interface CloudSession {
   /** Safe failure code/message reported by the runner. */
   errorCode?: string;
   errorMessage?: string;
+  /** Non-secret launch configuration for self-hosted interactive sessions. */
+  launchConfig?: CloudInteractiveLaunch | null;
+  /** When a BYO runner claimed this interactive session for execution. */
+  runnerClaimedAtMs?: number;
+  /** Runner-reported save phase (e.g. capturing, uploading, retrying, saved). */
+  saveProgress?: string;
+  saveProgressAtMs?: number;
+  /** Set by retry-save so a still-running runner re-uploads its saved bundle. */
+  saveRetryRequestedAtMs?: number;
   createdAtMs: number;
 }
+
+export interface CloudWorkspaceSettings {
+  accountId: string;
+  workspaceId: string;
+  maxJobMinutes: number;
+  browserSessionMinutes: number;
+  defaultProfileId: string;
+  updatedAtMs: number;
+}
+
+export const CLOUD_SETTINGS_DEFAULTS = {
+  maxJobMinutes: 5,
+  browserSessionMinutes: 30,
+  defaultProfileId: "",
+};
 
 export interface CloudCaps {
   monthlyMinutes: number;

@@ -56,6 +56,15 @@ export interface CloudJob {
   summary: string;
   progressPhase?: string;
   progressUpdatedAtMs?: number;
+  failureContext?: {
+    profileId?: string;
+    failureUrl?: string;
+    startUrl?: string;
+    screenshotPath?: string;
+    summary?: string;
+    errorCode?: string;
+    capturedAtMs?: number;
+  } | null;
   createdAtMs: number;
   startedAtMs: number | null;
   finishedAtMs: number | null;
@@ -105,8 +114,18 @@ export interface CloudProfile {
   engine: string;
 }
 
+export interface CloudWorkspaceSettings {
+  accountId: string;
+  workspaceId: string;
+  maxJobMinutes: number;
+  browserSessionMinutes: number;
+  defaultProfileId: string;
+  updatedAtMs: number;
+}
+
 export interface CloudStatus {
   enabled: boolean;
+  settings?: CloudWorkspaceSettings;
   machines: CloudMachine[];
   profiles?: CloudProfile[];
   jobs: CloudJob[];
@@ -148,6 +167,8 @@ export interface CloudTask {
 
 export interface RemoteLogin {
   sessionId: string;
+  transport?: "selkies" | "novnc";
+  streamUrl?: string;
   viewUrl: string;
   websocketUrl?: string;
   controlUrl?: string;
@@ -225,4 +246,9 @@ export interface RemoteLoginStatus {
   stateStatus?: string;
   stateError?: string;
   stateSavedAtMs?: number;
+  streamAvailable?: boolean;
+  streamErrorCode?: string;
+  streamErrorMessage?: string;
+  saveProgress?: string;
+  saveRetryAvailable?: boolean;
 }

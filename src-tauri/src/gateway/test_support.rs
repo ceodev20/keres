@@ -109,6 +109,7 @@ impl GatewayFakeBackend {
             startup_url: None,
             headless: true,
             auto_restart: false,
+            chromium_browser: String::new(),
             status: ProfileState::Running,
             runtime_id: None,
             error: None,
@@ -309,7 +310,8 @@ impl ToolBackend for GatewayFakeBackend {
             data_dir: String::new(),
             created_at_ms: 0,
             updated_at_ms: 0,
-        };
+                chromium_browser: String::new(),
+            };
         self.profiles
             .lock()
             .expect("profiles poisoned")

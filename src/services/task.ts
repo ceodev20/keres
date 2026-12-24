@@ -80,6 +80,29 @@ export function getAttempt(taskId: string, attemptId: string): Promise<AttemptRe
   return invoke("task_attempt_get", { taskId, attemptId });
 }
 
+export interface AttemptFailureArtifact {
+  executionId: string;
+  profileId: string;
+  failureUrl: string;
+  startUrl: string;
+  errorCode: string;
+  summary: string;
+  capturedAtMs: number;
+  screenshotMime: string;
+  screenshotBase64: string;
+}
+
+export function getAttemptFailureArtifact(
+  taskId: string,
+  attemptId: string,
+): Promise<AttemptFailureArtifact> {
+  return invoke("task_attempt_failure_artifact", { taskId, attemptId });
+}
+
+export function openAttemptFailurePage(taskId: string, attemptId: string): Promise<string> {
+  return invoke("task_attempt_open_failure", { taskId, attemptId });
+}
+
 /** Delivery history for one task (decoupled from task status). */
 export function taskDeliveries(taskId: string): Promise<DeliveryRecord[]> {
   return invoke("task_deliveries", { taskId });

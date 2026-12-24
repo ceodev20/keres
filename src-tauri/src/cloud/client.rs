@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use crate::errors::{ErrorCategory, KeresError};
 
-use super::model::{ClaimResponse, ClaimedJob, Heartbeat, JobResult, MachineStatus};
+use super::model::{
+    ClaimResponse, ClaimedJob, Heartbeat, InteractiveClaimResponse, InteractiveSession,
+    InteractiveSessionStatus, JobResult, MachineStatus,
+};
 
 #[derive(Debug, Clone)]
 pub struct CloudClientConfig {
@@ -55,6 +58,49 @@ impl CloudClient {
             .set("content-type", "application/json")
     }
 
+    pub fn control_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn machine_token(&self) -> &str {
+        &self.machine_token
+    }
+
+    pub fn machine_id(&self) -> &str {
+        &self.machine_id
+    }
+
+    /// Claims a pending interactive browser session for a self-hosted runner.
+    pub fn claim_interactive(&self) -> Result<Option<InteractiveSession>, KeresError> {
+        let response = self
+            .request("POST", "/v1/cloud/runner/interactive/claim")
+            .timeout(Duration::from_secs(15))
+            .send_json(serde_json::json!({}))
+            .map_err(transport_error)?;
+        let claim = response
+            .into_json::<InteractiveClaimResponse>()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))?;
+        Ok(claim.session)
+    }
+
+    /// Reads the current state of an interactive session for close polling.
+    pub fn session_status(&self, session_id: &str) -> Result<InteractiveSessionStatus, KeresError> {
+        let response = self
+            .request(
+                "GET",
+                &format!(
+                    "/v1/cloud/runner/sessions/{}/status",
+                    encode_query(session_id)
+                ),
+            )
+            .timeout(Duration::from_secs(10))
+            .call()
+            .map_err(transport_error)?;
+        response
+            .into_json::<InteractiveSessionStatus>()
+            .map_err(|error| cloud_error("CLOUD_PROTOCOL_ERROR", &error.to_string()))
+    }
+
     /// Managed integrations transport for this job (ADR-072). Delivery runs
     /// with the machine token plus the short-lived job token, so the backend
     /// can execute under the account that owns this job without escrowing any
@@ -78,10 +124,12 @@ impl CloudClient {
         runner_version: &str,
         image_version: &str,
     ) -> Result<MachineStatus, KeresError> {
+        let public_base_url = std::env::var("KERES_PUBLIC_URL").unwrap_or_default();
         let body = serde_json::json!({
             "runnerVersion": runner_version,
             "imageVersion": image_version,
             "taskSchemaVersion": crate::tasks::model::TASK_SCHEMA_VERSION,
+            "publicBaseUrl": public_base_url,
         });
         let response = self
             .request("POST", "/v1/cloud/runner/ready")
@@ -226,6 +274,7 @@ impl CloudClient {
                 "keyMode": "escrow",
                 "dataKeyB64": data_key_b64,
                 "source": "cloud",
+                "bundleScope": "profile",
                 "sessionId": session_id,
             }))
             .map_err(transport_error)?
@@ -347,6 +396,30 @@ impl CloudClient {
         Ok(())
     }
 
+    /// Reports save progress while the session remains in `saving` state.
+    pub fn mark_session_state_progress(
+        &self,
+        session_id: &str,
+        progress: &str,
+    ) -> Result<(), KeresError> {
+        self.request(
+            "POST",
+            &format!(
+                "/v1/cloud/runner/sessions/{}/state",
+                encode_query(session_id)
+            ),
+        )
+        .timeout(Duration::from_secs(10))
+        .send_json(serde_json::json!({
+            "bundleId": "",
+            "status": "saving",
+            "errorMessage": "",
+            "progress": progress,
+        }))
+        .map_err(transport_error)?;
+        Ok(())
+    }
+
     /// Uploads a task artifact into the account's Cloud Files namespace.
     /// The machine token authorizes the same account as the desktop session.
     pub fn upload_artifact(
@@ -432,10 +505,37 @@ fn normalize_base_url(raw: &str) -> Result<String, KeresError> {
 
 fn transport_error(error: ureq::Error) -> KeresError {
     match error {
-        ureq::Error::Status(status, _) => cloud_error(
-            "CLOUD_CONTROL_UNAVAILABLE",
-            &format!("control plane returned HTTP {status}"),
-        ),
+        ureq::Error::Status(status, response) => {
+            let text = response.into_string().unwrap_or_default();
+            let parsed: Option<serde_json::Value> = serde_json::from_str(&text).ok();
+            let code = parsed
+                .as_ref()
+                .and_then(|value| value.get("code"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("");
+            let message = parsed
+                .as_ref()
+                .and_then(|value| value.get("message"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("control plane returned HTTP {status}"));
+            match code {
+                "CLOUD_PROFILE_CONFLICT" => return cloud_error("CLOUD_PROFILE_CONFLICT", &message),
+                "CLOUD_SESSION_EXPIRED" => return cloud_error("CLOUD_SESSION_EXPIRED", &message),
+                "CLOUD_SESSION_CLOSED" => return cloud_error("CLOUD_SESSION_CLOSED", &message),
+                "CLOUD_UNAUTHORIZED" => return cloud_error("CLOUD_UNAUTHORIZED", &message),
+                "CLOUD_PROFILE_STATE_UNREADABLE" => {
+                    return cloud_error("CLOUD_PROFILE_STATE_UNREADABLE", &message)
+                }
+                "CLOUD_RUNNER_OUTDATED" => return cloud_error("CLOUD_RUNNER_OUTDATED", &message),
+                "CLOUD_BUSY" => return cloud_error("CLOUD_BUSY", &message),
+                _ => {}
+            }
+            cloud_error(
+                "CLOUD_CONTROL_UNAVAILABLE",
+                &format!("control plane returned HTTP {status}: {message}"),
+            )
+        }
         ureq::Error::Transport(error) => cloud_error(
             "CLOUD_CONTROL_UNAVAILABLE",
             &format!("control plane unreachable: {error}"),

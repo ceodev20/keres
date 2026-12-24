@@ -2182,6 +2182,7 @@ pub(crate) fn execute_recorder_upload_tool(
         id: call.id.clone(),
         name: call.name.clone(),
         arguments: rewritten,
+        thought_signature: None,
     };
     let (text, mut action) =
         execute_recorder_browser_tool(automation, session_id, page_id, &resolved_call);
@@ -10936,6 +10937,7 @@ pub fn playback_recording_with_ai(
                     id: format!("app_{seq}"),
                     name: RECORDER_EXECUTE_TOOL.to_string(),
                     arguments: payload,
+                    thought_signature: None,
                 };
                 let allow_destructive = step
                     .meta
@@ -12472,6 +12474,7 @@ mod tests {
             id: "call_1".to_string(),
             name: name.to_string(),
             arguments,
+            thought_signature: None,
         }
     }
 
@@ -15379,6 +15382,7 @@ mod tests {
                 id: "call_1".to_string(),
                 name: name.to_string(),
                 arguments: args,
+                thought_signature: None,
             };
         // Escape attempts are refused, never resolved outside.
         for evil in ["../evil.txt", "/abs/path.txt", "..", ""] {

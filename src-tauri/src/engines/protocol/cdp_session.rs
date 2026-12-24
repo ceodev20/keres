@@ -1654,22 +1654,58 @@ impl AutomationBackend for CdpSession {
         self.cookies_for_url(target_id, url)
     }
 
+    fn get_all_cookies(&self, target_id: &str) -> Result<Vec<CookieModel>, KeresError> {
+        let result = self.command_on(target_id, "Storage.getCookies", serde_json::json!({}))?;
+        let cookies = result
+            .get("cookies")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        Ok(cookies
+            .into_iter()
+            .filter_map(|cookie| cdp_cookie_to_model(&cookie))
+            .collect())
+    }
+
     fn set_cookie(&self, target_id: &str, cookie: &CookieModel) -> Result<(), KeresError> {
-        let url = self.evaluate_value(target_id, "location.href")?;
-        let url = url.as_str().unwrap_or_default();
-        self.command_on(
-            target_id,
-            "Network.setCookie",
-            serde_json::json!({
-                "name": cookie.name,
-                "value": cookie.value,
-                "url": url,
-                "domain": cookie.domain,
-                "path": cookie.path,
-                "secure": cookie.secure,
-                "httpOnly": cookie.http_only
-            }),
-        )?;
+        let host = cookie.domain.trim_start_matches('.');
+        if host.is_empty() {
+            return Err(KeresError::script_error("cookie has no domain"));
+        }
+        let scheme = if cookie.secure { "https" } else { "http" };
+        let path = if cookie.path.is_empty() {
+            "/"
+        } else {
+            cookie.path.as_str()
+        };
+        let mut params = serde_json::json!({
+            "name": cookie.name,
+            "value": cookie.value,
+            "url": format!("{scheme}://{host}{path}"),
+            "path": path,
+            "secure": cookie.secure,
+            "httpOnly": cookie.http_only
+        });
+        if cookie.domain.starts_with('.') {
+            params["domain"] = serde_json::Value::String(cookie.domain.clone());
+        }
+        if let Some(same_site) = cookie.same_site.as_deref() {
+            let normalized = match same_site.to_ascii_lowercase().as_str() {
+                "strict" => "Strict",
+                "lax" => "Lax",
+                "none" => "None",
+                _ => "",
+            };
+            if !normalized.is_empty() {
+                params["sameSite"] = serde_json::Value::String(normalized.to_string());
+            }
+        }
+        if let Some(expires_ms) = cookie.expires_ms {
+            if expires_ms > 0 {
+                params["expires"] = serde_json::json!(expires_ms as f64 / 1000.0);
+            }
+        }
+        self.command_on(target_id, "Network.setCookie", params)?;
         Ok(())
     }
 

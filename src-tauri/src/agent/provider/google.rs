@@ -157,15 +157,21 @@ impl GoogleAdapter {
                         push("model", serde_json::json!({"text": message.text}));
                     }
                     for call in &message.tool_calls {
-                        push(
-                            "model",
-                            serde_json::json!({
-                                "functionCall": {
-                                    "name": call.name,
-                                    "args": call.arguments,
-                                },
-                            }),
-                        );
+                        let mut part = serde_json::json!({
+                            "functionCall": {
+                                "name": call.name,
+                                "args": call.arguments,
+                            },
+                        });
+                        if let Some(signature) = call
+                            .thought_signature
+                            .as_deref()
+                            .filter(|value| !value.is_empty())
+                        {
+                            part["thoughtSignature"] =
+                                serde_json::Value::String(signature.to_string());
+                        }
+                        push("model", part);
                     }
                 }
                 ChatRole::ToolResult => push(
@@ -232,13 +238,22 @@ impl GoogleAdapter {
                     .get("name")
                     .and_then(|name| name.as_str())
                     .ok_or_else(|| invalid_response("functionCall has no name"))?;
+                let signature = part
+                    .get("thoughtSignature")
+                    .or_else(|| part.get("thought_signature"))
+                    .or_else(|| call.get("thoughtSignature"))
+                    .or_else(|| call.get("thought_signature"))
+                    .and_then(|value| value.as_str())
+                    .filter(|value| !value.is_empty())
+                    .map(|value| value.to_string());
                 response.tool_calls.push(NormalizedToolCall {
-                    id: format!("{name}_0"),
+                    id: format!("{name}_{}", response.tool_calls.len()),
                     name: name.to_string(),
                     arguments: call
                         .get("args")
                         .cloned()
                         .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
+                    thought_signature: signature,
                 });
             }
         }
@@ -327,6 +342,7 @@ mod tests {
                         id: "snapshot_0".to_string(),
                         name: "snapshot".to_string(),
                         arguments: serde_json::json!({"level": "standard"}),
+                        thought_signature: None,
                     }],
                 ),
                 ChatMessage::tool_result("snapshot_0", "snapshot", "{\"title\":\"Inbox\"}"),
@@ -411,5 +427,43 @@ mod tests {
         assert_eq!(response.tool_calls[0].name, "click");
         assert_eq!(response.tool_calls[0].arguments["ref"], "el_3");
         assert_eq!(response.input_tokens, Some(40));
+    }
+
+    #[test]
+    fn preserves_thought_signature_when_replaying_function_calls() {
+        let body = serde_json::json!({
+            "candidates": [{
+                "content": {"parts": [
+                    {
+                        "functionCall": {"name": "click", "args": {"ref": "el_3"}},
+                        "thoughtSignature": "sig-abc"
+                    }
+                ]}
+            }]
+        })
+        .to_string();
+        let response = GoogleAdapter::parse_response(&body).unwrap();
+        assert_eq!(
+            response.tool_calls[0].thought_signature.as_deref(),
+            Some("sig-abc")
+        );
+        let request = ChatRequest {
+            model: "gemini-2.5-flash".to_string(),
+            system: String::new(),
+            messages: vec![
+                ChatMessage::user("click it"),
+                ChatMessage::assistant_with_tool_calls("", response.tool_calls.clone()),
+                ChatMessage::tool_result("click_0", "click", "ok"),
+            ],
+            tools: Vec::new(),
+            max_tokens: 128,
+            temperature: None,
+            timeout_secs: None,
+        };
+        let payload = GoogleAdapter::new().build_payload(&request);
+        assert_eq!(
+            payload["contents"][1]["parts"][0]["thoughtSignature"],
+            "sig-abc"
+        );
     }
 }

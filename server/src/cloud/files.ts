@@ -160,7 +160,7 @@ const MIME_BY_EXTENSION: Record<string, string> = {
   zip: "application/zip",
 };
 
-function contentTypeFor(path: string): string {
+export function contentTypeFor(path: string): string {
   const ext = nameOf(path).split(".").pop()?.toLowerCase() ?? "";
   return MIME_BY_EXTENSION[ext] ?? "application/octet-stream";
 }
@@ -284,7 +284,9 @@ export async function putCloudFile(
     throw new CloudError("CLOUD_FILES_QUOTA_EXCEEDED", "Cloud file storage is full.", 413);
   }
   const key = fileKey(accountId, workspaceId, path);
-  const safeType = (contentType ?? "").split(";")[0].trim().slice(0, 120) || contentTypeFor(path);
+  const supplied = (contentType ?? "").split(";")[0].trim().slice(0, 120);
+  const safeType =
+    !supplied || supplied === "application/octet-stream" ? contentTypeFor(path) : supplied;
   const object = await bucket.put(key, bytes, {
     httpMetadata: { contentType: safeType },
     customMetadata: { path, uploadedAt: String(Date.now()) },

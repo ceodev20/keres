@@ -171,6 +171,8 @@ pub struct NormalizedToolCall {
     pub id: String,
     pub name: String,
     pub arguments: serde_json::Value,
+    /// Provider-specific opaque signature attached to a tool-call part.
+    pub thought_signature: Option<String>,
 }
 
 /// Model output, normalized. `text` carries prose; tool calls carry actions.

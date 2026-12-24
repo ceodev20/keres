@@ -9,7 +9,6 @@ import { MobileAlerts } from "./pages/mobile/Alerts";
 import { BrowserSession } from "./pages/mobile/BrowserSession";
 import { MobileCloud } from "./pages/mobile/Cloud";
 import { MobileHome } from "./pages/mobile/Home";
-import { MobileSchedules } from "./pages/mobile/Schedules";
 import { MobileWork } from "./pages/mobile/Work";
 import { MobileSettings } from "./pages/mobile/Settings";
 import { MobileShell } from "./pages/mobile/Shell";
@@ -37,8 +36,8 @@ export default function App() {
         <Route path="home" element={<MobileHome />} />
         <Route path="cloud" element={<MobileCloud />} />
         <Route path="work" element={<MobileWork />} />
-        <Route path="schedules" element={<MobileSchedules />} />
-        <Route path="schedules/:scheduleId" element={<MobileSchedules />} />
+        <Route path="schedules" element={<Navigate to="/mobile/work?tab=schedules" replace />} />
+        <Route path="schedules/:scheduleId" element={<Navigate to="/mobile/work?tab=schedules" replace />} />
         <Route path="alerts" element={<MobileAlerts />} />
         <Route path="settings" element={<MobileSettings />} />
         <Route path="session" element={<BrowserSession />} />

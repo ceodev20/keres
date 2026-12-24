@@ -49,6 +49,7 @@ fn config_for(engine: Engine, runtime_id: &str) -> RuntimeConfig {
         startup_url: None,
         environment: None,
         downloads_dir: None,
+        chromium_browser: None,
         resource_limits: ResourceLimits::default(),
     }
 }

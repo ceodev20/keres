@@ -995,7 +995,7 @@ fn live_record_replay_contract() {
             engine: Some(profile_engine),
             headless: Some(!headed),
             ..Default::default()
-        })
+            })
         .expect("create hermetic profile");
     println!(
         "[contract:{engine_name}] launching profile {} ...",
@@ -1785,7 +1785,7 @@ fn live_replay_emailnator_on_engine() {
             engine: Some(profile_engine),
             headless: Some(true),
             ..Default::default()
-        })
+            })
         .expect("create hermetic profile");
     profiles.launch(&created.id).expect("profile launch");
     let runtime = {
@@ -1949,7 +1949,7 @@ fn live_extract_email_body() {
             engine: Some(profile_engine),
             headless: Some(true),
             ..Default::default()
-        })
+            })
         .expect("create profile");
     println!(
         "[diag-extract:{engine_name}] launching profile {} ...",
@@ -4216,7 +4216,7 @@ fn live_copy_condition_frame_smoke() {
             engine: Some(profile_engine),
             headless: Some(!headed),
             ..Default::default()
-        })
+            })
         .expect("create profile");
     profiles.launch(&created.id).expect("launch");
     let runtime = {

@@ -1422,6 +1422,7 @@ pub fn open_profile(ctx: &Ctx, target: &str) -> Result<(), CliError> {
                 startup_url: None,
                 headless: None,
                 auto_restart: None,
+                chromium_browser: None,
             };
             let created = ctx.core.enterprise.guarded(
                 "cli.profile.create",

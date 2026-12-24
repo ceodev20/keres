@@ -118,6 +118,30 @@ impl RuntimeManager {
         startup_url: Option<String>,
         environment: Option<crate::fingerprint::manifest::EnvironmentManifest>,
     ) -> Result<RuntimeDescriptor, KeresError> {
+        self.create_runtime_with_browser(
+            engine,
+            profile_id,
+            profile_data_dir,
+            proxy_url,
+            headless,
+            startup_url,
+            environment,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_runtime_with_browser(
+        &self,
+        engine: Engine,
+        profile_id: Option<String>,
+        profile_data_dir: Option<std::path::PathBuf>,
+        proxy_url: Option<String>,
+        headless: bool,
+        startup_url: Option<String>,
+        environment: Option<crate::fingerprint::manifest::EnvironmentManifest>,
+        chromium_browser: Option<String>,
+    ) -> Result<RuntimeDescriptor, KeresError> {
         self.deny_if_suspended()?;
         crate::runtime::resources::validate(&self.limits)?;
 
@@ -156,6 +180,7 @@ impl RuntimeManager {
             headless,
             startup_url,
             environment,
+            chromium_browser,
         ));
 
         self.registry.register(Arc::clone(&runtime));
@@ -194,6 +219,7 @@ impl RuntimeManager {
             proxy_url: runtime.proxy_url.clone(),
             headless: runtime.headless,
             startup_url: runtime.startup_url.clone(),
+            chromium_browser: runtime.chromium_browser.clone(),
             environment: runtime.environment.clone(),
             downloads_dir: self.downloads_dir(),
             resource_limits: runtime.limits,

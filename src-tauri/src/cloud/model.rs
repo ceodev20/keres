@@ -27,6 +27,12 @@ pub struct ClaimedJob {
     #[serde(default)]
     pub download_path: Option<String>,
     #[serde(default)]
+    pub profile_bundle_id: Option<String>,
+    #[serde(default)]
+    pub profile_bundle_key: Option<String>,
+    #[serde(default)]
+    pub profile_download_path: Option<String>,
+    #[serde(default)]
     pub deadline_ms: u64,
     /// Earliest instant this occurrence may execute (its scheduled time).
     #[serde(default)]
@@ -50,6 +56,8 @@ pub struct JobResult {
     pub summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_context: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +65,73 @@ pub struct JobResult {
 pub struct Heartbeat {
     pub phase: String,
     pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveSession {
+    pub session_id: String,
+    #[serde(default)]
+    pub profile_id: String,
+    #[serde(default)]
+    pub login_url: String,
+    #[serde(default)]
+    pub mobile: bool,
+    #[serde(default)]
+    pub viewport_width: u32,
+    #[serde(default)]
+    pub viewport_height: u32,
+    #[serde(default)]
+    pub viewport_dpr: f64,
+    #[serde(default)]
+    pub x11_mode: String,
+    #[serde(default)]
+    pub transport: String,
+    #[serde(default)]
+    pub stream_origin: String,
+    #[serde(default)]
+    pub bundle_id: String,
+    #[serde(default)]
+    pub bundle_download_path: String,
+    #[serde(default)]
+    pub bundle_source: String,
+    #[serde(default)]
+    pub bundle_key: String,
+    #[serde(default)]
+    pub workspace_id: String,
+    #[serde(default)]
+    pub image_version: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveClaimResponse {
+    #[serde(default)]
+    pub session: Option<InteractiveSession>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InteractiveSessionStatus {
+    #[serde(default)]
+    pub session_id: String,
+    pub state: String,
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub state_status: String,
+    #[serde(default)]
+    pub state_error: String,
+    #[serde(default)]
+    pub error_code: String,
+    #[serde(default)]
+    pub error_message: String,
+    #[serde(default)]
+    pub save_progress: String,
+    #[serde(default)]
+    pub save_retry_requested_at_ms: u64,
+    #[serde(default)]
+    pub latest_bundle_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

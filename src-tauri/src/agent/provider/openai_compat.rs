@@ -243,6 +243,7 @@ impl OpenAiCompatAdapter {
                         .to_string(),
                     name: name.to_string(),
                     arguments,
+                    thought_signature: None,
                 });
             }
         }
@@ -556,6 +557,7 @@ mod tests {
                         id: "call_1".to_string(),
                         name: "navigate".to_string(),
                         arguments: serde_json::json!({"url": "https://example.com"}),
+                        thought_signature: None,
                     }],
                 ),
                 ChatMessage::tool_result("call_1", "navigate", "{\"ok\":true}"),

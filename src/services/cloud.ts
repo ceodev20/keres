@@ -16,6 +16,7 @@ import type {
   CloudSyncResult,
   CloudEnrollResult,
   CloudProfilePullResult,
+  CloudWorkspaceSettings,
   TaskDefinition,
 } from "../types";
 import { activateTask, clearSchedule, deleteTask, duplicateTask, getTask, listTasks, pauseSchedule } from "./task";
@@ -82,6 +83,22 @@ export function getCloudStatus(workspaceId?: string): Promise<CloudStatus> {
   });
 }
 
+export function getCloudSettings(workspaceId?: string): Promise<CloudWorkspaceSettings> {
+  return invoke("cloud_get_settings", {
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+  });
+}
+
+export function updateCloudSettings(
+  input: Partial<Pick<CloudWorkspaceSettings, "maxJobMinutes" | "browserSessionMinutes" | "defaultProfileId">>,
+  workspaceId?: string,
+): Promise<CloudWorkspaceSettings> {
+  return invoke("cloud_update_settings", {
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+    input,
+  });
+}
+
 const REQUIRED_RUNNER_SCHEMA = 5;
 
 /** Refuse to copy or queue work the deployed runner cannot deserialize. */
@@ -125,12 +142,18 @@ export function enableCloud(
   });
 }
 
-export function disableCloud(machineId: string): Promise<void> {
-  return invoke("cloud_disable", { machineId });
+export function disableCloud(machineId: string, workspaceId?: string): Promise<void> {
+  return invoke("cloud_disable", {
+    machineId,
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+  });
 }
 
-export function removeCloud(machineId: string): Promise<void> {
-  return invoke("cloud_remove", { machineId });
+export function removeCloud(machineId: string, workspaceId?: string): Promise<void> {
+  return invoke("cloud_remove", {
+    machineId,
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+  });
 }
 
 export function runTaskInCloud(taskId: string, profileGroupId: string): Promise<CloudJob> {
@@ -498,7 +521,7 @@ export function openCloudRemoteLogin(
   machineId: string,
   profileId: string,
   loginUrl = "about:blank",
-  viewport?: { width: number; height: number },
+  viewport?: { width: number; height: number; dpr?: number },
 ): Promise<CloudRemoteLogin> {
   return invoke("cloud_remote_login", {
     machineId,
@@ -506,6 +529,7 @@ export function openCloudRemoteLogin(
     loginUrl,
     viewportWidth: viewport?.width,
     viewportHeight: viewport?.height,
+    viewportDpr: viewport?.dpr,
   });
 }
 
@@ -516,8 +540,15 @@ export function getCloudRemoteLoginStatus(
   return invoke("cloud_remote_login_status", { sessionId, token });
 }
 
-export function closeCloudRemoteLogin(sessionId: string): Promise<void> {
-  return invoke("cloud_close_remote_login", { sessionId });
+export function closeCloudRemoteLogin(sessionId: string, skipSave = false): Promise<void> {
+  return invoke("cloud_close_remote_login", { sessionId, skipSave });
+}
+
+export function retryCloudRemoteLogin(
+  sessionId: string,
+  token: string,
+): Promise<CloudRemoteLoginStatus> {
+  return invoke("cloud_retry_remote_login", { sessionId, token });
 }
 
 export function syncCloudProfile(

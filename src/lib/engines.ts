@@ -1,4 +1,11 @@
-import type { Engine, PinnedOs, ProfileDevice, ProfileEnvironment, ProfileEngine } from "../types";
+import type {
+  Engine,
+  PinnedOs,
+  ProfileDescriptor,
+  ProfileDevice,
+  ProfileEnvironment,
+  ProfileEngine,
+} from "../types";
 
 export interface BrowserChoice {
   id: ProfileEngine;
@@ -50,6 +57,32 @@ export const RUNTIME_ENGINE_LABELS: Record<Engine, string> = {
   gecko: "Firefox",
   camoufox: "Camoufox",
 };
+
+export const CHROMIUM_BROWSER_LABELS: Record<string, string> = {
+  managed: "Keres Chromium",
+  chrome: "Google Chrome",
+  edge: "Microsoft Edge",
+  chromium: "Chromium",
+  brave: "Brave",
+  env: "Configured Chromium",
+};
+
+export function chromiumBrowserLabel(id: string | null | undefined): string {
+  const normalized = (id ?? "").trim().toLowerCase();
+  if (!normalized || normalized === "automatic" || normalized === "recommended") {
+    return "Chromium (Automatic)";
+  }
+  return CHROMIUM_BROWSER_LABELS[normalized] ?? `Chromium (${id?.trim()})`;
+}
+
+export function profileBrowserLabel(
+  profile: Pick<ProfileDescriptor, "engine" | "chromiumBrowser">,
+): string {
+  if (profile.engine !== "chromium") {
+    return ENGINE_LABELS[profile.engine] ?? "Automatic";
+  }
+  return chromiumBrowserLabel(profile.chromiumBrowser);
+}
 
 export interface IdentityPresetChoice {
   id: Exclude<ProfileEnvironment, "custom"> | ProfileEnvironment;

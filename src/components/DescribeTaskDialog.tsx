@@ -4,6 +4,7 @@ import { AlertCircle, FileUp, Loader2, Sparkles } from "lucide-react";
 
 import { Button, Field, Input, Modal, Select, Textarea, toast } from "./ui";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
+import { profileBrowserLabel } from "../lib/engines";
 import { isProviderLive } from "../lib/providers";
 import { DESCRIBE_TEMPLATES } from "../lib/describeTemplates";
 import { useAgentStore } from "../stores/agentStore";
@@ -509,7 +510,7 @@ export function DescribeTaskDialog({
                 {profiles.length === 0 ? <option value="">No profiles yet</option> : null}
                 {profiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.name}
+                    {profile.name} · {profileBrowserLabel(profile)}
                   </option>
                 ))}
               </Select>

@@ -784,7 +784,7 @@ impl AutomationManager {
                 Ok(None)
             }
             AutomationOperation::ExportStorageState { .. } => {
-                let cookies = backend.get_cookies(page)?;
+                let cookies = backend.get_all_cookies(page)?;
                 let origin = page_origin(backend, page);
                 let local: Vec<StorageEntry> = backend.get_storage(page, StorageType::Local)?;
                 let session: Vec<StorageEntry> = backend.get_storage(page, StorageType::Session)?;

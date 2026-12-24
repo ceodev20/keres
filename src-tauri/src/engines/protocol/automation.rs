@@ -315,6 +315,10 @@ pub trait AutomationBackend: Send {
         Err(self.unsupported("cookies"))
     }
 
+    fn get_all_cookies(&self, native_page_id: &str) -> Result<Vec<CookieModel>, KeresError> {
+        self.get_cookies(native_page_id)
+    }
+
     fn set_cookie(&self, _native_page_id: &str, _cookie: &CookieModel) -> Result<(), KeresError> {
         Err(self.unsupported("cookies"))
     }

@@ -77,7 +77,7 @@ pub fn create_bundle(
     provider_keys: &[(String, String)],
     output: &Path,
 ) -> Result<CreatedBundle, KeresError> {
-    create_bundle_internal(storage, passphrase, provider_keys, None, output)
+    create_bundle_internal(storage, passphrase, provider_keys, None, true, output)
 }
 
 /// Builds a bundle containing one profile plus the workspace task/agent data.
@@ -97,7 +97,41 @@ pub fn create_profile_bundle(
     if !safe {
         return Err(cloud_error("CLOUD_INVALID_BUNDLE", "invalid profile id"));
     }
-    create_bundle_internal(storage, passphrase, provider_keys, Some(profile_id), output)
+    create_bundle_internal(
+        storage,
+        passphrase,
+        provider_keys,
+        Some(profile_id),
+        true,
+        output,
+    )
+}
+
+/// Builds a profile-only bundle for interactive cloud browser state saves.
+/// It excludes workspace tasks/agents/recordings so closing a browser session
+/// never re-archives the whole workspace.
+pub fn create_profile_state_bundle(
+    storage: &StoragePaths,
+    passphrase: &Zeroizing<String>,
+    provider_keys: &[(String, String)],
+    profile_id: &str,
+    output: &Path,
+) -> Result<CreatedBundle, KeresError> {
+    let safe = !profile_id.is_empty()
+        && !profile_id.contains('/')
+        && !profile_id.contains('\\')
+        && !profile_id.contains("..");
+    if !safe {
+        return Err(cloud_error("CLOUD_INVALID_BUNDLE", "invalid profile id"));
+    }
+    create_bundle_internal(
+        storage,
+        passphrase,
+        provider_keys,
+        Some(profile_id),
+        false,
+        output,
+    )
 }
 
 fn create_bundle_internal(
@@ -105,6 +139,7 @@ fn create_bundle_internal(
     passphrase: &Zeroizing<String>,
     provider_keys: &[(String, String)],
     profile_id: Option<&str>,
+    include_workspace: bool,
     output: &Path,
 ) -> Result<CreatedBundle, KeresError> {
     const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
@@ -143,6 +178,8 @@ fn create_bundle_internal(
                     }
                     continue;
                 }
+            } else if !include_workspace {
+                continue;
             }
             add_directory(
                 &mut writer,
@@ -259,8 +296,9 @@ fn add_directory(
                     "workspace is too large for a cloud bundle",
                 ));
             }
+            let file_options = file_compression_options(options, &path);
             writer
-                .start_file(&zip_name, options)
+                .start_file(&zip_name, file_options)
                 .map_err(|error| cloud_error("CLOUD_BUNDLE_FAILED", &error.to_string()))?;
             let mut file = std::fs::File::open(&path)
                 .map_err(|error| KeresError::io("unable to read workspace file", error))?;
@@ -271,6 +309,48 @@ fn add_directory(
     Ok(())
 }
 
+fn file_compression_options(
+    options: zip::write::SimpleFileOptions,
+    path: &Path,
+) -> zip::write::SimpleFileOptions {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // Level-1 deflate is cheap for text/metadata; large binary stores (LevelDB
+    // tables, caches, media) are usually already compact and cost CPU to
+    // recompress on a small runner.
+    let store = matches!(
+        extension.as_str(),
+        "ldb"
+            | "sst"
+            | "log"
+            | "sqlite"
+            | "db"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "webp"
+            | "gif"
+            | "ico"
+            | "woff"
+            | "woff2"
+            | "pack"
+            | "bin"
+            | "dll"
+            | "so"
+            | "dylib"
+    );
+    if store {
+        options
+            .compression_method(zip::CompressionMethod::Stored)
+            .compression_level(None)
+    } else {
+        options
+    }
+}
+
 fn should_skip(name: &str) -> bool {
     matches!(
         name,
@@ -278,20 +358,150 @@ fn should_skip(name: &str) -> bool {
             | "Code Cache"
             | "GPUCache"
             | "DawnCache"
+            | "DawnGraphiteCache"
+            | "DawnWebGPUCache"
             | "ShaderCache"
             | "GrShaderCache"
             | "GraphiteDawnCache"
             | "Service Worker"
+            | "BrowserMetrics"
+            | "Crash Reports"
+            | "Crashpad"
+            | "component_crx_cache"
+            | "extensions_crx_cache"
+            | "GPUPersistentCache"
+            | "hyphen-data"
+            | "MEIPreload"
+            | "PKIMetadata"
+            | "Subresource Filter"
+            | "TrustTokenKeyCommitments"
+            | "OptimizationHints"
+            | "Safe Browsing"
+            | "Dictionaries"
+            | "Media Cache"
             | "logs"
             | "tmp"
             | ".tmp"
+            | "crashes"
+            | "minidumps"
             | "lock"
             | "LOCK"
+            | ".parentlock"
+            | "parent.lock"
             | "SingletonLock"
             | "SingletonSocket"
             | "SingletonCookie"
     )
 }
+pub fn profile_fingerprint(paths: &StoragePaths, profile_id: &str) -> Result<String, KeresError> {
+    use sha2::{Digest, Sha256};
+    let root = paths.profiles_dir.join(profile_id);
+    let mut files = Vec::new();
+    collect_fingerprint_files(&root, &root, &mut files)?;
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut hasher = Sha256::new();
+    for (relative, path) in files {
+        hasher.update(relative.as_bytes());
+        hasher.update([0]);
+        let metadata = std::fs::metadata(&path)
+            .map_err(|error| KeresError::io("unable to inspect profile file", error))?;
+        hasher.update(metadata.len().to_le_bytes());
+        let mut file = std::fs::File::open(&path)
+            .map_err(|error| KeresError::io("unable to read profile file", error))?;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            use std::io::Read as _;
+            let read = file
+                .read(&mut buffer)
+                .map_err(|error| KeresError::io("unable to read profile file", error))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        hasher.update([0]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+fn collect_fingerprint_files(
+    root: &Path,
+    current: &Path,
+    files: &mut Vec<(String, PathBuf)>,
+) -> Result<(), KeresError> {
+    let entries = match std::fs::read_dir(current) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(KeresError::io("unable to read profile directory", error)),
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if should_skip(&name)
+            || name.starts_with("LOG.")
+            || name.starts_with("MANIFEST-")
+            || name.ends_with("-journal")
+            || name.ends_with("-wal")
+            || name.ends_with("-shm")
+            || matches!(
+                name.as_str(),
+                "LOG"
+                    | "CURRENT"
+                    | "Current Session"
+                    | "Current Tabs"
+                    | "Last Session"
+                    | "Last Tabs"
+                    | "Session Storage"
+                    | "Sessions"
+                    | "Preferences"
+                    | "Secure Preferences"
+                    | "Local State"
+                    | "First Run"
+                    | "Last Version"
+                    | "Variations"
+                    | "Visited Links"
+                    | "Top Sites"
+                    | "Shortcuts"
+                    | "Network Persistent State"
+                    | "TransportSecurity"
+                    | "Reporting and NEL"
+                    | "Trust Tokens"
+                    | "Origin Bound Certs"
+                    | "QuotaManager"
+                    | "SharedStorage"
+            )
+        {
+            continue;
+        }
+        let let_ok = entry
+            .file_type()
+            .map(|kind| kind.is_symlink())
+            .unwrap_or(true);
+        if let_ok {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            collect_fingerprint_files(root, &path, files)?;
+        } else if entry
+            .file_type()
+            .map(|kind| kind.is_file())
+            .unwrap_or(false)
+        {
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            files.push((relative, path));
+        }
+    }
+    Ok(())
+}
+
 pub fn install_bundle(
     bundle_path: &Path,
     passphrase: Option<&Zeroizing<String>>,
@@ -312,7 +522,25 @@ pub fn install_profile_bundle(
         .map_err(|error| KeresError::io("unable to read cloud bundle", error))?;
     let payload = decode_payload(&bytes, passphrase)?;
     paths.ensure_dirs()?;
+    super::portable_state::clear(paths, profile_id);
+    let profile_root = paths.profiles_dir.join(profile_id);
+    if profile_root.exists() {
+        std::fs::remove_dir_all(&profile_root)
+            .map_err(|error| KeresError::io("unable to replace profile directory", error))?;
+    }
     extract_zip(&payload, paths, Some(profile_id), true)
+}
+
+pub fn install_profile_overlay_bundle(
+    bundle_path: &Path,
+    passphrase: Option<&Zeroizing<String>>,
+    paths: &StoragePaths,
+) -> Result<InstallReport, KeresError> {
+    let bytes = std::fs::read(bundle_path)
+        .map_err(|error| KeresError::io("unable to read cloud bundle", error))?;
+    let payload = decode_payload(&bytes, passphrase)?;
+    paths.ensure_dirs()?;
+    extract_zip(&payload, paths, None, true)
 }
 
 fn install_bundle_at(
@@ -428,6 +656,9 @@ fn extract_zip(
         if let Some(profile_id) = profile_id {
             let mut parts = relative.components();
             let first = parts.next().and_then(component_text);
+            if !matches!(first.as_deref(), Some("profiles") | Some("portable-state")) {
+                continue;
+            }
             if first.as_deref() == Some("profiles") {
                 let second = parts.next().and_then(component_text);
                 if second.as_deref() != Some(profile_id) {
@@ -665,6 +896,54 @@ mod tests {
             std::fs::read(target.profiles_dir.join("p2").join("Cookies")).unwrap(),
             b"keep"
         );
+    }
+
+    #[test]
+    fn profile_state_bundle_excludes_workspace_directories() {
+        let base = tempfile::tempdir().unwrap();
+        let source = StoragePaths::from_base(
+            base.path().join("source"),
+            base.path().join("cache"),
+            base.path().join("logs"),
+            base.path().join("temp"),
+        );
+        source.ensure_dirs().unwrap();
+        std::fs::create_dir_all(source.profiles_dir.join("p1").join("browser-data")).unwrap();
+        std::fs::write(
+            source
+                .profiles_dir
+                .join("p1")
+                .join("browser-data")
+                .join("Cookies"),
+            b"state",
+        )
+        .unwrap();
+        std::fs::write(
+            source
+                .profiles_dir
+                .join("p1")
+                .join("browser-data")
+                .join("Local Storage")
+                .join("big.bin"),
+            vec![7u8; 4096],
+        )
+        .unwrap();
+        std::fs::write(source.tasks_dir.join("task.json"), b"{}").unwrap();
+        std::fs::write(source.ai_files_dir.join("artifact.txt"), b"artifact").unwrap();
+        let passphrase = Zeroizing::new("bundle-test-key".to_string());
+        let output = base.path().join("state.kbundle");
+        create_profile_state_bundle(&source, &passphrase, &[], "p1", &output).unwrap();
+        let bytes = std::fs::read(&output).unwrap();
+        let payload = decode_payload(&bytes, Some(&passphrase)).unwrap();
+        let mut archive = zip::ZipArchive::new(Cursor::new(payload)).unwrap();
+        let names: Vec<String> = (0..archive.len())
+            .map(|index| archive.by_index(index).unwrap().name().to_string())
+            .collect();
+        assert!(names
+            .iter()
+            .any(|name| name.contains("profiles/p1/browser-data/Cookies")));
+        assert!(!names.iter().any(|name| name.starts_with("tasks/")));
+        assert!(!names.iter().any(|name| name.starts_with("ai_files/")));
     }
 
     #[test]

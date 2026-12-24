@@ -186,6 +186,7 @@ pub fn profile(ctx: &Ctx, action: &ProfileCmd) -> Result<(), CliError> {
                 startup_url: startup_url.clone(),
                 headless: Some(*headless),
                 auto_restart: None,
+                chromium_browser: None,
             };
             let descriptor = ctx.core.enterprise.guarded(
                 "cli.profile.create",
@@ -409,7 +410,7 @@ fn attach_proxy_credentials(
         &UpdateProfileRequest {
             network: Some(network),
             ..Default::default()
-        },
+            },
     )?;
     ctx.core.network.on_configured(profile_id);
     Ok(())

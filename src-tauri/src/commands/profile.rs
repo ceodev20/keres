@@ -1,9 +1,68 @@
 use tauri::State;
 
+use crate::automation::manager::AutomationManager;
+use crate::automation::model::{AutomationOperation, AutomationRequest};
 use crate::enterprise::{Permission, ResourceKind};
 use crate::errors::{KeresError, KeresErrorDto};
 use crate::profile::{CreateProfileRequest, ProfileDescriptor, UpdateProfileRequest};
+use crate::runtime::manager::RuntimeManager;
+use crate::session::manager::SessionManager;
+use crate::session::model::SessionOwner;
 use crate::state::AppState;
+
+fn navigate_to_startup(
+    runtime: &RuntimeManager,
+    sessions: &SessionManager,
+    automation: &AutomationManager,
+    profile_id: &str,
+    url: &str,
+) {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    for attempt in 0..20 {
+        let Some(active) = runtime.find_active_runtime_for_profile(profile_id) else {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            continue;
+        };
+        let Ok(session) = sessions.create_session(&active.runtime_id, SessionOwner::System) else {
+            if attempt < 19 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            continue;
+        };
+        let mut pages = sessions.list_pages(&session.session_id).unwrap_or_default();
+        if pages.is_empty() {
+            if let Ok(page) = sessions.create_page(&session.session_id) {
+                pages.push(page);
+            }
+        }
+        let target = pages
+            .iter()
+            .find(|page| {
+                matches!(
+                    page.state,
+                    crate::session::model::PageState::Ready
+                        | crate::session::model::PageState::Active
+                )
+            })
+            .or_else(|| pages.first())
+            .map(|page| page.page_id.clone());
+        if let Some(page_id) = target {
+            let _ = automation.execute(AutomationRequest {
+                session_id: session.session_id.clone(),
+                action_id: None,
+                operation: AutomationOperation::Navigate {
+                    page_id,
+                    url: url.to_string(),
+                    wait_until: None,
+                },
+            });
+        }
+        let _ = sessions.close_session(&session.session_id);
+        return;
+    }
+}
 
 fn validate_id(profile_id: &str) -> Result<(), KeresErrorDto> {
     if profile_id.trim().is_empty() {
@@ -135,14 +194,30 @@ pub async fn profile_launch(
     let sessions = state.sessions.clone();
     let automation = state.automation.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let portable = match crate::cloud::portable_state::load(&storage, &profile_id) {
+            Ok(state) => {
+                state.filter(|state| !state.cookies.is_empty() || !state.origins.is_empty())
+            }
+            Err(error) => {
+                log::warn!("cloud_portable_state_unreadable {}", error.message);
+                None
+            }
+        };
+        let has_portable = portable.is_some();
         let launched = enterprise.guarded(
             "profile.launch",
             Permission::ProfileLaunch,
             Some(ResourceKind::Profile),
             Some(&profile_id),
-            || profiles.launch(&profile_id),
+            || {
+                if has_portable {
+                    profiles.launch_deferred_startup(&profile_id)
+                } else {
+                    profiles.launch(&profile_id)
+                }
+            },
         )?;
-        if let Ok(Some(portable)) = crate::cloud::portable_state::load(&storage, &profile_id) {
+        if let Some(portable) = portable {
             if let Err(error) = crate::cloud::portable_state::apply(
                 &runtime,
                 &sessions,
@@ -151,6 +226,9 @@ pub async fn profile_launch(
                 &portable,
             ) {
                 log::warn!("cloud_portable_state_apply_failed {}", error.message);
+            }
+            if let Some(url) = launched.startup_url.as_deref() {
+                navigate_to_startup(&runtime, &sessions, &automation, &profile_id, url);
             }
             if let Ok(Some(mut metadata)) =
                 crate::cloud::profile_state::read_metadata(&storage, &profile_id)

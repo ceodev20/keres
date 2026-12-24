@@ -127,6 +127,7 @@ impl RuntimeProvider for CamoufoxProvider {
                 ))
             })?;
         }
+        profile_adapter::append_gecko_cloud_mobile_prefs(&profile_dir)?;
 
         let masking_config = match config.environment.as_ref() {
             Some(manifest) => masking::masking_config(manifest)?,
@@ -273,6 +274,7 @@ mod tests {
             startup_url: None,
             environment: None,
             downloads_dir: None,
+            chromium_browser: None,
             resource_limits: ResourceLimits::default(),
         }
     }

@@ -7,7 +7,8 @@
 //! pause/resume control → TaskCancel for stop-class actions and TaskCreate
 //! for queueing new work, reads unguarded like the agent surface.
 
-use serde::Deserialize;
+use base64::Engine;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::enterprise::authz::Permission;
@@ -22,6 +23,20 @@ use crate::tasks::schedule::{
     MissedRunPolicy, MonthDayPolicy, Schedule, ScheduleKind, MAX_CATCH_UP_DEFAULT,
     MISFIRE_GRACE_MS_DEFAULT, SCHEDULE_SCHEMA_VERSION,
 };
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptFailureArtifact {
+    pub execution_id: String,
+    pub profile_id: String,
+    pub failure_url: String,
+    pub start_url: String,
+    pub error_code: String,
+    pub summary: String,
+    pub captured_at_ms: u64,
+    pub screenshot_mime: String,
+    pub screenshot_base64: String,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -625,6 +640,196 @@ pub async fn task_attempt_get(
             )))
         })?
         .map_err(Into::into)
+}
+
+/// Private failure screenshot/context for a finished attempt. The execution id
+/// comes from the stored attempt; callers cannot supply an arbitrary path.
+#[tauri::command]
+pub async fn task_attempt_failure_artifact(
+    state: State<'_, AppState>,
+    task_id: String,
+    attempt_id: String,
+) -> Result<AttemptFailureArtifact, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    if attempt_id.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "attempt_id must not be empty",
+        )));
+    }
+    let tasks = state.workspace().tasks.clone();
+    let root = state.workspace().storage.ai_files_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let attempt = tasks.attempt(&task_id, &attempt_id)?;
+        let execution_id = attempt
+            .agent_execution_id
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| KeresError::page_not_found("This attempt has no failure capture."))?;
+        if !execution_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        {
+            return Err(KeresError::invalid_argument("invalid failure capture id"));
+        }
+        let dir = root.join("failures");
+        let json_path = dir.join(format!("{execution_id}.json"));
+        let text = std::fs::read_to_string(&json_path).map_err(|_| {
+            KeresError::page_not_found("No failure screenshot was captured for this attempt.")
+        })?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|error| KeresError::storage(format!("invalid failure capture: {error}")))?;
+        let text_field = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let mut screenshot_base64 = String::new();
+        if json_path.exists() {
+            let png_path = dir.join(format!("{execution_id}.png"));
+            if png_path.exists() {
+                let bytes = std::fs::read(&png_path).map_err(|error| {
+                    KeresError::io("unable to read the failure screenshot", error)
+                })?;
+                screenshot_base64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+            }
+        }
+        Ok(AttemptFailureArtifact {
+            execution_id,
+            profile_id: text_field("profileId"),
+            failure_url: text_field("failureUrl"),
+            start_url: text_field("startUrl"),
+            error_code: text_field("errorCode"),
+            summary: text_field("summary"),
+            captured_at_ms: value
+                .get("capturedAtMs")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            screenshot_mime: "image/png".to_string(),
+            screenshot_base64,
+        })
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "failure artifact task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
+}
+
+/// Launch the attempt's saved profile and navigate to its failure/start URL.
+/// The profile and URL come only from the stored artifact; callers cannot pass
+/// arbitrary paths or URLs.
+#[tauri::command]
+pub async fn task_attempt_open_failure(
+    state: State<'_, AppState>,
+    task_id: String,
+    attempt_id: String,
+) -> Result<String, KeresErrorDto> {
+    validate_task_id(&task_id)?;
+    if attempt_id.trim().is_empty() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "attempt_id must not be empty",
+        )));
+    }
+    let tasks = state.workspace().tasks.clone();
+    let root = state.workspace().storage.ai_files_dir.clone();
+    let enterprise = state.workspace().enterprise.clone();
+    let profiles = state.workspace().profiles.clone();
+    let runtime = state.runtime.clone();
+    let sessions = state.sessions.clone();
+    let automation = state.automation.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let attempt = tasks.attempt(&task_id, &attempt_id)?;
+        let execution_id = attempt
+            .agent_execution_id
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| KeresError::page_not_found("This attempt has no failure capture."))?;
+        if !execution_id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        {
+            return Err(KeresError::invalid_argument("invalid failure capture id"));
+        }
+        let text =
+            std::fs::read_to_string(root.join("failures").join(format!("{execution_id}.json")))
+                .map_err(|_| {
+                    KeresError::page_not_found("No failure page was captured for this attempt.")
+                })?;
+        let value: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|error| KeresError::storage(format!("invalid failure capture: {error}")))?;
+        let field = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let profile_id = field("profileId");
+        if profile_id.is_empty()
+            || !profile_id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+        {
+            return Err(KeresError::invalid_argument("invalid failure profile"));
+        }
+        let url = if !field("failureUrl").is_empty() {
+            field("failureUrl")
+        } else {
+            field("startUrl")
+        };
+        let lower_url = url.to_ascii_lowercase();
+        if !lower_url.starts_with("http://") && !lower_url.starts_with("https://") {
+            return Err(KeresError::invalid_argument(
+                "The failure capture has no safe http(s) page URL to open.",
+            ));
+        }
+        enterprise.guarded(
+            "profile.launch",
+            Permission::ProfileLaunch,
+            Some(ResourceKind::Profile),
+            Some(&profile_id),
+            || profiles.launch(&profile_id),
+        )?;
+        let active = (0..40).find_map(|_| {
+            let found = runtime.find_active_runtime_for_profile(&profile_id);
+            if found.is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            found
+        });
+        let active = active.ok_or_else(|| {
+            KeresError::page_not_found("The profile browser did not become ready.")
+        })?;
+        let session = sessions.create_session(
+            &active.runtime_id,
+            crate::session::model::SessionOwner::User { id: None },
+        )?;
+        let pages = sessions.list_pages(&session.session_id)?;
+        let page_id = match pages.first() {
+            Some(page) => page.page_id.clone(),
+            None => sessions.create_page(&session.session_id)?.page_id,
+        };
+        automation.execute(crate::automation::model::AutomationRequest {
+            session_id: session.session_id,
+            action_id: None,
+            operation: crate::automation::model::AutomationOperation::Navigate {
+                page_id,
+                url: url.clone(),
+                wait_until: None,
+            },
+        })?;
+        Ok(url)
+    })
+    .await
+    .map_err(|error| {
+        KeresErrorDto::from(KeresError::internal(format!(
+            "open failure task panicked: {error}"
+        )))
+    })?
+    .map_err(Into::into)
 }
 
 /// Delivery history for one task, oldest first. Records are decoupled from

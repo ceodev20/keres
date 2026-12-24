@@ -160,6 +160,69 @@ pub fn write_profile_prefs(
     crate::storage::atomic_write(&profile_dir.join("user.js"), contents.as_bytes())
 }
 
+/// Applies mobile cloud-browser presentation prefs only to headed cloud
+/// sessions. Desktop launches keep stock pixel density, window minimums and
+/// scrollbars.
+pub fn append_gecko_cloud_mobile_prefs(profile_dir: &Path) -> Result<(), KeresError> {
+    if std::env::var("KERES_INTERACTIVE_MOBILE").as_deref() != Ok("1") {
+        return Ok(());
+    }
+    let user_js = profile_dir.join("user.js");
+    let mut contents = fs::read_to_string(&user_js).unwrap_or_default();
+    // Selkies propagates the phone's DPR to X11/Xft; the runner also sets the
+    // matching Xft DPI before launch. Let Gecko follow that system DPI. A
+    // positive devPixelsPerPx here is multiplied on top of the Xft factor and
+    // double-scales the page. -1.0 resets any stale value from an earlier
+    // build while keeping system scaling.
+    contents.push_str("user_pref(\"layout.css.devPixelsPerPx\", \"-1.0\");\n");
+    // Touch-friendly, persistent scrollbars instead of hidden thin overlays.
+    // The Gecko preference is in device pixels, so scale the 14 CSS-pixel
+    // target by the session DPR (~38-39 device pixels on a phone).
+    let scrollbar_width =
+        ((crate::display::interactive_device_scale_factor() * 14.0).round() as u32).clamp(14, 56);
+    contents.push_str("user_pref(\"widget.gtk.overlay-scrollbars.enabled\", false);\n");
+    contents.push_str("user_pref(\"ui.useOverlayScrollbars\", false);\n");
+    contents.push_str("user_pref(\"layout.css.scrollbar-width-thin.disabled\", true);\n");
+    contents.push_str(&format!(
+        "user_pref(\"widget.non-native-theme.scrollbar.size.override\", {scrollbar_width});\n"
+    ));
+    contents.push_str("user_pref(\"widget.non-native-theme.scrollbar.style\", 4);\n");
+    contents
+        .push_str("user_pref(\"widget.non-native-theme.win.scrollbar.use-system-size\", false);\n");
+    contents.push_str("user_pref(\"full-screen-api.warning.delay\", 0);\n");
+    contents.push_str("user_pref(\"full-screen-api.warning.timeout\", 0);\n");
+    // New tabs are opened by a single touch/click in cloud browsers. Disable
+    // the container long-press menu and double-click/middle-click shortcuts
+    // that can turn one tap into a normal tab plus an extra tab.
+    contents.push_str("user_pref(\"privacy.userContext.enabled\", false);\n");
+    contents.push_str("user_pref(\"privacy.userContext.ui.enabled\", false);\n");
+    contents.push_str("user_pref(\"browser.tabs.opentabfor.doubleclick\", false);\n");
+    contents.push_str("user_pref(\"browser.tabs.searchclipboardfor.middleclick\", false);\n");
+    contents.push_str("user_pref(\"browser.tabs.insertAfterCurrent\", true);\n");
+    crate::storage::atomic_write(&user_js, contents.as_bytes())?;
+
+    // Firefox desktop enforces a 500 CSS-pixel minimum window/layout width,
+    // which clips phone-width viewports even when X11 is resized to the root
+    // screen. Let the chrome window shrink below that limit for mobile cloud
+    // sessions only.
+    let user_chrome = profile_dir.join("chrome").join("userChrome.css");
+    let mut css = fs::read_to_string(&user_chrome).unwrap_or_default();
+    const MOBILE_MARKER: &str = "/* Keres mobile: allow phone-width viewports. */";
+    if !css.contains(MOBILE_MARKER) {
+        css.push_str(&format!(
+            "\n{MOBILE_MARKER}\n:root {{\n  min-width: 1px !important;\n}}\n"
+        ));
+    }
+    // Keep Firefox's native toolbar/tabs/omnibox visible. Older profiles may
+    // still carry the marker block that hid chrome in fullscreen; strip it.
+    const MOBILE_CHROME_MARKER: &str = "/* Keres mobile: hide remote browser chrome. */";
+    if let Some(index) = css.find(MOBILE_CHROME_MARKER) {
+        css.truncate(index);
+    }
+    crate::storage::atomic_write(&user_chrome, css.as_bytes())?;
+    Ok(())
+}
+
 /// Writes the prefs that force Direct connection and clear any proxy prefs
 /// Firefox may have persisted into `prefs.js` from a previous proxied launch.
 fn write_direct_proxy_reset(contents: &mut String) {

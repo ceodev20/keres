@@ -673,6 +673,7 @@ fn live_task8_apify_smoke() {
         id: "live_smoke_1".to_string(),
         name: crate::human::playback::RECORDER_EXECUTE_TOOL.to_string(),
         arguments: serde_json::json!({"tool_slug": probe, "arguments": {}}),
+        thought_signature: None,
     };
     let first = memo.execute(Some(&manager), &call(), false);
     assert!(

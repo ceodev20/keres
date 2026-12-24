@@ -40,7 +40,15 @@ pub fn build_launch_command(spec: &LaunchSpec) -> Command {
     if spec.headless {
         command.arg("-headless");
     }
-    command.arg(spec.startup_url.as_deref().unwrap_or(DEFAULT_STARTUP_URL));
+    // Cloud interactive Gecko profiles restore their previous tab set
+    // (`browser.startup.page=3`). Passing a positional URL as well makes
+    // Firefox append an extra blank/start tab on every launch. The runner
+    // navigates the existing active tab through Ctrl+L instead.
+    let cloud_interactive = std::env::var_os("KERES_INTERACTIVE_SESSION").is_some()
+        && std::env::var_os("KERES_CLOUD_RUNNER").is_some();
+    if !cloud_interactive {
+        command.arg(spec.startup_url.as_deref().unwrap_or(DEFAULT_STARTUP_URL));
+    }
     command.env("MOZ_CRASHREPORTER_DISABLE", "1");
     command
 }

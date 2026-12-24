@@ -427,6 +427,15 @@ export interface SessionEventPayload {
   [key: string]: unknown;
 }
 
+export interface ChromiumCandidate {
+  id: string;
+  label: string;
+  version: string;
+  executable: string;
+  source: string;
+  recommended: boolean;
+}
+
 export interface EngineStatus {
   engine: Engine;
   provider: string;
@@ -635,6 +644,7 @@ export interface ProfileDescriptor {
   headless: boolean;
   /** Opt-in relaunch after a runtime crash (Stage 15). Default false. */
   autoRestart: boolean;
+  chromiumBrowser?: string;
   status: ProfileState;
   runtimeId: string | null;
   error: string | null;
@@ -655,6 +665,7 @@ export interface CreateProfileRequest {
   startupUrl?: string;
   headless?: boolean;
   autoRestart?: boolean;
+  chromiumBrowser?: string;
 }
 
 export interface UpdateProfileRequest {
@@ -666,6 +677,7 @@ export interface UpdateProfileRequest {
   clearStartupUrl?: boolean;
   headless?: boolean;
   autoRestart?: boolean;
+  chromiumBrowser?: string;
 }
 
 export interface ProfileEventPayload {
@@ -2822,6 +2834,15 @@ export interface CloudJob {
   summary: string;
   progressPhase?: string;
   progressUpdatedAtMs?: number;
+  failureContext?: {
+    profileId?: string;
+    failureUrl?: string;
+    startUrl?: string;
+    screenshotPath?: string;
+    summary?: string;
+    errorCode?: string;
+    capturedAtMs?: number;
+  } | null;
   createdAtMs: number;
   notBeforeMs?: number;
   finishedAtMs: number | null;
@@ -2880,8 +2901,18 @@ export interface CloudUsageBreakdown {
   remainingMinutes: number;
 }
 
+export interface CloudWorkspaceSettings {
+  accountId: string;
+  workspaceId: string;
+  maxJobMinutes: number;
+  browserSessionMinutes: number;
+  defaultProfileId: string;
+  updatedAtMs: number;
+}
+
 export interface CloudStatus {
   enabled: boolean;
+  settings?: CloudWorkspaceSettings;
   machines: CloudMachine[];
   jobs: CloudJob[];
   schedules?: CloudSchedule[];
@@ -2954,6 +2985,8 @@ export interface CloudRemotePasskey {
 export interface CloudRemoteLogin {
   sessionId: string;
   profileId?: string;
+  transport?: "selkies" | "novnc";
+  streamUrl?: string;
   viewUrl: string;
   websocketUrl?: string;
   wsUrl?: string;
@@ -2972,4 +3005,9 @@ export interface CloudRemoteLoginStatus {
   stateStatus?: string;
   stateError?: string;
   stateSavedAtMs?: number;
+  streamAvailable?: boolean;
+  streamErrorCode?: string;
+  streamErrorMessage?: string;
+  saveProgress?: string;
+  saveRetryAvailable?: boolean;
 }

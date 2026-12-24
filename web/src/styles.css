@@ -1434,7 +1434,7 @@ p {
   gap: 12px;
   padding: 24px;
   text-align: center;
-  background: rgba(5, 4, 5, 0.9);
+  background: #050405;
   color: #fff;
 }
 .session-saving-note {
@@ -2386,4 +2386,212 @@ p {
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.55;
+}
+
+.selkies-session {
+  background: #000;
+}
+
+.selkies-chrome {
+  position: relative;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  height: 48px;
+  padding: 0 8px;
+  background: #120e12;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.selkies-chrome-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: 22px;
+  line-height: 1;
+  touch-action: manipulation;
+}
+.selkies-chrome-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+.selkies-chrome-btn:disabled {
+  opacity: 0.4;
+}
+.selkies-new-tab {
+  font-size: 24px;
+  font-weight: 400;
+}
+.selkies-page-chrome {
+  gap: 8px;
+}
+.selkies-page-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selkies-page-btn {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.selkies-page-btn:disabled {
+  opacity: 0.4;
+}
+.selkies-page-btn.primary {
+  border-color: rgba(214, 161, 171, 0.7);
+  background: rgba(180, 125, 136, 0.35);
+}
+
+.selkies-address {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.selkies-address input {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  outline: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+.selkies-address input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+.selkies-address input:focus {
+  border-color: rgba(214, 161, 171, 0.8);
+  background: rgba(255, 255, 255, 0.12);
+}
+.selkies-address input:disabled {
+  opacity: 0.55;
+}
+
+.selkies-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.selkies-menu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: rgba(0, 0, 0, 0.22);
+}
+.selkies-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 52px);
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 204px;
+  padding: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(18, 14, 18, 0.97);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.selkies-menu button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #f5eef1;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+.selkies-menu button:active {
+  background: rgba(255, 255, 255, 0.12);
+}
+.selkies-menu button:disabled {
+  opacity: 0.4;
+}
+.selkies-menu button.danger {
+  margin-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 0 0 10px 10px;
+  color: #f09aa3;
+}
+
+.selkies-frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+
+.selkies-top {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: 10px;
+  z-index: 78;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.selkies-quit {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(15, 12, 16, 0.72);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  cursor: pointer;
+}
+
+.selkies-quit:active {
+  transform: translateY(1px);
 }

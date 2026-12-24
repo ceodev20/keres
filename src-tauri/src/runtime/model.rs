@@ -104,6 +104,7 @@ pub struct RuntimeConfig {
     pub proxy_url: Option<String>,
     pub headless: bool,
     pub startup_url: Option<String>,
+    pub chromium_browser: Option<String>,
     /// The profile's browser environment (Stage 7). `None` for profile-less
     /// runtimes. The engine provider translates this into launch arguments or
     /// profile preferences; the runtime itself never mutates it.

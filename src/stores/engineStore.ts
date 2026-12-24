@@ -4,6 +4,7 @@ import { openUpgradeForEntitlement } from "../lib/entitlement";
 import { toKeresError } from "../lib/errors";
 import {
   checkEngineUpdate,
+  discoverChromiumCandidates,
   discoverEngines,
   installEngine,
   pauseEngineInstall,
@@ -11,6 +12,7 @@ import {
   subscribeEngineInstallProgress,
 } from "../services/engine";
 import type {
+  ChromiumCandidate,
   Engine,
   EngineDescriptor,
   EngineInstallProgress,
@@ -20,6 +22,7 @@ import type {
 
 interface EngineStore {
   descriptors: Partial<Record<Engine, EngineDescriptor>>;
+  chromiumCandidates: ChromiumCandidate[];
   loading: boolean;
   installing: Engine | null;
   installProgress: Partial<Record<Engine, EngineInstallProgress>>;
@@ -48,6 +51,7 @@ let engineEventsInitialized = false;
 
 export const useEngineStore = create<EngineStore>((set, get) => ({
   descriptors: {},
+  chromiumCandidates: [],
   loading: false,
   installing: null,
   installProgress: {},
@@ -67,12 +71,15 @@ export const useEngineStore = create<EngineStore>((set, get) => ({
     if (discoveredOnce && !force) return;
     set({ loading: true, error: null });
     try {
-      const descriptors = await discoverEngines();
+      const [descriptors, chromiumCandidates] = await Promise.all([
+        discoverEngines(),
+        discoverChromiumCandidates().catch(() => []),
+      ]);
       const byEngine = Object.fromEntries(
         descriptors.map((descriptor) => [descriptor.engine, descriptor]),
       ) as Partial<Record<Engine, EngineDescriptor>>;
       discoveredOnce = true;
-      set({ descriptors: byEngine, loading: false });
+      set({ descriptors: byEngine, chromiumCandidates, loading: false });
     } catch (cause) {
       set({ error: toKeresError(cause).message, loading: false });
     }
