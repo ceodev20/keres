@@ -74,7 +74,7 @@ export function publicOrigin(req: Request, env: Env): string {
   return new URL(req.url).origin;
 }
 const DEFAULT_BYO_IMAGE =
-  "ghcr.io/tunagy/keres-runner@sha256:6a40a881aff9ee9a9edc9a14fc80f70b8ba4d1985c7d188ec8ff12464e32655b";
+  "ghcr.io/tunagy/keres-runner@sha256:0bb1220702f423bcd1028f406ea283ee164564ba296e80a5e8eb5a2b4ec78704";
 
 function installScript(env: Env): string {
   const image = (env.KERES_BYO_IMAGE ?? DEFAULT_BYO_IMAGE).replace(/[^A-Za-z0-9@:/._-]/g, "");
