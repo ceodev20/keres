@@ -67,6 +67,7 @@ import type { Env, PollResponse, SignInLinkResponse } from "./types.js";
 import { handleCloudRequest } from "./cloud/handlers.js";
 import { handleIntegrationsRequest } from "./integrations/proxy.js";
 import { handleTriggerRequest } from "./triggers/handlers.js";
+import { ComposioAdminError, ensureComposioWebhook } from "./admin-composio.js";
 import { MemoryTriggerStore, SupabaseTriggerStore, type TriggerStore } from "./triggers/store.js";
 import { FlyProvider } from "./cloud/provider.js";
 import { CLOUD_TASK_SCHEMA_VERSION, CloudService } from "./cloud/service.js";
@@ -1829,6 +1830,27 @@ export function createApp(deps?: {
             }
             return fail("ADMIN_AI_FAILED", "Could not update the provider.", 500);
           }
+        }
+      }
+
+      if (path === "/v1/admin/integrations/composio/webhook" && req.method === "POST") {
+        const denied = adminGate(req, env);
+        if (denied) return denied;
+        const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+        try {
+          return json(await ensureComposioWebhook(env, { replace: body.replace === true }));
+        } catch (error) {
+          if (error instanceof ComposioAdminError) {
+            return fail(error.code, error.message, error.status);
+          }
+          if (error instanceof AdminConfigError) {
+            return fail(error.code, error.message, error.status);
+          }
+          return fail(
+            "COMPOSIO_WEBHOOK_FAILED",
+            error instanceof Error ? error.message : "Could not configure the Composio webhook.",
+            502,
+          );
         }
       }
 
