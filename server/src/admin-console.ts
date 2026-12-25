@@ -390,13 +390,6 @@ export const VAULT_CATALOG: VaultCatalogEntry[] = [
     required: false,
   },
   {
-    keyId: "COMPOSIO_WEBHOOK_SECRET",
-    group: "Integrations",
-    label: "Composio project webhook signing secret",
-    provider: "composio",
-    required: false,
-  },
-  {
     keyId: "KERES_TRIGGER_SECRET",
     group: "Integrations",
     label: "Event trigger secret encryption key",

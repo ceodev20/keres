@@ -591,7 +591,6 @@ pub fn run() {
             commands::cloud::cloud_locations,
             commands::cloud::cloud_get_settings,
             commands::cloud::cloud_update_settings,
-            commands::cloud::trigger_catalog,
             commands::cloud::trigger_status,
             commands::cloud::trigger_list,
             commands::cloud::trigger_create,

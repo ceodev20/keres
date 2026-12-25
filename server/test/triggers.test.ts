@@ -1,21 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { CloudService } from "../src/cloud/service.js";
-import {
-  flattenPayload,
-  randomToken,
-  sha256Hex,
-  verifyComposioWebhook,
-  type TaskTrigger,
-} from "../src/triggers/model.js";
+import { flattenPayload, randomToken, sha256Hex, type TaskTrigger } from "../src/triggers/model.js";
 import { TriggerService } from "../src/triggers/service.js";
 import { MemoryTriggerStore } from "../src/triggers/store.js";
 
-const env = {
-  COMPOSIO_WEBHOOK_SECRET: "composio-secret",
-  COMPOSIO_API_KEY: "test-key",
-  PUBLIC_ORIGIN: "https://api.keresruntime.com",
-} as never;
+const env = { PUBLIC_ORIGIN: "https://api.keresruntime.com" } as never;
 
 function fakeCloud() {
   const calls: unknown[] = [];
@@ -85,41 +75,6 @@ describe("trigger payload flattening", () => {
   });
 });
 
-describe("Composio webhook verification", () => {
-  it("accepts the documented V3 HMAC and rejects tampering", async () => {
-    const body = JSON.stringify({ id: "msg_1" });
-    const id = "msg_1";
-    const timestamp = "1800000000";
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode("composio-secret"),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
-    const mac = await crypto.subtle.sign(
-      "HMAC",
-      key,
-      new TextEncoder().encode(`${id}.${timestamp}.${body}`),
-    );
-    const signature = `v1,${Buffer.from(new Uint8Array(mac)).toString("base64")}`;
-    const headers = new Headers({
-      "webhook-id": id,
-      "webhook-timestamp": timestamp,
-      "webhook-signature": signature,
-    });
-    expect(
-      await verifyComposioWebhook(body, headers, "composio-secret", 1_800_000_000_000),
-    ).toBe(true);
-    expect(
-      await verifyComposioWebhook(`${body} `, headers, "composio-secret", 1_800_000_000_000),
-    ).toBe(false);
-    expect(
-      await verifyComposioWebhook(body, headers, "composio-secret", 1_800_001_000_000),
-    ).toBe(false);
-  });
-});
-
 describe("custom webhook trigger flow", () => {
   it("captures draft samples without running, then queues active events once", async () => {
     const store = new MemoryTriggerStore();
@@ -129,25 +84,40 @@ describe("custom webhook trigger flow", () => {
     await store.create(trigger);
     const service = new TriggerService(store, cloud, env, () => 1_800_000_000_000);
 
-    const draft = await service.ingestCustom(token, JSON.stringify({ id: "evt-1", email: "a@b.c" }), new Headers(), "https://api.keresruntime.com");
+    const draft = await service.ingestCustom(
+      token,
+      JSON.stringify({ id: "evt-1", email: "a@b.c" }),
+      new Headers(),
+      "https://api.keresruntime.com",
+    );
     expect(draft).toEqual({ ok: true, status: "sample" });
     expect(calls).toHaveLength(0);
     const saved = await store.getById(trigger.triggerId);
     expect(saved?.sampleFields.some((field) => field.token === "trigger.email")).toBe(true);
 
     await store.save({ ...saved!, enabled: true, state: "active" });
-    const queued = await service.ingestCustom(token, JSON.stringify({ id: "evt-2", email: "x@y.z" }), new Headers(), "https://api.keresruntime.com");
+    const queued = await service.ingestCustom(
+      token,
+      JSON.stringify({ id: "evt-2", email: "x@y.z" }),
+      new Headers(),
+      "https://api.keresruntime.com",
+    );
     expect(queued.status).toBe("queued");
     expect(calls).toHaveLength(1);
     const variables = (calls[0] as { variables: Record<string, string> }).variables;
     expect(variables["trigger.email"]).toBe("x@y.z");
 
-    const duplicate = await service.ingestCustom(token, JSON.stringify({ id: "evt-2", email: "x@y.z" }), new Headers(), "https://api.keresruntime.com");
+    const duplicate = await service.ingestCustom(
+      token,
+      JSON.stringify({ id: "evt-2", email: "x@y.z" }),
+      new Headers(),
+      "https://api.keresruntime.com",
+    );
     expect(duplicate.status).toBe("duplicate");
     expect(calls).toHaveLength(1);
   });
 
-  it("ignores paused triggers", async () => {
+  it("ignores paused webhooks", async () => {
     const store = new MemoryTriggerStore();
     const { cloud, calls } = fakeCloud();
     const token = randomToken(16);
@@ -159,62 +129,28 @@ describe("custom webhook trigger flow", () => {
       }),
     );
     const service = new TriggerService(store, cloud, env, () => 1_800_000_000_000);
-    const result = await service.ingestCustom(token, JSON.stringify({ id: "evt-3" }), new Headers(), "https://api.keresruntime.com");
+    const result = await service.ingestCustom(
+      token,
+      JSON.stringify({ id: "evt-3" }),
+      new Headers(),
+      "https://api.keresruntime.com",
+    );
     expect(result.status).toBe("ignored");
     expect(calls).toHaveLength(0);
   });
 
-  it("routes verified Composio events to the matching namespaced trigger", async () => {
+  it("creates custom-only webhooks with a copyable hook URL", async () => {
     const store = new MemoryTriggerStore();
-    const { cloud, calls } = fakeCloud();
-    await store.create(
-      customTrigger({
-        triggerId: "trg_app",
-        kind: "app_event",
-        provider: "composio",
-        providerSlug: "GMAIL_NEW_GMAIL_MESSAGE",
-        providerEventName: "New Email Received",
-        connectedAccountId: "ca_1",
-        providerTriggerId: "ti_1",
-        enabled: true,
-        state: "active",
-      }),
-    );
+    const { cloud } = fakeCloud();
     const service = new TriggerService(store, cloud, env, () => 1_800_000_000_000);
-    const payload = JSON.stringify({
-      id: "msg_1",
-      type: "composio.trigger.message",
-      metadata: {
-        trigger_id: "ti_1",
-        user_id: "keres-acct_1",
-        connected_account_id: "ca_1",
-        trigger_slug: "GMAIL_NEW_GMAIL_MESSAGE",
-      },
-      data: { sender: { email: "ada@example.com" }, subject: "Invoice 42" },
-    });
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode("composio-secret"),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
+    const created = await service.create(
+      "acct_1",
+      "org_1",
+      "ws_1",
+      { workspaceId: "ws_1", taskId: "task_1", taskName: "Inbox", name: "Stripe events" },
+      "https://api.keresruntime.com",
     );
-    const timestamp = "1800000000";
-    const mac = await crypto.subtle.sign(
-      "HMAC",
-      key,
-      new TextEncoder().encode(`msg_1.${timestamp}.${payload}`),
-    );
-    const headers = new Headers({
-      "webhook-id": "msg_1",
-      "webhook-timestamp": timestamp,
-      "webhook-signature": `v1,${Buffer.from(new Uint8Array(mac)).toString("base64")}`,
-    });
-    const result = await service.ingestComposio(payload, headers, "https://api.keresruntime.com");
-    expect(result.status).toBe("queued");
-    expect(calls).toHaveLength(1);
-    const variables = (calls[0] as { variables: Record<string, string> }).variables;
-    expect(variables["trigger.sender.email"]).toBe("ada@example.com");
-    expect(variables["trigger.subject"]).toBe("Invoice 42");
+    expect(created.kind).toBe("webhook");
+    expect(created.hookUrl).toMatch(/^https:\/\/api\.keresruntime\.com\/v1\/hooks\//);
   });
 });

@@ -352,7 +352,7 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         heading: "Turn on Developer Mode",
         steps: [
           "Open Settings and turn on Developer Mode under Advanced (for developers).",
-          "Developer Mode reveals AI access (MCP) and Webhooks & app events. Nothing else is needed for normal use.",
+          "Developer Mode reveals AI access (MCP) and Webhooks. Nothing else is needed for normal use.",
           "Keep Developer Mode off when you are not connecting external tools.",
         ],
       },
@@ -367,13 +367,13 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         ],
       },
       {
-        heading: "Webhooks and app events",
+        heading: "Webhooks",
         steps: [
-          "Open Settings -> Webhooks & app events and choose New event trigger.",
-          "Pick the task, then choose an app such as Gmail, Slack, Shopify, or GitHub. Connect the account if needed.",
-          "Choose the event, capture a sample, and insert its fields into your recorded steps.",
-          "For tools not listed, choose Custom webhook and copy the one-time URL into the sending app.",
-          "Activate the trigger. Events run the task in Cloud and pass fields as {{trigger.field}} values.",
+          "Open Settings -> Webhooks and choose New webhook.",
+          "Pick the task and optionally require signed requests, then copy the generated URL into your app or service.",
+          "Send one test event. Keres waits for the first event and captures its fields as a sample.",
+          "Copy the field tokens such as {{trigger.email}} into your recorded steps, or use Insert event data in Task Studio.",
+          "Activate the webhook. Events run the task in Cloud and pass fields as trigger values.",
         ],
       },
       {
@@ -381,8 +381,8 @@ export const GUIDE_ARTICLES: GuideArticle[] = [
         steps: [
           "MCP connection refused: AI access is off, still starting, or Keres is not running.",
           "Unauthorized: copy the MCP token again. New token invalidates old clients.",
-          "App event not firing: check the trigger is Active, the connected account is healthy, and the task is synced to Cloud.",
-          "Custom webhook not firing: confirm the URL was copied completely and the trigger is Active.",
+          "Webhook not firing: confirm the URL was copied completely and the webhook is Active.",
+          "Signed webhook rejected: check the timestamp and HMAC signature use the signing secret shown at creation.",
           "Event fields missing: capture a fresh sample and re-check the field names used in your steps.",
         ],
       },

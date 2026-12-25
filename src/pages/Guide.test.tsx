@@ -52,7 +52,7 @@ describe("Guide", () => {
     expect(article).toBeInTheDocument();
     const text = article.textContent ?? "";
     expect(text).toContain("AI access (MCP)");
-    expect(text).toContain("Webhooks & app events");
+    expect(text).toContain("Webhooks");
     expect(text).not.toContain("@keres/sdk");
     expect(text).not.toContain("Playwright");
   });

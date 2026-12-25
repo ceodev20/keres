@@ -1,23 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 import { useWorkspaceStore } from "../stores/workspaceStore";
-import type {
-  TaskTrigger,
-  TriggerCatalogEvent,
-  TriggerEventRecord,
-  TriggerSampleField,
-} from "../types";
-
-export function listTriggerCatalog(options: { toolkit?: string; query?: string } = {}) {
-  return invoke<{ triggers: TriggerCatalogEvent[] }>("trigger_catalog", {
-    toolkit: options.toolkit ?? null,
-    query: options.query ?? null,
-  }).then((result) => result.triggers ?? []);
-}
+import type { TaskTrigger, TriggerEventRecord, TriggerSampleField } from "../types";
 
 export interface TriggerStatus {
-  webhookReceiverConfigured: boolean;
-  appEventsConfigured: boolean;
   activeTriggers: number;
   customWebhooks: number;
   totalTriggers: number;
@@ -44,11 +30,6 @@ export function createTaskTrigger(input: {
   profileGroupId?: string;
   workspaceId?: string;
   name?: string;
-  kind: "app_event" | "webhook";
-  providerSlug?: string;
-  providerEventName?: string;
-  connectedAccountId?: string;
-  config?: Record<string, unknown>;
   overlapPolicy?: "queue" | "skip";
   cooldownSeconds?: number;
   maxPending?: number;
@@ -67,7 +48,6 @@ export function updateTaskTrigger(
   patch: {
     name?: string;
     enabled?: boolean;
-    config?: Record<string, unknown>;
     overlapPolicy?: "queue" | "skip";
     cooldownSeconds?: number;
     maxPending?: number;

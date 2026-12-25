@@ -807,33 +807,6 @@ fn trigger_id_path(trigger_id: &str, suffix: &str) -> String {
 }
 
 #[tauri::command]
-pub async fn trigger_catalog(
-    state: State<'_, AppState>,
-    toolkit: Option<String>,
-    query: Option<String>,
-) -> Result<serde_json::Value, KeresErrorDto> {
-    let auth = state.auth.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut params: Vec<String> = Vec::new();
-        if let Some(toolkit) = toolkit.filter(|value| !value.trim().is_empty()) {
-            params.push(format!("toolkit={}", toolkit.replace('%', "%25")));
-        }
-        if let Some(query) = query.filter(|value| !value.trim().is_empty()) {
-            params.push(format!("query={}", query.replace('%', "%25").replace(' ', "%20")));
-        }
-        let path = if params.is_empty() {
-            "/v1/triggers/catalog".to_string()
-        } else {
-            format!("/v1/triggers/catalog?{}", params.join("&"))
-        };
-        client(&auth)?.call_cloud_api("GET", &path, None)
-    })
-    .await
-    .map_err(join_error)?
-    .map_err(Into::into)
-}
-
-#[tauri::command]
 pub async fn trigger_status(
     state: State<'_, AppState>,
     workspace_id: Option<String>,

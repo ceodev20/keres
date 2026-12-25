@@ -123,8 +123,6 @@ export interface Env {
   FLY_API_TOKEN?: string;
   /** Platform Composio project key (ADR-072). Server-only secret. */
   COMPOSIO_API_KEY?: string;
-  /** Composio V3 project webhook signing secret (trigger ingress). */
-  COMPOSIO_WEBHOOK_SECRET?: string;
   /** AES key material for custom trigger signing secrets at rest. */
   KERES_TRIGGER_SECRET?: string;
   /** Managed LLM providers (Stage 32F). Server-only secrets. */
