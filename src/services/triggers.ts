@@ -15,6 +15,22 @@ export function listTriggerCatalog(options: { toolkit?: string; query?: string }
   }).then((result) => result.triggers ?? []);
 }
 
+export interface TriggerStatus {
+  webhookReceiverConfigured: boolean;
+  appEventsConfigured: boolean;
+  activeTriggers: number;
+  customWebhooks: number;
+  totalTriggers: number;
+  lastEventAtMs: number;
+  lastError: string;
+}
+
+export function getTriggerStatus(workspaceId?: string) {
+  return invoke<TriggerStatus>("trigger_status", {
+    workspaceId: workspaceId ?? useWorkspaceStore.getState().selectedWorkspaceId ?? null,
+  });
+}
+
 export function listTaskTriggers(taskId?: string, workspaceId?: string) {
   return invoke<{ triggers: TaskTrigger[] }>("trigger_list", {
     taskId: taskId ?? null,

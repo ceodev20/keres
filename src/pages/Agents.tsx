@@ -6,7 +6,6 @@ import { FlowTasksPanel } from "../components/FlowTasksPanel";
 import { NewTaskDialog } from "../components/NewTaskDialog";
 import { SchedulesTab } from "../components/SchedulesTab";
 import { TasksPanel } from "../components/TasksPanel";
-import { TriggersTab } from "../components/TriggersTab";
 
 import { Button, Card, SectionHeader, Tabs, toast } from "../components/ui";
 import { useAgentStore } from "../stores/agentStore";
@@ -125,11 +124,6 @@ export function Agents() {
                 }}
               />
             ),
-          },
-          {
-            id: "triggers",
-            label: "App events",
-            content: <TriggersTab />,
           },
         ]}
       />

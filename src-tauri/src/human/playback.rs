@@ -5957,6 +5957,39 @@ fn evaluate_text(data: &serde_json::Value) -> String {
     data.to_string()
 }
 
+/// Bounded, redacted event context for AI steps. Triggered runs automatically
+/// include the payload so the model can reason over it without forcing the
+/// user to insert every field token manually.
+fn trigger_context_for_ai(vars: &HashMap<String, String>) -> Option<String> {
+    let sensitive = ["password", "token", "secret", "cookie", "authorization", "api_key"];
+    let mut keys: Vec<&String> = vars
+        .keys()
+        .filter(|key| key.starts_with("trigger.") && key.as_str() != "trigger.raw_json")
+        .collect();
+    keys.sort();
+    let mut lines = Vec::new();
+    let mut total = 0usize;
+    for key in keys {
+        let lower = key.to_ascii_lowercase();
+        if sensitive.iter().any(|needle| lower.contains(needle)) {
+            continue;
+        }
+        let value = vars.get(key).map(String::as_str).unwrap_or("");
+        let bounded: String = value.chars().take(300).collect();
+        let line = format!("- {key}: {bounded}");
+        if lines.len() >= 60 || total + line.len() > 8_000 {
+            break;
+        }
+        total += line.len() + 1;
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        None
+    } else {
+        Some(format!("Event data for this run:\n{}", lines.join("\n")))
+    }
+}
+
 fn substitute_vars(raw: &str, vars: &HashMap<String, String>, clipboard: Option<&str>) -> String {
     // Token-based substitution that supports combined placeholders like
     // {{username, password}} — AI steps output several variables as one token
@@ -6798,6 +6831,10 @@ fn run_ai_step(
             step.seq
         )));
     }
+    let prompt = match trigger_context_for_ai(state.vars) {
+        Some(context) => format!("{prompt}\n\n{context}"),
+        None => prompt,
+    };
     let prompt = match step
         .meta
         .get("doneWhen")

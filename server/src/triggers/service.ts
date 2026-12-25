@@ -8,6 +8,7 @@ import {
   ComposioTriggerError,
   deleteTriggerInstance,
   getTriggerType,
+  listToolkits,
   listTriggerTypes,
   ownsConnectedAccount,
   upsertTriggerInstance,
@@ -108,6 +109,19 @@ export class TriggerService {
     return publicTrigger(trigger);
   }
 
+  async status(accountId: string, workspaceId: string) {
+    const triggers = await this.store.list(accountId, { workspaceId });
+    return {
+      webhookReceiverConfigured: Boolean(this.env.COMPOSIO_WEBHOOK_SECRET?.trim()),
+      appEventsConfigured: Boolean(this.env.COMPOSIO_API_KEY?.trim()),
+      activeTriggers: triggers.filter((trigger) => trigger.enabled && trigger.state === "active").length,
+      customWebhooks: triggers.filter((trigger) => trigger.kind === "webhook").length,
+      totalTriggers: triggers.length,
+      lastEventAtMs: triggers.reduce((latest, trigger) => Math.max(latest, trigger.lastEventAtMs), 0),
+      lastError: triggers.find((trigger) => trigger.lastError)?.lastError ?? "",
+    };
+  }
+
   async events(accountId: string, triggerId: string, limit = 30) {
     const trigger = await this.store.get(accountId, triggerId);
     if (!trigger) throw new TriggerError("TRIGGER_NOT_FOUND", "Trigger not found.", 404);
@@ -115,13 +129,34 @@ export class TriggerService {
   }
 
   async catalog(options: { toolkit?: string; query?: string } = {}): Promise<ComposioTriggerType[]> {
-    const types = await listTriggerTypes(this.env, { toolkit: options.toolkit }, this.fetchImpl);
     const query = (options.query ?? "").trim().toLowerCase();
-    if (!query) return types;
+    if (options.toolkit) {
+      return listTriggerTypes(this.env, { toolkit: options.toolkit }, this.fetchImpl);
+    }
+    if (!query) {
+      return listTriggerTypes(this.env, { all: true }, this.fetchImpl);
+    }
     const words = query.split(/\s+/).filter(Boolean);
+    const toolkits = await listToolkits(this.env, this.fetchImpl).catch(() => []);
+    const matchedToolkits = toolkits
+      .filter((toolkit) => {
+        const haystack = `${toolkit.name} ${toolkit.slug}`.toLowerCase();
+        return words.some((word) => haystack.includes(word));
+      })
+      .map((toolkit) => toolkit.slug)
+      .slice(0, 8);
+    const types = matchedToolkits.length
+      ? (
+          await Promise.all(
+            matchedToolkits.map((toolkit) =>
+              listTriggerTypes(this.env, { toolkit }, this.fetchImpl).catch(() => []),
+            ),
+          )
+        ).flat()
+      : await listTriggerTypes(this.env, { all: true }, this.fetchImpl);
     return types
       .map((type) => {
-        const haystack = `${type.toolkitName} ${type.name} ${type.description} ${type.slug}`.toLowerCase();
+        const haystack = `${type.toolkitName} ${type.toolkit} ${type.name} ${type.description} ${type.slug}`.toLowerCase();
         const score = words.filter((word) => haystack.includes(word)).length;
         return { type, score };
       })

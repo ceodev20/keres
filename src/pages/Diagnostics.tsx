@@ -851,16 +851,7 @@ function SecurityReadout({ snapshot }: { snapshot: MetricsSnapshot }) {
               {security.mcpAuthFailures}
             </span>
           </li>
-          <li className="flex items-center justify-between" data-testid="security-gateway-auth">
-            <span className="text-muted">Developer access — rejected connections</span>
-            <span
-              className={
-                security.gatewayAuthFailures > 0 ? "text-warning font-medium" : "text-text"
-              }
-            >
-              {security.gatewayAuthFailures}
-            </span>
-          </li>
+
           <li className="flex items-center justify-between" data-testid="security-denials">
             <span className="text-muted">Permission denials</span>
             <span

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Bot,
   Building2,
@@ -17,8 +17,8 @@ import {
 import { AccountCard } from "../components/AccountCard";
 import { WorkspaceSummaryCard } from "../components/WorkspaceSummaryCard";
 import { BillingSection } from "../components/billing/BillingSection";
-import { GatewayCard } from "../components/GatewayCard";
 import { IntegrationsCard } from "../components/IntegrationsCard";
+import { TriggersTab } from "../components/TriggersTab";
 import { ProviderSettingsCard } from "../components/ProviderSettingsCard";
 import { RemoteAccessCard } from "../components/RemoteAccessCard";
 import { McpCard } from "../components/McpCard";
@@ -52,6 +52,9 @@ export function Settings() {
   const developerMode = useDeveloperMode();
   const setDeveloperMode = useAppStore((state) => state.setDeveloperMode);
   const signedIn = useAuthStore((state) => state.status?.signedIn ?? false);
+  const [searchParams] = useSearchParams();
+  const webhookTask = searchParams.get("webhookTask") ?? undefined;
+  const newTrigger = searchParams.get("newTrigger") === "1";
   const [savingMode, setSavingMode] = useState(false);
 
   async function toggleDeveloperMode(enabled: boolean) {
@@ -142,7 +145,7 @@ export function Settings() {
                 Advanced (for developers)
               </span>
             }
-            description="Tokens, SDK and Playwright automation, AI access ports, and protocol diagnostics. Off by default."
+            description="MCP AI access and webhook event triggers. Off by default."
           />
           <CardBody className="flex items-center justify-between gap-4">
             <div>
@@ -169,8 +172,8 @@ export function Settings() {
           </section>
 
           <section data-testid="developer-access-section">
-            <SectionTitle icon={Lock}>Developer tools</SectionTitle>
-            <GatewayCard />
+            <SectionTitle icon={Lock}>Webhooks &amp; app events</SectionTitle>
+            <TriggersTab initialTaskId={webhookTask} openBuilder={newTrigger} />
           </section>
 
           <p className="text-xs text-faint">

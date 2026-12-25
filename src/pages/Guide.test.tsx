@@ -34,7 +34,7 @@ describe("Guide", () => {
     expect(screen.queryByTestId("guide-article-developers")).not.toBeInTheDocument();
     expect(screen.getByTestId("guide-dev-hint")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "playwright" } });
+    fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "mcp" } });
     expect(screen.getByTestId("guide-article-developers")).toBeInTheDocument();
   });
 
@@ -45,17 +45,16 @@ describe("Guide", () => {
     expect(screen.queryByTestId("guide-article-profiles")).not.toBeInTheDocument();
   });
 
-  it("developer guide covers SDK, Playwright, MCP, and CLI", () => {
+  it("developer guide covers MCP and webhooks only", () => {
     renderGuide();
     fireEvent.change(screen.getByTestId("guide-search"), { target: { value: "mcp" } });
     const article = screen.getByTestId("guide-article-developers");
     expect(article).toBeInTheDocument();
     const text = article.textContent ?? "";
-    expect(text).toContain("@keres/sdk");
-    expect(text).toContain("keres-sdk");
-    expect(text).toContain("/playwright?profile=");
-    expect(text).toContain("keres --mcp-stdio");
-    expect(text).toContain("keres profile open");
+    expect(text).toContain("AI access (MCP)");
+    expect(text).toContain("Webhooks & app events");
+    expect(text).not.toContain("@keres/sdk");
+    expect(text).not.toContain("Playwright");
   });
 
   it("take-the-tour starts the first-workflow tour", () => {

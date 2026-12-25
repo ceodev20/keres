@@ -165,7 +165,11 @@ export function TaskStepEditor({
                   <Sparkles size={12} className="text-brand-500" /> Insert event data
                 </p>
                 <p className="mt-0.5 text-[11px] text-muted">
-                  Click a field to use it in the {targetIsUrl ? "URL" : "value"} of this step.
+                  {step.kind === "ai"
+                    ? "AI steps automatically receive this event data when the task runs."
+                    : step.kind === "script"
+                      ? "Scripts can read event data as trigger.field or payload.field at runtime."
+                      : `Click a field to use it in the ${targetIsUrl ? "URL" : "value"} of this step.`}
                 </p>
               </div>
               <Button size="sm" variant="secondary" onClick={autoMap}>

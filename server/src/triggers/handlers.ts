@@ -107,6 +107,14 @@ export async function handleTriggerRequest(
       });
       return json({ triggers });
     }
+    if (path === "/v1/triggers/status" && req.method === "GET") {
+      const scope = await ctx.resolveWorkspace(
+        accountId,
+        url.searchParams.get("workspaceId") ?? undefined,
+        "cloud.read",
+      );
+      return json(await service.status(accountId, scope.workspaceId));
+    }
     if (path === "/v1/triggers" && req.method === "GET") {
       const scope = await ctx.resolveWorkspace(
         accountId,

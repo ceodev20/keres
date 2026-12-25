@@ -4557,6 +4557,64 @@ fn register_keres(engine: &mut Engine, ctx: &Arc<ScriptCtx>) {
 /// string (raw for strings, compact JSON otherwise) for `step.variable`.
 /// Deterministic for a fixed seed: same source + seed + inputs = same
 /// output, which is what makes replay cost zero tokens.
+fn trigger_json_from_vars(vars: &BTreeMap<String, String>) -> Option<Value> {
+    if let Some(raw) = vars.get("trigger_raw_json") {
+        if let Ok(value) = serde_json::from_str::<Value>(raw) {
+            if value.is_object() {
+                return Some(value);
+            }
+        }
+    }
+    let mut root = serde_json::Map::new();
+    for (key, value) in vars {
+        let Some(path) = key.strip_prefix("trigger.") else {
+            continue;
+        };
+        if path.is_empty() || path == "raw_json" {
+            continue;
+        }
+        let parts: Vec<&str> = path.split('.').collect();
+        let mut cursor = &mut root;
+        for (index, part) in parts.iter().enumerate() {
+            if index + 1 == parts.len() {
+                cursor.insert((*part).to_string(), Value::String(value.clone()));
+            } else {
+                let entry = cursor
+                    .entry((*part).to_string())
+                    .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                if !entry.is_object() {
+                    *entry = Value::Object(serde_json::Map::new());
+                }
+                cursor = entry.as_object_mut()?;
+            }
+        }
+    }
+    if root.is_empty() {
+        None
+    } else {
+        Some(Value::Object(root))
+    }
+}
+
+fn trigger_lookup<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut cursor = value;
+    for part in path.split('.') {
+        cursor = match cursor {
+            Value::Object(map) => map.get(part)?,
+            Value::Array(items) => items.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cursor)
+}
+
+fn trigger_lookup_string(value: &Value, path: &str) -> Option<String> {
+    trigger_lookup(value, path).map(|found| match found {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    })
+}
+
 pub fn run_script(
     source: &str,
     vars: &BTreeMap<String, String>,
@@ -4594,12 +4652,25 @@ pub fn run_script(
             }
         }
     }
-    let engine = build_engine(ctx);
+    let mut engine = build_engine(ctx);
     let mut scope = Scope::new();
     // Provenance for debugging: the determinism seed rides along visibly.
     scope.push("SCRIPT_SEED", seed);
     for (name, value) in vars {
         scope.push(name.as_str(), value.clone());
+    }
+    if let Some(trigger) = trigger_json_from_vars(vars) {
+        let dynamic = json_to_dynamic(&trigger);
+        scope.push("trigger", dynamic.clone());
+        scope.push("payload", dynamic);
+        let lookup = trigger.clone();
+        engine.register_fn("trigger_get", move |path: &str, default: &str| -> String {
+            trigger_lookup_string(&lookup, path).unwrap_or_else(|| default.to_string())
+        });
+        let lookup = trigger.clone();
+        engine.register_fn("trigger_has", move |path: &str| -> bool {
+            trigger_lookup(&lookup, path).is_some()
+        });
     }
     for (name, value) in auto_page_source {
         scope.push(name, value);

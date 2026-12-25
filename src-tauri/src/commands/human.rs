@@ -940,8 +940,13 @@ pub async fn human_script_generate(
         } else {
             batch_note.to_string()
         };
+        let trigger_note = if scope_vars.keys().any(|key| key.starts_with("trigger.")) {
+            "Event trigger data is available at runtime as a structured `trigger` map (and `payload` alias), e.g. trigger.sender.email. Use trigger.<field> or trigger_get(\"path\", \"default\"); never hardcode sample values. trigger_has(\"path\") is also available.\n"
+        } else {
+            ""
+        };
         let first_user = format!(
-            "{refine_context}Request (plain English): {prompt}\n{scope_note}\n{}\n{page_catalog}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\nIf the request asks you to enter a value that is already present in a run variable (email, username, code, link, password), use that variable directly. Do NOT read the same value from the current page, and do not ask the user to repeat it.\nMeasured data and page evidence — measured data analysis (use the exact names/columns):\n{files_catalog}\nAnalyse this data FIRST, then write the recipe. Reply with ONLY the Rhai script.",
+            "{refine_context}Request (plain English): {prompt}\n{scope_note}\n{}\n{page_catalog}\nRun variables in scope — their EXACT names plus the real shape of each value:\n{vars_json}\n{naming}\n{trigger_note}If the request asks you to enter a value that is already present in a run variable (email, username, code, link, password), use that variable directly. Do NOT read the same value from the current page, and do not ask the user to repeat it.\nMeasured data and page evidence — measured data analysis (use the exact names/columns):\n{files_catalog}\nAnalyse this data FIRST, then write the recipe. Reply with ONLY the Rhai script.",
             if browser.is_some() {
                 "A connected browser is available ONLY for transport sniffing and final fallback. Fetch pages with http_get first and parse with parse_html/extract_items. If the response is a challenge, call browser_refresh_sniff(url), then http_get_sniffed(url); if that still fails, browser_fetch(url). Never put cookies or header values in the script. Do not use browser_visit for ordinary page scraping."
             } else {

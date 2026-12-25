@@ -146,19 +146,69 @@ export function parseTriggerType(item: Record<string, unknown>): ComposioTrigger
   };
 }
 
+export interface ComposioToolkitSummary {
+  slug: string;
+  name: string;
+}
+
+const CACHE_TTL_MS = 5 * 60_000;
+const toolkitCache = new Map<string, { at: number; items: ComposioToolkitSummary[] }>();
+const triggerTypeCache = new Map<string, { at: number; items: ComposioTriggerType[] }>();
+
+function cacheKey(env: Env): string {
+  return `${env.KERES_ENVIRONMENT ?? "production"}:${(env.COMPOSIO_API_KEY ?? "").slice(-8)}`;
+}
+
+export async function listToolkits(
+  env: Env,
+  fetchImpl?: typeof fetch,
+): Promise<ComposioToolkitSummary[]> {
+  const key = cacheKey(env);
+  const cached = toolkitCache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.items;
+  const body = await call(env, "GET", "/toolkits?limit=1000", undefined, fetchImpl);
+  const items = arrayItems(body)
+    .map((item) => {
+      const slug = stringValue(item, ["slug", "name"]).toLowerCase();
+      return {
+        slug,
+        name: stringValue(item, ["name", "slug"]) || slug,
+      };
+    })
+    .filter((item) => item.slug);
+  toolkitCache.set(key, { at: Date.now(), items });
+  return items;
+}
+
 export async function listTriggerTypes(
   env: Env,
-  options: { toolkit?: string } = {},
+  options: { toolkit?: string; all?: boolean } = {},
   fetchImpl?: typeof fetch,
 ): Promise<ComposioTriggerType[]> {
-  const params = ["limit=50"];
-  if (options.toolkit) {
-    params.push(`toolkit_slugs=${encodeURIComponent(options.toolkit)}`);
+  const key = `${cacheKey(env)}:${options.toolkit ?? (options.all ? "*" : "first")}`;
+  const cached = triggerTypeCache.get(key);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.items;
+  const out: ComposioTriggerType[] = [];
+  let cursor = "";
+  const maxPages = options.all || options.toolkit ? 20 : 1;
+  for (let page = 0; page < maxPages; page += 1) {
+    const params = ["limit=50"];
+    if (options.toolkit) {
+      params.push(`toolkit_slugs=${encodeURIComponent(options.toolkit)}`);
+    }
+    if (cursor) params.push(`cursor=${encodeURIComponent(cursor)}`);
+    const body = await call(env, "GET", `/triggers_types?${params.join("&")}`, undefined, fetchImpl);
+    out.push(
+      ...arrayItems(body)
+        .map(parseTriggerType)
+        .filter((item): item is ComposioTriggerType => item !== null),
+    );
+    const next = stringValue(body, ["next_cursor", "nextCursor"]);
+    if (!next || next === cursor) break;
+    cursor = next;
   }
-  const body = await call(env, "GET", `/triggers_types?${params.join("&")}`, undefined, fetchImpl);
-  return arrayItems(body)
-    .map(parseTriggerType)
-    .filter((item): item is ComposioTriggerType => item !== null);
+  triggerTypeCache.set(key, { at: Date.now(), items: out });
+  return out;
 }
 
 export async function getTriggerType(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BellRing,
   Check,
@@ -21,10 +21,12 @@ import { connectService, listAccounts } from "../services/integrations";
 import {
   createTaskTrigger,
   deleteTaskTrigger,
+  getTriggerStatus,
   listTaskTriggers,
   listTriggerCatalog,
   sampleTaskTrigger,
   updateTaskTrigger,
+  type TriggerStatus,
 } from "../services/triggers";
 import { useTaskStore } from "../stores/taskStore";
 import type {
@@ -80,13 +82,20 @@ function configProperties(schema: Record<string, unknown>): Array<{
   });
 }
 
-export function TriggersTab() {
+export function TriggersTab({
+  initialTaskId,
+  openBuilder = false,
+}: {
+  initialTaskId?: string;
+  openBuilder?: boolean;
+} = {}) {
   const tasks = useTaskStore((state) => state.tasks);
   const loadTasks = useTaskStore((state) => state.load);
   const [triggers, setTriggers] = useState<TaskTrigger[]>([]);
+  const [status, setStatus] = useState<TriggerStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(openBuilder);
   const [busyId, setBusyId] = useState("");
   const [deleting, setDeleting] = useState<TaskTrigger | null>(null);
 
@@ -94,7 +103,12 @@ export function TriggersTab() {
     setLoading(true);
     setError("");
     try {
-      setTriggers(await listTaskTriggers());
+      const [nextTriggers, nextStatus] = await Promise.all([
+        listTaskTriggers(),
+        getTriggerStatus().catch(() => null),
+      ]);
+      setTriggers(nextTriggers);
+      setStatus(nextStatus);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load app events.");
     } finally {
@@ -106,6 +120,10 @@ export function TriggersTab() {
     if (tasks.length === 0) void loadTasks();
     void refresh();
   }, [loadTasks, tasks.length]);
+
+  useEffect(() => {
+    if (openBuilder) setBuilderOpen(true);
+  }, [openBuilder]);
 
   const localTasks = tasks.filter((task) => task.executionTarget !== "cloud");
   const pauseOrResume = async (trigger: TaskTrigger) => {
@@ -132,11 +150,22 @@ export function TriggersTab() {
     <div className="space-y-4" data-testid="triggers-tab">
       <div className="flex flex-wrap items-start justify-between gap-3 px-1">
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">App events</h3>
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Webhooks &amp; app events
+          </h3>
           <p className="mt-1 text-xs text-muted">
             Run a task when something happens in a connected app, or send events to your own
             webhook. Event tasks run in Cloud.
           </p>
+          {status ? (
+            <p className="mt-1 text-[11px] text-faint">
+              {status.webhookReceiverConfigured ? "Webhook receiver ready" : "Webhook receiver not configured"}
+              {" · "}
+              {status.activeTriggers} active
+              {" · "}
+              {status.customWebhooks} custom webhook{status.customWebhooks === 1 ? "" : "s"}
+            </p>
+          ) : null}
         </div>
         <Button
           size="sm"
@@ -258,6 +287,7 @@ export function TriggersTab() {
       {builderOpen ? (
         <TriggerBuilder
           tasks={localTasks}
+          initialTaskId={initialTaskId}
           onClose={() => setBuilderOpen(false)}
           onCreated={() => {
             setBuilderOpen(false);
@@ -289,15 +319,21 @@ export function TriggersTab() {
 
 function TriggerBuilder({
   tasks,
+  initialTaskId,
   onClose,
   onCreated,
 }: {
   tasks: Array<{ id: string; name: string }>;
+  initialTaskId?: string;
   onClose: () => void;
   onCreated: () => void;
 }) {
   const [step, setStep] = useState(1);
-  const [taskId, setTaskId] = useState(tasks[0]?.id ?? "");
+  const [taskId, setTaskId] = useState(
+    initialTaskId && tasks.some((task) => task.id === initialTaskId)
+      ? initialTaskId
+      : (tasks[0]?.id ?? ""),
+  );
   const [catalog, setCatalog] = useState<TriggerCatalogEvent[]>([]);
   const [accounts, setAccounts] = useState<ConnectedAccount[]>([]);
   const [loading, setLoading] = useState(false);
@@ -313,6 +349,7 @@ function TriggerBuilder({
   const [creating, setCreating] = useState(false);
   const [connecting, setConnecting] = useState(false);
 
+  const firstSearch = useRef(true);
   useEffect(() => {
     setLoading(true);
     Promise.all([
@@ -325,6 +362,35 @@ function TriggerBuilder({
       })
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (firstSearch.current) {
+      firstSearch.current = false;
+      return;
+    }
+    const trimmed = query.trim();
+    let cancelled = false;
+    const handle = window.setTimeout(
+      () => {
+        setLoading(true);
+        listTriggerCatalog(trimmed ? { query: trimmed } : {})
+          .then((types) => {
+            if (!cancelled) setCatalog(types);
+          })
+          .catch(() => {
+            if (!cancelled) setCatalog([]);
+          })
+          .finally(() => {
+            if (!cancelled) setLoading(false);
+          });
+      },
+      trimmed ? 300 : 0,
+    );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [query]);
 
   const apps = useMemo(() => {
     const map = new Map<string, { slug: string; name: string; events: TriggerCatalogEvent[] }>();

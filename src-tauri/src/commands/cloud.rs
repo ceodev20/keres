@@ -834,6 +834,27 @@ pub async fn trigger_catalog(
 }
 
 #[tauri::command]
+pub async fn trigger_status(
+    state: State<'_, AppState>,
+    workspace_id: Option<String>,
+) -> Result<serde_json::Value, KeresErrorDto> {
+    let auth = state.auth.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = match workspace_id.filter(|value| !value.trim().is_empty()) {
+            Some(workspace_id) => format!(
+                "/v1/triggers/status?workspaceId={}",
+                workspace_id.replace('%', "%25")
+            ),
+            None => "/v1/triggers/status".to_string(),
+        };
+        client(&auth)?.call_cloud_api("GET", &path, None)
+    })
+    .await
+    .map_err(join_error)?
+    .map_err(Into::into)
+}
+
+#[tauri::command]
 pub async fn trigger_list(
     state: State<'_, AppState>,
     task_id: Option<String>,

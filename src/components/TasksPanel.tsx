@@ -16,6 +16,7 @@ import {
   Square,
   SquarePen,
   Trash2,
+  Webhook,
 } from "lucide-react";
 
 import { Badge, Button, Card, ConfirmDialog, toast } from "./ui";
@@ -466,6 +467,16 @@ function TaskRow({
                       <Eye size={14} aria-hidden="true" />
                     </IconAction>
                   ) : null}
+                  <IconAction
+                    label="App events & webhooks"
+                    onClick={() =>
+                      navigate(`/settings?section=developer&webhookTask=${encodeURIComponent(task.id)}`)
+                    }
+                    disabled={busy}
+                    testId={`task-trigger-${task.id}`}
+                  >
+                    <Webhook size={14} aria-hidden="true" />
+                  </IconAction>
                   <IconAction
                     label={task.schedule ? "Move schedule to Cloud" : "Run in Cloud"}
                     onClick={onCloud}

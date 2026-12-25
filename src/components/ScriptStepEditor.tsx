@@ -410,6 +410,12 @@ export const ScriptStepEditor = forwardRef<
             ? `Generate uses AI (${aiNames!.join(", ")}). The proof runs on this machine and is always free.`
             : "No AI provider connected. Generate will try the local page extractor; connect one under Workflows → AI providers for custom scripts. The proof runs on this machine and is always free."}
       </p>
+      {variables.some((name) => name.startsWith("trigger.")) ? (
+        <p className="text-[11px] text-faint" data-testid="script-trigger-scope">
+          Event data is available as <code>trigger.field</code> and <code>payload.field</code> at
+          runtime. Use <code>trigger_get("path", "default")</code> for optional fields.
+        </p>
+      ) : null}
       {variables.length ? (
         <p className="text-[11px] text-faint" data-testid="script-scope">
           In scope:{" "}
