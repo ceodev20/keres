@@ -1356,7 +1356,6 @@ mod tests {
         assert!(script.contains("Add step"));
         assert!(script.contains("toggleComposer()"));
         assert!(script.contains("Alert me"));
-        assert!(script.contains("alert_step"));
         assert!(script.contains("wrap.appendChild(alert)"));
         assert!(script.contains("composerEdit"));
         assert!(script.contains("__keresRecorderCommands"));

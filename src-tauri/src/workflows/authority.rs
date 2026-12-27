@@ -110,7 +110,7 @@ impl WorkflowAuthority {
             preset: Some(preset.as_str().to_string()),
             all_profiles: false,
             allowed_profiles,
-            allow_generative_ai,
+            allow_generative_ai: full && allow_generative_ai,
             allow_external_effects: full,
             allow_script: full || preset == McpAccessPreset::BrowseAndInteract,
             allow_privileged_script: full,

@@ -7256,7 +7256,7 @@ fn extract_ai_json_value(raw: &str) -> Result<serde_json::Value, String> {
         Some(Ok(value)) => {
             let consumed = stream.byte_offset();
             let rest = slice[consumed..].trim().trim_start_matches("```").trim();
-            if starts_like_json_value(rest) {
+            if serde_json::from_str::<serde_json::Value>(rest).is_ok() {
                 return Err("multiple JSON values found in model output".to_string());
             }
             Ok(value)
@@ -7452,16 +7452,6 @@ fn strip_markdown_json_fence(text: &str) -> String {
         Some(close) => body[..close].trim().to_string(),
         None => body.trim().to_string(),
     }
-}
-
-fn starts_like_json_value(text: &str) -> bool {
-    let Some(first) = text.chars().next() else {
-        return false;
-    };
-    matches!(first, '{' | '[' | '"' | '-' | '0'..='9')
-        || text.starts_with("true")
-        || text.starts_with("false")
-        || text.starts_with("null")
 }
 
 /// Stores a Script step output. Multiple comma-separated names expect a JSON

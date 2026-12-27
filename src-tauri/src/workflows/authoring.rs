@@ -694,7 +694,7 @@ fn complete_step_batch_with_retries(
                     target_steps = next_target;
                     output_budget = output_budget.clamp(2_048, 4_096);
                     hint = Some(format!(
-                        "The previous request timed out. Return at most {target_steps} compact workflow steps now; keep JSON small and omit commentary."
+                        "The previous request timed out. Return at most {target_steps} workflow steps now; keep JSON compact and omit commentary."
                     ));
                     progress(format!(
                         "{label} timed out; retrying with at most {target_steps} steps and {output_budget} output tokens."

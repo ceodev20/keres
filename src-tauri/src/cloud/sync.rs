@@ -909,6 +909,14 @@ mod tests {
         );
         source.ensure_dirs().unwrap();
         std::fs::create_dir_all(source.profiles_dir.join("p1").join("browser-data")).unwrap();
+        std::fs::create_dir_all(
+            source
+                .profiles_dir
+                .join("p1")
+                .join("browser-data")
+                .join("Local Storage"),
+        )
+        .unwrap();
         std::fs::write(
             source
                 .profiles_dir
