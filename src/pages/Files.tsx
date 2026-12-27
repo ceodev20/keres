@@ -58,12 +58,13 @@ import { EmptyState } from "../components/EmptyState";
 import { FileKindIcon } from "../components/FileKindIcon";
 import { ConfirmDialog, Modal, toast } from "../components/ui";
 import { WorkspaceFilePicker } from "../components/WorkspaceFilePicker";
-import { stageUploadFile } from "../services/humanRecording";
 import {
   copyFile,
   deleteFile,
   exportFile,
   formatSize,
+  importApply,
+  importPlan,
   joinRel,
   listFiles,
   mkdir,
@@ -78,6 +79,8 @@ import {
   revealFile,
   viewKind,
   type FileEntry,
+  type ImportConflictMode,
+  type ImportPlan,
 } from "../services/files";
 
 /**
@@ -109,8 +112,13 @@ function LocalFiles() {
     | { name: string; kind: "sheet"; headers: string[]; rows: string[][]; note: string }
     | null
   >(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadingName, setUploadingName] = useState("");
+  const [dragActive, setDragActive] = useState(false);
+  const [importReview, setImportReview] = useState<{
+    paths: string[];
+    plan: ImportPlan;
+    conflict: ImportConflictMode;
+    busy: boolean;
+  } | null>(null);
   // Copy/move: the entry plus which operation, then a folder picker.
   const [relocating, setRelocating] = useState<{
     entry: FileEntry;
@@ -313,31 +321,84 @@ function LocalFiles() {
     { name: "All files", extensions: ["*"] },
   ];
 
-  const handleUpload = async () => {
+  const reviewImport = useCallback(
+    async (paths: string[], conflict: ImportConflictMode = "keep_both") => {
+      if (!paths.length) return;
+      try {
+        const plan = await importPlan(paths, rel || null, conflict);
+        if (plan.items.length === 0 && plan.skipped.length === 0) {
+          toast("info", "Nothing to import.");
+          return;
+        }
+        setImportReview({ paths, plan, conflict, busy: false });
+      } catch (e) {
+        toast("error", String((e as Error)?.message ?? e).slice(0, 200));
+      }
+    },
+    [rel],
+  );
+
+  const handleImportPick = async (folder: boolean) => {
     try {
       const mod: unknown = await import("@tauri-apps/plugin-dialog");
       const dlg = mod as { open: (opts: unknown) => Promise<string | string[] | null> };
-      const picked = await dlg.open({ multiple: true, filters: UPLOAD_FILTERS });
+      const picked = folder
+        ? await dlg.open({ multiple: true, directory: true })
+        : await dlg.open({ multiple: true, filters: UPLOAD_FILTERS });
       const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-      if (!paths.length) return;
-      setUploading(true);
-      for (let index = 0; index < paths.length; index += 1) {
-        const p = paths[index];
-        setUploadingName(
-          `Uploading ${index + 1} of ${paths.length}: ${p.split(/[/\\\\]/).pop() ?? p}`,
-        );
-        try {
-          await stageUploadFile(p);
-        } catch {
-          toast("error", `Could not add ${p.split(/[/\\]/).pop() ?? p}`);
-        }
-      }
-      await load(rel);
-    } finally {
-      setUploading(false);
-      setUploadingName("");
+      await reviewImport(paths);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 200));
     }
   };
+
+  const applyImport = async () => {
+    if (!importReview) return;
+    setImportReview({ ...importReview, busy: true });
+    try {
+      const result = await importApply(importReview.paths, rel || null, importReview.conflict);
+      const parts = [
+        `${result.imported} imported`,
+        result.skipped ? `${result.skipped} skipped` : "",
+        result.failed ? `${result.failed} failed` : "",
+      ].filter(Boolean);
+      toast(result.failed ? "error" : "success", parts.join(", "));
+      setImportReview(null);
+      await load(rel);
+    } catch (e) {
+      toast("error", String((e as Error)?.message ?? e).slice(0, 200));
+      setImportReview({ ...importReview, busy: false });
+    }
+  };
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    void (async () => {
+      try {
+        const mod: unknown = await import("@tauri-apps/api/webview");
+        const webview = mod as {
+          getCurrentWebview: () => {
+            onDragDropEvent: (
+              handler: (event: { payload: { type: string; paths?: string[] } }) => void,
+            ) => Promise<() => void>;
+          };
+        };
+        unlisten = await webview.getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === "enter" || event.payload.type === "over") {
+            setDragActive(true);
+            return;
+          }
+          setDragActive(false);
+          if (event.payload.type === "drop" && event.payload.paths?.length) {
+            void reviewImport(event.payload.paths);
+          }
+        });
+      } catch {
+        // Drag/drop is a progressive enhancement; the picker always works.
+      }
+    })();
+    return () => unlisten?.();
+  }, [reviewImport]);
 
   return (
     <div className="space-y-4">
@@ -345,7 +406,8 @@ function LocalFiles() {
         <div>
           <h1 className="text-lg font-semibold text-text">Saved files</h1>
           <p className="text-xs text-muted">
-            The AI workspace on disk — uploads, extracts, and anything the recorder saved.
+            The AI workspace: import files from your computer, then workflows, scripts, and AI steps
+            can use them by workspace-relative name. Host paths are never exposed.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -362,20 +424,29 @@ function LocalFiles() {
           </button>
           <button
             type="button"
-            onClick={() => void handleUpload()}
-            disabled={uploading}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2 disabled:opacity-40"
+            onClick={() => void handleImportPick(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2"
+            data-testid="files-import-folder"
+          >
+            <FolderOpen size={13} /> Import folder
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleImportPick(false)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2 text-xs font-medium text-text hover:bg-surface2"
             data-testid="files-upload"
           >
-            <Upload size={13} /> {uploading ? "Adding…" : "Add files"}
+            <Upload size={13} /> Import files
           </button>
         </div>
       </div>
 
-      {uploading ? (
-        <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-3 py-2 text-xs text-muted">
-          <Loader2 size={14} className="animate-spin text-brand-500" aria-hidden="true" />
-          <span className="truncate">{uploadingName || "Uploading files..."}</span>
+      {dragActive ? (
+        <div
+          className="pointer-events-none fixed inset-4 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand-500 bg-surface/95 text-sm font-medium text-text shadow-xl"
+          data-testid="files-drop-overlay"
+        >
+          Drop files or folders to import into {rel ? `/${rel}` : "the workspace root"}
         </div>
       ) : null}
 
@@ -584,6 +655,97 @@ function LocalFiles() {
           </>
         }
       />
+
+      <Modal
+        open={importReview !== null}
+        onClose={() => {
+          if (importReview && !importReview.busy) setImportReview(null);
+        }}
+        title={`Import into ${importReview?.plan.destination ? `/${importReview.plan.destination}` : "workspace root"}`}
+      >
+        {importReview ? (
+          <div className="space-y-3" data-testid="files-import-review">
+            <p className="text-xs text-muted">
+              {importReview.plan.totalFiles} file
+              {importReview.plan.totalFiles === 1 ? "" : "s"} ·{" "}
+              {formatSize(importReview.plan.totalBytes)}. Files are copied into the workspace; your
+              original files here are not modified.
+            </p>
+            <label className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              If a file already exists:
+              <select
+                value={importReview.conflict}
+                disabled={importReview.busy}
+                onChange={(event) => {
+                  const conflict = event.target.value as ImportConflictMode;
+                  setImportReview({ ...importReview, conflict });
+                  void reviewImport(importReview.paths, conflict);
+                }}
+                className="rounded-lg border border-line bg-surface px-2 py-1 text-xs text-text"
+                data-testid="files-import-conflict"
+              >
+                <option value="keep_both">Keep both (rename incoming)</option>
+                <option value="replace">Replace existing</option>
+                <option value="skip">Skip existing</option>
+              </select>
+            </label>
+            {importReview.plan.skipped.length ? (
+              <div className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-muted">
+                {importReview.plan.skipped.length} skipped:{" "}
+                {importReview.plan.skipped
+                  .slice(0, 4)
+                  .map((item) => `${item.name} (${item.reason})`)
+                  .join("; ")}
+              </div>
+            ) : null}
+            <ul className="max-h-64 divide-y divide-line overflow-auto rounded-xl border border-line bg-surface2/40 text-xs">
+              {importReview.plan.items.slice(0, 80).map((item, index) => (
+                <li
+                  key={`${item.targetRel}-${index}`}
+                  className="flex items-center gap-2 px-3 py-1.5"
+                >
+                  <span className="min-w-0 flex-1 truncate text-text">{item.targetRel}</span>
+                  <span className="shrink-0 text-faint">{formatSize(item.size)}</span>
+                  {item.conflict ? (
+                    <span className="shrink-0 rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning-strong">
+                      {item.action === "skip"
+                        ? "skip"
+                        : item.action === "replace"
+                          ? "replace"
+                          : "rename"}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            {importReview.plan.items.length > 80 ? (
+              <p className="text-[11px] text-faint">
+                Showing the first 80 of {importReview.plan.items.length} files.
+              </p>
+            ) : null}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={importReview.busy}
+                onClick={() => setImportReview(null)}
+                className="rounded-lg border border-line px-3 py-1.5 text-xs font-medium text-text hover:bg-surface2 disabled:opacity-40"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={importReview.busy || importReview.plan.totalFiles === 0}
+                onClick={() => void applyImport()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-700 disabled:opacity-40"
+                data-testid="files-import-confirm"
+              >
+                {importReview.busy ? <Loader2 size={13} className="animate-spin" /> : null}
+                {importReview.busy ? "Importing..." : "Import"}
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
 
       {relocating ? (
         <WorkspaceFilePicker

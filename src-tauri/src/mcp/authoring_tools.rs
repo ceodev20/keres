@@ -26,7 +26,27 @@ macro_rules! authoring_handler {
     };
 }
 
-authoring_handler!(h_capabilities, "workflow_capabilities");
+fn h_capabilities(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let mut params = args;
+    if let Some(object) = params.as_object_mut() {
+        object.insert("_connectionId".to_string(), json!(ctx.connection_id));
+        object.insert("_clientLabel".to_string(), json!(ctx.client_label));
+        object.insert("_preset".to_string(), json!(ctx.preset.as_str()));
+    }
+    let mut result = ctx
+        .backend
+        .authoring_call("workflow_capabilities", params)
+        .map_err(ToolError::from)?;
+    if let Some(object) = result.as_object_mut() {
+        object.insert(
+            "authoringEnabled".to_string(),
+            json!(ctx.backend.workflow_authoring_enabled()),
+        );
+        object.insert("accessPreset".to_string(), json!(ctx.preset.as_str()));
+    }
+    Ok(ToolCallResult::structured(&result))
+}
+
 authoring_handler!(h_workflow_revisions, "workflow_revisions");
 authoring_handler!(h_workflow_get_revision, "workflow_get_revision");
 authoring_handler!(h_workflow_export, "workflow_export");
@@ -771,9 +791,9 @@ pub fn tools() -> Vec<ToolDef> {
         ),
         tool(
             "watch_analyze_page",
-            "Inspect a page for watchable areas/lists/forms without raw selectors.",
+            "Inspect a page for watchable areas/lists/forms. Pass sessionId+pageId to inspect the active MCP-owned page, or profileId+pageUrl to use a watch preview.",
             ToolTier::Standard,
-            schema(json!({ "profileId": arg("Profile id."), "pageUrl": arg("Page URL.") }), &["profileId", "pageUrl"]),
+            schema(json!({ "profileId": arg("Optional profile id (preview mode)."), "pageUrl": arg("Optional page URL (preview mode)."), "sessionId": arg("Active MCP-owned session id."), "pageId": arg("Page id in that session.") }), &[]),
             h_watch_analyze_page,
         ),
         tool(
@@ -785,7 +805,7 @@ pub fn tools() -> Vec<ToolDef> {
         ),
         tool(
             "workspace_file_read",
-            "Read a UTF-8 text file from the saved-files workspace (bounded).",
+            "Read a workspace file as bounded text: UTF-8 directly, documents (PDF/DOCX/XLSX/CSV/JSON/HTML...) through the local parser, or images through local OCR. Use workspace-relative paths.",
             ToolTier::Standard,
             schema(json!({ "path": arg("Relative workspace path.") }), &["path"]),
             h_file_read,

@@ -42,7 +42,7 @@ describe("auth send-email hook", () => {
   });
 
   it("sends auth email with Reply-To hello@ and a verification link", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = vi.fn(async (_message: unknown) => undefined);
     const body = JSON.stringify({
       user: { email: "user@example.com" },
       email_data: {
@@ -65,7 +65,7 @@ describe("auth send-email hook", () => {
     const response = await handleAuthSendEmailHook(req, envWith(send));
     expect(response.status).toBe(200);
     expect(send).toHaveBeenCalledTimes(1);
-    const message = send.mock.calls[0][0] as Record<string, unknown>;
+    const message = send.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(message.replyTo).toBe("hello@keresruntime.com");
     expect(message.to).toBe("user@example.com");
     expect(String(message.text)).toContain(
@@ -74,7 +74,7 @@ describe("auth send-email hook", () => {
   });
 
   it("rejects an unsigned hook request", async () => {
-    const send = vi.fn(async () => undefined);
+    const send = vi.fn(async (_message: unknown) => undefined);
     const req = new Request("https://keres-backend.workers.dev/v1/auth/send-email", {
       method: "POST",
       body: "{}",
@@ -87,7 +87,8 @@ describe("auth send-email hook", () => {
 
 describe("outbound email reply-to", () => {
   it("defaults Reply-To to hello@ and carries it on lead alerts", async () => {
-    const env = { LEAD_EMAIL: { send: vi.fn(async () => undefined) } } as unknown as Env;
+    const leadSend = vi.fn(async (_message: unknown) => undefined);
+    const env = { LEAD_EMAIL: { send: leadSend } } as unknown as Env;
     expect(emailReplyTo(env)).toBe("hello@keresruntime.com");
     const result = await sendLeadAlert(env, {
       requestId: "lead_1",
@@ -98,10 +99,7 @@ describe("outbound email reply-to", () => {
       createdAtMs: 0,
     });
     expect(result.ok).toBe(true);
-    const message = (env.LEAD_EMAIL.send as ReturnType<typeof vi.fn>).mock.calls[0][0] as Record<
-      string,
-      unknown
-    >;
+    const message = leadSend.mock.calls[0]?.[0] as Record<string, unknown>;
     expect(message.replyTo).toBe("hello@keresruntime.com");
     expect(message.to).toBe("hello@keresruntime.com");
   });

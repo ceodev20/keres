@@ -38,6 +38,8 @@ pub struct FakeBackend {
     pub owned_session_ids: Mutex<Vec<String>>,
     /// Saved workflows served by `workflow_list` / `workflow_get`.
     pub workflows: Mutex<Vec<HumanRecording>>,
+    /// Temp workspace root for upload tests (none = no workspace).
+    pub workspace_root: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Default for FakeBackend {
@@ -48,6 +50,7 @@ impl Default for FakeBackend {
             cancelled: Mutex::new(Vec::new()),
             owned_session_ids: Mutex::new(vec!["s1".to_string()]),
             workflows: Mutex::new(Vec::new()),
+            workspace_root: Mutex::new(None),
         }
     }
 }
@@ -85,6 +88,13 @@ impl FakeBackend {
 }
 
 impl ToolBackend for FakeBackend {
+    fn workspace_files_root(&self) -> Option<std::path::PathBuf> {
+        self.workspace_root
+            .lock()
+            .ok()
+            .and_then(|root| root.clone())
+    }
+
     fn list_sessions(&self) -> Vec<SessionDescriptor> {
         self.owned_session_ids
             .lock()

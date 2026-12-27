@@ -266,3 +266,11 @@ Workflow authoring through MCP is **off by default** (`Settings â†’ AI access â†
 - Live proof of a browser step executes that step once against the MCP-owned browser session; mutating steps can therefore change page/site state. AI steps and `workflow_plan` use Keres' configured AI provider only when `allowKeresAi` is set, and billed usage is returned.
 - Workspace file tools are sandboxed to `ai_files`; captured page content and step values are not logged or emitted in events.
 - The MCP authorization grant is separate from the browser access preset; disabling it immediately removes the authoring tools from `tools/list` and rejects further authoring calls.
+
+---
+
+## 13. Workspace imports, local watches, and PWA alerts (ADR-101)
+
+- Files imported through the Files UI are copied into the active workspace after an explicit review of destination, size, conflicts, and skipped links. The local browser download folder is `<workspace>/Downloads`; MCP and workflow agents see only workspace-relative paths.
+- Live watches and their alert feed run locally while Keres is open; the default alert destination is the Keres PWA/in-app notification feed. No external push or email delivery is implied, and existing local AI provider endpoints remain reachable (no private-network blocking).
+- Notification titles/bodies and watch summaries may contain page-derived text; they stay in local workspace/app storage and are not sent to Keres servers by this feature. Do not trigger alerts from content you do not want stored locally.

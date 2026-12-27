@@ -162,7 +162,7 @@ pub(crate) fn build_sessions(
     let events = Arc::new(SessionEventBus::new());
     if let Some(app) = app {
         let emitter = app.clone();
-        events.subscribe(Box::new(move |event: &SessionEvent| {
+        events.subscribe(std::sync::Arc::new(move |event: &SessionEvent| {
             use tauri::Emitter;
             let _ = emitter.emit(session::SESSION_EVENT_CHANNEL, event);
         }));
@@ -798,6 +798,8 @@ pub fn run() {
             commands::files::human_files_read_text,
             commands::files::human_files_read_bytes,
             commands::files::human_files_write_bytes,
+            commands::files::human_files_import_plan,
+            commands::files::human_files_import_apply,
             commands::files::human_files_export,
             commands::files::human_files_reveal,
             commands::files::human_files_pdf_text,
@@ -1064,7 +1066,7 @@ pub(crate) fn build_workspace_core(
     ));
     let mcp_capture =
         human::mcp_capture::McpCapture::new(Arc::clone(sessions), Arc::clone(&human_recordings));
-    sessions.events().subscribe(Box::new({
+    sessions.events().subscribe(std::sync::Arc::new({
         let capture = Arc::clone(&mcp_capture);
         move |event: &session::events::SessionEvent| capture.on_session_event(event)
     }));
@@ -1149,7 +1151,7 @@ pub(crate) fn build_workspace_core(
         Arc::clone(&promote_stash),
         authoring_events,
     );
-    sessions.events().subscribe(Box::new({
+    sessions.events().subscribe(std::sync::Arc::new({
         let authoring = Arc::clone(&authoring);
         move |event: &session::events::SessionEvent| authoring.on_session_event(event)
     }));

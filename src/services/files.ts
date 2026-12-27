@@ -149,6 +149,49 @@ export function writeBytesFile(rel: string, base64: string, overwrite = false): 
   return invoke("human_files_write_bytes", { rel, base64, overwrite });
 }
 
+export interface ImportPlanItem {
+  name: string;
+  sourceKind: string;
+  size: number;
+  targetRel: string;
+  conflict: boolean;
+  action: string;
+}
+
+export interface ImportPlan {
+  destination: string;
+  totalFiles: number;
+  totalBytes: number;
+  items: ImportPlanItem[];
+  skipped: Array<{ name: string; reason: string }>;
+}
+
+export interface ImportResult {
+  destination: string;
+  imported: number;
+  skipped: number;
+  failed: number;
+  items: Array<{ targetRel: string; status: string; size: number; error: string | null }>;
+}
+
+export type ImportConflictMode = "keep_both" | "replace" | "skip";
+
+export function importPlan(
+  paths: string[],
+  destDir: string | null,
+  conflict: ImportConflictMode = "keep_both",
+): Promise<ImportPlan> {
+  return invoke("human_files_import_plan", { paths, destDir, conflict });
+}
+
+export function importApply(
+  paths: string[],
+  destDir: string | null,
+  conflict: ImportConflictMode = "keep_both",
+): Promise<ImportResult> {
+  return invoke("human_files_import_apply", { paths, destDir, conflict });
+}
+
 /** Copy a saved file to a user-chosen absolute destination. */
 export function exportFile(rel: string, destination: string, overwrite = false): Promise<void> {
   return invoke("human_files_export", { rel, destination, overwrite });

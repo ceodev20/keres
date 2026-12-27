@@ -31,47 +31,19 @@ fn workspace_root(state: &State<'_, AppState>) -> Result<PathBuf, KeresErrorDto>
 /// `rel`s are refused outright — the frontend has no business naming disk
 /// locations. Pure filesystem checks, no writes except root creation above.
 fn resolve_in_root(root: &Path, rel: &str) -> Result<PathBuf, KeresErrorDto> {
-    let rel_path = PathBuf::from(rel);
-    if rel_path.is_absolute() {
-        return Err(KeresErrorDto::from(KeresError::invalid_argument(
-            "path must be relative to the workspace",
-        )));
-    }
-    let joined = root.join(&rel_path);
-    // Canonicalize the deepest existing ancestor so missing leaf names
-    // (new folders, new names) still resolve safely.
-    let mut ancestor = joined.as_path();
-    let mut missing: Vec<&std::ffi::OsStr> = Vec::new();
-    while !ancestor.exists() {
-        match ancestor.parent() {
-            Some(parent) => {
-                if let Some(name) = ancestor.file_name() {
-                    missing.push(name);
-                }
-                ancestor = parent;
-            }
-            None => {
-                return Err(KeresErrorDto::from(KeresError::invalid_argument(
-                    "path escapes the workspace",
-                )));
-            }
-        }
-    }
-    let mut canonical = ancestor.canonicalize().map_err(|_| {
-        KeresErrorDto::from(KeresError::invalid_argument("path escapes the workspace"))
+    std::fs::create_dir_all(root).map_err(|error| {
+        KeresErrorDto::from(KeresError::storage(format!(
+            "unable to open the saved-files workspace: {error}"
+        )))
     })?;
-    for name in missing.iter().rev() {
-        canonical.push(name);
+    if rel.trim().is_empty() {
+        return root
+            .canonicalize()
+            .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")));
     }
-    let root_canon = root
-        .canonicalize()
-        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
-    if canonical != root_canon && !canonical.starts_with(&root_canon) {
-        return Err(KeresErrorDto::from(KeresError::invalid_argument(
-            "path escapes the workspace",
-        )));
-    }
-    Ok(canonical)
+    // Delegate to the single hardened resolver used by workflows, scripts,
+    // AI steps, and MCP. No second weaker path implementation here.
+    crate::agent::workspace::resolve_sandboxed(root, rel).map_err(KeresErrorDto::from)
 }
 
 /// Validates a single file/folder name: no separators, no dot-names, sane
@@ -83,9 +55,52 @@ fn check_name(name: &str) -> Result<String, KeresErrorDto> {
             "name must be 1–128 characters",
         )));
     }
-    if trimmed == "." || trimmed == ".." || trimmed.contains(['/', '\\']) {
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains(['/', '\\'])
+        || trimmed.contains(':')
+        || trimmed.chars().any(char::is_control)
+        || trimmed.ends_with(' ')
+        || trimmed.ends_with('.')
+    {
         return Err(KeresErrorDto::from(KeresError::invalid_argument(
-            "name must not contain path separators",
+            "name contains characters that are not allowed in the workspace",
+        )));
+    }
+    if trimmed
+        .to_ascii_uppercase()
+        .split('.')
+        .next()
+        .is_some_and(|stem| {
+            matches!(
+                stem,
+                "CON"
+                    | "PRN"
+                    | "AUX"
+                    | "NUL"
+                    | "COM1"
+                    | "COM2"
+                    | "COM3"
+                    | "COM4"
+                    | "COM5"
+                    | "COM6"
+                    | "COM7"
+                    | "COM8"
+                    | "COM9"
+                    | "LPT1"
+                    | "LPT2"
+                    | "LPT3"
+                    | "LPT4"
+                    | "LPT5"
+                    | "LPT6"
+                    | "LPT7"
+                    | "LPT8"
+                    | "LPT9"
+            )
+        })
+    {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "name is reserved by the operating system",
         )));
     }
     Ok(trimmed)
@@ -867,6 +882,538 @@ pub fn human_files_reveal(state: State<'_, AppState>, rel: String) -> Result<(),
     })
 }
 
+// --- OS -> workspace import --------------------------------------------------
+
+const IMPORT_MAX_FILES: usize = 500;
+const IMPORT_MAX_DEPTH: usize = 12;
+const IMPORT_MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
+const IMPORT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportItemDto {
+    pub name: String,
+    pub source_kind: String,
+    pub size: u64,
+    pub target_rel: String,
+    pub conflict: bool,
+    pub action: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSkippedDto {
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPlanDto {
+    pub destination: String,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub items: Vec<ImportItemDto>,
+    pub skipped: Vec<ImportSkippedDto>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportResultItemDto {
+    pub target_rel: String,
+    pub status: String,
+    pub size: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportApplyDto {
+    pub destination: String,
+    pub imported: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub items: Vec<ImportResultItemDto>,
+}
+
+struct ImportSource {
+    source: PathBuf,
+    relative: String,
+    size: u64,
+    kind: &'static str,
+    name: String,
+}
+
+fn import_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn sanitize_import_component(raw: &str) -> String {
+    let mut name: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    while name.ends_with(' ') || name.ends_with('.') {
+        name.pop();
+    }
+    if name.is_empty() {
+        name = "file".to_string();
+    }
+    let upper = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+    if matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        name = format!("_{name}");
+    }
+    name.chars().take(180).collect()
+}
+
+fn collect_import_dir(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    out: &mut Vec<ImportSource>,
+    skipped: &mut Vec<ImportSkippedDto>,
+) {
+    if depth > IMPORT_MAX_DEPTH {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        skipped.push(ImportSkippedDto {
+            name: prefix.to_string(),
+            reason: "folder could not be read".to_string(),
+        });
+        return;
+    };
+    for entry in entries.flatten() {
+        if out.len() >= IMPORT_MAX_FILES {
+            skipped.push(ImportSkippedDto {
+                name: prefix.to_string(),
+                reason: format!("import is capped at {IMPORT_MAX_FILES} files"),
+            });
+            return;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || import_reparse(&metadata) {
+            skipped.push(ImportSkippedDto {
+                name: format!("{prefix}/{name}"),
+                reason: "links and junctions are not imported".to_string(),
+            });
+            continue;
+        }
+        let relative = format!("{prefix}/{}", sanitize_import_component(&name));
+        if metadata.is_dir() {
+            collect_import_dir(&path, &relative, depth + 1, out, skipped);
+        } else if metadata.is_file() {
+            if metadata.len() > IMPORT_MAX_FILE_BYTES {
+                skipped.push(ImportSkippedDto {
+                    name: relative,
+                    reason: "file is larger than the 200 MB import limit".to_string(),
+                });
+                continue;
+            }
+            out.push(ImportSource {
+                source: path,
+                name,
+                relative,
+                size: metadata.len(),
+                kind: "file",
+            });
+        }
+    }
+}
+
+fn collect_import_sources(
+    paths: &[String],
+    skipped: &mut Vec<ImportSkippedDto>,
+) -> Result<Vec<ImportSource>, KeresErrorDto> {
+    let mut out = Vec::new();
+    let mut total = 0u64;
+    for raw in paths {
+        let path = PathBuf::from(raw.trim());
+        if raw.trim().is_empty() || !path.is_absolute() {
+            skipped.push(ImportSkippedDto {
+                name: raw.clone(),
+                reason: "choose files with the system file picker".to_string(),
+            });
+            continue;
+        }
+        let metadata = std::fs::symlink_metadata(&path).map_err(|_| {
+            KeresErrorDto::from(KeresError::invalid_argument(format!(
+                "import source does not exist: {}",
+                path.display()
+            )))
+        })?;
+        if metadata.file_type().is_symlink() || import_reparse(&metadata) {
+            skipped.push(ImportSkippedDto {
+                name: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| raw.clone()),
+                reason: "links and junctions are not imported".to_string(),
+            });
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        if metadata.is_dir() {
+            let prefix = sanitize_import_component(&name);
+            collect_import_dir(&path, &prefix, 0, &mut out, skipped);
+        } else if metadata.is_file() {
+            if metadata.len() > IMPORT_MAX_FILE_BYTES {
+                skipped.push(ImportSkippedDto {
+                    name,
+                    reason: "file is larger than the 200 MB import limit".to_string(),
+                });
+                continue;
+            }
+            out.push(ImportSource {
+                relative: sanitize_import_component(&name),
+                name,
+                source: path,
+                size: metadata.len(),
+                kind: "file",
+            });
+        } else {
+            skipped.push(ImportSkippedDto {
+                name,
+                reason: "not a regular file or folder".to_string(),
+            });
+        }
+        for item in &out {
+            total = total.saturating_add(item.size);
+        }
+        if total > IMPORT_MAX_TOTAL_BYTES {
+            return Err(KeresErrorDto::from(KeresError::invalid_argument(
+                "import is larger than the 1 GB total limit",
+            )));
+        }
+    }
+    Ok(out)
+}
+
+fn import_conflict_mode(conflict: Option<&str>) -> &'static str {
+    match conflict.map(str::trim).unwrap_or("keep_both") {
+        "replace" => "replace",
+        "skip" => "skip",
+        _ => "keep_both",
+    }
+}
+
+type PlannedImport = (ImportPlanDto, Vec<ResolvedImport>);
+
+fn plan_import(
+    root: &Path,
+    paths: &[String],
+    dest_dir: Option<&str>,
+    conflict: Option<&str>,
+) -> Result<PlannedImport, KeresErrorDto> {
+    let dest_rel = dest_dir.unwrap_or("").trim().trim_matches('/').to_string();
+    let dest_abs = resolve_in_root(root, &dest_rel)?;
+    if !dest_abs.is_dir() {
+        return Err(KeresErrorDto::from(KeresError::invalid_argument(
+            "import destination is not a folder",
+        )));
+    }
+    let mode = import_conflict_mode(conflict);
+    let mut skipped = Vec::new();
+    let sources = collect_import_sources(paths, &mut skipped)?;
+    let mut items = Vec::new();
+    let mut resolved = Vec::new();
+    let mut total_bytes = 0u64;
+    for source in sources {
+        let combined = if dest_rel.is_empty() {
+            source.relative.clone()
+        } else {
+            format!("{dest_rel}/{}", source.relative)
+        };
+        let target_abs = resolve_in_root(root, &combined)?;
+        let conflict = target_abs.exists();
+        let (target_rel, action) = if !conflict {
+            (combined.clone(), "import")
+        } else if mode == "skip" {
+            (combined.clone(), "skip")
+        } else if mode == "replace" {
+            (combined.clone(), "replace")
+        } else {
+            let unique = unique_path(&target_abs, false);
+            let root_canon = root
+                .canonicalize()
+                .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+            let rel = unique
+                .strip_prefix(&root_canon)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| combined.clone());
+            (rel, "import")
+        };
+        total_bytes = total_bytes.saturating_add(source.size);
+        items.push(ImportItemDto {
+            name: source.name.clone(),
+            source_kind: source.kind.to_string(),
+            size: source.size,
+            target_rel: target_rel.clone(),
+            conflict,
+            action: action.to_string(),
+        });
+        resolved.push((source, target_abs, action));
+    }
+    // Recompute planned targets for keep_both against resolved paths so the
+    // plan/apply result is deterministic under the same workspace state.
+    let mut used_targets: Vec<String> = Vec::new();
+    for (item, (source, _, _)) in items.iter_mut().zip(resolved.iter()) {
+        if item.action != "import" || !item.conflict {
+            used_targets.push(item.target_rel.clone());
+            continue;
+        }
+        let combined = if dest_rel.is_empty() {
+            source.relative.clone()
+        } else {
+            format!("{dest_rel}/{}", source.relative)
+        };
+        let original = resolve_in_root(root, &combined)?;
+        let parent = original.parent().unwrap_or(root);
+        let stem = original
+            .file_stem()
+            .map(|value| value.to_string_lossy().to_string())
+            .unwrap_or_else(|| "file".to_string());
+        let ext = original
+            .extension()
+            .map(|value| value.to_string_lossy().to_string());
+        let root_canon = root
+            .canonicalize()
+            .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+        let mut bump = 1;
+        let mut rel = item.target_rel.clone();
+        loop {
+            let name = match ext.as_deref() {
+                Some(ext) if !ext.is_empty() => format!("{stem} ({bump}).{ext}"),
+                _ => format!("{stem} ({bump})"),
+            };
+            let candidate = parent.join(name);
+            rel = candidate
+                .strip_prefix(&root_canon)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| rel.clone());
+            if !used_targets
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&rel))
+                && !resolve_in_root(root, &rel)?.exists()
+            {
+                break;
+            }
+            bump += 1;
+        }
+        item.target_rel = rel.clone();
+        used_targets.push(rel);
+    }
+    let plan = ImportPlanDto {
+        destination: dest_rel,
+        total_files: items.len(),
+        total_bytes,
+        items,
+        skipped,
+    };
+    Ok((plan, resolved))
+}
+
+#[tauri::command]
+pub fn human_files_import_plan(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    dest_dir: Option<String>,
+    conflict: Option<String>,
+) -> Result<ImportPlanDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let (plan, _) = plan_import(&root, &paths, dest_dir.as_deref(), conflict.as_deref())?;
+    Ok(plan)
+}
+
+#[tauri::command]
+pub fn human_files_import_apply(
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+    dest_dir: Option<String>,
+    conflict: Option<String>,
+) -> Result<ImportApplyDto, KeresErrorDto> {
+    let root = workspace_root(&state)?;
+    let (plan, resolved) = plan_import(&root, &paths, dest_dir.as_deref(), conflict.as_deref())?;
+    apply_import_plan(&root, &plan, &resolved)
+}
+
+type ResolvedImport = (ImportSource, PathBuf, &'static str);
+
+fn apply_import_plan(
+    root: &Path,
+    plan: &ImportPlanDto,
+    resolved: &[ResolvedImport],
+) -> Result<ImportApplyDto, KeresErrorDto> {
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| KeresErrorDto::from(KeresError::internal("workspace unavailable")))?;
+    let mut items = Vec::new();
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    for (item, (source, _, _)) in plan.items.iter().zip(resolved.iter()) {
+        if item.action == "skip" {
+            skipped += 1;
+            items.push(ImportResultItemDto {
+                target_rel: item.target_rel.clone(),
+                status: "skipped".to_string(),
+                size: item.size,
+                error: None,
+            });
+            continue;
+        }
+        let target = resolve_in_root(&root_canon, &item.target_rel);
+        let result: Result<(), String> = (|| {
+            let target = target.map_err(|error| error.message.clone())?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| format!("{error}"))?;
+            }
+            let suffix = format!(
+                ".keres-import-{}-{}.part",
+                std::process::id(),
+                rand::random::<u32>()
+            );
+            let temp = target.with_extension(format!(
+                "{}{}",
+                target
+                    .extension()
+                    .map(|e| e.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                suffix
+            ));
+            let temp = if temp == target {
+                target.with_file_name(format!(
+                    ".keres-import-{}-{}.part",
+                    std::process::id(),
+                    rand::random::<u32>()
+                ))
+            } else {
+                temp
+            };
+            let copy = (|| -> Result<u64, String> {
+                let mut reader = std::fs::File::open(&source.source)
+                    .map_err(|error| format!("cannot read source: {error}"))?;
+                let mut writer = std::fs::File::create(&temp)
+                    .map_err(|error| format!("cannot create import temp file: {error}"))?;
+                let copied = std::io::copy(&mut reader, &mut writer)
+                    .map_err(|error| format!("copy failed: {error}"))?;
+                writer
+                    .sync_all()
+                    .map_err(|error| format!("flush failed: {error}"))?;
+                Ok(copied)
+            })();
+            let copied = match copy {
+                Ok(copied) => copied,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(error);
+                }
+            };
+            if copied != source.size {
+                let _ = std::fs::remove_file(&temp);
+                return Err("source changed while importing".to_string());
+            }
+            if target.exists() {
+                if item.conflict && item.action == "replace" {
+                    std::fs::remove_file(&target)
+                        .map_err(|error| format!("cannot replace existing file: {error}"))?;
+                } else {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err("destination already exists".to_string());
+                }
+            }
+            std::fs::rename(&temp, &target).map_err(|error| {
+                let _ = std::fs::remove_file(&temp);
+                format!("cannot finalize import: {error}")
+            })?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                imported += 1;
+                items.push(ImportResultItemDto {
+                    target_rel: item.target_rel.clone(),
+                    status: "imported".to_string(),
+                    size: item.size,
+                    error: None,
+                });
+            }
+            Err(error) => {
+                failed += 1;
+                items.push(ImportResultItemDto {
+                    target_rel: item.target_rel.clone(),
+                    status: "failed".to_string(),
+                    size: item.size,
+                    error: Some(error),
+                });
+            }
+        }
+    }
+    // Include whole-source skips (links, oversized files) in the summary.
+    Ok(ImportApplyDto {
+        destination: plan.destination.clone(),
+        imported,
+        skipped: skipped + plan.skipped.len(),
+        failed,
+        items,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -970,6 +1517,88 @@ mod tests {
         assert!(text.contains("Hello world & friends"), "got: {text}");
         assert!(text.contains('\n'), "paragraphs break lines: {text:?}");
         assert!(docx_text(b"not a zip at all").is_err());
+    }
+
+    #[test]
+    fn import_plan_apply_copies_files_and_resolves_conflicts() {
+        let ws = temp_root("import-ws");
+        let source_root =
+            std::env::temp_dir().join(format!("keres-files-import-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&source_root);
+        std::fs::create_dir_all(source_root.join("src").join("sub")).unwrap();
+        std::fs::write(source_root.join("src").join("Report.txt"), "fresh").unwrap();
+        std::fs::write(source_root.join("src").join("sub").join("a.txt"), "nested").unwrap();
+        let paths = vec![source_root.join("src").to_string_lossy().to_string()];
+
+        let (plan, resolved) = plan_import(&ws, &paths, Some("docs"), None).expect("plan");
+        assert_eq!(plan.total_files, 2);
+        assert!(plan
+            .items
+            .iter()
+            .any(|item| item.target_rel == "docs/src/Report.txt"));
+        assert!(plan
+            .items
+            .iter()
+            .any(|item| item.target_rel == "docs/src/sub/a.txt"));
+        let applied = apply_import_plan(&ws, &plan, &resolved).expect("apply");
+        assert_eq!(applied.imported, 2);
+        assert_eq!(applied.failed, 0);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("docs/src/Report.txt")).unwrap(),
+            "fresh"
+        );
+
+        std::fs::write(ws.join("docs/src/Report.txt"), "existing").unwrap();
+        let (conflict_plan, conflict_resolved) =
+            plan_import(&ws, &paths, Some("docs"), None).expect("conflict plan");
+        let report = conflict_plan
+            .items
+            .iter()
+            .find(|item| item.name == "Report.txt")
+            .expect("report item");
+        assert!(report.conflict);
+        assert_eq!(report.action, "import");
+        assert_eq!(report.target_rel, "docs/src/Report (1).txt");
+        let applied = apply_import_plan(&ws, &conflict_plan, &conflict_resolved).expect("apply");
+        assert_eq!(applied.imported, 2);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("docs/src/Report.txt")).unwrap(),
+            "existing"
+        );
+        assert_eq!(
+            std::fs::read_to_string(ws.join("docs/src/Report (1).txt")).unwrap(),
+            "fresh"
+        );
+
+        let (skip_plan, skip_resolved) =
+            plan_import(&ws, &paths, Some("docs"), Some("skip")).expect("skip plan");
+        assert!(skip_plan.items.iter().all(|item| item.action == "skip"));
+        let skipped = apply_import_plan(&ws, &skip_plan, &skip_resolved).expect("skip apply");
+        assert_eq!(skipped.imported, 0);
+        assert_eq!(skipped.skipped, 2);
+
+        let (replace_plan, replace_resolved) =
+            plan_import(&ws, &paths, Some("docs"), Some("replace")).expect("replace plan");
+        let replaced = apply_import_plan(&ws, &replace_plan, &replace_resolved).expect("replace");
+        assert_eq!(replaced.imported, 2);
+        assert_eq!(
+            std::fs::read_to_string(ws.join("docs/src/Report.txt")).unwrap(),
+            "fresh"
+        );
+        let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&source_root);
+    }
+
+    #[test]
+    fn import_rejects_non_absolute_sources_and_destination_escapes() {
+        let ws = temp_root("import-guards");
+        let (plan, _) = plan_import(&ws, &["relative.txt".to_string()], None, None).unwrap();
+        assert_eq!(plan.total_files, 0);
+        assert_eq!(plan.skipped.len(), 1);
+        let source = tempfile::NamedTempFile::new().unwrap();
+        let paths = vec![source.path().to_string_lossy().to_string()];
+        assert!(plan_import(&ws, &paths, Some("../outside"), None).is_err());
+        let _ = std::fs::remove_dir_all(&ws);
     }
 
     #[test]

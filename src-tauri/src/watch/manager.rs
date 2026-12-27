@@ -751,6 +751,35 @@ impl WatchManager {
         page_url: &str,
     ) -> Result<PageOutline, KeresError> {
         let handle = self.preview_target(profile_id, page_url)?;
+        self.read_outline(&handle, page_url)
+    }
+
+    /// Read the page outline on an already-open MCP-owned session/page. Used
+    /// by agents to configure a watch without opening a competing preview
+    /// session on the same profile.
+    pub fn outline_page(&self, session_id: &str, page_id: &str) -> Result<PageOutline, KeresError> {
+        self.sessions.get_session(session_id)?;
+        let pages = self.sessions.list_pages(session_id)?;
+        let page = pages
+            .iter()
+            .find(|page| page.page_id == page_id)
+            .ok_or_else(|| KeresError::page_not_found(page_id))?;
+        let handle = TargetHandle {
+            profile_id: String::new(),
+            session_id: session_id.to_string(),
+            page_id: page_id.to_string(),
+            owns_session: false,
+            owns_page: false,
+            owns_runtime: false,
+        };
+        self.read_outline(&handle, &page.url)
+    }
+
+    fn read_outline(
+        &self,
+        handle: &TargetHandle,
+        page_url: &str,
+    ) -> Result<PageOutline, KeresError> {
         let mut last_error = String::new();
         for attempt in 0..2 {
             let data = self.evaluate(
@@ -1196,16 +1225,27 @@ impl WatchManager {
             self.tasks.rearm(task_id)?;
         }
         if runtime.paused_by_run {
-            self.evaluate_watch(
-                &runtime.handle,
-                runtime.primary(),
-                supervisor::resume_script(),
-            )
-            .ok();
-            runtime.paused_by_run = false;
-            runtime.state.phase = WatchPhase::Armed;
-            runtime.state.updated_at_ms = crate::runtime::model::now_millis();
-            let _ = self.store.save(&runtime.state);
+            match self.restore_watch_page(task_id, runtime) {
+                Ok(reinstalled) => {
+                    if !reinstalled {
+                        self.evaluate_watch(
+                            &runtime.handle,
+                            runtime.primary(),
+                            supervisor::resume_script(),
+                        )
+                        .ok();
+                    }
+                    runtime.paused_by_run = false;
+                    runtime.state.phase = WatchPhase::Armed;
+                    runtime.state.last_error.clear();
+                    runtime.state.updated_at_ms = crate::runtime::model::now_millis();
+                    let _ = self.store.save(&runtime.state);
+                }
+                Err(error) => {
+                    self.mark_needs(runtime, "WATCH_PAGE_RESTORE_FAILED", &error.message);
+                    return Ok(());
+                }
+            }
         }
         if runtime.state.paused {
             return Ok(());
@@ -1331,6 +1371,63 @@ impl WatchManager {
             });
         }
         Ok(())
+    }
+
+    /// After a watch-triggered task finishes, the SameTab workflow may have
+    /// navigated the watched tab into a detail page (for example clicking a
+    /// Gmail row). Return the tab to the watched URL, reinstall the
+    /// supervisor, and rebaseline so the next event is detected. Returns true
+    /// when the page was navigated/reinstalled, false when already there.
+    fn restore_watch_page(
+        &self,
+        task_id: &str,
+        runtime: &mut WatchRuntime,
+    ) -> Result<bool, KeresError> {
+        let watch = runtime.primary().clone();
+        let session_id = runtime.handle.session_id.clone();
+        let mut pages = self.sessions.list_pages(&session_id)?;
+        let mut page_id = runtime.handle.page_id.clone();
+        if !pages.iter().any(|page| page.page_id == page_id) {
+            let created = self.sessions.create_page(&session_id)?;
+            page_id = created.page_id.clone();
+            runtime.handle.page_id = page_id.clone();
+            pages.push(created);
+        }
+        let current = pages
+            .iter()
+            .find(|page| page.page_id == page_id)
+            .map(|page| page.url.clone())
+            .unwrap_or_default();
+        if same_page(&current, &watch.page_url) {
+            return Ok(false);
+        }
+        let result = self.automation.execute(AutomationRequest {
+            session_id: session_id.clone(),
+            action_id: None,
+            operation: AutomationOperation::Navigate {
+                page_id: page_id.clone(),
+                url: watch.page_url.clone(),
+                wait_until: Some(NavigationWaitUntil::DomContentLoaded),
+            },
+        })?;
+        if result.status != ActionStatus::Completed {
+            return Err(KeresError::navigation_failed(format!(
+                "could not return the watch tab to {}",
+                watch.page_url
+            )));
+        }
+        self.evaluate(&session_id, &page_id, supervisor::shutdown_script())
+            .ok();
+        self.install(task_id, &runtime.handle, &runtime.watches)?;
+        runtime.snapshot = self.snapshot_rules(&runtime.handle).unwrap_or_default();
+        runtime.snapshot_ready = true;
+        runtime.reload_installed = true;
+        runtime.last_install_check = crate::runtime::model::now_millis();
+        log::info!(
+            "watch {task_id}: returned to {} and reinstalled the observer",
+            watch.page_url
+        );
+        Ok(true)
     }
 
     fn begin_refresh(runtime: &mut WatchRuntime, now: u64) {
@@ -1900,11 +1997,26 @@ impl WatchManager {
             .runtime_id
             .clone()
             .ok_or_else(|| profile_unavailable(&watch.profile_id))?;
-        let existing = self.sessions.list_sessions().into_iter().find(|session| {
-            session.runtime_id == runtime_id
-                && matches!(session.owner, SessionOwner::User { .. })
-                && !matches!(session.state, SessionState::Closed | SessionState::Failed)
-        });
+        let active_on_runtime: Vec<_> = self
+            .sessions
+            .list_sessions()
+            .into_iter()
+            .filter(|session| {
+                session.runtime_id == runtime_id
+                    && !matches!(session.state, SessionState::Closed | SessionState::Failed)
+            })
+            .collect();
+        let existing = active_on_runtime
+            .iter()
+            .find(|session| matches!(session.owner, SessionOwner::User { .. }))
+            .cloned();
+        if existing.is_none() && !active_on_runtime.is_empty() {
+            return Err(KeresError::new(
+                "WATCH_SESSION_CONFLICT",
+                crate::errors::ErrorCategory::Session,
+                "this profile is open in an AI browser session; call browser_close for that session, then arm the watch. The watch opens its own task session.",
+            ));
+        }
         let (session_id, owns_session) = match existing {
             Some(session) => (session.session_id, false),
             None => (

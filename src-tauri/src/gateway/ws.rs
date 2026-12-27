@@ -459,7 +459,7 @@ fn install_event_pump(
     }
     {
         let shared = Arc::clone(&shared);
-        session_events.subscribe(Box::new(move |event| {
+        session_events.subscribe(Arc::new(move |event| {
             if !shared.alive.load(Ordering::SeqCst) {
                 return;
             }

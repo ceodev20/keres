@@ -41,6 +41,10 @@ pub struct WorkflowAuthority {
     pub allow_upload: bool,
     #[serde(default)]
     pub allow_evaluate: bool,
+    /// OS clipboard access is outside the workspace; MCP-derived workflows
+    /// never get it, local UI authority does.
+    #[serde(default)]
+    pub allow_clipboard: bool,
     #[serde(default)]
     pub max_steps: Option<usize>,
     #[serde(default)]
@@ -66,6 +70,7 @@ impl Default for WorkflowAuthority {
             allow_privileged_script: false,
             allow_upload: false,
             allow_evaluate: false,
+            allow_clipboard: false,
             max_steps: None,
             max_runtime_ms: None,
             ai_budget_micro_usd: None,
@@ -86,6 +91,7 @@ impl WorkflowAuthority {
             allow_privileged_script: true,
             allow_upload: true,
             allow_evaluate: true,
+            allow_clipboard: true,
             ..Default::default()
         }
     }
@@ -96,7 +102,7 @@ impl WorkflowAuthority {
         client_label: Option<&str>,
         preset: McpAccessPreset,
         profile_id: Option<&str>,
-        allow_generative_ai: bool,
+        _allow_generative_ai: bool,
     ) -> Self {
         let full = preset == McpAccessPreset::FullyAutomate;
         let mut allowed_profiles = Vec::new();
@@ -110,12 +116,17 @@ impl WorkflowAuthority {
             preset: Some(preset.as_str().to_string()),
             all_profiles: false,
             allowed_profiles,
-            allow_generative_ai: full && allow_generative_ai,
+            // The envelope grants AI only on Fully automate; every actual AI
+            // call/replay must still pass allowKeresAi explicitly. Clipboard
+            // stays OS-global and outside the workspace: never granted to an
+            // MCP-authored workflow.
+            allow_generative_ai: full,
             allow_external_effects: full,
             allow_script: full || preset == McpAccessPreset::BrowseAndInteract,
             allow_privileged_script: full,
             allow_upload: full,
             allow_evaluate: full,
+            allow_clipboard: false,
             max_steps: Some(200),
             max_runtime_ms: Some(30 * 60 * 1000),
             ai_budget_micro_usd: None,
@@ -164,9 +175,9 @@ impl WorkflowAuthority {
         match step.kind {
             HumanStepKind::Upload if !self.allow_upload => forbidden("file uploads"),
             HumanStepKind::ClipboardCopy | HumanStepKind::ClipboardPaste
-                if !self.allow_evaluate =>
+                if !self.allow_clipboard || !self.allow_evaluate =>
             {
-                forbidden("clipboard access")
+                forbidden("OS clipboard access (outside the workspace)")
             }
             HumanStepKind::Write | HumanStepKind::Delete | HumanStepKind::App
                 if !self.allow_external_effects =>

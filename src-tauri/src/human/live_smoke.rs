@@ -3833,6 +3833,7 @@ fn live_task8_services_replay() {
         storage: None,
         profile_id: None,
         jobs: None,
+        download_since_ms: 0,
     };
     let prompt = "Use the connected Apify account to scrape 5 Reddit posts from people complaining about scheduling clients (client-scheduling pain, scheduling-nightmare type posts). Then create a NEW Google Sheet and write ALL records in ONE batch write with columns title, author, text, url. Answer with the new sheet's URL and the number of records saved.";
     let vars = std::collections::HashMap::new();

@@ -76,6 +76,12 @@ pub trait ToolBackend: Send + Sync {
         session_id: &str,
     ) -> Result<AutomationCapabilities, KeresError>;
 
+    /// Active workspace saved-files root. MCP tools that touch files resolve
+    /// paths through this ONE sandbox; they never accept host paths.
+    fn workspace_files_root(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     /// Whether the user enabled the ADR-100 workflow authoring grant.
     fn workflow_authoring_enabled(&self) -> bool {
         false
@@ -317,6 +323,10 @@ impl ToolBackend for WorkspaceToolBackend {
         session_id: &str,
     ) -> Result<AutomationCapabilities, KeresError> {
         self.current().automation_capabilities(session_id)
+    }
+
+    fn workspace_files_root(&self) -> Option<std::path::PathBuf> {
+        Some(self.workspaces.active().storage.ai_files_dir.clone())
     }
 
     fn workflow_authoring_enabled(&self) -> bool {

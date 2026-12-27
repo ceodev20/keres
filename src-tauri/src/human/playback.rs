@@ -2927,22 +2927,54 @@ fn save_recorder_screenshot(
 /// Filenames (bounded) inside the workspace. Missing dir = empty, never an
 /// error — a fresh workspace simply has nothing yet.
 fn list_ai_files(dir: &std::path::Path) -> Vec<String> {
-    let mut names = match std::fs::read_dir(dir) {
-        Ok(entries) => entries
-            .flatten()
-            .filter(|entry| entry.path().is_file())
-            .filter_map(|entry| {
-                entry
-                    .file_name()
-                    .into_string()
-                    .ok()
-                    .filter(|name| !name.is_empty())
-            })
-            .collect::<Vec<_>>(),
-        Err(_) => Vec::new(),
-    };
+    fn walk(
+        root: &std::path::Path,
+        current: &std::path::Path,
+        depth: usize,
+        out: &mut Vec<String>,
+    ) {
+        if depth > 3 || out.len() >= 100 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(current) else {
+            return;
+        };
+        let mut items: Vec<_> = entries.flatten().collect();
+        items.sort_by_key(|entry| entry.file_name());
+        for entry in items {
+            if out.len() >= 100 {
+                break;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.is_empty() || name.starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            let relative = relative.to_string_lossy().replace('\\', "/");
+            if metadata.is_dir() {
+                if crate::agent::workspace::resolve_sandboxed(root, &relative).is_ok() {
+                    walk(root, &path, depth + 1, out);
+                }
+            } else if metadata.is_file()
+                && crate::agent::workspace::resolve_existing_file(root, &relative).is_ok()
+            {
+                out.push(relative);
+            }
+        }
+    }
+    let mut names = Vec::new();
+    walk(dir, dir, 0, &mut names);
     names.sort();
-    names.truncate(50);
+    names.truncate(100);
     names
 }
 
@@ -2954,15 +2986,7 @@ fn resolve_ai_file(dir: &std::path::Path, name: &str) -> Result<std::path::PathB
     if trimmed.is_empty() || trimmed.len() > 160 {
         return Err("give a file name (up to 160 characters)".to_string());
     }
-    let requested = std::path::Path::new(trimmed);
-    if requested.is_absolute()
-        || requested
-            .components()
-            .any(|component| !matches!(component, std::path::Component::Normal(_)))
-    {
-        return Err("file names stay inside the workspace — no paths or '..'".to_string());
-    }
-    Ok(dir.join(requested))
+    crate::agent::workspace::resolve_sandboxed(dir, trimmed).map_err(|error| error.message)
 }
 
 /// Resolves a model-supplied upload path to an absolute file the BROWSER may
@@ -2992,34 +3016,28 @@ pub(crate) fn resolve_recorder_upload_path(
     // Bare workspace names go through the same `..`-proof resolver as the
     // file tools; absolute paths must canonicalize inside the workspace.
     if requested.is_absolute() {
-        let canonical_dir = dir.canonicalize().unwrap_or(dir.clone());
-        let canonical_file = std::path::Path::new(trimmed).canonicalize().map_err(|_| {
-            format!("upload path does not exist: {trimmed} — call list_saved_files first.")
-        })?;
-        if !canonical_file.starts_with(&canonical_dir) {
-            return Err(
-                "uploads stay inside the AI workspace — call list_saved_files and use one of those names."
-                    .to_string(),
-            );
-        }
-        if !canonical_file.is_file() {
-            return Err(format!("upload path is not a file: {trimmed}"));
-        }
+        let canonical_file =
+            crate::agent::workspace::resolve_legacy_workspace_path(&dir, trimmed, true).map_err(
+                |_| {
+                    "uploads stay inside the AI workspace — call list_saved_files and use one of those names."
+                        .to_string()
+                },
+            )?;
         return Ok(canonical_file.to_string_lossy().to_string());
     }
-    let resolved = resolve_ai_file(&dir, trimmed)?;
-    if !resolved.is_file() {
-        let saved = list_ai_files(&dir);
-        if saved.is_empty() {
-            return Err(format!(
-                "workspace file '{trimmed}' does not exist and the AI workspace is empty — write it with write_saved_file first."
-            ));
-        }
-        return Err(format!(
-            "workspace file '{trimmed}' does not exist. Files now: {}. Call list_saved_files and use one of those names.",
-            saved.join(", ")
-        ));
-    }
+    let resolved = crate::agent::workspace::resolve_existing_file(&dir, trimmed)
+        .map_err(|_| {
+            let saved = list_ai_files(&dir);
+            if saved.is_empty() {
+                format!(
+                    "workspace file '{trimmed}' does not exist and the AI workspace is empty - write it with write_saved_file first."
+                )
+            } else {
+                format!(
+                    "workspace file '{trimmed}' does not exist - first run list_saved_files for the real names."
+                )
+            }
+        })?;
     Ok(resolved.to_string_lossy().to_string())
 }
 
@@ -3071,27 +3089,14 @@ pub(crate) fn resolve_replay_upload_path(
             "upload step has no file — pick one with Choose file…".to_string(),
         ));
     }
-    let requested = std::path::Path::new(trimmed);
-    if requested.is_absolute() {
-        if !requested.is_file() {
-            return Err(invalid(format!(
-                "upload file does not exist: {trimmed} — re-pick it with Choose file…"
-            )));
-        }
-        return Ok(trimmed.to_string());
-    }
     let Some(storage) = storage else {
         return Err(invalid(
             "cannot resolve the upload file without workspace storage".to_string(),
         ));
     };
     let dir = ai_files_dir(storage);
-    let resolved = resolve_ai_file(&dir, trimmed).map_err(invalid)?;
-    if !resolved.is_file() {
-        return Err(invalid(format!(
-            "workspace file '{trimmed}' does not exist — pick it again with Choose file…"
-        )));
-    }
+    let resolved = crate::agent::workspace::resolve_legacy_workspace_path(&dir, trimmed, true)
+        .map_err(|error| invalid(error.message))?;
     Ok(resolved.to_string_lossy().to_string())
 }
 
@@ -3099,6 +3104,7 @@ pub(crate) const RECORDER_LIST_FILES_TOOL: &str = "list_saved_files";
 pub(crate) const RECORDER_READ_FILE_TOOL: &str = "read_saved_file";
 pub(crate) const RECORDER_WRITE_FILE_TOOL: &str = "write_saved_file";
 pub(crate) const RECORDER_DELETE_FILE_TOOL: &str = "delete_saved_file";
+pub(crate) const RECORDER_WAIT_DOWNLOAD_TOOL: &str = "wait_for_download";
 
 /// Specs for the workspace file tools. Reads/writes/list always run;
 /// delete obeys the step's delete toggle at dispatch. Pure, unit-tested.
@@ -3106,15 +3112,26 @@ pub(crate) fn recorder_file_tools() -> Vec<crate::agent::provider::ToolSpec> {
     vec![
         crate::agent::provider::ToolSpec {
             name: RECORDER_LIST_FILES_TOOL.to_string(),
-            description: "List files in the AI workspace (shared with later workflow steps, which read them by name). Call this before reading — never guess file names.".to_string(),
+            description: "List files in the AI workspace, including Downloads/... (relative paths; shared with later steps). Call before reading — never guess file names.".to_string(),
             parameters: serde_json::json!({"type": "object", "properties": {}}),
         },
         crate::agent::provider::ToolSpec {
-            name: RECORDER_READ_FILE_TOOL.to_string(),
-            description: "Read a workspace file as text (bounded excerpt). Takes the file name from list_saved_files.".to_string(),
+            name: RECORDER_WAIT_DOWNLOAD_TOOL.to_string(),
+            description: "After clicking a page download, wait for the new completed file to appear in the workspace Downloads folder. Optional filenameContains and timeoutMs; returns the workspace-relative path to read with read_saved_file.".to_string(),
             parameters: serde_json::json!({
                 "type": "object",
-                "properties": {"filename": {"type": "string", "description": "Workspace file name"}},
+                "properties": {
+                    "filenameContains": {"type": "string", "description": "Optional part of the downloaded file name."},
+                    "timeoutMs": {"type": "integer", "minimum": 1000, "maximum": 30000}
+                }
+            }),
+        },
+        crate::agent::provider::ToolSpec {
+            name: RECORDER_READ_FILE_TOOL.to_string(),
+            description: "Read a workspace file: text directly, documents (PDF/DOCX/XLSX/CSV/JSON/HTML...) through the local parser, or images through local OCR. Returns a bounded excerpt. Use the exact relative path from list_saved_files/wait_for_download.".to_string(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {"filename": {"type": "string", "description": "Workspace-relative file path"}},
                 "required": ["filename"]
             }),
         },
@@ -3145,10 +3162,20 @@ pub(crate) fn recorder_file_tools() -> Vec<crate::agent::provider::ToolSpec> {
 /// Runs one model-supplied file call inside the workspace sandbox.
 /// Outcomes are text the model can react to, never a crash. Pure over the
 /// filesystem (no network).
+#[cfg(test)]
 pub(crate) fn execute_recorder_file_tool(
     storage: &crate::storage::StoragePaths,
     call: &crate::agent::provider::NormalizedToolCall,
     allow_destructive: bool,
+) -> String {
+    execute_recorder_file_tool_since(storage, call, allow_destructive, 0)
+}
+
+pub(crate) fn execute_recorder_file_tool_since(
+    storage: &crate::storage::StoragePaths,
+    call: &crate::agent::provider::NormalizedToolCall,
+    allow_destructive: bool,
+    download_since_ms: u64,
 ) -> String {
     const MAX_READ_CHARS: usize = 100_000;
     const MAX_WRITE_BYTES: usize = 1_000_000;
@@ -3169,25 +3196,40 @@ pub(crate) fn execute_recorder_file_tool(
         };
     }
     if call.name == RECORDER_READ_FILE_TOOL {
-        let path = match resolve_ai_file(&dir, &filename(call)) {
-            Ok(path) => path,
-            Err(hint) => return format!("cannot read that file: {hint}."),
-        };
-        return match std::fs::read_to_string(&path) {
-            Ok(content) => {
-                let chars: String = content.chars().take(MAX_READ_CHARS + 1).collect();
-                if chars.chars().count() > MAX_READ_CHARS {
-                    format!(
-                        "{}… (cut: file is longer than {MAX_READ_CHARS} characters)",
-                        chars.chars().take(MAX_READ_CHARS).collect::<String>()
-                    )
-                } else if chars.is_empty() {
-                    "the file is empty.".to_string()
+        let name = filename(call);
+        return match crate::agent::workspace::read_workspace_text(&dir, &name, MAX_READ_CHARS) {
+            Ok((kind, text)) => {
+                if text.trim().is_empty() {
+                    format!("the {kind} file '{name}' has no readable text.")
                 } else {
-                    chars
+                    format!("[{kind}] {text}")
                 }
             }
-            Err(_) => "cannot read that file: no such workspace file (list first).".to_string(),
+            Err(error) => format!("cannot read that file: {}.", error.message),
+        };
+    }
+    if call.name == RECORDER_WAIT_DOWNLOAD_TOOL {
+        let filename_contains = call
+            .arguments
+            .get("filenameContains")
+            .and_then(|value| value.as_str());
+        let timeout_ms = call
+            .arguments
+            .get("timeoutMs")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(10_000)
+            .clamp(1_000, 30_000);
+        return match crate::agent::workspace::wait_for_download(
+            &dir,
+            download_since_ms,
+            filename_contains,
+            std::time::Duration::from_millis(timeout_ms),
+        ) {
+            Ok(file) => format!(
+                "downloaded '{}' ({} bytes) - read it with read_saved_file.",
+                file.relative_path, file.size
+            ),
+            Err(reason) => format!("wait_for_download: {reason}."),
         };
     }
     if call.name == RECORDER_WRITE_FILE_TOOL {
@@ -3484,6 +3526,9 @@ pub(crate) struct RecorderAiContext<'a> {
     /// is never charged twice across a multi-step replay. `None` for the
     /// standalone step preview (no run to share).
     pub jobs: Option<&'a RunJobLedger>,
+    /// Download files at/after this run will not appear mid-step from older
+    /// activity; wait_for_download uses it as the lower time bound.
+    pub download_since_ms: u64,
 }
 
 /// Outcome of one "AI decides" step: answer text (for `{{vars}}`), one
@@ -4647,13 +4692,19 @@ pub(crate) fn run_recorder_ai_step(
                     RECORDER_READ_FILE_TOOL,
                     RECORDER_WRITE_FILE_TOOL,
                     RECORDER_DELETE_FILE_TOOL,
+                    RECORDER_WAIT_DOWNLOAD_TOOL,
                 ]
                 .contains(&call.name.as_str())
                 {
                     match ctx.storage {
                         Some(storage) => (
                             "files",
-                            execute_recorder_file_tool(storage, call, allow_destructive),
+                            execute_recorder_file_tool_since(
+                                storage,
+                                call,
+                                allow_destructive,
+                                ctx.download_since_ms,
+                            ),
                             None,
                         ),
                         None => (
@@ -4796,8 +4847,9 @@ const MAX_LOOP_NESTING: usize = 16;
 const MAX_LOOP_TIMES: u64 = 1000;
 const MAX_LOOP_ITERATIONS: u64 = 10_000;
 
-/// Joins a delete target: absolute paths as-is, bare names against the AI
-/// workspace (or the extracts temp dir without storage). Pure.
+/// Joins a delete target for legacy unit tests only. Production Delete steps
+/// resolve through the workspace sandbox directly.
+#[cfg(test)]
 pub(crate) fn resolve_delete_target(
     raw: &str,
     workspace: Option<&std::path::Path>,
@@ -4816,6 +4868,7 @@ pub(crate) fn resolve_delete_target(
 /// Whether an already-canonicalized delete target sits inside one of the
 /// eligible roots (canonicalized themselves, so `..` escapes and symlinks
 /// can never sneak out). Missing roots simply never match. Pure.
+#[cfg(test)]
 pub(crate) fn delete_target_eligible(
     canonical: &std::path::Path,
     roots: &[std::path::PathBuf],
@@ -4828,20 +4881,32 @@ pub(crate) fn delete_target_eligible(
     })
 }
 
-/// Resolves a read/loop file path the same way everywhere: absolute paths
-/// as-is, bare file names against the extracts temp dir when present,
-/// anything else as-is (the read then fails honestly). Pure-ish (one
-/// existence probe, no writes).
-pub(crate) fn resolve_read_path(file_path: &str) -> String {
-    if std::path::Path::new(file_path).is_absolute() {
-        return file_path.to_string();
+/// Resolves a Read/Loop file ONLY inside the active workspace. Relative names
+/// are sandboxed; legacy absolute paths are allowed only when they already
+/// point inside the workspace. A legacy workspace extract folder remains a
+/// fallback for workflows recorded before extracts moved into the workspace.
+pub(crate) fn resolve_read_path(
+    root: &std::path::Path,
+    file_path: &str,
+) -> Result<std::path::PathBuf, KeresError> {
+    let trimmed = file_path.trim();
+    if trimmed.is_empty() {
+        return Err(KeresError::invalid_argument("read step has no file path"));
     }
-    // For HTML-input fallback where only file name is known, try temp dir first
-    let tmp = std::env::temp_dir().join("keres-extracts").join(file_path);
-    if tmp.exists() {
-        return tmp.to_string_lossy().to_string();
+    if std::path::Path::new(trimmed).is_absolute() {
+        return crate::agent::workspace::resolve_legacy_workspace_path(root, trimmed, true);
     }
-    file_path.to_string()
+    if let Ok(path) = crate::agent::workspace::resolve_existing_file(root, trimmed) {
+        return Ok(path);
+    }
+    if let Ok(path) =
+        crate::agent::workspace::resolve_existing_file(root, &format!("keres-extracts/{trimmed}"))
+    {
+        return Ok(path);
+    }
+    Err(KeresError::invalid_argument(format!(
+        "file '{trimmed}' does not exist inside the workspace"
+    )))
 }
 
 /// One for-each-row repeat pass: precomputed per-row variable bindings plus
@@ -4873,12 +4938,18 @@ struct LoopFrame {
 /// `column_map` maps header/key → variable; unmapped headers default to
 /// their own sanitized name so no configuration is needed.
 fn load_loop_rows(
+    root: &std::path::Path,
     file_path: &str,
     format: &str,
     column_map: &std::collections::HashMap<String, String>,
     row_var: &str,
 ) -> Result<Vec<HashMap<String, String>>, String> {
-    let resolved = resolve_read_path(file_path);
+    let resolved = resolve_read_path(root, file_path).map_err(|error| {
+        format!(
+            "repeat has no rows to run in the workspace: {}",
+            error.message
+        )
+    })?;
     let content = std::fs::read_to_string(&resolved)
         .map_err(|_| format!("repeat has no rows to run: cannot read file '{file_path}'"))?;
     let mut items: Vec<HashMap<String, String>> = Vec::new();
@@ -4923,7 +4994,8 @@ fn load_loop_rows(
             }
         }
     } else {
-        let (headers, rows) = parse_table_content(&content, format, &resolved, column_map);
+        let resolved_text = resolved.to_string_lossy().to_string();
+        let (headers, rows) = parse_table_content(&content, format, &resolved_text, column_map);
         for (row_idx, row) in rows.iter().enumerate() {
             if row.iter().all(|cell| cell.trim().is_empty()) {
                 continue;
@@ -4995,6 +5067,7 @@ fn loop_enter(
     idx: usize,
     stack: &mut Vec<LoopFrame>,
     vars: &mut HashMap<String, String>,
+    workspace_root: &std::path::Path,
     eval: &mut dyn FnMut(&super::recording::HumanCondition, &HashMap<String, String>) -> bool,
 ) -> Result<usize, String> {
     let seq = steps[idx].seq;
@@ -5031,7 +5104,7 @@ fn loop_enter(
             .cloned()
             .filter(|v| !v.trim().is_empty())
             .unwrap_or_else(|| "row".to_string());
-        let items = load_loop_rows(&file_path, &format, &column_map, &row_var)?;
+        let items = load_loop_rows(workspace_root, &file_path, &format, &column_map, &row_var)?;
         if items.is_empty() {
             log::info!("human playback: repeat at step {seq} found no rows in '{file_path}' — skipping block");
             return Ok(end_idx + 1);
@@ -6817,8 +6890,13 @@ fn run_ai_step(
             .map(str::trim)
             .filter(|name| !name.is_empty())
             .any(|name| state.json_contracts.contains_key(name));
+    let clipboard = if clipboard_allowed(env.options) {
+        read_clipboard()
+    } else {
+        None
+    };
     let prompt = strip_own_output_tokens(
-        &substitute_vars(prompt_raw, state.vars, read_clipboard().as_deref()),
+        &substitute_vars(prompt_raw, state.vars, clipboard.as_deref()),
         &var_names,
     );
     let missing = find_unresolved_placeholders(&prompt, state.vars);
@@ -6894,6 +6972,7 @@ fn run_ai_step(
         storage: env.storage,
         profile_id: Some(env.profile_id),
         jobs: Some(state.run_jobs),
+        download_since_ms: crate::runtime::model::now_millis().saturating_sub(2_000),
     };
     let outcome = run_recorder_ai_step(
         &ctx,
@@ -7517,6 +7596,11 @@ fn run_branch_actions(
             );
             continue;
         }
+        if let Some(authority) = env.options.authority.as_ref() {
+            if let Err(message) = authority.check_step(sub, true) {
+                return (true, Some(format!("workflow authority: {message}")));
+            }
+        }
         // Tab actions run through the session-aware helpers — the same code
         // as top-level steps — so opening/switching/closing tabs inside a
         // branch really happens (they used to silently no-op here).
@@ -7529,6 +7613,7 @@ fn run_branch_actions(
                 state.tab_names,
                 state.vars,
                 sub,
+                Some(env.options),
             ) {
                 return (true, Some(e.message));
             }
@@ -7698,11 +7783,13 @@ fn open_replay_tab(
     tab_names: &mut HashMap<String, String>,
     vars: &HashMap<String, String>,
     step: &HumanStep,
+    run_opts: Option<&PlaybackRunOptions>,
 ) -> Result<(), KeresError> {
+    let clipboard = clipboard_text(run_opts);
     let url = step
         .url
         .as_ref()
-        .map(|u| substitute_vars(u, vars, read_clipboard().as_deref()))
+        .map(|u| substitute_vars(u, vars, clipboard.as_deref()))
         .unwrap_or_else(|| "about:blank".to_string());
     let new_page = sessions.create_page(session_id)?;
     *page_id = new_page.page_id.clone();
@@ -7960,7 +8047,13 @@ pub(crate) fn eval_condition(
                 .to_string();
             Some(vars.get(&var_name).cloned().unwrap_or_default())
         }
-        ConditionSource::Clipboard => Some(read_clipboard().unwrap_or_default()),
+        ConditionSource::Clipboard => {
+            if run_opts.map(clipboard_allowed).unwrap_or(true) {
+                Some(read_clipboard().unwrap_or_default())
+            } else {
+                Some(String::new())
+            }
+        }
         ConditionSource::PageUrl => {
             let pages = sessions.list_pages(session_id)?;
             let url = pages
@@ -8086,6 +8179,22 @@ pub(crate) fn read_clipboard() -> Option<String> {
         .and_then(|mut cb| cb.get_text().ok())
 }
 
+fn clipboard_allowed(options: &PlaybackRunOptions) -> bool {
+    options
+        .authority
+        .as_ref()
+        .map(|authority| authority.allow_clipboard)
+        .unwrap_or(true)
+}
+
+fn clipboard_text(options: Option<&PlaybackRunOptions>) -> Option<String> {
+    if options.map(clipboard_allowed).unwrap_or(true) {
+        read_clipboard()
+    } else {
+        None
+    }
+}
+
 /// OS clipboard write, shared by replay and the recorder's live mirroring.
 /// Same sensitivity contract as [`read_clipboard`].
 pub(crate) fn write_clipboard(text: &str) -> Result<(), String> {
@@ -8184,7 +8293,11 @@ pub fn execute_step(
     if step.dynamic.is_some() && vars.get("event_preopened").map(String::as_str) == Some("1") {
         return Ok(StepRecovery::Direct);
     }
-    let clipboard_text = read_clipboard();
+    let clipboard_text = if run_opts.map(clipboard_allowed).unwrap_or(true) {
+        read_clipboard()
+    } else {
+        None
+    };
     let dynamic_step;
     let step = if step.dynamic.is_some() {
         dynamic_step = resolve_dynamic_step(
@@ -8610,6 +8723,7 @@ pub fn execute_step(
                     batch.row_var.as_str()
                 };
                 let mut items = load_loop_rows(
+                    &files_root,
                     &substitute_vars(&batch.file_path, vars, None),
                     &format,
                     &column_map,
@@ -8879,13 +8993,12 @@ pub fn execute_step(
                     .get("line")
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(1);
-                let resolved_path = resolve_read_path(&file_path);
-                // Read file bytes (ignore errors as empty)
-                let content = std::fs::read_to_string(&resolved_path).unwrap_or_else(|_| {
-                    // Try alternative locations: data/extracts
-                    let alt = std::path::PathBuf::from(&resolved_path);
-                    std::fs::read_to_string(&alt).unwrap_or_default()
-                });
+                let io_storage = storage.ok_or_else(|| {
+                    KeresError::storage("workspace storage is unavailable for this read step")
+                })?;
+                let io_root = io_storage.ai_files_dir.as_path();
+                let resolved_path = resolve_read_path(io_root, &file_path)?;
+                let content = std::fs::read_to_string(&resolved_path).unwrap_or_default();
                 if format == "txt" {
                     let lines: Vec<&str> = content.lines().collect();
                     let value = match mode {
@@ -8911,7 +9024,7 @@ pub fn execute_step(
                                     }
                                 })
                                 .collect::<String>();
-                            let cursor_dir = std::env::temp_dir().join("keres-human-cursors");
+                            let cursor_dir = io_root.join(".keres").join("cursors");
                             let _ = std::fs::create_dir_all(&cursor_dir);
                             let cursor_path = cursor_dir.join(format!("{safe_key}.cursor"));
                             let idx: usize = std::fs::read_to_string(&cursor_path)
@@ -8939,8 +9052,9 @@ pub fn execute_step(
                         .get("columnMap")
                         .and_then(|s| serde_json::from_str(s).ok())
                         .unwrap_or_default();
+                    let resolved_path_text = resolved_path.to_string_lossy().to_string();
                     let (headers, rows) =
-                        parse_table_content(&content, &format, &resolved_path, &column_map);
+                        parse_table_content(&content, &format, &resolved_path_text, &column_map);
                     // Whole-file mode reads every row: each mapped column's
                     // variable holds the full column (one value per line),
                     // so "whole data + one column set" yields the whole
@@ -9307,78 +9421,45 @@ pub fn execute_step(
             if path_resolved.trim().is_empty() {
                 return Err(KeresError::invalid_argument("write step has no path"));
             }
-            let workspace_scope = step
-                .meta
-                .get("writeScope")
-                .map(|value| value == "workspace")
-                .unwrap_or(false);
-            // Workspace-scoped output is the only write path used by watches:
-            // it can never escape the active workspace's saved-files root.
-            let out_path = if workspace_scope {
-                let storage = storage.ok_or_else(|| {
-                    KeresError::storage("workspace storage is unavailable for this run")
-                })?;
-                let root = storage.ai_files_dir.clone();
-                std::fs::create_dir_all(&root).map_err(|error| {
-                    KeresError::storage(format!(
-                        "unable to open the saved-files workspace: {error}"
-                    ))
-                })?;
-                let requested = std::path::Path::new(path_resolved.trim());
-                if requested.is_absolute()
-                    || requested
-                        .components()
-                        .any(|component| !matches!(component, std::path::Component::Normal(_)))
-                {
-                    return Err(KeresError::invalid_argument(
-                        "watch output must stay inside the active workspace",
-                    ));
-                }
-                let target = root.join(requested);
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent).map_err(|error| {
-                        KeresError::storage(format!("unable to create the output folder: {error}"))
-                    })?;
-                }
-                target
-            } else if std::path::Path::new(&path_resolved).is_absolute() {
-                let p = std::path::PathBuf::from(&path_resolved);
-                if let Some(parent) = p.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                p
-            } else {
-                let ext = match format.as_str() {
-                    "json" => "json",
-                    "csv" => "csv",
-                    "xlsx" | "excel" => "xlsx",
-                    _ => "txt",
-                };
-                let safe_base = path_resolved
-                    .chars()
-                    .map(|c| {
-                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                            c
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect::<String>();
-                let safe_base = safe_base.chars().take(48).collect::<String>();
-                let stamp = if write_mode == "append" {
-                    String::new()
-                } else {
-                    format!("_{}", crate::runtime::model::now_millis())
-                };
-                let filename = if safe_base.is_empty() {
-                    format!("keres-write{stamp}.{ext}")
-                } else {
-                    format!("{safe_base}{stamp}.{ext}")
-                };
-                let dir = std::env::temp_dir().join("keres-extracts");
-                let _ = std::fs::create_dir_all(&dir);
-                dir.join(filename)
+            // Every Write step is workspace-scoped. Absolute host paths are
+            // refused; only legacy absolute paths already inside this workspace
+            // (recorded before workspace-relative paths) are accepted.
+            let io_storage = storage.ok_or_else(|| {
+                KeresError::storage("workspace storage is unavailable for this write step")
+            })?;
+            let io_root = io_storage.ai_files_dir.clone();
+            let ext = match format.as_str() {
+                "json" => "json",
+                "csv" => "csv",
+                "xlsx" | "excel" => "xlsx",
+                _ => "txt",
             };
+            let trimmed_path = path_resolved.trim();
+            let requested = if std::path::Path::new(trimmed_path).is_absolute() {
+                crate::agent::workspace::resolve_legacy_workspace_path(
+                    &io_root,
+                    trimmed_path,
+                    false,
+                )?
+            } else {
+                let candidate = if std::path::Path::new(trimmed_path).extension().is_none() {
+                    format!("{trimmed_path}.{ext}")
+                } else {
+                    trimmed_path.to_string()
+                };
+                crate::agent::workspace::resolve_sandboxed(&io_root, &candidate)?
+            };
+            if requested.exists() && !requested.is_file() {
+                return Err(KeresError::invalid_argument(
+                    "write path points to a folder, not a file",
+                ));
+            }
+            if let Some(parent) = requested.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| {
+                    KeresError::storage(format!("unable to create the output folder: {error}"))
+                })?;
+            }
+            let out_path = requested;
             // Build content based on format
             if format == "csv" || format == "xlsx" {
                 let column_map: std::collections::HashMap<String, String> = step
@@ -9553,6 +9634,13 @@ pub fn execute_step(
             return Ok(StepRecovery::Direct);
         }
         HumanStepKind::ClipboardCopy => {
+            if !run_opts.map(clipboard_allowed).unwrap_or(true) {
+                return Err(KeresError::new(
+                    "MCP_PERMISSION_DENIED",
+                    crate::errors::ErrorCategory::Security,
+                    "workflow authority does not allow OS clipboard access (outside the workspace)",
+                ));
+            }
             // Source: a picked element (GetText), the user's current text
             // selection on the page (falls back to page text when nothing
             // is highlighted), or the whole page. Always lands on the OS
@@ -9665,11 +9753,18 @@ pub fn execute_step(
             return Ok(StepRecovery::Direct);
         }
         HumanStepKind::ClipboardPaste => {
+            if !run_opts.map(clipboard_allowed).unwrap_or(true) {
+                return Err(KeresError::new(
+                    "MCP_PERMISSION_DENIED",
+                    crate::errors::ErrorCategory::Security,
+                    "workflow authority does not allow OS clipboard access (outside the workspace)",
+                ));
+            }
             // Source is the OS clipboard, falling back to a {{variable}}
             // baked into the step value. Destination: a picked element, the
             // currently focused field, or straight into a variable (no page
             // interaction at all).
-            let raw_clip = read_clipboard().unwrap_or_default();
+            let raw_clip = clipboard_text(run_opts).unwrap_or_default();
             let text = if raw_clip.is_empty() {
                 step.value
                     .as_ref()
@@ -9799,24 +9894,22 @@ pub fn execute_step(
             if raw.trim().is_empty() {
                 return Err(KeresError::invalid_argument("delete step has no file"));
             }
-            let workspace = storage.map(|s| s.ai_files_dir.clone());
-            let extracts = std::env::temp_dir().join("keres-extracts");
-            let target = resolve_delete_target(&raw, workspace.as_deref(), &extracts);
-            let canonical = target.canonicalize().map_err(|_| {
-                KeresError::invalid_argument(format!("delete step: file not found '{raw}'"))
+            let io_storage = storage.ok_or_else(|| {
+                KeresError::storage("workspace storage is unavailable for this delete step")
+            })?;
+            let canonical = crate::agent::workspace::resolve_legacy_workspace_path(
+                &io_storage.ai_files_dir,
+                &raw,
+                true,
+            )
+            .map_err(|_| {
+                KeresError::invalid_argument(format!(
+                    "delete step: file not found inside the workspace '{raw}'"
+                ))
             })?;
             if !canonical.is_file() {
                 return Err(KeresError::invalid_argument(
                     "delete step removes files only — folders are left alone",
-                ));
-            }
-            let mut roots = vec![extracts];
-            if let Some(workspace) = workspace {
-                roots.push(workspace.to_path_buf());
-            }
-            if !delete_target_eligible(&canonical, &roots) {
-                return Err(KeresError::invalid_argument(
-                    "delete step refuses files outside the AI workspace",
                 ));
             }
             let mode = step.meta.get("mode").map(|s| s.as_str()).unwrap_or("whole");
@@ -10819,16 +10912,27 @@ pub fn playback_recording_with_ai(
             let mut eval = |cond: &super::recording::HumanCondition,
                             live_vars: &HashMap<String, String>| {
                 eval_condition(
-                    automation, sessions, session_id, &page_id, cond, live_vars, None,
+                    automation,
+                    sessions,
+                    session_id,
+                    &page_id,
+                    cond,
+                    live_vars,
+                    Some(options),
                 )
                 .unwrap_or(false)
             };
             let next = if step.kind == HumanStepKind::Loop {
+                let io_root = storage
+                    .as_ref()
+                    .map(|paths| paths.ai_files_dir.clone())
+                    .unwrap_or_else(|| std::env::temp_dir().join("keres-unavailable-workspace"));
                 loop_enter(
                     &recording.steps,
                     step_idx,
                     &mut loop_stack,
                     &mut vars,
+                    &io_root,
                     &mut eval,
                 )
             } else {
@@ -10901,7 +11005,11 @@ pub fn playback_recording_with_ai(
                     // whole notification or failing the task.
                     log::warn!("human playback: alert step {seq} will omit the missing values");
                 }
-                let clipboard = read_clipboard();
+                let clipboard = if clipboard_allowed(options) {
+                    read_clipboard()
+                } else {
+                    None
+                };
                 let title = if missing.is_empty() {
                     substitute_vars(&spec.title, &vars, clipboard.as_deref())
                 } else {
@@ -10971,7 +11079,7 @@ pub fn playback_recording_with_ai(
                 let slug = step
                     .meta
                     .get("toolSlug")
-                    .map(|raw| substitute_vars(raw, &vars, read_clipboard().as_deref()))
+                    .map(|raw| substitute_vars(raw, &vars, clipboard_text.as_deref()))
                     .unwrap_or_default();
                 if slug.trim().is_empty() {
                     failed_step = Some(seq);
@@ -10983,7 +11091,7 @@ pub fn playback_recording_with_ai(
                     .get("arguments")
                     .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                     .unwrap_or_else(|| serde_json::json!({}));
-                let args = substitute_json_vars(&args, &vars, read_clipboard().as_deref());
+                let args = substitute_json_vars(&args, &vars, clipboard_text.as_deref());
                 let mut payload = serde_json::json!({
                     "tool_slug": slug,
                     "arguments": args,
@@ -11105,6 +11213,7 @@ pub fn playback_recording_with_ai(
                     &mut tab_names,
                     &vars,
                     step,
+                    Some(options),
                 ) {
                     Ok(()) => {
                         completed += 1;
@@ -13919,10 +14028,14 @@ mod tests {
         step
     }
 
-    fn write_temp_rows(name: &str, content: &str) -> String {
-        let path = std::env::temp_dir().join(format!("keres-loop-test-{name}"));
-        std::fs::write(&path, content).expect("temp rows file");
-        path.to_string_lossy().to_string()
+    fn write_temp_rows(
+        name: &str,
+        content: &str,
+    ) -> (tempfile::TempDir, std::path::PathBuf, String) {
+        let root = tempfile::tempdir().expect("workspace tempdir");
+        std::fs::write(root.path().join(name), content).expect("temp rows file");
+        let root_path = root.path().to_path_buf();
+        (root, root_path, name.to_string())
     }
 
     #[test]
@@ -14206,7 +14319,7 @@ mod tests {
 
     #[test]
     fn rows_loop_binds_each_row_then_leaves() {
-        let path = write_temp_rows("emails.txt", "a@test.dev\n\nb@test.dev\n");
+        let (_guard, root, path) = write_temp_rows("emails.txt", "a@test.dev\n\nb@test.dev\n");
         let steps = vec![
             rows_loop(1, &path, "txt", ""),
             loop_step(HumanStepKind::Click, 2),
@@ -14219,7 +14332,7 @@ mod tests {
             |_: &super::super::recording::HumanCondition, _: &HashMap<String, String>| false;
         // Enter binds the first non-empty line (blank lines never iterate).
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).unwrap(),
+            loop_enter(&steps, 0, &mut stack, &mut vars, &root, &mut never).unwrap(),
             1
         );
         assert_eq!(vars.get("row").map(String::as_str), Some("a@test.dev"));
@@ -14235,12 +14348,11 @@ mod tests {
             3
         );
         assert!(stack.is_empty());
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn rows_loop_maps_csv_columns_to_variables() {
-        let path = write_temp_rows(
+        let (_guard, root, path) = write_temp_rows(
             "leads.csv",
             "name,email\nAda,a@test.dev\nGrace,g@test.dev\n",
         );
@@ -14255,7 +14367,7 @@ mod tests {
         let mut never =
             |_: &super::super::recording::HumanCondition, _: &HashMap<String, String>| false;
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).unwrap(),
+            loop_enter(&steps, 0, &mut stack, &mut vars, &root, &mut never).unwrap(),
             1
         );
         // Mapped column uses its variable; unmapped defaults to the header.
@@ -14266,12 +14378,11 @@ mod tests {
             1
         );
         assert_eq!(vars.get("contact").map(String::as_str), Some("g@test.dev"));
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn rows_loop_skips_empty_files_and_refuses_missing_ones() {
-        let empty = write_temp_rows("empty.txt", "\n  \n");
+        let (_guard, root, empty) = write_temp_rows("empty.txt", "\n  \n");
         let steps = vec![
             rows_loop(1, &empty, "txt", ""),
             loop_step(HumanStepKind::Click, 2),
@@ -14283,27 +14394,18 @@ mod tests {
             |_: &super::super::recording::HumanCondition, _: &HashMap<String, String>| false;
         // No rows → whole block skipped, same as a false while-condition.
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).unwrap(),
+            loop_enter(&steps, 0, &mut stack, &mut vars, &root, &mut never).unwrap(),
             3
         );
         assert!(stack.is_empty());
-        let _ = std::fs::remove_file(&empty);
         // A broken path fails loudly instead of silently skipping the block.
-        let missing = rows_loop(
-            1,
-            std::env::temp_dir()
-                .join("keres-loop-test-nope.csv")
-                .to_string_lossy()
-                .as_ref(),
-            "csv",
-            "",
-        );
+        let missing = rows_loop(1, "missing.csv", "csv", "");
         let steps = vec![
             missing,
             loop_step(HumanStepKind::Click, 2),
             loop_step(HumanStepKind::EndLoop, 3),
         ];
-        assert!(loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).is_err());
+        assert!(loop_enter(&steps, 0, &mut stack, &mut vars, &root, &mut never).is_err());
     }
 
     #[test]
@@ -14330,7 +14432,15 @@ mod tests {
             |_: &super::super::recording::HumanCondition, _: &HashMap<String, String>| false;
         // Enter → body.
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).unwrap(),
+            loop_enter(
+                &steps,
+                0,
+                &mut stack,
+                &mut vars,
+                std::path::Path::new("."),
+                &mut never,
+            )
+            .unwrap(),
             1
         );
         // First pass end → back to body.
@@ -14347,7 +14457,15 @@ mod tests {
         assert!(stack.is_empty());
         // Stray ends and unclosed starts fail honestly.
         assert!(loop_exit(2, 9, &mut stack, &mut total, &mut vars, &mut never).is_err());
-        assert!(loop_enter(&steps[0..2], 0, &mut stack, &mut vars, &mut never).is_err());
+        assert!(loop_enter(
+            &steps[0..2],
+            0,
+            &mut stack,
+            &mut vars,
+            std::path::Path::new("."),
+            &mut never,
+        )
+        .is_err());
     }
 
     #[test]
@@ -14378,7 +14496,15 @@ mod tests {
         let mut never =
             |_: &super::super::recording::HumanCondition, _: &HashMap<String, String>| false;
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut never).unwrap(),
+            loop_enter(
+                &steps,
+                0,
+                &mut stack,
+                &mut vars,
+                std::path::Path::new("."),
+                &mut never,
+            )
+            .unwrap(),
             3
         );
         assert!(stack.is_empty());
@@ -14390,7 +14516,15 @@ mod tests {
             calls == 1
         };
         assert_eq!(
-            loop_enter(&steps, 0, &mut stack, &mut vars, &mut once).unwrap(),
+            loop_enter(
+                &steps,
+                0,
+                &mut stack,
+                &mut vars,
+                std::path::Path::new("."),
+                &mut once,
+            )
+            .unwrap(),
             1
         );
         assert_eq!(

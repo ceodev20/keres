@@ -4,7 +4,7 @@
 //! low-cardinality data — never cookies, tokens, page contents, or proxy
 //! credentials (AGENTS.md §22/§28).
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use serde::Serialize;
 
@@ -91,7 +91,7 @@ pub enum SessionEvent {
     },
 }
 
-pub type SessionEventSubscriber = Box<dyn Fn(&SessionEvent) + Send + Sync>;
+pub type SessionEventSubscriber = Arc<dyn Fn(&SessionEvent) + Send + Sync>;
 
 /// In-process session event bus. Mirrors the runtime and profile event buses.
 pub struct SessionEventBus {
@@ -113,11 +113,16 @@ impl SessionEventBus {
     }
 
     pub fn publish(&self, event: SessionEvent) {
+        // Snapshot the Arc'd callbacks and release the bus lock before calling
+        // anyone. Subscribers may re-enter the manager (for example capture
+        // looks up the just-created session) or subscribe; holding the bus
+        // read lock across callbacks turned that into a deadlock.
         let subscribers = self
             .subscribers
             .read()
-            .expect("session event bus lock poisoned");
-        for subscriber in subscribers.iter() {
+            .expect("session event bus lock poisoned")
+            .clone();
+        for subscriber in subscribers {
             subscriber(&event);
         }
     }
@@ -138,7 +143,7 @@ mod tests {
         let bus = SessionEventBus::new();
         let received = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = std::sync::Arc::clone(&received);
-        bus.subscribe(Box::new(move |event| {
+        bus.subscribe(Arc::new(move |event| {
             captured.lock().unwrap().push(event.clone());
         }));
         bus.publish(SessionEvent::SessionCreated {

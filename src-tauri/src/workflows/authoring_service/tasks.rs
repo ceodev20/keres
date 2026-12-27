@@ -312,10 +312,19 @@ impl WorkflowAuthoring {
                 .map_err(|error| invalid(format!("invalid schedule: {error}")))?;
             task = self.tasks.set_schedule(&task.id, Schedule::from(request))?;
         }
+        let mut watch = Value::Null;
+        let mut watch_error: Option<String> = None;
         if !task.watches.is_empty() {
-            let _ = self.watches.arm(&task.id);
+            match self.watches.arm(&task.id) {
+                Ok(status) => watch = serde_json::to_value(status).unwrap_or(Value::Null),
+                Err(error) => watch_error = Some(error.message),
+            }
         }
-        Ok(json!({ "task": task }))
+        Ok(json!({
+            "task": task,
+            "watch": watch,
+            "watchError": watch_error,
+        }))
     }
 
     fn update_task(&self, args: Value, ctx: &CallCtx) -> Result<Value, KeresError> {
@@ -455,6 +464,21 @@ impl WorkflowAuthoring {
     }
 
     fn watch_analyze_page(&self, args: Value) -> Result<Value, KeresError> {
+        // An active MCP-owned session can be inspected directly. Otherwise
+        // use the watch preview target (which requires no competing session).
+        if let (Some(session_id), Some(page_id)) = (
+            args.get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+            args.get("pageId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty()),
+        ) {
+            let outline = self.watches.outline_page(session_id, page_id)?;
+            return Ok(json!({ "outline": outline, "sessionId": session_id, "pageId": page_id }));
+        }
         let profile_id = required_str(&args, "profileId")?.to_string();
         let page_url = required_str(&args, "pageUrl")?.to_string();
         let outline = self.watches.outline_area(&profile_id, &page_url)?;

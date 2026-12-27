@@ -1,7 +1,6 @@
 //! Sandboxed workspace file tools for MCP workflow authoring (ADR-100).
 
 use std::fs;
-use std::io::Read;
 
 use serde_json::{json, Value};
 
@@ -45,27 +44,19 @@ impl WorkflowAuthoring {
                 "file '{path}' does not exist in the saved-files workspace"
             )));
         }
+        let (kind, text) = crate::agent::workspace::read_workspace_text(
+            &self.storage.ai_files_dir,
+            path,
+            MAX_FILE_READ_BYTES as usize,
+        )
+        .map_err(|error| invalid(error.message))?;
         let metadata =
             fs::metadata(&target).map_err(|error| invalid(format!("file metadata: {error}")))?;
-        if metadata.len() > MAX_FILE_READ_BYTES {
-            return Err(invalid(format!(
-                "file '{path}' exceeds the {MAX_FILE_READ_BYTES} byte read limit"
-            )));
-        }
-        let mut bytes = Vec::new();
-        fs::File::open(&target)
-            .map_err(|error| invalid(format!("unable to open '{path}': {error}")))?
-            .read_to_end(&mut bytes)
-            .map_err(|error| invalid(format!("unable to read '{path}': {error}")))?;
-        let text = String::from_utf8(bytes).map_err(|_| {
-            invalid(format!(
-                "file '{path}' is not UTF-8 text; use workspace_file_list or the Files page"
-            ))
-        })?;
         Ok(json!({
             "path": path,
             "bytes": metadata.len(),
-            "text": text.chars().take(MAX_FILE_READ_BYTES as usize).collect::<String>(),
+            "kind": kind,
+            "text": text,
         }))
     }
 

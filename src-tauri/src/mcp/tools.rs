@@ -399,6 +399,44 @@ fn handle_sessions(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult
     Ok(ToolCallResult::structured(&json!({ "sessions": sessions })))
 }
 
+fn handle_session(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
+    let session_id = args
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let profile_id = args
+        .get("profileId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let session = match (session_id, profile_id) {
+        (Some(id), _) => ctx.backend.session(&id)?,
+        (None, Some(profile)) => ctx
+            .backend
+            .list_sessions()
+            .into_iter()
+            .find(|session| session.profile_id.as_deref() == Some(profile.as_str()))
+            .ok_or_else(|| {
+                ToolError::from_keres(&KeresError::session_not_found(format!(
+                    "no open session for profile {profile}"
+                )))
+            })?,
+        (None, None) => {
+            return Err(ToolError::invalid_params(
+                "pass sessionId (from browser_open) or profileId",
+            ))
+        }
+    };
+    let pages = ctx.backend.pages(&session.session_id)?;
+    Ok(ToolCallResult::structured(&json!({
+        "session": session_summary(&session, ctx.preset),
+        "pages": pages.iter().map(page_summary).collect::<Vec<_>>(),
+    })))
+}
+
 fn handle_open(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
     let args: ProfileIdArgs = parse_args(args)?;
     let profile = ctx.backend.profile(&args.profile_id)?;
@@ -1359,74 +1397,80 @@ fn handle_upload(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, T
     if args.files.is_empty() {
         return Err(ToolError::invalid_params("files must not be empty"));
     }
-    // Paths are read by the browser process, never by Keres (§15: never trust
-    // frontend paths blindly). Absolute + must-exist, fail fast and honestly.
+    // MCP may only attach files already imported into the active workspace.
+    // Host paths, absolute paths, `..`, links, and junctions are refused here;
+    // the browser receives the canonical workspace path internally.
+    let root = ctx.backend.workspace_files_root().ok_or_else(|| {
+        ToolError::from_keres(&KeresError::mcp_permission_denied(
+            "workspace uploads outside the active workspace",
+        ))
+    })?;
+    let mut files = Vec::with_capacity(args.files.len());
     for file in &args.files {
-        let path = std::path::Path::new(file);
-        if !path.is_absolute() {
-            return Err(ToolError::invalid_params(format!(
-                "upload path must be absolute: {file}"
-            )));
-        }
-        if !path.is_file() {
-            return Err(ToolError::invalid_params(format!(
-                "upload path does not exist: {file}"
-            )));
-        }
+        let resolved = crate::agent::workspace::resolve_existing_file(&root, file).map_err(|_| {
+            ToolError::invalid_params(format!(
+                "upload path '{file}' must be a file inside the workspace (call workspace_file_list first)"
+            ))
+        })?;
+        files.push(resolved.to_string_lossy().to_string());
     }
     let page_id = resolve_page(ctx, &args.session_id, args.page_id.as_deref())?;
-    let count = args.files.len();
+    let count = files.len();
     run_operation(
         ctx,
         &args.session_id,
         AutomationOperation::SetInputFiles {
             page_id,
             target: args.target,
-            files: args.files,
+            files,
         },
     )?;
     Ok(ToolCallResult::text(format!("uploaded {count} file(s)")))
 }
 
-fn handle_clipboard_read(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
-    // The session id scopes the call to a live MCP context; the clipboard
-    // itself is OS-global. Advanced tier: clipboard content is routinely
-    // secret (passwords, tokens), so reading it is privileged observation.
-    let args: SessionArgs = parse_args(args)?;
-    ctx.backend
-        .session(&args.session_id)
-        .map_err(ToolError::from)?;
-    let text = arboard::Clipboard::new()
-        .and_then(|mut clipboard| clipboard.get_text())
-        .map_err(|error| {
-            ToolError::from(KeresError::internal(format!(
-                "unable to read the OS clipboard: {error}"
-            )))
-        })?;
-    Ok(ToolCallResult::structured(&json!({ "text": text })))
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ClipboardWriteArgs {
-    session_id: String,
-    text: String,
+struct WaitForDownloadArgs {
+    #[serde(default)]
+    filename_contains: Option<String>,
+    #[serde(default)]
+    since_ms: Option<u64>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
 }
 
-fn handle_clipboard_write(ctx: &ToolContext<'_>, args: Value) -> Result<ToolCallResult, ToolError> {
-    let args: ClipboardWriteArgs = parse_args(args)?;
-    require_non_empty(&args.text, "text")?;
-    ctx.backend
-        .session(&args.session_id)
-        .map_err(ToolError::from)?;
-    arboard::Clipboard::new()
-        .and_then(|mut clipboard| clipboard.set_text(args.text))
-        .map_err(|error| {
-            ToolError::from(KeresError::internal(format!(
-                "unable to write the OS clipboard: {error}"
-            )))
-        })?;
-    Ok(ToolCallResult::text("clipboard updated"))
+fn handle_downloads(ctx: &ToolContext<'_>, _args: Value) -> Result<ToolCallResult, ToolError> {
+    let root = ctx.backend.workspace_files_root().ok_or_else(|| {
+        ToolError::from_keres(&KeresError::mcp_permission_denied(
+            "downloads outside the active workspace",
+        ))
+    })?;
+    let downloads = crate::agent::workspace::list_downloads(&root);
+    Ok(ToolCallResult::structured(
+        &json!({ "downloads": downloads }),
+    ))
+}
+
+fn handle_wait_for_download(
+    ctx: &ToolContext<'_>,
+    args: Value,
+) -> Result<ToolCallResult, ToolError> {
+    let args: WaitForDownloadArgs = parse_args(args)?;
+    let root = ctx.backend.workspace_files_root().ok_or_else(|| {
+        ToolError::from_keres(&KeresError::mcp_permission_denied(
+            "downloads outside the active workspace",
+        ))
+    })?;
+    let timeout =
+        std::time::Duration::from_millis(args.timeout_ms.unwrap_or(30_000).clamp(1_000, 120_000));
+    let file = crate::agent::workspace::wait_for_download(
+        &root,
+        args.since_ms.unwrap_or(0),
+        args.filename_contains.as_deref(),
+        timeout,
+    )
+    .map_err(ToolError::invalid_params)?;
+    Ok(ToolCallResult::structured(&file))
 }
 
 // --- schema helpers ----------------------------------------------------------
@@ -1514,6 +1558,19 @@ pub fn build_tools() -> Vec<ToolDef> {
             ToolTier::Safe,
             object_schema(json!({}), &[]),
             handle_sessions,
+        ),
+        def(
+            "browser_session",
+            "Get one active browser session and its pages. Pass sessionId from browser_open or profileId; use this instead of guessing a singular/plural tool name.",
+            ToolTier::Safe,
+            object_schema(
+                json!({
+                    "sessionId": prop_string("Session id from browser_open."),
+                    "profileId": prop_string("Optional profile id to find its active session."),
+                }),
+                &[],
+            ),
+            handle_session,
         ),
         def(
             "browser_pages",
@@ -1982,38 +2039,39 @@ pub fn build_tools() -> Vec<ToolDef> {
         ),
         def(
             "browser_upload",
-            "Set the files of an <input type=file> element. Paths must be absolute and exist; they are read by the browser process, never by Keres.",
+            "Set the files of an <input type=file> element. Files must already be imported into the active workspace (workspace-relative paths such as 'Reports/invoice.pdf', see workspace_file_list). Host/OS paths are refused.",
             ToolTier::Advanced,
             page_target_props(
-                json!({ "files": json!({"type":"array","items":{"type":"string"},"minItems":1,"description":"Absolute file paths."}) }),
+                json!({ "files": json!({"type":"array","items":{"type":"string"},"minItems":1,"description":"Workspace-relative file paths. Host paths are refused."}) }),
                 &["sessionId", "target", "files"]
             ),
             handle_upload,
         ),
         def(
-            "browser_clipboard_read",
-            "Read text from the OS clipboard. Advanced tier: clipboard content is routinely secret (passwords, tokens).",
-            ToolTier::Advanced,
-            session_props(&["sessionId"]),
-            handle_clipboard_read,
+            "browser_downloads",
+            "List completed browser downloads inside the active workspace's Downloads folder (workspace-relative paths, newest first). Partial files are hidden.",
+            ToolTier::Safe,
+            object_schema(json!({}), &[]),
+            handle_downloads,
         ),
         def(
-            "browser_clipboard_write",
-            "Write text to the OS clipboard (paste it afterwards with browser_press Control+v).",
-            ToolTier::Advanced,
+            "browser_wait_for_download",
+            "Wait (bounded, default 30s, max 120s) until a new completed file appears in the active workspace's Downloads folder. Optional filenameContains filter; sinceMs defaults to any existing matching file. Returns its workspace-relative path, ready for workspace_file_read.",
+            ToolTier::Standard,
             object_schema(
                 json!({
-                    "sessionId": prop_string("Session id."),
-                    "text": prop_string("Text to place on the clipboard.")
+                    "filenameContains": prop_string("Optional case-insensitive filename substring."),
+                    "sinceMs": json!({"type":"integer","minimum":0,"description":"Unix millisecond timestamp; only files modified at/after it match. Omit to accept the newest existing match."}),
+                    "timeoutMs": json!({"type":"integer","minimum":1000,"maximum":120000,"default":30000})
                 }),
-                &["sessionId", "text"]
+                &[]
             ),
-            handle_clipboard_write,
+            handle_wait_for_download,
         ),
         // --- Privileged tier: profile process control -----------------------
         def(
             "profile_launch",
-            "Start a profile's browser directly without binding a session. Privileged profile control.",
+            "PRIVILEGED desktop-only browser start. Do NOT use this for automation: it creates no MCP-owned session. Always use browser_open{profileId} for browser tasks.",
             ToolTier::Privileged,
             object_schema(
                 json!({ "profileId": prop_string("Profile id.") }),
@@ -2098,34 +2156,56 @@ mod tests {
     }
 
     #[test]
-    fn upload_rejects_relative_and_missing_paths() {
+    fn upload_accepts_only_workspace_files_and_rejects_host_paths() {
         let backend = crate::mcp::test_support::FakeBackend::default();
+        let workspace = tempfile::tempdir().expect("workspace");
+        std::fs::create_dir_all(workspace.path().join("Reports")).unwrap();
+        std::fs::write(workspace.path().join("Reports/invoice.pdf"), "%PDF").unwrap();
+        *backend.workspace_root.lock().unwrap() = Some(workspace.path().to_path_buf());
         let slot = Mutex::new(None);
         let ctx = ctx_for(&backend, &slot);
-        let relative = handle_upload(
+        let result = handle_upload(
             &ctx,
             json!({
                 "sessionId": "s1",
                 "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
-                "files": ["relative/report.pdf"]
+                "files": ["Reports/invoice.pdf"]
             }),
         );
-        assert_eq!(
-            relative.expect_err("relative path").code,
-            error_codes::INVALID_PARAMS
-        );
-        let missing = handle_upload(
-            &ctx,
-            json!({
-                "sessionId": "s1",
-                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
-                "files": ["C:\\keres-test-missing\\report.pdf"]
-            }),
-        );
-        assert_eq!(
-            missing.expect_err("missing file").code,
-            error_codes::INVALID_PARAMS
-        );
+        assert!(result.is_ok());
+        let canonical = workspace
+            .path()
+            .join("Reports/invoice.pdf")
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        let executed = backend.executed.lock().expect("executed poisoned");
+        assert!(matches!(
+            &executed[0],
+            AutomationOperation::SetInputFiles { files, .. } if files == &vec![canonical]
+        ));
+        drop(executed);
+
+        let outside = tempfile::NamedTempFile::new().expect("outside file");
+        for bad in [
+            outside.path().to_string_lossy().to_string(),
+            "../outside.pdf".to_string(),
+            "missing.pdf".to_string(),
+        ] {
+            let refused = handle_upload(
+                &ctx,
+                json!({
+                    "sessionId": "s1",
+                    "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
+                    "files": [bad]
+                }),
+            );
+            assert_eq!(
+                refused.expect_err("host path must refuse").code,
+                error_codes::INVALID_PARAMS
+            );
+        }
         let empty = handle_upload(
             &ctx,
             json!({
@@ -2138,47 +2218,45 @@ mod tests {
             empty.expect_err("empty files").code,
             error_codes::INVALID_PARAMS
         );
-        // Nothing reached the browser on any rejection path.
-        assert!(backend
-            .executed
-            .lock()
-            .expect("executed poisoned")
-            .is_empty());
     }
 
     #[test]
-    fn upload_accepts_an_existing_absolute_file() {
+    fn downloads_are_workspace_scoped_and_hide_partial_files() {
         let backend = crate::mcp::test_support::FakeBackend::default();
+        let workspace = tempfile::tempdir().expect("workspace");
+        let downloads = workspace.path().join("Downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::fs::write(downloads.join("invoice.pdf"), "%PDF").unwrap();
+        std::fs::write(downloads.join("receipt.pdf.crdownload"), "partial").unwrap();
+        *backend.workspace_root.lock().unwrap() = Some(workspace.path().to_path_buf());
         let slot = Mutex::new(None);
         let ctx = ctx_for(&backend, &slot);
-        let file = tempfile::NamedTempFile::new().expect("temp file");
-        let path = file.path().to_string_lossy().to_string();
-        let result = handle_upload(
-            &ctx,
-            json!({
-                "sessionId": "s1",
-                "target": { "type": "locator", "locator": { "type": "css", "selector": "input" } },
-                "files": [path.clone()]
-            }),
+        let listed = handle_downloads(&ctx, json!({})).expect("list").content;
+        let payload = serde_json::to_value(&listed).unwrap();
+        assert_eq!(
+            payload[0]["text"].as_str().unwrap().contains("invoice.pdf"),
+            true
         );
-        assert!(result.is_ok());
-        let executed = backend.executed.lock().expect("executed poisoned");
-        assert!(matches!(
-            &executed[0],
-            AutomationOperation::SetInputFiles { files, .. } if files == &vec![path]
-        ));
-    }
-
-    #[test]
-    fn clipboard_write_rejects_empty_text_without_touching_the_clipboard() {
-        let backend = crate::mcp::test_support::FakeBackend::default();
-        let slot = Mutex::new(None);
-        let ctx = ctx_for(&backend, &slot);
-        let error = handle_clipboard_write(&ctx, json!({ "sessionId": "s1", "text": "   " }))
-            .expect_err("empty text");
-        assert_eq!(error.code, error_codes::INVALID_PARAMS);
-        // Live clipboard paths are deliberately untested: asserting them
-        // would read or clobber the developer's real OS clipboard.
+        assert!(!payload[0]["text"].as_str().unwrap().contains("receipt.pdf"));
+        let waited = handle_wait_for_download(
+            &ctx,
+            json!({ "filenameContains": "invoice", "timeoutMs": 1000 }),
+        );
+        assert!(
+            waited.is_ok(),
+            "existing completed download returns immediately"
+        );
+        let missing = handle_downloads(
+            &ctx_for(
+                &crate::mcp::test_support::FakeBackend::default(),
+                &Mutex::new(None),
+            ),
+            json!({}),
+        );
+        assert_eq!(
+            missing.expect_err("no workspace").code,
+            error_codes::PERMISSION_DENIED
+        );
     }
 
     fn canned_workflow() -> HumanRecording {
@@ -2286,12 +2364,10 @@ mod tests {
             ("browser_double_click", ToolTier::Standard),
             ("browser_activate_page", ToolTier::Standard),
             ("browser_upload", ToolTier::Advanced),
-            ("browser_clipboard_read", ToolTier::Advanced),
-            ("browser_clipboard_write", ToolTier::Advanced),
             ("browser_inspect", ToolTier::Advanced),
         ] {
             assert_eq!(tiers.get(name), Some(&tier), "{name}");
         }
-        assert_eq!(tiers.len(), 123);
+        assert_eq!(tiers.len(), 124);
     }
 }

@@ -1967,6 +1967,7 @@ pub async fn human_ai_run(
             profile_id: request.profile_id.as_deref(),
             // The editor preview is a single step, not a run: no ledger.
             jobs: None,
+            download_since_ms: crate::runtime::model::now_millis().saturating_sub(2_000),
         };
         let outcome = crate::human::playback::run_recorder_ai_step(
             &ctx,
@@ -2245,6 +2246,7 @@ pub struct MappedPreviewResponse {
 #[tauri::command]
 #[allow(non_snake_case)]
 pub fn human_file_mapped_preview(
+    state: tauri::State<'_, AppState>,
     path: String,
     format: Option<String>,
     mode: Option<String>,
@@ -2258,10 +2260,12 @@ pub fn human_file_mapped_preview(
             "file path is empty",
         )));
     }
-    let resolved = resolve_read_path(&path);
+    let root = state.workspace().storage.ai_files_dir.clone();
+    let resolved = resolve_read_path(&root, &path).map_err(KeresErrorDto::from)?;
+    let resolved_text = resolved.to_string_lossy().to_string();
     let content = std::fs::read_to_string(&resolved).map_err(|_| {
         KeresErrorDto::from(KeresError::invalid_argument(format!(
-            "file not found: {path}"
+            "file not found in workspace: {path}"
         )))
     })?;
     let format = format.unwrap_or_default().to_lowercase();
@@ -2345,7 +2349,7 @@ pub fn human_file_mapped_preview(
             }
         }
     } else {
-        let (headers, rows) = parse_table_content(&content, &format, &resolved, &mapping);
+        let (headers, rows) = parse_table_content(&content, &format, &resolved_text, &mapping);
         total_rows = rows.len();
         if mode == "whole" {
             for (idx, header) in headers.iter().enumerate() {

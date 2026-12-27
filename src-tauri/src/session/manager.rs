@@ -41,7 +41,7 @@ use crate::session::model::{
 /// Hard ceiling for the protocol handshake inside `create_session`. Every
 /// layer below has its own timeouts, but this guarantees a stuck handshake
 /// can never wedge a caller (gateway/MCP/IPC) without an answer.
-const SESSION_CONNECT_CEILING: std::time::Duration = std::time::Duration::from_secs(90);
+const SESSION_CONNECT_CEILING: std::time::Duration = std::time::Duration::from_secs(45);
 
 #[cfg(test)]
 fn session_connect_ceiling() -> std::time::Duration {
@@ -96,6 +96,7 @@ pub struct SessionManager {
     runtime: Arc<RuntimeManager>,
     events: Arc<SessionEventBus>,
     sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
+    create_lock: Mutex<()>,
     factory: SessionFactory,
     runtime_monitor_armed: Mutex<bool>,
     /// Suspension enforcement (ADR-041 D2g): no new sessions on a blocked
@@ -126,6 +127,7 @@ impl SessionManager {
             runtime,
             events,
             sessions: Mutex::new(HashMap::new()),
+            create_lock: Mutex::new(()),
             factory,
             runtime_monitor_armed: Mutex::new(false),
             auth_gate: RwLock::new(None),
@@ -189,6 +191,14 @@ impl SessionManager {
         permissions: SessionPermissions,
     ) -> Result<SessionDescriptor, KeresError> {
         self.deny_if_suspended()?;
+        // Serialize session creation without holding the registry lock across
+        // model locks or callbacks. One active session per runtime is checked
+        // below; concurrent create calls are rare and this keeps the check
+        // race-free without a lock-order hazard.
+        let _create_guard = self
+            .create_lock
+            .lock()
+            .expect("session create lock poisoned");
         // The runtime must exist, be running, and expose an endpoint.
         let runtime = self
             .runtime
@@ -236,19 +246,25 @@ impl SessionManager {
             KeresError::session_start_failed(error.message)
         })?;
 
-        let mut sessions = self
-            .sessions
-            .lock()
-            .expect("session registry lock poisoned");
-        let active_for_runtime = sessions.values().any(|entry| {
+        // Snapshot entries under the registry lock, then inspect each model
+        // outside it. Never hold the registry lock while locking a session
+        // model: event forwarders and callbacks legitimately lock models.
+        let existing: Vec<Arc<SessionEntry>> = {
+            let sessions = self
+                .sessions
+                .lock()
+                .expect("session registry lock poisoned");
+            sessions.values().cloned().collect()
+        };
+        let active_for_runtime = existing.iter().any(|entry| {
             entry.runtime_id == runtime_id && is_active(&entry.model.lock().unwrap().state)
         });
         if active_for_runtime {
             drop(browser);
             return Err(KeresError::session_already_exists(runtime_id));
         }
-        let active_count = sessions
-            .values()
+        let active_count = existing
+            .iter()
             .filter(|entry| is_active(&entry.model.lock().unwrap().state))
             .count();
         // Stage 15: the session quota moved from a bare constant into the typed
@@ -258,14 +274,11 @@ impl SessionManager {
             drop(browser);
             return Err(KeresError::session_limit_reached(max_sessions));
         }
-        // Drop any stale failed/closed entries for this runtime so the map
-        // stays clean across runtime restarts (a restarted runtime keeps its
-        // runtime id).
-        sessions.retain(|_, entry| entry.runtime_id != runtime_id);
 
         let session_id = allocate_session_id();
         let capabilities = SessionCapabilities::for_engine(runtime.engine);
         let now = now_millis();
+        let owner_snapshot = owner.clone();
         let model = SessionModel {
             session_id: session_id.clone(),
             runtime_id: runtime_id.to_string(),
@@ -288,14 +301,26 @@ impl SessionManager {
             browser: Mutex::new(browser),
             close_requested: AtomicBool::new(false),
         });
-        sessions.insert(session_id.clone(), Arc::clone(&entry));
-        drop(sessions);
+        {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .expect("session registry lock poisoned");
+            // Drop any stale failed/closed entries for this runtime so the map
+            // stays clean across runtime restarts (a restarted runtime keeps
+            // its runtime id).
+            sessions.retain(|_, entry| entry.runtime_id != runtime_id);
+            sessions.insert(session_id.clone(), Arc::clone(&entry));
+        }
 
+        // Compute every event field before publishing: event subscribers may
+        // re-enter SessionManager and locking the model across publish is a
+        // self-deadlock (McpCapture looks up the session on SessionCreated).
         self.events.publish(SessionEvent::SessionCreated {
             session_id: session_id.clone(),
             runtime_id: runtime_id.to_string(),
             engine: runtime.engine,
-            owner: entry.model.lock().unwrap().owner.clone(),
+            owner: owner_snapshot,
         });
         self.events.publish(SessionEvent::SessionReady {
             session_id: session_id.clone(),
@@ -318,12 +343,19 @@ impl SessionManager {
     }
 
     pub fn list_sessions(&self) -> Vec<SessionDescriptor> {
-        let sessions = self
-            .sessions
-            .lock()
-            .expect("session registry lock poisoned");
-        let mut descriptors: Vec<SessionDescriptor> = sessions
-            .values()
+        // Clone the entries under the registry lock and release it before
+        // locking models. Otherwise a model waiter (for example a session
+        // creation publishing to a re-entrant subscriber) can hold models
+        // while list_sessions holds the registry, freezing every later call.
+        let entries: Vec<Arc<SessionEntry>> = {
+            let sessions = self
+                .sessions
+                .lock()
+                .expect("session registry lock poisoned");
+            sessions.values().cloned().collect()
+        };
+        let mut descriptors: Vec<SessionDescriptor> = entries
+            .iter()
             .map(|entry| entry.model.lock().unwrap().descriptor())
             .collect();
         descriptors.sort_by(|a, b| a.session_id.cmp(&b.session_id));
@@ -678,20 +710,28 @@ impl SessionManager {
     /// while the session stays alive, because killing a healthy session
     /// over one bad tab turned every later step into SESSION_INTERRUPTED.
     fn mark_failed(&self, entry: &Arc<SessionEntry>, reason: &str) {
-        let mut model = entry.model.lock().unwrap();
-        if matches!(model.state, SessionState::Closed | SessionState::Failed) {
-            return;
+        {
+            let mut model = entry.model.lock().unwrap();
+            if matches!(model.state, SessionState::Closed | SessionState::Failed) {
+                return;
+            }
+            model.state = SessionState::Interrupted;
         }
-        model.state = SessionState::Interrupted;
         self.events.publish(SessionEvent::SessionInterrupted {
             session_id: entry.session_id.clone(),
             reason: reason.to_string(),
         });
-        for page in &mut model.pages {
-            page.state = PageState::Closed;
+        {
+            let mut model = entry.model.lock().unwrap();
+            if matches!(model.state, SessionState::Closed | SessionState::Failed) {
+                return;
+            }
+            for page in &mut model.pages {
+                page.state = PageState::Closed;
+            }
+            model.state = SessionState::Failed;
+            model.touch();
         }
-        model.state = SessionState::Failed;
-        model.touch();
         self.events.publish(SessionEvent::SessionFailed {
             session_id: entry.session_id.clone(),
             code: Some("SESSION_INTERRUPTED".to_string()),
@@ -956,24 +996,27 @@ fn add_page(
     bus: &SessionEventBus,
 ) {
     let Some(native_id) = native_id else { return };
-    let mut model = entry.model.lock().unwrap();
-    if model.pages.iter().any(|page| page.native_id == native_id) {
-        return;
-    }
-    let page = PageModel {
-        page_id: allocate_page_id(),
-        session_id: session_id.to_string(),
-        native_id: native_id.to_string(),
-        url: url.to_string(),
-        title: String::new(),
-        state: PageState::Ready,
-        created_at_ms: now_millis(),
+    let created = {
+        let mut model = entry.model.lock().unwrap();
+        if model.pages.iter().any(|page| page.native_id == native_id) {
+            return;
+        }
+        let page = PageModel {
+            page_id: allocate_page_id(),
+            session_id: session_id.to_string(),
+            native_id: native_id.to_string(),
+            url: url.to_string(),
+            title: String::new(),
+            state: PageState::Ready,
+            created_at_ms: now_millis(),
+        };
+        model.pages.push(page.clone());
+        model.touch();
+        page
     };
-    model.pages.push(page.clone());
-    model.touch();
     bus.publish(SessionEvent::PageCreated {
         session_id: session_id.to_string(),
-        page,
+        page: created,
     });
 }
 
@@ -984,21 +1027,24 @@ fn remove_page(
     bus: &SessionEventBus,
 ) {
     let Some(native_id) = native_id else { return };
-    let mut model = entry.model.lock().unwrap();
     // Remove EVERY entry over the native: duplicates (create/event races)
     // must not leave a dangling twin pointing at the destroyed context —
     // later steps would address it and die with "context not found".
-    let removed: Vec<String> = model
-        .pages
-        .iter()
-        .filter(|page| page.native_id == native_id)
-        .map(|page| page.page_id.clone())
-        .collect();
-    if removed.is_empty() {
-        return;
-    }
-    model.pages.retain(|page| page.native_id != native_id);
-    model.touch();
+    let removed = {
+        let mut model = entry.model.lock().unwrap();
+        let removed: Vec<String> = model
+            .pages
+            .iter()
+            .filter(|page| page.native_id == native_id)
+            .map(|page| page.page_id.clone())
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        model.pages.retain(|page| page.native_id != native_id);
+        model.touch();
+        removed
+    };
     for page_id in removed {
         bus.publish(SessionEvent::PageClosed {
             session_id: session_id.to_string(),
@@ -1016,23 +1062,26 @@ fn update_page(
     bus: &SessionEventBus,
 ) {
     let Some(native_id) = native_id else { return };
-    let mut model = entry.model.lock().unwrap();
-    let Some(page) = model
-        .pages
-        .iter_mut()
-        .find(|page| page.native_id == native_id)
-    else {
-        return;
+    let updated = {
+        let mut model = entry.model.lock().unwrap();
+        let Some(page) = model
+            .pages
+            .iter_mut()
+            .find(|page| page.native_id == native_id)
+        else {
+            return;
+        };
+        if !url.is_empty() {
+            page.url = url.to_string();
+        }
+        if !title.is_empty() {
+            page.title = title.to_string();
+        }
+        page.state = PageState::Active;
+        let updated = page.clone();
+        model.touch();
+        updated
     };
-    if !url.is_empty() {
-        page.url = url.to_string();
-    }
-    if !title.is_empty() {
-        page.title = title.to_string();
-    }
-    page.state = PageState::Active;
-    let updated = page.clone();
-    model.touch();
     bus.publish(SessionEvent::PageUpdated {
         session_id: session_id.to_string(),
         page: updated,
@@ -1282,7 +1331,7 @@ mod tests {
         let (manager, runtime, events) = harness();
         let received = std::sync::Arc::new(Mutex::new(Vec::new()));
         let captured = std::sync::Arc::clone(&received);
-        events.subscribe(Box::new(move |event| {
+        events.subscribe(Arc::new(move |event| {
             captured.lock().unwrap().push(event.clone());
         }));
         let runtime_id = started_runtime(&runtime);
@@ -1303,6 +1352,44 @@ mod tests {
             .any(|e| matches!(e, SessionEvent::SessionReady { .. })));
         drop(events);
         manager.close_session(&descriptor.session_id).unwrap();
+        runtime.shutdown_all();
+    }
+
+    #[test]
+    fn session_event_subscribers_can_reenter_without_deadlock() {
+        // Regression: SessionCreated used to hold entry.model across publish;
+        // McpCapture's subscriber calls get_session(), which relocks the same
+        // mutex. list_sessions() then waited on that model while holding the
+        // registry lock, freezing every subsequent MCP call.
+        let (manager, runtime, events) = harness();
+        let seen = Arc::new(Mutex::new(None::<(String, usize)>));
+        let reentrant = Arc::clone(&manager);
+        let captured = Arc::clone(&seen);
+        events.subscribe(Arc::new(move |event| {
+            if let SessionEvent::SessionCreated { session_id, .. } = event {
+                let looked_up = reentrant
+                    .get_session(session_id)
+                    .expect("subscriber can read the session it was told about");
+                let listed = reentrant.list_sessions().len();
+                *captured.lock().unwrap() = Some((looked_up.session_id, listed));
+            }
+        }));
+        let runtime_id = started_runtime(&runtime);
+        let worker = Arc::clone(&manager);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let join = std::thread::spawn(move || {
+            let _ = tx.send(worker.create_session(&runtime_id, SessionOwner::User { id: None }));
+        });
+        let created = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("session creation deadlocked while publishing SessionCreated")
+            .expect("session created");
+        join.join().expect("creator thread");
+        let (looked_up, listed) = seen.lock().unwrap().clone().expect("subscriber ran");
+        assert_eq!(looked_up, created.session_id);
+        assert_eq!(listed, 1);
+        assert_eq!(manager.list_sessions().len(), 1);
+        manager.close_session(&created.session_id).unwrap();
         runtime.shutdown_all();
     }
 

@@ -478,3 +478,13 @@ Residual: the default TTS provider is an online Microsoft Edge Read Aloud client
 - **Capture:** browser operations and tab events are recorded into drafts; agent-driven capture suppresses DOM event capture so operations are not duplicated. Pill/Task Studio stay UI-bound.
 - **Workspace files:** `workspace_file_*` uses the same `ai_files` sandbox resolver with read/write caps; delete is Fully automate-only.
 - **Idempotency/audit:** mutating tools accept `idempotencyKey` (10-minute per-connection cache). Existing enterprise task guards and audit events apply to task mutations. No step values, secrets, cookies or page content enter logs or events.
+
+---
+
+## Workspace-only agent files, local watches, and PWA alerts (ADR-101)
+
+- **Single sandbox:** every agent/workflow/MCP/Files path uses `agent::workspace` resolvers. Absolute paths, traversal, ADS, reserved device names, control characters, symlinks, junctions, and reparse points are refused. Legacy absolute paths are accepted only when already inside the active workspace.
+- **Explicit import boundary:** OS paths enter only through Files UI/picker review (`human_files_import_plan`/`apply`), which rejects links/junctions and enforces file, depth, per-file, and total-size caps. MCP/workflow/script tools never accept host paths.
+- **Clipboard:** MCP does not expose clipboard tools; MCP-derived workflows never receive clipboard authority. Playback conditions, tab URLs, app arguments, recursive branch steps, and direct clipboard steps all enforce the same ceiling. `browser_upload` accepts existing workspace-relative files only.
+- **Downloads:** browser downloads are routed to `<workspace>/Downloads`; `browser_downloads` and `browser_wait_for_download` hide partial files and expose only workspace-relative metadata/text paths. Document/image reads stay inside the sandbox.
+- **Concurrency:** session events are published outside locks; subscribers are snapshotted as `Arc` callbacks. Watch start detects an active non-user MCP session for the bound profile and returns `WATCH_SESSION_CONFLICT`; a SameTab watch restores its watched page after a run.

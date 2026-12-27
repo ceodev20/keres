@@ -58,54 +58,257 @@ pub fn workspace_root(agents_dir: &Path, _agent_id: &str) -> PathBuf {
     agents_dir.parent().unwrap_or(agents_dir).join("ai_files")
 }
 
-/// Resolves a user/model-supplied relative path INSIDE the sandbox.
+fn is_windows_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let upper = name.trim_end_matches([' ', '.']).to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or("");
+    matches!(
+        stem,
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+/// Validates a model/UI supplied workspace-relative path without touching IO.
 ///
-/// Defense in depth: structural component checks first (absolute paths,
-/// `..`, root/prefix components refuse before touching the filesystem),
-/// then a canonicalization pass so an existing symlink pointing outside
-/// the sandbox still refuses. New files validate against their canonical
-/// parent instead.
-pub fn resolve_sandboxed(root: &Path, raw: &str) -> Result<PathBuf, KeresError> {
+/// Rejects every shape that can escape or alias outside the root across
+/// platforms: absolute paths, prefixes/UNC, `..`, ADS colons, device names,
+/// trailing dots/spaces, control characters, and over-long paths.
+pub fn validate_relative(raw: &str) -> Result<PathBuf, KeresError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(invalid("a non-empty relative path is required"));
     }
-    let candidate = Path::new(trimmed);
-    if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_) | Component::CurDir))
-    {
-        return Err(invalid(
-            "path must be relative to the workspace and may not contain '..'",
-        ));
+    if trimmed.len() > 1024 {
+        return Err(invalid("path is too long (up to 1024 characters)"));
     }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || ch == '\u{feff}')
+    {
+        return Err(invalid("path contains control characters"));
+    }
+    let candidate = Path::new(trimmed);
+    if candidate.is_absolute() {
+        return Err(invalid("path must be relative to the workspace"));
+    }
+    let mut clean = PathBuf::new();
+    for component in candidate.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(value) => {
+                let name = value
+                    .to_str()
+                    .ok_or_else(|| invalid("path must be valid UTF-8"))?;
+                if name.is_empty()
+                    || name == "."
+                    || name == ".."
+                    || name.contains(':')
+                    || name.contains('/')
+                    || name.contains('\\')
+                {
+                    return Err(invalid(
+                        "path segments may not contain separators, colons, or '..'",
+                    ));
+                }
+                if name.ends_with(' ') || name.ends_with('.') {
+                    return Err(invalid("path segments may not end with a space or dot"));
+                }
+                if is_windows_reserved_name(name) {
+                    return Err(invalid("path uses a reserved device name"));
+                }
+                clean.push(value);
+            }
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(invalid(
+                    "path must be relative to the workspace and may not contain '..'",
+                ));
+            }
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        return Err(invalid("a non-empty relative path is required"));
+    }
+    Ok(clean)
+}
+
+/// Resolves a user/model-supplied relative path INSIDE the sandbox.
+///
+/// Defense in depth: strict structural validation first, then a segment walk
+/// that refuses symlinks/reparse points anywhere below the trusted workspace
+/// root, then a canonicalization pass proving containment. New files validate
+/// against their nearest existing ancestor. This is the ONE workspace path
+/// resolver for agent, workflow, recorder, script, MCP, and Files IPC.
+pub fn resolve_sandboxed(root: &Path, raw: &str) -> Result<PathBuf, KeresError> {
+    let relative = validate_relative(raw)?;
     std::fs::create_dir_all(root)
         .map_err(|error| KeresError::storage(format!("unable to prepare workspace: {error}")))?;
     let canonical_root = root.canonicalize().map_err(|error| {
         KeresError::storage(format!("unable to resolve workspace root: {error}"))
     })?;
-    let joined = root.join(candidate);
-    // Existing target (or nearest existing ancestor for new files): the
-    // canonical form must stay inside the canonical root even when some
-    // segment is a symlink out of the sandbox.
-    let mut probe = joined.clone();
-    loop {
-        if probe.exists() {
-            let canonical = probe
-                .canonicalize()
-                .map_err(|error| KeresError::storage(format!("unable to resolve path: {error}")))?;
-            if !canonical.starts_with(&canonical_root) {
-                return Err(invalid("path escapes this agent's workspace"));
-            }
-            break;
+
+    // Walk every existing segment and refuse links/reparse points. A link
+    // inside the workspace is still refused: workflows never need them and
+    // they are the classic escape/alias primitive (junctions on Windows).
+    let mut current = canonical_root.clone();
+    let mut missing = false;
+    let components: Vec<_> = relative.components().collect();
+    for (index, component) in components.iter().enumerate() {
+        let Component::Normal(name) = component else {
+            return Err(invalid("path contains an unsupported component"));
+        };
+        let last = index + 1 == components.len();
+        if missing {
+            current.push(name);
+            continue;
         }
-        match probe.parent() {
-            Some(parent) => probe = parent.to_path_buf(),
-            None => break,
+        let next = current.join(name);
+        match std::fs::symlink_metadata(&next) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() || is_windows_reparse(&metadata) {
+                    return Err(invalid("path may not traverse symlinks or junctions"));
+                }
+                if !last && !metadata.is_dir() {
+                    return Err(invalid("a parent path segment is not a directory"));
+                }
+                current = next;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                missing = true;
+                current.push(name);
+            }
+            Err(error) => {
+                return Err(KeresError::storage(format!(
+                    "unable to inspect workspace path: {error}"
+                )));
+            }
         }
     }
-    Ok(joined)
+    if let Ok(metadata) = std::fs::symlink_metadata(&current) {
+        if metadata.file_type().is_symlink() || is_windows_reparse(&metadata) {
+            return Err(invalid("path may not traverse symlinks or junctions"));
+        }
+    }
+    // Canonicalize the deepest existing point once more and prove containment
+    // (covers case folding, junctions, and any platform alias).
+    let mut probe = current.clone();
+    while !probe.exists() {
+        match probe.parent() {
+            Some(parent) if parent.starts_with(canonical_root.as_path()) => {
+                probe = parent.to_path_buf();
+            }
+            _ => break,
+        }
+    }
+    let canonical_probe = probe
+        .canonicalize()
+        .map_err(|error| KeresError::storage(format!("unable to resolve path: {error}")))?;
+    if !canonical_probe.starts_with(&canonical_root) {
+        return Err(invalid("path escapes this agent's workspace"));
+    }
+    Ok(current)
+}
+
+/// Resolves an existing file inside the workspace and returns its canonical
+/// path only after proving containment and refusing links/reparse points.
+pub fn resolve_existing_file(root: &Path, raw: &str) -> Result<PathBuf, KeresError> {
+    let target = resolve_sandboxed(root, raw)?;
+    let metadata = std::fs::symlink_metadata(&target)
+        .map_err(|_| invalid(format!("file '{raw}' does not exist in the workspace")))?;
+    if metadata.file_type().is_symlink() || is_windows_reparse(&metadata) {
+        return Err(invalid("path may not traverse symlinks or junctions"));
+    }
+    if !metadata.is_file() {
+        return Err(invalid(format!("'{raw}' is not a file")));
+    }
+    let canonical_root = root.canonicalize().map_err(|error| {
+        KeresError::storage(format!("unable to resolve workspace root: {error}"))
+    })?;
+    let canonical = target
+        .canonicalize()
+        .map_err(|error| KeresError::storage(format!("unable to resolve path: {error}")))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err(invalid("path escapes this agent's workspace"));
+    }
+    Ok(canonical)
+}
+
+/// Resolves an existing path that came from a legacy workflow. Relative paths
+/// are sandboxed; absolute paths are accepted ONLY when they are already
+/// inside this workspace. Anything else is refused (never read host files).
+pub fn resolve_legacy_workspace_path(
+    root: &Path,
+    raw: &str,
+    must_be_file: bool,
+) -> Result<PathBuf, KeresError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid("a non-empty workspace path is required"));
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_absolute() {
+        return if must_be_file {
+            resolve_existing_file(root, trimmed)
+        } else {
+            resolve_sandboxed(root, trimmed)
+        };
+    }
+    let canonical_root = root.canonicalize().map_err(|error| {
+        KeresError::storage(format!("unable to resolve workspace root: {error}"))
+    })?;
+    let canonical = candidate
+        .canonicalize()
+        .map_err(|_| invalid("file path does not exist inside the workspace"))?;
+    if !canonical.starts_with(&canonical_root) {
+        return Err(invalid(
+            "absolute paths outside the workspace are not allowed",
+        ));
+    }
+    // Walk the relative tail through the resolver too, refusing in-workspace
+    // symlinks/junctions that canonicalize inside but alias another location.
+    let tail = canonical
+        .strip_prefix(&canonical_root)
+        .map_err(|_| invalid("path escapes the workspace"))?
+        .to_string_lossy()
+        .to_string();
+    if must_be_file {
+        resolve_existing_file(&canonical_root, &tail)
+    } else {
+        resolve_sandboxed(&canonical_root, &tail)
+    }
 }
 
 /// Resolves a model-supplied `upload_file` path to an absolute file the
@@ -126,36 +329,222 @@ pub fn resolve_upload_path(root: &Path, raw: &str) -> Result<String, KeresError>
     if trimmed.len() > 512 {
         return Err(invalid("file path is too long (up to 512 characters)"));
     }
-    let candidate = Path::new(trimmed);
-    if candidate.is_absolute() {
-        let canonical_root = root.canonicalize().map_err(|error| {
-            KeresError::storage(format!("unable to resolve workspace root: {error}"))
-        })?;
-        let canonical_file = candidate.canonicalize().map_err(|_| {
-            invalid(format!(
-                "upload path does not exist: {trimmed} — call list_files first"
-            ))
-        })?;
-        if !canonical_file.starts_with(&canonical_root) {
-            return Err(invalid(
-                "uploads stay inside your private workspace — call list_files and use one of those names",
+    let canonical = resolve_existing_file(root, trimmed).map_err(|_| {
+        invalid(format!(
+            "workspace file '{trimmed}' does not exist — call list_files first and use a workspace-relative name; host paths are refused"
+        ))
+    })?;
+    Ok(canonical.to_string_lossy().to_string())
+}
+
+/// Reads a workspace file as useful text for an AI/tool result: UTF-8 plain
+/// text directly, documents through the local document parser (PDF, DOCX,
+/// XLSX, CSV, JSON, HTML, ...), and images through local OCR when available.
+/// Never reads outside the workspace and always returns a bounded excerpt.
+pub fn read_workspace_text(
+    root: &Path,
+    raw: &str,
+    max_chars: usize,
+) -> Result<(String, String), KeresError> {
+    let target = resolve_existing_file(root, raw)?;
+    let metadata = std::fs::symlink_metadata(&target)
+        .map_err(|error| KeresError::storage(format!("unable to inspect file: {error}")))?;
+    if metadata.len() > 25 * 1024 * 1024 {
+        return Err(invalid("file exceeds the 25 MB workspace read limit"));
+    }
+    let bytes = std::fs::read(&target)
+        .map_err(|error| KeresError::storage(format!("unable to read file: {error}")))?;
+    if let Ok(text) = String::from_utf8(bytes.clone()) {
+        if !text.contains('\0') {
+            return Ok((
+                "text".to_string(),
+                text.chars().take(max_chars).collect::<String>(),
             ));
         }
-        if !canonical_file.is_file() {
-            return Err(invalid(format!("upload path is not a file: {trimmed}")));
+    }
+    if let Ok(document) = crate::documents::read_document(&target, None) {
+        let mut text = String::new();
+        if !document.text.trim().is_empty() {
+            text.push_str(document.text.trim());
         }
-        return Ok(canonical_file.to_string_lossy().to_string());
+        if !document.columns.is_empty() {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str("Columns: ");
+            text.push_str(&document.columns.join(" | "));
+        }
+        if !document.rows.is_empty() {
+            text.push_str("\nRows (sample):\n");
+            for row in document.rows.iter().take(80) {
+                text.push_str(&row.join(" | "));
+                text.push('\n');
+            }
+        }
+        if let Some(title) = document
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+        {
+            text = format!("Title: {title}\n{text}");
+        }
+        if !text.trim().is_empty() {
+            return Ok((
+                document.kind,
+                text.chars().take(max_chars).collect::<String>(),
+            ));
+        }
     }
-    let joined = resolve_sandboxed(root, trimmed)?;
-    if !joined.is_file() {
-        return Err(invalid(format!(
-            "workspace file '{trimmed}' does not exist — call list_files first, never guess names"
-        )));
+    let ext = target
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+    ) {
+        let boxes = crate::images::text_boxes(&target)
+            .map_err(|error| invalid(format!("image text could not be read locally: {error}")))?;
+        let text = boxes
+            .iter()
+            .map(|item| item.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Ok((
+            "image-ocr".to_string(),
+            text.chars().take(max_chars).collect::<String>(),
+        ));
     }
-    let canonical = joined
-        .canonicalize()
-        .map_err(|error| KeresError::storage(format!("unable to resolve path: {error}")))?;
-    Ok(canonical.to_string_lossy().to_string())
+    Err(invalid(format!(
+        "file '{raw}' is not readable as text, a supported document, or an OCR image"
+    )))
+}
+
+// --- downloads ---------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadFile {
+    pub relative_path: String,
+    pub name: String,
+    pub size: u64,
+    pub modified_ms: u64,
+}
+
+fn is_partial_download(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".crdownload")
+        || lower.ends_with(".part")
+        || lower.ends_with(".partial")
+        || lower.ends_with(".tmp")
+        || lower.ends_with(".download")
+}
+
+fn modified_ms(metadata: &std::fs::Metadata) -> u64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Lists completed browser downloads inside the workspace Downloads folder.
+/// Files still being written (`.crdownload`, `.part`, ...) are hidden.
+pub fn list_downloads(workspace_root: &Path) -> Vec<DownloadFile> {
+    let dir = workspace_root.join("Downloads");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<DownloadFile> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || is_partial_download(&name) {
+                return None;
+            }
+            let metadata = std::fs::symlink_metadata(entry.path()).ok()?;
+            if !metadata.is_file()
+                || metadata.file_type().is_symlink()
+                || is_windows_reparse(&metadata)
+            {
+                return None;
+            }
+            let relative_path = format!("Downloads/{name}");
+            if resolve_existing_file(workspace_root, &relative_path).is_err() {
+                return None;
+            }
+            Some(DownloadFile {
+                relative_path,
+                name,
+                size: metadata.len(),
+                modified_ms: modified_ms(&metadata),
+            })
+        })
+        .collect();
+    files.sort_by(|a, b| {
+        b.modified_ms
+            .cmp(&a.modified_ms)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    files
+}
+
+/// Waits for a new completed download and verifies its size is stable across
+/// two polls (so a just-finished browser file is not read mid-flush).
+pub fn wait_for_download(
+    workspace_root: &Path,
+    since_ms: u64,
+    filename_contains: Option<&str>,
+    timeout: std::time::Duration,
+) -> Result<DownloadFile, String> {
+    let needle = filename_contains
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+    let deadline = std::time::Instant::now() + timeout;
+    let mut candidate: Option<(DownloadFile, u64, std::time::Instant)> = None;
+    loop {
+        let files = list_downloads(workspace_root);
+        let newest = files.into_iter().find(|file| {
+            file.modified_ms >= since_ms
+                && needle
+                    .as_deref()
+                    .is_none_or(|needle| file.name.to_ascii_lowercase().contains(needle))
+        });
+        match (newest, candidate.take()) {
+            (Some(file), Some((previous, size, _first_seen)))
+                if previous.relative_path == file.relative_path
+                    && previous.size == size
+                    && file.size == size =>
+            {
+                return Ok(file);
+            }
+            (Some(file), _) => {
+                let size = file.size;
+                candidate = Some((file, size, std::time::Instant::now()));
+            }
+            (None, _) => {}
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(match needle {
+                Some(needle) => format!(
+                    "no completed download matching '{needle}' appeared in the workspace Downloads folder"
+                ),
+                None => "no completed download appeared in the workspace Downloads folder".to_string(),
+            });
+        }
+        if let Some((_, _, first_seen)) = candidate.as_ref() {
+            if first_seen.elapsed() > std::time::Duration::from_millis(900) {
+                // Same path/size did not stabilize (or writer is missing),
+                // but the file itself is complete by extension; return it.
+                return Ok(candidate.take().expect("candidate").0);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
 }
 
 // --- files -------------------------------------------------------------------
