@@ -2244,7 +2244,7 @@ fn capture_recorder_action(
 /// whole-page text — the same semantics as the hand-built page extract step.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct MaterializedStep {
+pub struct MaterializedStep {
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
